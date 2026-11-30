@@ -1,0 +1,1521 @@
+{
+ "catalog": "regression",
+ "description": "Round 4 regression cases for the findings fixed in phase 4 (R4-F-019, R4-F-020, R4-F-021, R4-F-028, R4-F-029, R4-F-034), written by the testing agent from R4_FINDINGS.md and the owner's decisions, and added with the owner's approval (2026-11-25, 2026-11-26). Each fails at the code under test, 4d8a362, except REG-F034 (its defect came with the R4-F-016 change), and passes at the fixed commit. Not listed in r4lib.catalog.CATALOG_FILES, so no existing test's parameters change; test_r4_fixed_findings.py runs them with the tier 2 converter.",
+ "protocols_from": [
+  "structural",
+  "susceptibility",
+  "diffusion",
+  "hard_cases"
+ ],
+ "sources": {
+  "F019": "R4-F-019 (live project): the processed SWI from Siemens carries ImageType ORIGINAL plus an SWI token",
+  "F020": "R4-F-020 (live project, V078): a single-echo phase series at one echo time of a magnitude and phase pair",
+  "F021": "R4-F-021 (live project): nothing in the headers of GE's scanner phase series marks its part; the description alone makes it SWI_PHASE",
+  "F028": "R4-F-028 (live project): Siemens visits holding the TRACEW map and the scanner ADC, without any native diffusion series",
+  "F029": "R4-F-029 (live project, V081): the only SWAN series is the phase series filed as SWI_PHASE, with its minIP",
+  "F034": "R4-F-034: the owner's decision of 2026-11-26 (option a)"
+ },
+ "protocols": {},
+ "exams": [
+  {
+   "id": "REG-F019-PROCESSED-SWI-ORIGINAL",
+   "uid_exam": 1101,
+   "family": "regression",
+   "description": "SUS-01 with the processed SWI image (12) labelled as Siemens does on the live project: ORIGINAL\\PRIMARY\\M\\SWI, no DERIVED value. The SWI token makes it derived, a map linked to the magnitude and phase acquisition, so the acquisition holds one magnitude volume per echo and the BIDS plan names the image acq-swi_swi.",
+   "roster_rows": [
+    [
+     "S1101",
+     "11/1/2026"
+    ]
+   ],
+   "sessions": [
+    {
+     "label": "20261101",
+     "zip_name": "S1101_20261101.zip",
+     "study_date": "20261101",
+     "study_time": "090000",
+     "series": [
+      {
+       "uid_series": 10,
+       "protocol": "AERA_SWI",
+       "tags": {
+        "SeriesNumber": [
+         10,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090500",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ]
+       }
+      },
+      {
+       "uid_series": 11,
+       "protocol": "AERA_SWI",
+       "parts": [
+        "phase"
+       ],
+       "geometry": {
+        "frame": 10
+       },
+       "folder": [
+        "SWI_PHASE",
+        "CLS"
+       ],
+       "tags": {
+        "SeriesNumber": [
+         11,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090600",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "SeriesDescription": [
+         "t2_swi_tra_p2_2mm_Pha",
+         "R4"
+        ]
+       }
+      },
+      {
+       "uid_series": 12,
+       "protocol": "AERA_SWI",
+       "geometry": {
+        "frame": 10
+       },
+       "tags": {
+        "SeriesNumber": [
+         12,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090610",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "ImageType": [
+         [
+          "ORIGINAL",
+          "PRIMARY",
+          "{part}",
+          "SWI",
+          "ND"
+         ],
+         "F019"
+        ],
+        "SeriesDescription": [
+         "t2_swi_tra_p2_2mm_SWI",
+         "R4"
+        ]
+       }
+      },
+      {
+       "uid_series": 13,
+       "protocol": "AERA_SWI",
+       "slices": 30,
+       "geometry": {
+        "frame": 10,
+        "step_mm": 4.0
+       },
+       "folder": [
+        "SWI_MINIP",
+        "CLS"
+       ],
+       "tags": {
+        "SeriesNumber": [
+         13,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090620",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "SliceThickness": [
+         8.0,
+         "R4"
+        ],
+        "ImageType": [
+         [
+          "DERIVED",
+          "PRIMARY",
+          "MNIP",
+          "{part}",
+          "ND"
+         ],
+         "VEN"
+        ],
+        "SeriesDescription": [
+         "t2_swi_tra_p2_2mm_mIP_SWI",
+         "R4"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "R-IDN-3": {
+     "outcome": {
+      "kinds": {
+       "10": "native",
+       "11": "native",
+       "12": "map",
+       "13": "projection"
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 5.4 Derived (the SWI token; R4-F-019)"
+    },
+    "R-IDN-4": {
+     "outcome": {
+      "acquisitions": [
+       [
+        "10",
+        "11"
+       ]
+      ],
+      "duplicates": [],
+      "has_phase": {
+       "10+11": true
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 5.5 rule 2 and join order (R4-F-019, R4-F-020)"
+    },
+    "R-LNK-1": {
+     "outcome": {
+      "links": {
+       "12": {
+        "state": "linked",
+        "rung": "frame_of_reference",
+        "parent": [
+         "10",
+         "11"
+        ]
+       },
+       "13": {
+        "state": "linked",
+        "rung": "frame_of_reference",
+        "parent": [
+         "10",
+         "11"
+        ]
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 5.6"
+    },
+    "R-RNK-3": {
+     "outcome": {
+      "decisions": {
+       "SWI": {
+        "outcome": "selected",
+        "decided_by": "only_eligible",
+        "winner": [
+         "10",
+         "11"
+        ],
+        "tier": "3d"
+       },
+       "SWI_MINIP": {
+        "outcome": "selected",
+        "decided_by": "follows_source",
+        "winner": [
+         "13"
+        ]
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 6.4, 6.5 rule 4"
+    },
+    "R-RNK-6": {
+     "outcome": {
+      "fates": {
+       "10": [
+        "selected",
+        "SWI"
+       ],
+       "11": [
+        "selected",
+        "SWI_PHASE"
+       ],
+       "12": [
+        "selected_derived",
+        "SWI"
+       ],
+       "13": [
+        "selected_derived",
+        "SWI_MINIP"
+       ]
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 6.6"
+    },
+    "R-REV-3": {
+     "outcome": {
+      "exit_code": 0
+     },
+     "oracle": "P",
+     "source": "README Scan selection"
+    },
+    "BIDS-EXPORT": {
+     "outcome": {
+      "exit_code": 0,
+      "exports": {
+       "12": [
+        "conventional",
+        "",
+        "anat/{P}_acq-swi_swi.nii.gz"
+       ],
+       "13": [
+        "conventional",
+        "",
+        "anat/{P}_acq-swi_minIP.nii.gz"
+       ]
+      }
+     },
+     "oracle": "P",
+     "source": "README BIDS names (conventional SWI and minIP files); R4-F-019: the visit is published, not refused for two outputs sharing a name"
+    }
+   }
+  },
+  {
+   "id": "REG-F019-PROCESSED-SWI-ALONE",
+   "uid_exam": 1102,
+   "family": "regression",
+   "description": "The processed SWI image (12, ORIGINAL with an SWI token) and its minIP (13), with no SWI magnitude or phase series. The processed image is a map with no possible parent: the SWI role selects it on its own (owner, 2026-11-25), and the minIP, with no parent either, follows the same rule in SWI_MINIP.",
+   "roster_rows": [
+    [
+     "S1102",
+     "11/1/2026"
+    ]
+   ],
+   "sessions": [
+    {
+     "label": "20261101",
+     "zip_name": "S1102_20261101.zip",
+     "study_date": "20261101",
+     "study_time": "090000",
+     "series": [
+      {
+       "uid_series": 12,
+       "protocol": "AERA_SWI",
+       "tags": {
+        "SeriesNumber": [
+         12,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090610",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "ImageType": [
+         [
+          "ORIGINAL",
+          "PRIMARY",
+          "{part}",
+          "SWI",
+          "ND"
+         ],
+         "F019"
+        ],
+        "SeriesDescription": [
+         "t2_swi_tra_p2_2mm_SWI",
+         "R4"
+        ]
+       }
+      },
+      {
+       "uid_series": 13,
+       "protocol": "AERA_SWI",
+       "slices": 30,
+       "geometry": {
+        "frame": 12,
+        "step_mm": 4.0
+       },
+       "folder": [
+        "SWI_MINIP",
+        "CLS"
+       ],
+       "tags": {
+        "SeriesNumber": [
+         13,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090620",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "SliceThickness": [
+         8.0,
+         "R4"
+        ],
+        "ImageType": [
+         [
+          "DERIVED",
+          "PRIMARY",
+          "MNIP",
+          "{part}",
+          "ND"
+         ],
+         "VEN"
+        ],
+        "SeriesDescription": [
+         "t2_swi_tra_p2_2mm_mIP_SWI",
+         "R4"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "R-IDN-3": {
+     "outcome": {
+      "kinds": {
+       "12": "map",
+       "13": "projection"
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 5.4 Derived (R4-F-019)"
+    },
+    "R-LNK-1": {
+     "outcome": {
+      "links": {
+       "12": {
+        "state": "no_parent"
+       },
+       "13": {
+        "state": "no_parent"
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 5.6 (no parent candidates at all)"
+    },
+    "R-RNK-3": {
+     "outcome": {
+      "decisions": {
+       "SWI": {
+        "outcome": "selected_fallback",
+        "decided_by": "no_parent",
+        "winner": [
+         "12"
+        ]
+       },
+       "SWI_MINIP": {
+        "outcome": "selected_fallback",
+        "decided_by": "no_parent",
+        "winner": [
+         "13"
+        ]
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 6.5 rule 6 and the processed SWI image (R4-F-028; owner, 2026-11-25)"
+    },
+    "R-RNK-6": {
+     "outcome": {
+      "fates": {
+       "12": [
+        null,
+        "SWI"
+       ],
+       "13": [
+        null,
+        "SWI_MINIP"
+       ]
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 6.5 (the processed SWI image is filed in SWI/)"
+    },
+    "R-REV-3": {
+     "outcome": {
+      "exit_code": 0
+     },
+     "oracle": "P",
+     "source": "README Scan selection"
+    },
+    "BIDS-EXPORT": {
+     "outcome": {
+      "exit_code": 0,
+      "exports": {
+       "12": [
+        "conventional",
+        "",
+        "anat/{P}_acq-swiUnlinked_swi.nii.gz"
+       ],
+       "13": [
+        "conventional",
+        "",
+        "anat/{P}_acq-swiUnlinked_minIP.nii.gz"
+       ]
+      }
+     },
+     "oracle": "P",
+     "source": "README BIDS names (Unlinked added to the acq- label of a map chosen with no source)"
+    }
+   }
+  },
+  {
+   "id": "REG-F020-STRAY-PHASE-ECHO",
+   "uid_exam": 1103,
+   "family": "regression",
+   "description": "A Siemens multi-echo GRE (QSM source) exported as a magnitude series (20) and a phase series (21), plus a single-echo phase series (22) at the last echo time on the same frame of reference and geometry. 21 and 22 each meet 5.5 rule 2 with 20; the join order joins the pair sharing the most echo times (20, 21) first and never puts two phase volumes of one echo time in one acquisition, so 22 is an acquisition of its own, a duplicate of 21's echo (same role, echo time and part) that is never eligible (phase only).",
+   "roster_rows": [
+    [
+     "S1103",
+     "11/1/2026"
+    ]
+   ],
+   "sessions": [
+    {
+     "label": "20261101",
+     "zip_name": "S1103_20261101.zip",
+     "study_date": "20261101",
+     "study_time": "090000",
+     "series": [
+      {
+       "uid_series": 20,
+       "protocol": "AERA_QSM_ME",
+       "parts": [
+        "mag"
+       ],
+       "tags": {
+        "SeriesNumber": [
+         20,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090500",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ]
+       }
+      },
+      {
+       "uid_series": 21,
+       "protocol": "AERA_QSM_ME",
+       "parts": [
+        "phase"
+       ],
+       "geometry": {
+        "frame": 20
+       },
+       "tags": {
+        "SeriesNumber": [
+         21,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090600",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "SeriesDescription": [
+         "qsm_gre_me_Pha",
+         "R4"
+        ]
+       }
+      },
+      {
+       "uid_series": 22,
+       "protocol": "AERA_QSM_ME",
+       "parts": [
+        "phase"
+       ],
+       "echoes": [
+        36
+       ],
+       "geometry": {
+        "frame": 20
+       },
+       "tags": {
+        "SeriesNumber": [
+         2002,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090610",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "ImageType": [
+         [
+          "ORIGINAL",
+          "PRIMARY",
+          "{part}"
+         ],
+         "F020"
+        ],
+        "SeriesDescription": [
+         "qsm_gre_me_Pha",
+         "R4"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "R-IDN-4": {
+     "outcome": {
+      "acquisitions": [
+       [
+        "20:*",
+        "21:*"
+       ],
+       [
+        "22"
+       ]
+      ],
+      "duplicates": [
+       [
+        "21",
+        "22"
+       ]
+      ],
+      "n_echoes": {
+       "20": 4
+      },
+      "has_phase": {
+       "20": true
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 5.5 rule 2, duplicates and join order (R4-F-020)"
+    },
+    "R-RNK-3": {
+     "outcome": {
+      "decisions": {
+       "QSM": {
+        "outcome": "selected",
+        "decided_by": "only_eligible",
+        "winner": [
+         "20:*",
+         "21:*"
+        ],
+        "tier": "3d"
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 6.4 (a phase-only acquisition is never eligible)"
+    },
+    "R-REV-3": {
+     "outcome": {
+      "exit_code": 0
+     },
+     "oracle": "P",
+     "source": "README Scan selection"
+    },
+    "BIDS-EXPORT": {
+     "outcome": {
+      "exit_code": 0,
+      "exports": {
+       "20:e1": [
+        "standard",
+        "",
+        "anat/{P}_acq-qsm_echo-1_part-mag_MEGRE.nii.gz"
+       ],
+       "20:e2": [
+        "standard",
+        "",
+        "anat/{P}_acq-qsm_echo-2_part-mag_MEGRE.nii.gz"
+       ],
+       "20:e3": [
+        "standard",
+        "",
+        "anat/{P}_acq-qsm_echo-3_part-mag_MEGRE.nii.gz"
+       ],
+       "20:e4": [
+        "standard",
+        "",
+        "anat/{P}_acq-qsm_echo-4_part-mag_MEGRE.nii.gz"
+       ],
+       "21:e1": [
+        "standard",
+        "",
+        "anat/{P}_acq-qsm_echo-1_part-phase_MEGRE.nii.gz"
+       ],
+       "21:e2": [
+        "standard",
+        "",
+        "anat/{P}_acq-qsm_echo-2_part-phase_MEGRE.nii.gz"
+       ],
+       "21:e3": [
+        "standard",
+        "",
+        "anat/{P}_acq-qsm_echo-3_part-phase_MEGRE.nii.gz"
+       ],
+       "21:e4": [
+        "standard",
+        "",
+        "anat/{P}_acq-qsm_echo-4_part-phase_MEGRE.nii.gz"
+       ]
+      },
+      "not_exported": [
+       "22"
+      ]
+     },
+     "oracle": "P",
+     "source": "README BIDS names (QSM echoes and parts); R4-F-020: the visit is published, not refused for two phase volumes sharing a name"
+    }
+   }
+  },
+  {
+   "id": "REG-F021-GE-SWAN-PHASE-PARTNER",
+   "uid_exam": 1104,
+   "family": "regression",
+   "description": "GE SWAN magnitude (5) and the scanner's phase series (500, number x100), with one acquisition identity. Neither states its part (their ImageType is ORIGINAL\\PRIMARY\\OTHER and (0043,102F) is absent), so both read as magnitude; only the description gives 500 the role SWI_PHASE. Series with different roles that share echo time and part are neither components nor duplicates, and an SWI_PHASE acquisition is never an SWI candidate, so 5 is the only candidate.",
+   "roster_rows": [
+    [
+     "S1104",
+     "11/1/2026"
+    ]
+   ],
+   "sessions": [
+    {
+     "label": "20261101",
+     "zip_name": "S1104_20261101.zip",
+     "study_date": "20261101",
+     "study_time": "090000",
+     "series": [
+      {
+       "uid_series": 5,
+       "protocol": "GE_SWAN",
+       "parts": [
+        "mag"
+       ],
+       "part_encoding": "imagetype",
+       "tags": {
+        "SeriesNumber": [
+         5,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090500",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ]
+       }
+      },
+      {
+       "uid_series": 500,
+       "protocol": "GE_SWAN",
+       "parts": [
+        "mag"
+       ],
+       "part_encoding": "imagetype",
+       "geometry": {
+        "frame": 5
+       },
+       "folder": [
+        "SWI_PHASE",
+        "CLS"
+       ],
+       "tags": {
+        "SeriesNumber": [
+         500,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090502",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "SeriesDescription": [
+         "AX SWAN PHA",
+         "F021"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "R-IDN-1": {
+     "outcome": {
+      "roles": {
+       "5:*": [
+        "SWI",
+        2
+       ],
+       "500:*": [
+        "SWI_PHASE",
+        2
+       ]
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 5.4 rule 2 (specialized label)"
+    },
+    "R-IDN-4": {
+     "outcome": {
+      "acquisitions": [
+       [
+        "5:*"
+       ],
+       [
+        "500:*"
+       ]
+      ],
+      "duplicates": [],
+      "has_phase": {
+       "5": false
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 5.5 (different roles: neither components nor duplicates; R4-F-021)"
+    },
+    "R-RNK-3": {
+     "outcome": {
+      "decisions": {
+       "SWI": {
+        "outcome": "selected",
+        "decided_by": "only_eligible",
+        "winner": [
+         "5:*"
+        ],
+        "tier": "3d"
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 6.1 role table (R4-F-029), 6.4"
+    },
+    "R-IDN-6": {
+     "outcome": {
+      "no_selected_volume_of": [
+       "500"
+      ]
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 6.1 role table (SWI_PHASE has no candidates)"
+    },
+    "R-REV-3": {
+     "outcome": {
+      "exit_code": 0
+     },
+     "oracle": "P",
+     "source": "README Scan selection"
+    }
+   }
+  },
+  {
+   "id": "REG-F028-ADC-WITHOUT-DWI",
+   "uid_exam": 1105,
+   "family": "regression",
+   "description": "Siemens visit with the TRACEW map (5) and the scanner ADC (6), and no native diffusion series. The session holds no DWI acquisition, so the ADC group has no possible parent; being the only ADC group, it is selected as a fallback (owner, 2026-11-25). The DWI role has no candidate.",
+   "roster_rows": [
+    [
+     "S1105",
+     "11/1/2026"
+    ]
+   ],
+   "sessions": [
+    {
+     "label": "20261101",
+     "zip_name": "S1105_20261101.zip",
+     "study_date": "20261101",
+     "study_time": "090000",
+     "series": [
+      {
+       "uid_series": 5,
+       "protocol": "SIEMENS_DWI",
+       "tags": {
+        "SeriesNumber": [
+         5,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090500",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "ImageType": [
+         [
+          "ORIGINAL",
+          "PRIMARY",
+          "DIFFUSION",
+          "TRACEW",
+          "ND"
+         ],
+         "F028"
+        ],
+        "SeriesDescription": [
+         "ep2d_diff_tra_trace_TRACEW",
+         "F028"
+        ],
+        "ProtocolName": [
+         "ep2d_diff_tra_trace",
+         "F028"
+        ]
+       },
+       "gradients": {
+        "bvals": [
+         0,
+         1000
+        ],
+        "bvecs": [
+         [
+          0,
+          0,
+          0
+         ],
+         [
+          0,
+          0,
+          0
+         ]
+        ],
+        "source": "F028"
+       }
+      },
+      {
+       "uid_series": 6,
+       "protocol": "SIEMENS_DWI",
+       "geometry": {
+        "frame": 5
+       },
+       "folder": [
+        "ADC",
+        "CLS"
+       ],
+       "tags": {
+        "SeriesNumber": [
+         6,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090502",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "ImageType": [
+         [
+          "DERIVED",
+          "PRIMARY",
+          "DIFFUSION",
+          "ADC",
+          "ND"
+         ],
+         "F028"
+        ],
+        "SeriesDescription": [
+         "ep2d_diff_tra_trace_ADC",
+         "F028"
+        ],
+        "ProtocolName": [
+         "ep2d_diff_tra_trace",
+         "F028"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "R-IDN-3": {
+     "outcome": {
+      "kinds": {
+       "5": "map",
+       "6": "map"
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 5.4 Derived (TRACEW, ADC)"
+    },
+    "R-LNK-1": {
+     "outcome": {
+      "links": {
+       "6": {
+        "state": "no_parent"
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 5.6 (no parent candidates at all)"
+    },
+    "R-RNK-3": {
+     "outcome": {
+      "decisions": {
+       "ADC": {
+        "outcome": "selected_fallback",
+        "decided_by": "no_parent",
+        "winner": [
+         "6"
+        ]
+       },
+       "DWI": {
+        "outcome": "missing"
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 6.5 rule 6 (R4-F-028)"
+    },
+    "R-RNK-6": {
+     "outcome": {
+      "fates": {
+       "6": [
+        null,
+        "ADC"
+       ]
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 6.6"
+    },
+    "R-REV-3": {
+     "outcome": {
+      "exit_code": 0
+     },
+     "oracle": "P",
+     "source": "README Scan selection"
+    },
+    "NO-FALLBACK": {
+     "outcome": {
+      "decisions": {
+       "ADC": {
+        "outcome": "no_eligible_candidate",
+        "reasons_include": [
+         "fallback_only"
+        ]
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 6.5 rule 6; README (--no-fallback: no scanner product selected without its source scan)"
+    },
+    "BIDS-EXPORT": {
+     "outcome": {
+      "exit_code": 0,
+      "exports": {
+       "6": [
+        "standard",
+        "",
+        "dwi/{P}_acq-unlinked_ADC.nii.gz"
+       ]
+      }
+     },
+     "oracle": "P",
+     "source": "README BIDS names (acq-unlinked for a map chosen with no source)"
+    }
+   }
+  },
+  {
+   "id": "REG-F028-TWO-ADC-WITHOUT-DWI",
+   "uid_exam": 1106,
+   "family": "regression",
+   "description": "As REG-F028-ADC-WITHOUT-DWI with a second ADC series (7): two groups with no possible parent go to review.",
+   "roster_rows": [
+    [
+     "S1106",
+     "11/1/2026"
+    ]
+   ],
+   "sessions": [
+    {
+     "label": "20261101",
+     "zip_name": "S1106_20261101.zip",
+     "study_date": "20261101",
+     "study_time": "090000",
+     "series": [
+      {
+       "uid_series": 5,
+       "protocol": "SIEMENS_DWI",
+       "tags": {
+        "SeriesNumber": [
+         5,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090500",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "ImageType": [
+         [
+          "ORIGINAL",
+          "PRIMARY",
+          "DIFFUSION",
+          "TRACEW",
+          "ND"
+         ],
+         "F028"
+        ],
+        "SeriesDescription": [
+         "ep2d_diff_tra_trace_TRACEW",
+         "F028"
+        ],
+        "ProtocolName": [
+         "ep2d_diff_tra_trace",
+         "F028"
+        ]
+       },
+       "gradients": {
+        "bvals": [
+         0,
+         1000
+        ],
+        "bvecs": [
+         [
+          0,
+          0,
+          0
+         ],
+         [
+          0,
+          0,
+          0
+         ]
+        ],
+        "source": "F028"
+       }
+      },
+      {
+       "uid_series": 6,
+       "protocol": "SIEMENS_DWI",
+       "geometry": {
+        "frame": 5
+       },
+       "folder": [
+        "ADC",
+        "CLS"
+       ],
+       "tags": {
+        "SeriesNumber": [
+         6,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090502",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "ImageType": [
+         [
+          "DERIVED",
+          "PRIMARY",
+          "DIFFUSION",
+          "ADC",
+          "ND"
+         ],
+         "F028"
+        ],
+        "SeriesDescription": [
+         "ep2d_diff_tra_trace_ADC",
+         "F028"
+        ],
+        "ProtocolName": [
+         "ep2d_diff_tra_trace",
+         "F028"
+        ]
+       }
+      },
+      {
+       "uid_series": 7,
+       "protocol": "SIEMENS_DWI",
+       "geometry": {
+        "frame": 5
+       },
+       "folder": [
+        "ADC",
+        "CLS"
+       ],
+       "tags": {
+        "SeriesNumber": [
+         7,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090504",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "ImageType": [
+         [
+          "DERIVED",
+          "PRIMARY",
+          "DIFFUSION",
+          "ADC",
+          "ND"
+         ],
+         "F028"
+        ],
+        "SeriesDescription": [
+         "ep2d_diff_tra_trace_ADC",
+         "F028"
+        ],
+        "ProtocolName": [
+         "ep2d_diff_tra_trace",
+         "F028"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "R-LNK-1": {
+     "outcome": {
+      "links": {
+       "6": {
+        "state": "no_parent"
+       },
+       "7": {
+        "state": "no_parent"
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 5.6"
+    },
+    "R-RNK-3": {
+     "outcome": {
+      "decisions": {
+       "ADC": {
+        "outcome": "review_required",
+        "reasons_include": [
+         "derived_unlinked"
+        ]
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 6.5 rule 6 (two or more: review; R4-F-028)"
+    },
+    "R-REV-3": {
+     "outcome": {
+      "exit_code": 2
+     },
+     "oracle": "P",
+     "source": "README Scan selection"
+    }
+   }
+  },
+  {
+   "id": "REG-F029-SWI-PHASE-ALONE",
+   "uid_exam": 1107,
+   "family": "regression",
+   "description": "As the live project's V081: the only SWAN series is GE's phase series (600), filed as SWI_PHASE by its description and reading as magnitude by its headers, with its minIP (601). An SWI_PHASE acquisition is never an SWI candidate, so SWI has none; the minIP then has no possible parent and, being the only one, is selected as a fallback.",
+   "roster_rows": [
+    [
+     "S1107",
+     "11/1/2026"
+    ]
+   ],
+   "sessions": [
+    {
+     "label": "20261101",
+     "zip_name": "S1107_20261101.zip",
+     "study_date": "20261101",
+     "study_time": "090000",
+     "series": [
+      {
+       "uid_series": 600,
+       "protocol": "GE_SWAN",
+       "parts": [
+        "mag"
+       ],
+       "part_encoding": "imagetype",
+       "folder": [
+        "SWI_PHASE",
+        "CLS"
+       ],
+       "tags": {
+        "SeriesNumber": [
+         600,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090500",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "SeriesDescription": [
+         "3D AX PHA SWAN",
+         "F029"
+        ]
+       }
+      },
+      {
+       "uid_series": 601,
+       "protocol": "GE_SWAN",
+       "parts": [
+        "mag"
+       ],
+       "part_encoding": "imagetype",
+       "echoes": [
+        25
+       ],
+       "slices": 30,
+       "geometry": {
+        "frame": 600,
+        "step_mm": 4.0
+       },
+       "folder": [
+        "SWI_MINIP",
+        "CLS"
+       ],
+       "tags": {
+        "SeriesNumber": [
+         601,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090600",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ],
+        "SliceThickness": [
+         8.0,
+         "R4"
+        ],
+        "ImageType": [
+         [
+          "DERIVED",
+          "PRIMARY",
+          "MIN IP"
+         ],
+         "F029"
+        ],
+        "SeriesDescription": [
+         "3D AX SWAN MinIP",
+         "F029"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "R-RNK-3": {
+     "outcome": {
+      "decisions": {
+       "SWI": {
+        "outcome": "missing"
+       },
+       "SWI_MINIP": {
+        "outcome": "selected_fallback",
+        "decided_by": "no_parent",
+        "winner": [
+         "601"
+        ]
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 6.1 role table (R4-F-029); 6.5 rule 6 (R4-F-028)"
+    },
+    "R-LNK-1": {
+     "outcome": {
+      "links": {
+       "601": {
+        "state": "no_parent"
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 5.6"
+    },
+    "R-IDN-6": {
+     "outcome": {
+      "no_selected_volume_of": [
+       "600"
+      ]
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 6.1 role table (SWI_PHASE has no candidates)"
+    },
+    "R-REV-3": {
+     "outcome": {
+      "exit_code": 0
+     },
+     "oracle": "P",
+     "source": "README Scan selection"
+    },
+    "BIDS-EXPORT": {
+     "outcome": {
+      "exit_code": 0,
+      "exports": {
+       "601": [
+        "conventional",
+        "",
+        "anat/{P}_acq-swiUnlinked_minIP.nii.gz"
+       ]
+      },
+      "not_exported": [
+       "600"
+      ]
+     },
+     "oracle": "P",
+     "source": "README BIDS names (Unlinked added to the acq- label of a minIP chosen with no source)"
+    }
+   }
+  },
+  {
+   "id": "REG-F034-PDT2-OVERRIDE-BIDS",
+   "uid_exam": 1108,
+   "family": "regression",
+   "description": "HC-08's dual-echo PD/T2 series (2, TE 12 and 96 ms) and a T1 (3). T2 goes to review (R4-F-016); an override chooses series 2's acquisition for T2. The BIDS plan exports the echo whose own family is T2's (TE 96) as T2w and omits the PD echo as secondary_echo (owner, 2026-11-26).",
+   "roster_rows": [
+    [
+     "S1108",
+     "11/8/2026"
+    ]
+   ],
+   "sessions": [
+    {
+     "label": "20261108",
+     "zip_name": "S1108_20261108.zip",
+     "study_date": "20261108",
+     "study_time": "090000",
+     "series": [
+      {
+       "uid_series": 2,
+       "protocol": "GE_PDT2",
+       "tags": {
+        "SeriesNumber": [
+         2,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090100",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090110",
+         "R4"
+        ]
+       }
+      },
+      {
+       "uid_series": 3,
+       "protocol": "GE_BRAVO",
+       "tags": {
+        "SeriesNumber": [
+         3,
+         "R4"
+        ],
+        "SeriesTime": [
+         "090500",
+         "R4"
+        ],
+        "AcquisitionTime": [
+         "090510",
+         "R4"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "R-RNK-3": {
+     "outcome": {
+      "decisions": {
+       "T2": {
+        "outcome": "review_required",
+        "reasons_include": [
+         "metadata_unavailable"
+        ]
+       }
+      }
+     },
+     "oracle": "P",
+     "source": "scan-selection.md 5.5 (R4-F-016, HC-08 ruling)"
+    },
+    "BIDS-EXPORT": {
+     "outcome": {
+      "override": {
+       "role": "T2",
+       "choose": "2"
+      },
+      "exit_code": 0,
+      "exports": {
+       "2:e2": [
+        "standard",
+        "",
+        "anat/{P}_T2w.nii.gz"
+       ],
+       "2:e1": [
+        "omitted",
+        "secondary_echo",
+        ""
+       ]
+      }
+     },
+     "oracle": "P",
+     "source": "README BIDS names (structural other echoes omitted); R4-F-034 owner decision option (a)"
+    }
+   }
+  }
+ ]
+}
