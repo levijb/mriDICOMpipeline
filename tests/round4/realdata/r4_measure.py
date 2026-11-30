@@ -109,8 +109,13 @@ def main(argv=None):
             for r in r4real.read_csv(copies_path):
                 partners[(r["visit"], r["role"], r["chosen_series"])].append(r)
 
-        def is_map(p):
-            return "derived" in p["partner_kind"] or ("outside" in p["partner_kind"] and "ADC" in p["partner_image_type"].split("\\"))
+        def is_map(p, swi_partners=True):
+            # Owner, 2026-11-27: the SWI amendment applies to copies partners too. A partner whose ImageType carries the
+            # SWI token (the Siemens processed SWI, computed from magnitude and phase although labelled ORIGINAL) counts
+            # as derived, so, as in R4-F-026, it is not a copy. The figures without this reading are reported beside.
+            return ("derived" in p["partner_kind"]
+                    or ("outside" in p["partner_kind"] and "ADC" in p["partner_image_type"].split("\\"))
+                    or (swi_partners and "SWI token" in p["partner_kind"]))
 
         # Owner reading R4-F-035 (2026-11-26): a partner that select files as SWI_PHASE and whose pixel values are
         # negative beside a chosen series without negative values (phase_partners.csv, r4_triage.py phase_partners)
@@ -125,17 +130,21 @@ def main(argv=None):
         def is_phase(p):
             return p["select_role"] == "SWI_PHASE" and (p["visit"], p["chosen_series"], p["partner_series"]) in phase
 
-        def flag_class(r):
+        def flag_class(r, swi_partners=True):
             ps = partners.get((r["visit"], r["role"], r["series_number"]), [])
             if r["category"] != "copies" or not ps:
                 return "consequential"
-            if all(is_map(p) for p in ps):
+            if all(is_map(p, False) for p in ps):
                 return "R4-F-026"
-            if all(is_map(p) or is_phase(p) for p in ps):
+            if all(is_map(p, swi_partners) for p in ps):
+                return "R4-F-026 (SWI amendment)"
+            if all(is_map(p, swi_partners) or is_phase(p) for p in ps):
                 return "R4-F-035"
-            if all(is_map(p) or is_phase(p) or p["voxels"].startswith("copy") for p in ps):
+            if all(is_map(p, swi_partners) or is_phase(p) or p["voxels"].startswith("copy") for p in ps):
                 return "voxel copy"
             return "consequential"
+
+        precedence = ("consequential", "voxel copy", "R4-F-035", "R4-F-026 (SWI amendment)", "R4-F-026")
 
         per_decision = defaultdict(list)
         for r in obj:
@@ -153,7 +162,7 @@ def main(argv=None):
         listing = []
         for k, rows in sorted(per_decision.items()):
             fc = [flag_class(r) for r in rows]
-            cls = next(c for c in ("consequential", "voxel copy", "R4-F-035", "R4-F-026") if c in fc)
+            cls = next(c for c in precedence if c in fc)
             if cls == "consequential":
                 before_review.add(k)
                 if k in owner_right:
@@ -170,6 +179,13 @@ def main(argv=None):
         headline = {k for k, c in classes.items() if c == "consequential"}
         conservative = {k for k, c in classes.items() if c in ("consequential", "voxel copy")}
         phase_flagged = {k for k, c in classes.items() if c == "R4-F-035"}
+        # The same classes without the SWI amendment on partners (the frozen check's view of those partners).
+        plain = {}
+        for k, rows in per_decision.items():
+            c = next(c for c in precedence if c in [flag_class(r, False) for r in rows])
+            plain[k] = "owner: choice right" if c == "consequential" and k in owner_right else c
+        headline_plain = {k for k, c in plain.items() if c == "consequential"}
+        conservative_plain = {k for k, c in plain.items() if c in ("consequential", "voxel copy")}
         # A check outside the objective checks (R4-F-029): the chosen acquisition holds no volume of the decision's
         # own role (select maps SWI_PHASE acquisitions into SWI).
         by_acq = defaultdict(set)
@@ -180,8 +196,9 @@ def main(argv=None):
         measures["consequential_errors"] = {
             "decisions_where_select_chose": len(chose),
             "headline": r4real.wilson(sum(1 for d in chose if key(d) in headline), len(chose)),
-            "headline_basis": ("frozen checks plus the owner's SWI amendment, with readings R4-F-026, R4-F-035 and voxel copies "
-                               "(owner, 2026-11-25), less the choices the owner judged right by eye (owner_image_review.json)"),
+            "headline_basis": ("frozen checks plus the owner's SWI amendment (chosen volumes and, from 2026-11-27, copies "
+                               "partners), with readings R4-F-026, R4-F-035 and voxel copies, less the choices the owner "
+                               "judged right by eye (owner_image_review.json)"),
             "headline_before_image_review": r4real.wilson(sum(1 for d in chose if key(d) in before_review), len(chose)),
             "owner_judged_right": sorted([list(k) for k in owner_right & before_review]),
             "conservative": r4real.wilson(sum(1 for d in chose if key(d) in conservative), len(chose)),
@@ -192,6 +209,12 @@ def main(argv=None):
             "R4_F_035_basis": ("owner reading 2026-11-26 (option a): a copies flag whose partners are all derived maps or "
                                "SWI_PHASE-filed phase images (negative pixel values beside a chosen series without them) is "
                                "not consequential; the option b figures count those choices, as the frozen check does"),
+            "headline_without_swi_partner_amendment": r4real.wilson(sum(1 for d in chose if key(d) in headline_plain), len(chose)),
+            "conservative_without_swi_partner_amendment": r4real.wilson(
+                sum(1 for d in chose if key(d) in conservative_plain), len(chose)),
+            "swi_partner_amendment_basis": ("owner 2026-11-27: a copies partner whose ImageType carries the SWI token counts "
+                                            "as derived, so, as in R4-F-026, it is not a copy; the 'without' figures count "
+                                            "those choices"),
             "rate_frozen_checks_only": r4real.wilson(sum(1 for d in chose if key(d) in flagged_frozen), len(chose)),
             "rate_with_amendment": r4real.wilson(sum(1 for d in chose if key(d) in flagged_all), len(chose)),
             "decisions_by_class": dict(Counter(classes.values())),
