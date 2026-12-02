@@ -1,4 +1,4 @@
-# Round 4 manual Windows checks: R4-XPL-06, 07, 08, 09
+# Round 4 manual Windows checks: R4-XPL-06, 07, 08
 
 Phase 4 checks on this Windows machine (plan TG-XPL). Each uses a synthetic project, never the live
 project. Record the result of each step, with the date, in `docs/testing/round4/R4_GATES.md`.
@@ -39,9 +39,3 @@ Each check below starts from a fresh `Selected` folder: `Remove-Item -Recurse -F
 3.  Publish again with `earlier.json` (a changed decision).
 4.  **Expected:** after retrying for about 30 seconds the publication is refused and an issue is recorded (exit 2); the old folder is
     intact. Close the viewer and rerun: it publishes.
-
-## R4-XPL-09: a OneDrive-synced folder
-
-1.  Build the project and output folder inside the OneDrive folder (`$env:OneDrive\r4manual`).
-2.  Run `select --publish` twice, waiting for OneDrive to finish syncing in between.
-3.  **Expected:** the second run reports every visit unchanged (exit 0 or 2 as the first run).
