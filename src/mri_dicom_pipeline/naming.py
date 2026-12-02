@@ -24,7 +24,7 @@ from pathlib import Path
 import zipfile
 import zlib
 
-from . import fsutil, identity, prepare
+from . import fsutil, prepare, roster
 
 NAME_LOG = "renamed_uploads.csv"
 NAME_FIELDS = ["run_id", "subject_id", "session", "old_path", "new_path", "study_date", "listed_date", "note"]
@@ -43,7 +43,7 @@ def candidates(cfg):
         if not path.is_relative_to(root) or path.parent == root:
             continue
         try:
-            identity.parse_name(path.name)
+            roster.parse_name(path.name)
         except ValueError:
             found.append(path)
     return found
@@ -191,7 +191,7 @@ def _taken(state, facts, named, sid, date, assigned):
             labels[entry["label"]] = _session_studies(entry) if entry.get("status") == "ready" else set()
     for path in named:
         try:
-            other_sid, other_date, label = identity.parse_name(path.name)
+            other_sid, other_date, label = roster.parse_name(path.name)
         except ValueError:
             continue
         if (other_sid, other_date) == (sid, date) and not labels.get(label):
@@ -272,7 +272,7 @@ def name_uploads(cfg, state, ids, pairs, logger):
         try:
             if path.is_symlink():
                 raise prepare.HoldError("Symbolic-link ZIPs are not accepted")
-            if not identity.valid_id(sid) or sid not in ids:
+            if not roster.valid_id(sid) or sid not in ids:
                 raise prepare.HoldError(f"Unnamed ZIP in a folder that is not a subject ID in the reference CSV "
                                         f"({sid!r}); put it in a folder named after its subject, or name it "
                                         "ID_YYYYMMDD.zip by hand")

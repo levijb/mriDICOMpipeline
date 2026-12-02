@@ -45,8 +45,6 @@ mri-dicom-pipeline prepare
 mri-dicom-pipeline convert
 ```
 
-Optional Bash equivalents are `bash Scripts/prepare_dicoms.sh` and
-`bash Scripts/convert_dicoms.sh`. They pass all arguments through unchanged.
 No account, partition, constraint, or memory requirement is hardcoded. These
 commands do not submit job arrays. One optional single-node sbatch launcher
 can run the same commands, using your cluster's normal resource settings.
@@ -617,7 +615,7 @@ reopen all scans.
 ## Development and validation
 
 ```bash
-python -m pip install -e ".[test]"
+python -m pip install -e ".[test,acceptance]"
 python -m pip install build
 python -m pytest
 python -m build
@@ -642,11 +640,10 @@ remove identifiers burned into image pixels.
 
 ## Repository and data separation
 
-The package source lives in `src/mri_dicom_pipeline`. `Scripts` retains the
-two source-checkout Python launchers and Bash wrappers; copy the whole
-checkout or install the package when deploying, since `Scripts` alone is
-no longer self-contained. Commands never submit cluster jobs or hardcode an
-account, partition, institution, or study.
+The package source lives in `src/mri_dicom_pipeline`; the tests are in
+`tests/` (see [`tests/README.md`](tests/README.md)), and `tools/realdata/`
+holds scripts that check a real project's outputs. Commands never submit
+cluster jobs or hardcode an account, partition, institution, or study.
 
 The ignore rules exclude local reference CSVs, imaging archives, extracted
 images, NIfTIs, reports, state, temporary work, PDFs, and saved directory

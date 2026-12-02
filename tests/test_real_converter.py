@@ -17,7 +17,8 @@ import pydicom
 from pydicom.uid import generate_uid
 import pytest
 
-from mri_dicom_pipeline import runner, selection_metadata
+from mri_dicom_pipeline import runner
+from mri_dicom_pipeline.selection import metadata as selection_metadata
 from mri_dicom_pipeline.convert import CONVERTER_OPTIONS as CONVERTER_ARGS  # what convert_one passes before -o
 from support import (CSA_NON_IMAGE_STORAGE, OTHER_SOP_CLASSES, UNCONVERTIBLE_SYNTAXES, archive_objects, call,
                      csa_non_image_bytes, dicom_bytes, mr_series, non_image_bytes, other_class_objects, state,

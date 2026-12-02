@@ -19,7 +19,8 @@ import sys
 import threading
 import time
 
-from . import config, convert, identity, locks, naming, prepare, recovery, reports, selection
+from . import config, convert, locks, naming, prepare, recovery, reports, roster
+from .selection import command as select_command
 from .state import State, refuse_moved_project
 
 
@@ -67,12 +68,12 @@ def main(phase, argv=None):
             previous_handlers[signum] = signal.signal(signum, stopper)
     try:
         cfg = config.configure(args, phase)
-        ids, pairs, roster_warnings = identity.load_roster(cfg.reference, cfg.subject_column, cfg.date_column)
+        ids, pairs, roster_warnings = roster.load_roster(cfg.reference, cfg.subject_column, cfg.date_column)
         # A lock on every root the command touches, so commands that share any
         # root exclude each other whatever their project roots (Q13). Dry runs
         # take no lock.
         if phase == "select":
-            target = selection.run
+            target = select_command.run
         else:
             def target(cfg, ids, pairs, roster_warnings, stopper):
                 return run(cfg, phase, ids, pairs, roster_warnings, stopper)

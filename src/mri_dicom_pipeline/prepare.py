@@ -12,7 +12,7 @@ import tempfile
 import uuid
 import zipfile
 
-from . import classify, config, fsutil, identity, receipts, recovery, reports
+from . import classify, config, fsutil, receipts, recovery, reports, roster
 
 
 SKIP_EXT = set(".jpg .jpeg .png .gif .bmp .tif .tiff .pdf .txt .xml .html .htm .csv .json .ini .log .dll .exe .ocx .config .manifest .css .js .ico .onnx .lic .profiles .mapping .bin .rlv .rlv_meta .rbv .rbv_meta .local .zip".split())
@@ -444,7 +444,7 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None):
         try:
             if source.is_symlink():
                 raise ValueError("Symbolic-link ZIPs are not accepted")
-            sid, date, label = identity.parse_name(source.name)
+            sid, date, label = roster.parse_name(source.name)
             key = f"{sid}/{label}"
             if cfg.sessions is not None and key not in cfg.sessions:
                 continue

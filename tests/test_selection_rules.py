@@ -5,8 +5,8 @@ import random
 
 import pytest
 
-from mri_dicom_pipeline import selection_identity as si
-from mri_dicom_pipeline import selection_rules as sr
+from mri_dicom_pipeline.selection import identity as si
+from mri_dicom_pipeline.selection import rules as sr
 
 BASE = {"series_key": "", "series_number": 1, "image_type": ["ORIGINAL", "PRIMARY"], "localizer": False,
         "mosaic": False, "manufacturer": "GE", "model": "SIGNA Premier", "field_t": 3.0, "software": "",

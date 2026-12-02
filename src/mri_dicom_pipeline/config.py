@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import uuid
 
-from . import __version__, identity
+from . import __version__, roster
 
 
 SCHEMA_VERSION = 3
@@ -135,10 +135,10 @@ def configure(args, phase):
             raise ValueError("timeout must be positive")
         if "SLURM_CPUS_PER_TASK" in os.environ and args.workers > allocated:
             raise ValueError("workers exceeds SLURM_CPUS_PER_TASK")
-    args.sessions = {"/".join(identity.parse_key(v)) for v in args.session} if args.session else None
-    args.accept_multi_study = {"/".join(identity.parse_key(v)) for v in getattr(args, "accept_multi_study", None) or []}
-    args.accept_date_mismatch = {"/".join(identity.parse_key(v)) for v in getattr(args, "accept_date_mismatch", None) or []}
-    args.accept_partial = {"/".join(identity.parse_key(v)) for v in getattr(args, "accept_partial", None) or []}
+    args.sessions = {"/".join(roster.parse_key(v)) for v in args.session} if args.session else None
+    args.accept_multi_study = {"/".join(roster.parse_key(v)) for v in getattr(args, "accept_multi_study", None) or []}
+    args.accept_date_mismatch = {"/".join(roster.parse_key(v)) for v in getattr(args, "accept_date_mismatch", None) or []}
+    args.accept_partial = {"/".join(roster.parse_key(v)) for v in getattr(args, "accept_partial", None) or []}
     # Every root the command touches is locked (Q13).
     args.lock_roots = ([args.uploads, args.dicoms, args.reports, args.work] if phase == "prepare"
                        else [args.dicoms, args.niftis, args.reports, args.output] if phase == "select"

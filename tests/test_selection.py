@@ -8,7 +8,8 @@ from pathlib import Path
 from pydicom.uid import generate_uid
 import pytest
 
-from mri_dicom_pipeline import locks, runner, selection, selection_metadata
+from mri_dicom_pipeline import locks, runner
+from mri_dicom_pipeline.selection import command as selection, metadata as selection_metadata
 from support import archive_objects, call, mr_series, run_with_crash
 
 KEY = 'S001/20260725'

@@ -3,13 +3,12 @@ import csv
 import json
 import os
 from pathlib import Path
-import subprocess
-import sys
 
 import pytest
 
 from mri_dicom_pipeline import __version__
-from mri_dicom_pipeline import config, fsutil, identity
+from mri_dicom_pipeline import config, fsutil
+from mri_dicom_pipeline.roster import load_roster
 from mri_dicom_pipeline.state import State
 from mri_dicom_pipeline.cli import main
 from support import archive, call, dicom_bytes, state
@@ -20,7 +19,7 @@ def test_custom_roster_schema_preserves_ids(tmp_path, raw):
     roster = tmp_path / 'visits.csv'
     with roster.open('w', newline='', encoding='utf-8-sig') as f:
         csv.writer(f).writerows([['participant', 'acquired'], ['site-A_001', raw], ['0007', raw]])
-    ids, pairs, warnings = identity.load_roster(roster, 'participant', 'acquired')
+    ids, pairs, warnings = load_roster(roster, 'participant', 'acquired')
     assert ids == {'site-A_001', '0007'}
     assert pairs == {('site-A_001', '20260725'), ('0007', '20260725')}
     assert not warnings
@@ -194,7 +193,7 @@ def test_ambiguous_or_missing_columns_rejected(tmp_path, header):
     roster = tmp_path / 'sessions.csv'
     roster.write_text(header + '\nS001,20260725\n')
     with pytest.raises(ValueError):
-        identity.load_roster(roster)
+        load_roster(roster)
 
 
 @pytest.mark.parametrize('version', [1, 2])
@@ -217,11 +216,3 @@ def test_public_cli_help(args, capsys):
     assert output.strip()
     if args == ['--version']:
         assert __version__ in output
-
-
-@pytest.mark.parametrize('script', ['unzip_and_inventory_dicoms.py', 'convert_dicoms_to_nifti.py'])
-def test_source_script_launchers(script):
-    root = Path(__file__).resolve().parents[1]
-    result = subprocess.run([sys.executable, str(root / 'Scripts' / script), '--help'], capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    assert '--subject-column' in result.stdout

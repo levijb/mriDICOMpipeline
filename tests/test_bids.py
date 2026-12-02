@@ -7,9 +7,10 @@ import struct
 
 import pytest
 
-from mri_dicom_pipeline import bids, nifti, selection, selection_metadata
-from mri_dicom_pipeline import selection_identity as si
-from mri_dicom_pipeline import selection_rules as sr
+from mri_dicom_pipeline import nifti
+from mri_dicom_pipeline.selection import bids, command as selection, metadata as selection_metadata
+from mri_dicom_pipeline.selection import identity as si
+from mri_dicom_pipeline.selection import rules as sr
 from test_selection_rules import decide, dwi, ge_flair, ge_t1, ge_t2, rec, swi_parts, vol
 
 GRID = ([10, 10, 10], [[1.0, 0, 0, 0], [0, 1.0, 0, 0], [0, 0, 1.0, 0]])
