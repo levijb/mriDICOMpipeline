@@ -235,6 +235,9 @@ Switches (environment variables):
                           series), sidecar timing and sequence fields from the DICOM, and .bval/.bvec
                           only for a series whose ImageComments is JSON with "bval" and "bvec"
                           (4D then); a "sidecar" object in that JSON adds sidecar fields
+  FAKE_CONVERTER_COPY_MARK  mark each volume with its SeriesNumber, as copies of one acquisition
+                          under two series numbers can differ: "header" in intent_name (voxels
+                          unchanged), "voxels" as every voxel's value
 """
 import json, os, pathlib, shutil, struct, subprocess, sys, time
 import pydicom
@@ -272,6 +275,11 @@ for uid, ds in series.items():
     h[148:165] = b'FAKE_PRIVATE_NAME'
     h[228:243] = b'FAKE_PRIVATE_ID'
     data = bytes(2 * voxels) if dims_mode else struct.pack('<4h', 1, 2, 3, 4)
+    mark = os.environ.get('FAKE_CONVERTER_COPY_MARK')
+    if mark == 'header':
+        h[328:344] = ('S%d' % int(ds.get('SeriesNumber', 1))).encode().ljust(16, b'\\0')
+    elif mark == 'voxels':
+        data = struct.pack('<h', int(ds.get('SeriesNumber', 1))) * voxels
     (out / (stem + '.nii')).write_bytes(bytes(h) + data)
     if os.environ.get('FAKE_CONVERTER_OVERLAY'):
         struct.pack_into('<hh', h, 70, 2, 8)  # uint8

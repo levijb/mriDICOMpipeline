@@ -468,6 +468,34 @@ def test_real_converter_select_native_t1_and_reformat(project, tmp_path, real_dc
     assert (t1_row['outcome'], t1_row['family'], t1_row['series_numbers']) == ('selected', 'T1_3D_IRGRE', '3')
 
 
+def test_real_converter_duplicate_copies_pass_the_image_check(project, tmp_path, real_dcm2niix):
+    """Two series with the same pixel data under different SeriesNumber and SeriesInstanceUID: one acquisition
+    saved twice. The copy's AcquisitionTime is 0.5 s later (still one acquisition identity), so dcm2niix writes
+    another descrip and the files differ; select reads both, finds the same image and selects the lower series
+    (rules revision 4)."""
+    study, frame = generate_uid(), generate_uid()
+    t1 = {'MRAcquisitionType': '3D', 'ScanningSequence': ['GR'], 'SequenceVariant': ['SS'], 'ScanOptions': ['IR_GEMS'],
+          'RepetitionTime': 6.0, 'EchoTime': 2.4, 'InversionTime': 450.0, 'FlipAngle': 13.0, 'FrameOfReferenceUID': frame,
+          'AcquisitionTime': '100500', 'AcquisitionMatrix': [0, 16, 16, 0], 'InPlanePhaseEncodingDirection': 'ROW',
+          'ImageType': ['ORIGINAL', 'PRIMARY', 'OTHER'], **GE}
+    _, native = mr_series(tmp_path, slices=20, study=study, description='SAG 3D T1 BRAVO', series_number=3, rows=16,
+                          columns=16, fields=t1)
+    _, copy = mr_series(tmp_path, slices=20, study=study, description='SAG 3D T1 BRAVO', series_number=1003,
+                        rows=16, columns=16, fields=dict(t1, AcquisitionTime='100500.5'))
+    archive_objects(project, 'S001_20260725.zip', native + copy)
+    assert call(project, 'prepare') == 0
+    assert call(project, 'convert', '--dcm2niix-bin', real_dcm2niix) == 0
+    files = sorted((project / 'Niftis/Subjects/S001/20260725/T1').glob('*.nii.gz'))
+    assert len(files) == 2 and files[0].read_bytes() != files[1].read_bytes()
+    assert run_select(project, tmp_path, '--extras') == 0
+    with (project / 'Selected/selection.csv').open(newline='') as f:
+        t1_row = next(r for r in csv.DictReader(f) if r['role'] == 'T1')
+    assert (t1_row['outcome'], t1_row['decided_by'], t1_row['series_numbers']) == ('selected', 'duplicate_copy', '3')
+    assert 'duplicate_copy_tiebreak' in t1_row['warnings'].split(';')
+    out = project / 'Selected/Subjects/S001/20260725'
+    assert len(list((out / 'T1').glob('*.nii.gz'))) == 1 and len(list((out / 'OTHER/T1').glob('*.nii.gz'))) == 1
+
+
 def test_real_converter_select_sagittal_3d_t1(project, tmp_path, real_dcm2niix):
     """dcm2niix rotates a sagittal 3D acquisition, so its slices become the first NIfTI axis; the slice count
     check still matches it (real data, 2026-11-19: every sagittal 3D T1 and FLAIR was slice_count_mismatch)."""

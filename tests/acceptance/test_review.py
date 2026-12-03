@@ -39,7 +39,7 @@ def _role_files(folder, role):
 # ---------------------------------------------------------------------------- R4-REV-01
 
 REVIEW_CASES = [
-    ("hard_cases", "HC-02-DUPLICATE", "T1", "duplicate_series"),
+    ("hard_cases", "HC-02-DUPLICATE", "T1", "duplicate_copies_differ"),
     ("hard_cases", "HC-03-REPEAT-CONSISTENT", "T1", "repeat_needs_review"),
     ("diffusion", "DIF-13-UNLINKED-ADC", "ADC", "derived_unlinked"),
     ("diffusion", "DIF-04-XA-DWI-NO-GRADIENTS", "DWI", "no_gradient_table"),
@@ -58,6 +58,24 @@ def test_r4_rev_01_review_leaves_the_role_folder_empty(fake_exam, tmp_path, cat_
     assert not e2e.reasons_include(row["reasons"], [reason]), row["reasons"]
     assert run.code == 2
     assert _role_files(_visit_folder(out, run), role) == []
+
+
+def test_r4_rev_01_true_duplicate_copy_needs_no_review(fake_exam, tmp_path):
+    """HC-11: duplicate copies that hold the same image need no review. The lower series (3) is selected and
+    published in the T1 folder, and the copy is an alternative (scan-selection.md 6.4 step 4, rules revision 4)."""
+    conv = fake_exam("hard_cases", "HC-11-DUPLICATE-IDENTICAL")
+    problems = {req: conv.check(req) for req in ("R-IDN-4", "R-RNK-3", "R-RNK-6", "R-REV-3")}
+    assert not any(problems.values()), json.dumps(problems, indent=1)
+    out = tmp_path / "Selected"
+    run = conv.select(out, "--publish")
+    assert run.code == 0
+    folder = _visit_folder(out, run)
+    [row] = [r for r in run.vrows if r["role"] == "T1" and r["fate"] == "selected"]
+    assert row["_uid"] == 3
+    assert [f for f in _role_files(folder, "T1") if f.endswith(".nii.gz")] == [os.path.basename(row["selected_path"])]
+    with open(os.path.join(folder, row["selected_path"]), "rb") as published:
+        with open(os.path.join(conv.root, "Niftis", row["source"]), "rb") as source:
+            assert published.read() == source.read()
 
 
 # ---------------------------------------------------------------------------- R4-REV-02
