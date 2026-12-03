@@ -393,11 +393,11 @@ Selected/Subjects/S001/20260725/
   a reviewer decides in `selection_overrides.csv` (see the runbook).
   Duplicate copies (one acquisition saved under two series numbers, usually
   by an archive export) need no review when they hold the same image:
-  `select` reads both NIfTI files and, when their voxels and their header
-  geometry and scaling are equal, selects the lower series number
-  (`decided_by` `duplicate_copy`). Copies that differ give `review_required`
-  (`duplicate_copies_differ`). A profile with `"duplicate_policy": "review"`
-  sends every duplicate to review.
+  `select` reads both NIfTI files and, when their voxels and header geometry
+  are equal and their scaling is equal to within 1 part in 100,000, selects
+  the lower series number (`decided_by` `duplicate_copy`). Copies that differ
+  give `review_required` (`duplicate_copies_differ`). A profile with
+  `"duplicate_policy": "review"` sends every duplicate to review.
 * **Sessions on one date are one visit.** Two studies of a subject on one day
   (`20260725` and `20260725_2`) usually hold different modalities, so their
   scans are ranked together and published to one folder,

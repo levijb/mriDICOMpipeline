@@ -241,7 +241,8 @@ def _grid(cfg, v):
 
 def image_comparer(cfg, logger, key, cost):
     """same_image(a, b) for one visit's rules (rules.copies_match): True when the NIfTI files of two volumes
-    have equal geometry and scaling header fields and equal voxel bytes (nifti.image_signature).
+    have equal voxel bytes, equal geometry header fields and scaling equal within nifti.SCALING_REL_TOL
+    (nifti.same_image).
 
     Each file is read at most once per visit, and nothing is kept between visits. A file that cannot be read
     matches nothing; the log names its volume ID, never its path. cost counts the pairs compared, the files
@@ -265,7 +266,10 @@ def image_comparer(cfg, logger, key, cost):
     def same_image(a, b):
         cost["pairs"] += 1
         first = signature(a)
-        return first is not None and first == signature(b)
+        if first is None:
+            return False
+        second = signature(b)
+        return second is not None and nifti.same_image(first, second)
 
     return same_image
 

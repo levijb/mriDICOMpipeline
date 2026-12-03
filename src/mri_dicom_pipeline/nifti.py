@@ -33,6 +33,12 @@ GEOMETRY_FIELDS = {
     "srow_x": ((280, "4f"), (400, "4d")), "srow_y": ((296, "4f"), (432, "4d")), "srow_z": ((312, "4f"), (464, "4d")),
     "xyzt_units": ((123, "B"), (500, "i")),
 }
+# scl_slope and scl_inter match within this relative tolerance; every other field must be equal. Philips
+# exports can save the rescale slope of two copies of one series with different precision: in 46 true copies
+# on real data (2026-12-03) the voxel bytes were identical and the slopes differed by at most 7e-7 relative,
+# a few float32 steps.
+SCALING_REL_TOL = 1e-5
+SCALING_FIELDS = ("scl_slope", "scl_inter")
 
 
 def read_header(src):
@@ -79,11 +85,10 @@ def read_header(src):
 
 
 def image_signature(path):
-    """(header fields, voxel digest) of a gzipped single-file NIfTI-1 or NIfTI-2 image.
+    """(header fields, voxel digest) of a gzipped single-file NIfTI-1 or NIfTI-2 image (see same_image).
 
-    Two files hold the same image when their signatures are equal: the GEOMETRY_FIELDS, compared as decoded
-    values (NaN equals NaN), and the sha256 of every byte from vox_offset to the end of the file, hashed as
-    stored. Header free text, extensions and the gzip stream may differ. Raises OSError, EOFError or
+    The fields are the GEOMETRY_FIELDS as decoded values, NaN given as "nan"; the digest is the sha256 of
+    every byte from vox_offset to the end of the file, hashed as stored. Raises OSError, EOFError or
     ValueError when the file cannot be read as such an image.
     """
     try:
@@ -103,6 +108,27 @@ def image_signature(path):
     fields = {name: tuple("nan" if isinstance(x, float) and math.isnan(x) else x for x in values)
               for name, values in header["fields"].items()}
     return fields, digest.hexdigest()
+
+
+def same_image(first, second):
+    """True when two image_signature results describe the same image.
+
+    The voxel digests and every GEOMETRY_FIELD must be equal, except scl_slope and scl_inter, which match
+    within SCALING_REL_TOL; NaN matches only NaN. Header free text, extensions and the gzip stream may differ.
+    """
+    (fields_a, digest_a), (fields_b, digest_b) = first, second
+    if digest_a != digest_b or fields_a.keys() != fields_b.keys():
+        return False
+    for name, values in fields_a.items():
+        other = fields_b[name]
+        if name not in SCALING_FIELDS:
+            if values != other:
+                return False
+        elif len(values) != len(other) or not all(
+                x == y == "nan" or ("nan" not in (x, y) and math.isclose(x, y, rel_tol=SCALING_REL_TOL))
+                for x, y in zip(values, other)):
+            return False
+    return True
 
 
 def validate_and_gzip(source, destination):

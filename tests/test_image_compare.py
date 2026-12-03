@@ -74,10 +74,17 @@ def same(tmp_path, first, second):
     """True when the two files written with these header settings hold the same image."""
     a = write(tmp_path / "a.nii.gz", **first)
     b = write(tmp_path / "b.nii.gz", **second)
-    return nifti.image_signature(a) == nifti.image_signature(b)
+    return nifti.same_image(nifti.image_signature(a), nifti.image_signature(b))
+
+
+def f32(value, steps=0):
+    """value as a float32, moved the given number of float32 steps (units in the last place)."""
+    bits = struct.unpack("<i", struct.pack("<f", value))[0]
+    return struct.unpack("<f", struct.pack("<i", bits + steps))[0]
 
 
 BE_VOXELS = struct.pack(">8h", 1, 2, 3, 4, 5, 6, 7, 8)
+SLOPE = 1.2345679  # a rescale slope as Philips writes one, not a round number
 
 
 @pytest.mark.parametrize("first, second", [
@@ -88,20 +95,27 @@ BE_VOXELS = struct.pack(">8h", 1, 2, 3, 4, 5, 6, 7, 8)
     ({"cal": (0.0, 0.0)}, {"cal": (0.0, 4000.0)}),  # not a geometry or scaling field
     ({"compresslevel": 1}, {"compresslevel": 9, "mtime": 12345}),  # other gzip bytes
     ({"slope": float("nan")}, {"slope": float("nan")}),
+    ({"slope": f32(SLOPE)}, {"slope": f32(SLOPE, 4)}),  # saved with other precision: about 4e-7 relative
+    ({"slope": f32(SLOPE)}, {"slope": f32(SLOPE, -6)}),
+    ({"inter": f32(-1024.25)}, {"inter": f32(-1024.25, 3)}),
+    ({"version": 2, "slope": SLOPE}, {"version": 2, "slope": SLOPE * (1 + 7e-7)}),  # the largest gap seen
     ({"version": 2}, {"version": 2, "descrip": b"copy"}),
     ({"endian": ">", "voxels": BE_VOXELS}, {"endian": ">", "voxels": BE_VOXELS, "descrip": b"copy"}),
     ({"version": 2, "endian": ">", "voxels": BE_VOXELS}, {"version": 2, "endian": ">", "voxels": BE_VOXELS,
                                                           "aux": b"copy"}),
 ], ids=["identical", "descrip", "aux-intent-db_name", "extension", "cal_max", "gzip-bytes", "nan-slope",
-        "nifti2-descrip", "big-endian-descrip", "nifti2-big-endian-aux"])
+        "scl_slope-4-float32-steps", "scl_slope-6-float32-steps", "scl_inter-3-float32-steps",
+        "nifti2-scl_slope-7e-7", "nifti2-descrip", "big-endian-descrip", "nifti2-big-endian-aux"])
 def test_copies_with_the_same_voxels_and_geometry_match(tmp_path, first, second):
     assert same(tmp_path, first, second)
 
 
 @pytest.mark.parametrize("first, second", [
-    ({}, {"slope": 2.0}),
+    ({"slope": SLOPE}, {"slope": SLOPE * (1 + 1e-3)}),  # 100 times the tolerance
     ({"slope": 0.0}, {"slope": 1.0}),  # both mean "no scaling", but the field differs
+    ({"slope": float("nan")}, {"slope": 1.0}),
     ({}, {"inter": -1024.0}),
+    ({"inter": -1024.0}, {"inter": -1024.0 * (1 + 1e-3)}),
     ({}, {"voxels": VOXELS[:-1] + b"\x09"}),
     ({}, {"srow": ((1.0, 0.0, 0.0, -1.5), (0.0, 1.0, 0.0, -2.0), (0.0, 0.0, 1.0, -3.0))}),
     ({}, {"qoffset": (-1.0, -2.0, -3.5)}),
@@ -118,8 +132,8 @@ def test_copies_with_the_same_voxels_and_geometry_match(tmp_path, first, second)
     ({"endian": ">", "voxels": BE_VOXELS}, {"endian": ">", "voxels": BE_VOXELS[:-1] + b"\x09"}),
     ({}, {"endian": ">", "voxels": BE_VOXELS}),  # the same values byte-swapped: the stored voxels differ
     ({}, {"version": 2}),  # NIfTI-1 against NIfTI-2
-], ids=["scl_slope", "scl_slope-0-1", "scl_inter", "voxel", "srow", "qoffset", "quatern", "qfac", "pixdim", "dim",
-        "sform_code", "xyzt_units", "datatype", "nifti2-scl_slope", "nifti2-voxel", "big-endian-scl_inter",
+], ids=["scl_slope-1e-3", "scl_slope-0-1", "scl_slope-nan-number", "scl_inter-0-1024", "scl_inter-1e-3", "voxel",
+        "srow", "qoffset", "quatern", "qfac", "pixdim", "dim", "sform_code", "xyzt_units", "datatype", "nifti2-scl_slope", "nifti2-voxel", "big-endian-scl_inter",
         "big-endian-voxel", "byte-swapped", "nifti1-nifti2"])
 def test_copies_that_differ_in_voxels_geometry_or_scaling_do_not_match(tmp_path, first, second):
     assert not same(tmp_path, first, second)

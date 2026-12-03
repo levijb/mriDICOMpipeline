@@ -203,11 +203,13 @@ Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
   * `repeat_needs_review`: two or more scans of one protocol; `rule_recommendation`
     is the later one. Look at both and choose.
   * `duplicate_copies_differ`: two series hold the same acquisition by their
-    headers (usually an archive copy), but their NIfTI files differ in voxels,
-    geometry or scaling, or one could not be read (the log names its volume
-    ID). Open both scans and `choose` one. Copies whose files hold the same
-    image need no review: the lower series number is selected, with
-    `decided_by` `duplicate_copy`.
+    headers (usually an archive copy), but their NIfTI files differ in voxels
+    or geometry, or in scaling by more than 1 part in 100,000, or one could
+    not be read (the log names its volume ID). Open both scans and `choose`
+    one. On GE, SWI and DWI series with identical parameters can be different
+    reconstructions rather than copies, so open both before choosing. Copies
+    whose files hold the same image need no review: the lower series number
+    is selected, with `decided_by` `duplicate_copy`.
   * `duplicate_series`: only with `"duplicate_policy": "review"` in the
     profile, which sends every duplicate copy to review; choose either.
   * `derived_unlinked`, `parent_review`, `multiple_derived_for_source`: a
