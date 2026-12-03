@@ -387,11 +387,17 @@ Selected/Subjects/S001/20260725/
   grid), diffusion directions and b-value, phase images and echo count.
   Scans below the consensus tier (a 2D T1, a 5 mm FLAIR) are selected as
   `selected_fallback` unless `--no-fallback` is given.
-* **Nothing is guessed.** Repeats of one protocol, duplicate copies, maps that
-  cannot be tied to a unique source among the scans present, and missing
-  evidence that could change the choice give `review_required`. The folder
-  then stays empty until a reviewer decides in `selection_overrides.csv` (see
-  the runbook).
+* **Nothing is guessed.** Repeats of one protocol, maps that cannot be tied to
+  a unique source among the scans present, and missing evidence that could
+  change the choice give `review_required`. The folder then stays empty until
+  a reviewer decides in `selection_overrides.csv` (see the runbook).
+  Duplicate copies (one acquisition saved under two series numbers, usually
+  by an archive export) need no review when they hold the same image:
+  `select` reads both NIfTI files and, when their voxels and their header
+  geometry and scaling are equal, selects the lower series number
+  (`decided_by` `duplicate_copy`). Copies that differ give `review_required`
+  (`duplicate_copies_differ`). A profile with `"duplicate_policy": "review"`
+  sends every duplicate to review.
 * **Sessions on one date are one visit.** Two studies of a subject on one day
   (`20260725` and `20260725_2`) usually hold different modalities, so their
   scans are ranked together and published to one folder,

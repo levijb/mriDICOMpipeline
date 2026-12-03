@@ -202,8 +202,14 @@ Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
   `OTHER/<modality>/`. `reasons` says why:
   * `repeat_needs_review`: two or more scans of one protocol; `rule_recommendation`
     is the later one. Look at both and choose.
-  * `duplicate_series`: two series hold the same acquisition, usually an
-    archive copy; choose either.
+  * `duplicate_copies_differ`: two series hold the same acquisition by their
+    headers (usually an archive copy), but their NIfTI files differ in voxels,
+    geometry or scaling, or one could not be read (the log names its volume
+    ID). Open both scans and `choose` one. Copies whose files hold the same
+    image need no review: the lower series number is selected, with
+    `decided_by` `duplicate_copy`.
+  * `duplicate_series`: only with `"duplicate_policy": "review"` in the
+    profile, which sends every duplicate copy to review; choose either.
   * `derived_unlinked`, `parent_review`, `multiple_derived_for_source`: a
     scanner map (ADC, EADC, minIP, processed SWI, QSM) could not be tied to
     one source, or two or more maps of one kind exist and the export holds
