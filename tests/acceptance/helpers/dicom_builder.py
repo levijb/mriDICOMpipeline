@@ -256,7 +256,8 @@ def _stack_instances(exam, session, series, sentinels, start):
                             item.ReferencedSOPInstanceUID = sop_uid(uid_e, int(ref["series"]), int(ref["instance"]))
                             seq.append(item)
                         ds.ReferencedImageSequence = seq
-                    arr = pixel_array(rows, cols, _seed(uid_e, uid_s, vol, e_index, part, k))
+                    # ``pixels_of`` names a series whose pixel values this one repeats (a true copy).
+                    arr = pixel_array(rows, cols, _seed(uid_e, series.get("pixels_of", uid_s), vol, e_index, part, k))
                     ds.PixelData = arr.tobytes()
                     yield f"{member_dir}/{instance:05d}", ds
 

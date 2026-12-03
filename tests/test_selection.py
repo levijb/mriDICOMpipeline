@@ -2,6 +2,7 @@
 import csv
 import gzip
 import hashlib
+import inspect
 import json
 from pathlib import Path
 
@@ -207,6 +208,81 @@ def test_review_then_override_republishes(project, tmp_path, converter):
     assert len(list((out / 'T1').glob('*.nii.gz'))) == 1
     assert json.loads((out / '.pipeline_complete.json').read_text())['receipt_id'] != receipt['receipt_id']
     assert 'reviewer picked' not in (project / 'Selected/selection.csv').read_text()
+
+
+def copy_exam(tmp_path):
+    """The exam plus series 1003, a copy of the T1 (series 3): same frame of reference, time and geometry."""
+    return exam(tmp_path, extra=[(1003, 'SAG 3D T1 BRAVO', '100500', T1)])
+
+
+def t1_volumes(project):
+    return {v['series_number']: v for v in rows(project / 'Selected/selection_volumes.csv')
+            if v['role'] == 'T1' and v['kind'] == 'native'}
+
+
+@pytest.mark.parametrize('mark', ['header', 'voxels'])
+def test_duplicate_copies_are_compared_by_their_files(project, tmp_path, converter, monkeypatch, capsys, mark):
+    """Copies whose files differ only in header text are selected automatically, the lower series; copies whose
+    voxels differ go to review. Either way select reads both files, on every run (rules revision 4)."""
+    monkeypatch.setenv('FAKE_CONVERTER_COPY_MARK', mark)
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': copy_exam(tmp_path)})
+    capsys.readouterr()
+    assert select(project, tmp_path, '--publish', '--extras') == (0 if mark == 'header' else 2)
+    assert 'Duplicate copies: 1 pair(s) of files compared, 2 file(s) read' in capsys.readouterr().out
+    t1, volumes = roles(project)[('S001', '20260725', 'T1')], t1_volumes(project)
+    assert volumes['3']['duplicate_of'] == volumes['1003']['acquisition_id']
+    assert (project / 'Niftis' / volumes['3']['source']).read_bytes() != \
+        (project / 'Niftis' / volumes['1003']['source']).read_bytes()
+    assert t1['rule_recommendation'] == volumes['3']['acquisition_id']
+    out = project / SELECTED
+    if mark == 'header':
+        assert (t1['outcome'], t1['decided_by'], t1['series_numbers'], t1['reasons']) == \
+            ('selected', 'duplicate_copy', '3', '')
+        assert 'duplicate_copy_tiebreak' in t1['warnings'].split(';') and volumes['1003']['fate'] == 'alternative'
+        [published] = (out / 'T1').glob('*.nii.gz')
+        assert published.read_bytes() == (project / 'Niftis' / volumes['3']['source']).read_bytes()
+    else:
+        assert (t1['outcome'], t1['reasons'], t1['decided_by']) == ('review_required', 'duplicate_copies_differ', '')
+        assert not (out / 'T1').exists() and {volumes[n]['fate'] for n in ('3', '1003')} == {'pending_review'}
+    assert select(project, tmp_path, '--publish', '--extras') == (0 if mark == 'header' else 2)
+    log = capsys.readouterr().out
+    assert 'Duplicate copies: 1 pair(s) of files compared, 2 file(s) read' in log and 'unchanged=1' in log
+
+
+def test_choose_rows_written_for_duplicate_reviews_still_apply(project, tmp_path, converter, monkeypatch):
+    """duplicate_policy review gives today's duplicate_series review; a choose row naming its rule_recommendation
+    still names a candidate once the default policy selects the copies itself (candidate IDs do not depend on
+    the rules)."""
+    monkeypatch.setenv('FAKE_CONVERTER_COPY_MARK', 'header')
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': copy_exam(tmp_path)})
+    profile = tmp_path / 'review.json'
+    profile.write_text(json.dumps(dict(TEST_PROFILE, duplicate_policy='review')))
+    assert runner.main('select', ['--project-root', str(project), '--profile', str(profile)]) == 2
+    t1 = roles(project)[('S001', '20260725', 'T1')]
+    assert (t1['outcome'], t1['reasons'], t1['rule_recommendation']) == \
+        ('review_required', 'duplicate_series', t1_volumes(project)['3']['acquisition_id'])
+    (project / 'selection_overrides.csv').write_text(
+        f'subject_id,session,role,action,candidate_id\nS001,20260725,T1,choose,{t1["rule_recommendation"]}\n')
+    assert select(project, tmp_path, '--publish') == 0
+    after = roles(project)[('S001', '20260725', 'T1')]
+    assert (after['outcome'], after['decided_by'], after['candidate_id'], after['reasons']) == \
+        ('selected', 'override', t1['rule_recommendation'], '')
+
+
+def test_select_always_passes_a_file_comparer_to_the_rules(project, tmp_path, converter, monkeypatch):
+    """Without a comparer only identical files could match (rules.decide_session); select always gives one."""
+    real, seen = selection.rules.decide_session, []
+
+    def spy(*args, **kwargs):
+        seen.append(inspect.signature(real).bind(*args, **kwargs).arguments.get('same_image'))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(selection.rules, 'decide_session', spy)
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': first_study(tmp_path),
+                                                    'S001_20260725_2.zip': second_study(tmp_path),
+                                                    'S002_20260725.zip': exam(tmp_path)})
+    assert select(project, tmp_path) == 0
+    assert len(seen) == 2 and all(callable(same_image) for same_image in seen)
 
 
 def test_invalid_override_row_aborts(project, tmp_path, converter, capsys):

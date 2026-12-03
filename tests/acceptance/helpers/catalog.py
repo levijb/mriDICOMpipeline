@@ -17,7 +17,8 @@ series (after merging its protocol): ``uid_series``, ``tags`` (keyword -> [value
 ``private_tags`` (list of {tag, creator, vr, value, source}), ``slices``, ``geometry``
 ({iop, first_position, step_mm, pixel_spacing, rows, cols, optional frame, positions_mm}),
 ``echoes`` (TEs in ms, or [null]), ``parts``, ``gradients`` (null or {bvals, bvecs, source}),
-``sentinels``, ``folder`` ([classifier label, source_id]) and ``facts`` (the header facts the
+``sentinels``, ``folder`` ([classifier label, source_id]), ``pixels_of`` (the uid_series whose pixel
+values the series repeats, for a true copy; default its own) and ``facts`` (the header facts the
 catalog states for R4-OR-03 and R4-HDR-01, plan 3.4 field names).
 
 ``expected_facts`` returns the stated facts plus the pass-through facts: values that are a

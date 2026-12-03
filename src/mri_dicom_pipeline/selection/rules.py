@@ -15,8 +15,9 @@ from .identity import KEPT_ROLES, close, native_sampling, native_text
 
 # 2: rotated 3D slice counts, vendor sequence conventions (2026-11-19). 3: round 4 phase 4 (2026-11-25): the SWI
 # token is derived, acquisition join order, duplicates need one role, no SWI_PHASE candidates, the no-parent
-# fallback, first-echo family, lost gradient tables, full-precision positions.
-RULES_REVISION = 3
+# fallback, first-echo family, lost gradient tables, full-precision positions. 4: duplicate copies (2026-12-03):
+# a duplicate tie is selected when the copies hold the same image (duplicate_policy lower_series).
+RULES_REVISION = 4
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
 REPORT_ROLES = ("LOCALIZER", "T1", "T1_POST", "T2", "FLAIR", "DWI", "ADC", "EADC", "SWI", "SWI_MINIP", "QSM", "GRE",
@@ -47,8 +48,8 @@ AXES = ["AX", "SAG", "COR"]
 _STRUCTURAL = {"contrast": "pre", "min_extent_mm": 110, "native_cap_mm": 1.1}
 DEFAULT_PROFILE = {
     "name": "multimodal", "version": 1, "allow_accepted_partial": True, "contrast_unknown": "presume_pre",
-    "repeat_policy": "review", "repeat_recommendation": "later", "modalities": None, "extras": False,
-    "complete_only": False, "field_strength": None, "manufacturer": None,
+    "repeat_policy": "review", "repeat_recommendation": "later", "duplicate_policy": "lower_series",
+    "modalities": None, "extras": False, "complete_only": False, "field_strength": None, "manufacturer": None,
     "roles": {
         "LOCALIZER": {"reduce": False}, "MRA": {"reduce": False}, "MRV": {"reduce": False},
         "PERFUSION": {"reduce": False}, "ADC": {}, "EADC": {}, "SWI_MINIP": {},
@@ -93,7 +94,8 @@ DEFAULT_PROFILE = {
             {"name": "any", "families": ["GRE_3D", "GRE_2D"], "fallback": True}]},
     }}
 TOP_KEYS = {"name", "version", "allow_accepted_partial", "contrast_unknown", "repeat_policy",
-            "repeat_recommendation", "modalities", "extras", "complete_only", "field_strength", "manufacturer", "roles"}
+            "repeat_recommendation", "duplicate_policy", "modalities", "extras", "complete_only", "field_strength",
+            "manufacturer", "roles"}
 ROLE_KEYS = {"reduce", "contrast", "min_extent_mm", "native_cap_mm", "variant_preference", "prefer_normalized",
              "tiers", "min_tensor_directions", "direction_cap", "b_target", "echo_cap", "require"}
 # Requirements a candidate must meet (6.2): each command-line option sets one for the roles it applies to.
@@ -189,6 +191,8 @@ def validate_profile(p):
         fail("repeat_policy must be review, later or earlier")
     if p.get("repeat_recommendation") not in ("later", "earlier"):
         fail("repeat_recommendation must be later or earlier")
+    if p.get("duplicate_policy") not in ("lower_series", "review"):
+        fail("duplicate_policy must be lower_series or review")
     for role, rp in p["roles"].items():
         reduce = rp.get("reduce", True)
         if not isinstance(reduce, bool):
@@ -505,6 +509,34 @@ def _order_reliable(a, b):
     return (ta < tb) == (na < nb)
 
 
+def _paired(a, b):
+    """The members of two acquisitions paired one-to-one by part and echo time, or None when they do not pair."""
+    def partners(m, others):
+        return [n for n in others if n.part == m.part and close(n.te, m.te)]
+
+    if len(a.members) != len(b.members):
+        return None
+    pairs = []
+    for m in a.members:
+        found = partners(m, b.members)
+        if len(found) != 1 or len(partners(found[0], a.members)) != 1:
+            return None
+        pairs.append((m, found[0]))
+    return pairs
+
+
+def copies_match(pick, other, same_image):
+    """True when two duplicate acquisitions hold the same images (6.4 step 4, rules revision 4).
+
+    Their members pair one-to-one by part and echo time, and each pair is the same file (equal sha256) or
+    same_image(a, b) confirms the same image. Members that do not pair never match, and nothing is read.
+    Without same_image only identical files match.
+    """
+    pairs = _paired(pick, other)
+    return pairs is not None and all(a.sha256 == b.sha256 or (same_image is not None and same_image(a, b))
+                                     for a, b in pairs)
+
+
 def _decision(role):
     return {"role": role, "outcome": "missing", "decided_by": "", "winner": None, "candidate_id": "",
             "rule_recommendation": "", "runner_up": "", "n_candidates": 0, "n_eligible": 0, "reasons": [],
@@ -531,11 +563,12 @@ def _apply_overrides(d, ids, ov, chosen_lookup):
     return False
 
 
-def decide_ranked(role, candidates, rp, profile, ov, info, extra=(), loose_phase=()):
+def decide_ranked(role, candidates, rp, profile, ov, info, extra=(), loose_phase=(), same_image=None):
     """Decision for one ranked role (6.4). info collects per-candidate results.
 
     extra: derived groups an override may also choose (QSM maps). loose_phase: phase-only acquisitions filed
     with the role that are no candidates (SWI_PHASE, 6.1); they still make a winner without phase an orphan.
+    same_image: confirms duplicate copies (copies_match).
     """
     d = _decision(role)
     d["n_candidates"] = len(candidates)
@@ -578,8 +611,17 @@ def decide_ranked(role, candidates, rp, profile, ov, info, extra=(), loose_phase
             else:
                 d["decided_by"] = next(names[used[i]] for i in range(len(used)) if best[i] != key[runner.id][i])
         elif all(b.id in a.duplicate_of for a in top for b in top if a is not b):
-            recommendation = min(top, key=lambda a: (a.primary.s("series_number") or 0, a.id))
-            d.update(outcome="review_required", reasons=["duplicate_series"])
+            pick = min(top, key=lambda a: (a.primary.s("series_number") or 0, a.id))
+            if profile["duplicate_policy"] == "review":
+                recommendation = pick
+                d.update(outcome="review_required", reasons=["duplicate_series"])
+            elif all(copies_match(pick, other, same_image) for other in top if other is not pick):
+                winner = pick
+                d["decided_by"] = "duplicate_copy"
+                d["warnings"].append("duplicate_copy_tiebreak")
+            else:
+                recommendation = pick
+                d.update(outcome="review_required", reasons=["duplicate_copies_differ"])
         elif all(_repeat_pair(a, b) for i, a in enumerate(top) for b in top[i + 1:]):
             if not all(_order_reliable(a, b) for i, a in enumerate(top) for b in top[i + 1:]):
                 d.update(outcome="review_required", reasons=["order_unreliable"])
@@ -698,10 +740,13 @@ def follow(d, groups, parents, ov, parent_review, no_parent=None):
     return d
 
 
-def decide_session(session, profile, overrides=None, accepted_partial=False):
+def decide_session(session, profile, overrides=None, accepted_partial=False, same_image=None):
     """Every role's decision and every volume's fate for one analyzed session (6.4-6.6).
 
     overrides: {role: {"choose": id or None, "none": bool, "exclude": set of ids}}.
+    same_image(a, b): True when the files of two volumes hold the same image. The select command passes one
+    that reads both files (command.py); rules call it only to confirm the copies of a duplicate tie. Without
+    it, only identical files (equal sha256) can match, so differing copies go to review.
     Returns (decisions by role, volume rows by Volume, info by candidate id).
     """
     overrides = overrides or {}
@@ -726,7 +771,7 @@ def decide_session(session, profile, overrides=None, accepted_partial=False):
             continue
         extra = groups_by_role.get(role, []) if role == "QSM" else swi_maps if role == "SWI" else ()
         decisions[role] = decide_ranked(role, by_role.get(role, []), rp, profile, overrides.get(role), info, extra,
-                                        [a for a in components.get(role, []) if a.phase_only])
+                                        [a for a in components.get(role, []) if a.phase_only], same_image)
     swi = decisions["SWI"]
     if reduces(profile, "SWI") and swi["outcome"] == "missing" and swi_maps:
         # No SWI acquisition in the session, so no processed SWI image can have a parent (owner, 2026-11-25).

@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import random
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,6 +22,7 @@ BASE = {"series_key": "", "series_number": 1, "image_type": ["ORIGINAL", "PRIMAR
 
 
 THREE_D = sr.load_profile(options={"require": {"mr_acq": "3D"}})
+REVIEW_DUPLICATES = sr.load_profile({"duplicate_policy": "review"})
 
 
 def rec(key, number, **fields):
@@ -106,10 +108,11 @@ def dwi_vol(spec, folder="DWI", companions=()):
     return vol(r, folder, grads=grads, pe=pe, companions=companions)
 
 
-def decide(volumes, profile=None, overrides=None):
+def decide(volumes, profile=None, overrides=None, same_image=None):
     series = {v.series["series_key"]: v.series for v in volumes if v.series}
     session = si.analyze(series, volumes)
-    decisions, fates, info = sr.decide_session(session, profile or sr.load_profile(), overrides)
+    decisions, fates, info = sr.decide_session(session, profile or sr.load_profile(), overrides,
+                                               same_image=same_image)
     check_invariant(session, decisions, fates)
     return session, decisions, fates, info
 
@@ -278,7 +281,7 @@ def test_grouping_magnitude_phase_echoes_and_duplicates():
     assert {fates[v]["folder"] for v in vols if v.part == "phase"} == {"SWI_PHASE"}
     t1 = ge_t1()
     copy_t1 = dict(copy.deepcopy(t1), series_key="t1copy", series_number=1)
-    session, decisions, *_ = decide([vol(t1, "T1"), vol(copy_t1, "OTHER")])
+    session, decisions, *_ = decide([vol(t1, "T1"), vol(copy_t1, "OTHER")], profile=REVIEW_DUPLICATES)
     assert decisions["T1"]["outcome"] == "review_required" and decisions["T1"]["reasons"] == ["duplicate_series"]
     lower = next(a for a in session.acquisitions if a.primary.series["series_key"] == "t1copy")
     assert decisions["T1"]["rule_recommendation"] == lower.id
@@ -464,6 +467,159 @@ def test_repeats_follow_the_repeat_policy():
     swapped = ge_t1("b", 1, acq_rel_s=900.0, for_hash="F2")
     _, decisions, _, _ = decide([vol(first, "T1"), vol(swapped, "T1")])
     assert decisions["T1"]["reasons"] == ["order_unreliable"]
+
+
+# ---- duplicate copies (rules revision 4) ---------------------------------------------------------------------
+
+class Comparer:
+    """A same_image stand-in: records the series of every pair it is asked about; a pair differs when either
+    volume belongs to a series in ``differ``."""
+
+    def __init__(self, differ=()):
+        self.differ, self.calls = set(differ), []
+
+    def __call__(self, a, b):
+        pair = (a.series["series_key"], b.series["series_key"])
+        self.calls.append(pair)
+        return not self.differ & set(pair)
+
+
+def never(a, b):
+    raise AssertionError(f"same_image called for {a.relpath} and {b.relpath}")
+
+
+def t1_copies(*numbers, **kw):
+    """The GE T1 (series 3) and copies of it under other series numbers: one acquisition identity."""
+    t1 = ge_t1(**kw)
+    return [t1] + [dict(copy.deepcopy(t1), series_key=f"copy{n}", series_number=n) for n in numbers]
+
+
+def acq_of(session, key):
+    return by_series(session, key)[0].acq.id
+
+
+def test_duplicate_copies_select_the_lower_series_once_compared():
+    same = Comparer()
+    session, decisions, fates, _ = decide([vol(r, "T1") for r in t1_copies(1003)], same_image=same)
+    d = decisions["T1"]
+    assert (d["outcome"], d["decided_by"], d["candidate_id"], d["rule_recommendation"], d["reasons"]) == \
+        ("selected", "duplicate_copy", acq_of(session, "t1"), acq_of(session, "t1"), [])
+    assert "duplicate_copy_tiebreak" in d["warnings"]
+    assert same.calls == [("t1", "copy1003")]
+    assert fate_of(session, fates, "t1") == ({"selected"}, {"T1"})
+    assert fate_of(session, fates, "copy1003") == ({"alternative"}, {"OTHER/T1"})
+
+
+def test_duplicate_copies_in_a_fallback_tier_are_selected_fallback():
+    t1ax = session_d()[0].series
+    copy_ax = dict(copy.deepcopy(t1ax), series_key="t1axcopy", series_number=1002)
+    _, decisions, _, _ = decide([vol(t1ax, "T1"), vol(copy_ax, "T1")], same_image=Comparer())
+    d = decisions["T1"]
+    assert (d["outcome"], d["decided_by"], d["tier"][1]["name"]) == ("selected_fallback", "duplicate_copy", "2d")
+
+
+def test_identical_copy_files_match_without_being_read():
+    for same in (never, None):
+        a, b = (vol(r, "T1") for r in t1_copies(1003))
+        b.sha256 = a.sha256
+        _, decisions, _, _ = decide([a, b], same_image=same)
+        assert (decisions["T1"]["outcome"], decisions["T1"]["decided_by"]) == ("selected", "duplicate_copy")
+
+
+def test_duplicate_policy_review_keeps_duplicate_series_and_reads_nothing():
+    session, decisions, fates, _ = decide([vol(r, "T1") for r in t1_copies(1003)], profile=REVIEW_DUPLICATES,
+                                          same_image=never)
+    d = decisions["T1"]
+    assert (d["outcome"], d["reasons"], d["decided_by"], d["candidate_id"]) == \
+        ("review_required", ["duplicate_series"], "", "")
+    assert d["rule_recommendation"] == acq_of(session, "t1") and "duplicate_copy_tiebreak" not in d["warnings"]
+    assert {fates[v]["fate"] for v in session.volumes} == {"pending_review"}
+
+
+def test_duplicate_copies_that_differ_go_to_review():
+    # Without a comparer only identical files can match, so these copies differ as well.
+    for same in (Comparer(differ={"copy1003"}), None):
+        session, decisions, fates, _ = decide([vol(r, "T1") for r in t1_copies(1003)], same_image=same)
+        d = decisions["T1"]
+        assert (d["outcome"], d["reasons"], d["decided_by"], d["candidate_id"]) == \
+            ("review_required", ["duplicate_copies_differ"], "", "")
+        assert d["rule_recommendation"] == acq_of(session, "t1")
+        assert {fates[v]["fate"] for v in session.volumes} == {"pending_review"}
+
+
+def test_duplicate_copies_whose_members_do_not_pair_go_to_review_unread():
+    echoes = [{"te_ms": t, "echo_number": i + 1, "n_instances": 176} for i, t in enumerate((2.4, 5.0))]
+    dual = ge_t1(te_ms=None, echoes=echoes)
+    single = dict(copy.deepcopy(ge_t1()), series_key="copy1003", series_number=1003)
+    session, decisions, _, _ = decide([vol(dual, "T1", te=2.4), vol(dual, "T1", te=5.0), vol(single, "T1")],
+                                      same_image=never)
+    assert sorted(len(a.members) for a in session.acquisitions) == [1, 2]
+    assert decisions["T1"]["reasons"] == ["duplicate_copies_differ"]
+
+
+def test_copies_pair_members_one_to_one_by_part_and_echo_time():
+    def acq(*members):
+        return SimpleNamespace(members=[SimpleNamespace(part=p, te=t, sha256=s) for p, t, s in members])
+
+    pick = acq(("mag", 5.0, "x"), ("phase", 5.0, "y"))
+    assert sr.copies_match(pick, acq(("phase", 5.0, "y"), ("mag", 5.0, "x")), None)
+    assert not sr.copies_match(pick, acq(("mag", 5.0, "x"), ("mag", 5.0, "y")), None)
+    assert not sr.copies_match(pick, acq(("mag", 5.0, "x")), None)
+    assert not sr.copies_match(acq(("mag", 5.0, "x"), ("mag", 5.02, "y")),
+                               acq(("mag", 5.0, "x"), ("mag", 5.01, "y")), None)  # echo times within 1%: ambiguous
+    other = acq(("mag", 5.0, "q"), ("phase", 5.0, "y"))
+    assert sr.copies_match(pick, other, lambda a, b: True)
+    assert not sr.copies_match(pick, other, lambda a, b: False)
+    assert not sr.copies_match(pick, other, None)
+
+
+def test_three_mutual_copies_need_every_copy_to_match_the_pick():
+    records = t1_copies(1003, 2003)
+    same = Comparer()
+    session, decisions, _, _ = decide([vol(r, "T1") for r in records], same_image=same)
+    assert (decisions["T1"]["decided_by"], decisions["T1"]["candidate_id"]) == ("duplicate_copy", acq_of(session, "t1"))
+    assert sorted(same.calls) == [("t1", "copy1003"), ("t1", "copy2003")]
+    session, decisions, _, _ = decide([vol(r, "T1") for r in records], same_image=Comparer(differ={"copy2003"}))
+    assert decisions["T1"]["reasons"] == ["duplicate_copies_differ"]
+    assert decisions["T1"]["rule_recommendation"] == acq_of(session, "t1")
+
+
+def test_a_check_after_an_automatic_pick_sends_it_to_review():
+    # A contrast tag on every series says nothing per series, so the T1's contrast is unknown (5.7).
+    session, decisions, _, _ = decide([vol(r, "T1") for r in t1_copies(1003, contrast_agent=True)],
+                                      same_image=Comparer())
+    d = decisions["T1"]
+    assert (d["outcome"], d["reasons"], d["decided_by"], d["candidate_id"]) == \
+        ("review_required", ["contrast_unknown"], "", "")
+    assert d["rule_recommendation"] == acq_of(session, "t1") and "duplicate_copy_tiebreak" in d["warnings"]
+
+
+def test_overrides_replace_the_automatic_pick():
+    def run(**ov):
+        session, decisions, _, _ = decide([vol(r, "T1") for r in t1_copies(1003)], same_image=Comparer(),
+                                          overrides={"T1": dict({"choose": None, "none": False, "exclude": set()}, **ov)})
+        return session, decisions["T1"]
+
+    session, d = run()
+    original, other = acq_of(session, "t1"), acq_of(session, "copy1003")
+    assert d["decided_by"] == "duplicate_copy"
+    _, d = run(choose=other)
+    assert (d["outcome"], d["decided_by"], d["candidate_id"], d["rule_recommendation"]) == \
+        ("selected", "override", other, original)
+    assert {"override_applied", "duplicate_copy_tiebreak"} <= set(d["warnings"])
+    _, d = run(choose=original)  # a choose row naming the rule_recommendation of a duplicate tie
+    assert (d["outcome"], d["decided_by"], d["candidate_id"], d["reasons"]) == ("selected", "override", original, [])
+    _, d = run(exclude={original})
+    assert (d["candidate_id"], d["decided_by"]) == (other, "only_eligible")
+    _, d = run(none=True)
+    assert (d["outcome"], d["decided_by"]) == ("no_eligible_candidate", "override")
+
+
+def test_same_image_is_asked_only_about_duplicate_ties():
+    first, second = ge_t1("a", 3, acq_rel_s=300.0, for_hash="F1"), ge_t1("b", 7, acq_rel_s=900.0, for_hash="F2")
+    vols = census_ge_session() + [dwi_vol(dwi())] + swi_parts()[1]
+    decide(vols, same_image=never)
+    decide([vol(first, "T1"), vol(second, "T1")], same_image=never)
 
 
 def test_t2_tiers_and_contrast_preference():
@@ -685,6 +841,8 @@ def test_overrides():
     ({"roles": {"T1": {"tiers": []}}}, "tiers must be a nonempty list"),
     ({"roles": {"MRA": {"reduce": True}}}, "no selection rules yet"),
     ({"roles": {"ADC": {"contrast": "pre"}}}, "Unknown key|takes no settings"),
+    ({"duplicate_policy": "later"}, "duplicate_policy must be lower_series or review"),
+    ({"duplicate_policy": None}, "duplicate_policy must be lower_series or review"),
 ])
 def test_profile_validation(data, message):
     with pytest.raises(ValueError, match=message):
@@ -693,6 +851,12 @@ def test_profile_validation(data, message):
 
 def test_profile_hash_changes_with_3d_only():
     assert sr.profile_sha256(sr.load_profile()) != sr.profile_sha256(THREE_D)
+
+
+def test_duplicate_policy_defaults_to_lower_series():
+    assert sr.load_profile()["duplicate_policy"] == "lower_series"
+    assert REVIEW_DUPLICATES["duplicate_policy"] == "review"
+    assert sr.profile_sha256(sr.load_profile()) != sr.profile_sha256(REVIEW_DUPLICATES)
 
 
 def test_decisions_do_not_depend_on_input_order():

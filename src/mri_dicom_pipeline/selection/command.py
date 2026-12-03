@@ -25,7 +25,7 @@ import signal
 import time
 import uuid
 
-from .. import __version__, config, convert, fsutil, receipts, recovery, reports, roster
+from .. import __version__, config, convert, fsutil, nifti, receipts, recovery, reports, roster
 from . import bids, identity
 from . import metadata as meta
 from . import rules
@@ -237,6 +237,37 @@ def _grid(cfg, v):
         return meta.nifti_grid(cfg.niftis / v.relpath)
     except (OSError, ValueError, EOFError):
         return None
+
+
+def image_comparer(cfg, logger, key, cost):
+    """same_image(a, b) for one visit's rules (rules.copies_match): True when the NIfTI files of two volumes
+    have equal geometry and scaling header fields and equal voxel bytes (nifti.image_signature).
+
+    Each file is read at most once per visit, and nothing is kept between visits. A file that cannot be read
+    matches nothing; the log names its volume ID, never its path. cost counts the pairs compared, the files
+    read and the seconds spent, for the run's log.
+    """
+    signatures = {}
+
+    def signature(v):
+        if v.relpath not in signatures:
+            started = time.monotonic()
+            try:
+                signatures[v.relpath] = nifti.image_signature(cfg.niftis / v.relpath)
+            except (OSError, EOFError, ValueError) as e:
+                signatures[v.relpath] = None
+                logger.warning("Could not read volume %s of %s to compare duplicate copies (%s); they go to review",
+                               v.vid, key, type(e).__name__)
+            cost["files"] += 1
+            cost["seconds"] += time.monotonic() - started
+        return signatures[v.relpath]
+
+    def same_image(a, b):
+        cost["pairs"] += 1
+        first = signature(a)
+        return first is not None and first == signature(b)
+
+    return same_image
 
 
 def _open_intent_keys(cfg):
@@ -630,6 +661,7 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
     counts = {"evaluated": 0, "cached": 0, "not_ready": 0, "excluded": 0, "incomplete": 0, "published": 0,
               "unchanged": 0, "skipped": 0, "refused": 0}
     blocking_not_ready, review = 0, 0
+    cost = {"pairs": 0, "files": 0, "seconds": 0.0}  # duplicate copies compared (image_comparer)
     seen = set()
     visits = {}
     for key, entry in sorted(state.data["sessions"].items()):
@@ -693,7 +725,8 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
                                profile["contrast_unknown"])
         decisions, fates, info = rules.decide_session(
             session, profile, overrides.get((subject, label)),
-            accepted_partial=any(conversion.get("accepted_errors") for conversion in conversions))
+            accepted_partial=any(conversion.get("accepted_errors") for conversion in conversions),
+            same_image=image_comparer(cfg, logger, key, cost))
         review += sum(d["outcome"] == "review_required" for r, d in decisions.items() if rules.listed(r, profile))
         chosen = [v for v in session.volumes if copied(v, fates[v], profile)]
         plan, plan_error = None, ""
@@ -760,6 +793,9 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
         except OSError as e:
             logger.error("Could not update the BIDS dataset files in %s: %s", cfg.output, e)
             counts["refused"] += 1
+    if cost["pairs"]:
+        logger.info("Duplicate copies: %s pair(s) of files compared, %s file(s) read in %.1f s", cost["pairs"],
+                    cost["files"], cost["seconds"])
     _protocol_changes(role_rows)
     for row in role_rows:
         row.pop("_change", None)

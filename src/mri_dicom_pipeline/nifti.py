@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import math
 from pathlib import Path
 import struct
+import zlib
 
 
 # Free-text descriptions are used in memory for classification, never copied
@@ -17,6 +19,90 @@ TECH_FIELDS = {"Modality", "Manufacturer", "ManufacturersModelName", "MagneticFi
     "SpacingBetweenSlices", "MRAcquisitionType", "ScanningSequence", "SequenceVariant",
     "PhaseEncodingDirection", "TotalReadoutTime", "EffectiveEchoSpacing", "DiffusionBValue",
     "ConversionSoftware", "ConversionSoftwareVersion"}
+
+
+# The header's geometry and scaling fields: name -> ((NIfTI-1 offset, format), (NIfTI-2 offset, format)).
+# Selection compares them to confirm that two duplicate copies hold the same image (image_signature).
+# Free text (descrip, aux_file, intent_name, db_name), extensions and vox_offset may differ between copies.
+GEOMETRY_FIELDS = {
+    "sizeof_hdr": ((0, "i"), (0, "i")), "datatype": ((70, "h"), (12, "h")), "bitpix": ((72, "h"), (14, "h")),
+    "dim": ((40, "8h"), (16, "8q")), "pixdim": ((76, "8f"), (104, "8d")),
+    "scl_slope": ((112, "f"), (176, "d")), "scl_inter": ((116, "f"), (184, "d")),
+    "qform_code": ((252, "h"), (344, "i")), "sform_code": ((254, "h"), (348, "i")),
+    "quatern_bcd": ((256, "3f"), (352, "3d")), "qoffset_xyz": ((268, "3f"), (376, "3d")),
+    "srow_x": ((280, "4f"), (400, "4d")), "srow_y": ((296, "4f"), (432, "4d")), "srow_z": ((312, "4f"), (464, "4d")),
+    "xyzt_units": ((123, "B"), (500, "i")),
+}
+
+
+def read_header(src):
+    """The header of a single-file NIfTI-1 or NIfTI-2 image, read from the start of a binary stream (Q10).
+
+    Returns {"bytes", "size", "endian", "dims", "bitpix", "vox_offset", "fields"} with the GEOMETRY_FIELDS
+    decoded in the file's byte order; the stream is left just after the header. Raises ValueError for a
+    truncated header, another format, or invalid dimensions, bit depth or voxel offset.
+    """
+    first = src.read(4)
+    if len(first) != 4:
+        raise ValueError("Truncated NIfTI header")
+    endian = "<" if struct.unpack("<i", first)[0] in (348, 540) else ">"
+    size = struct.unpack(endian + "i", first)[0]
+    if size not in (348, 540):
+        raise ValueError("Invalid NIfTI header size")
+    header = first + src.read(size - 4)
+    if len(header) != size:
+        raise ValueError("Truncated NIfTI header")
+    if size == 348:
+        if header[344:348] != b"n+1\0":
+            raise ValueError("Expected single-file NIfTI-1")
+        dims = struct.unpack_from(endian + "8h", header, 40)
+        bitpix = struct.unpack_from(endian + "h", header, 72)[0]
+        raw_offset = struct.unpack_from(endian + "f", header, 108)[0]
+        if not math.isfinite(raw_offset) or raw_offset != int(raw_offset):
+            raise ValueError("Invalid NIfTI voxel offset")
+        offset = int(raw_offset)
+    else:
+        if header[4:12] != b"n+2\0\r\n\x1a\n":
+            raise ValueError("Expected single-file NIfTI-2")
+        dims = struct.unpack_from(endian + "8q", header, 16)
+        bitpix = struct.unpack_from(endian + "h", header, 14)[0]
+        offset = struct.unpack_from(endian + "q", header, 168)[0]
+    if not 1 <= dims[0] <= 7 or any(d <= 0 for d in dims[1:dims[0]+1]) or bitpix <= 0:
+        raise ValueError("Invalid NIfTI dimensions/bit depth")
+    if not size + 4 <= offset <= 16 * 1024 * 1024:
+        raise ValueError("Invalid or unusually large NIfTI extension area")
+    layout = 0 if size == 348 else 1
+    fields = {name: struct.unpack_from(endian + spec[layout][1], header, spec[layout][0])
+              for name, spec in GEOMETRY_FIELDS.items()}
+    return {"bytes": header, "size": size, "endian": endian, "dims": dims, "bitpix": bitpix, "vox_offset": offset,
+            "fields": fields}
+
+
+def image_signature(path):
+    """(header fields, voxel digest) of a gzipped single-file NIfTI-1 or NIfTI-2 image.
+
+    Two files hold the same image when their signatures are equal: the GEOMETRY_FIELDS, compared as decoded
+    values (NaN equals NaN), and the sha256 of every byte from vox_offset to the end of the file, hashed as
+    stored. Header free text, extensions and the gzip stream may differ. Raises OSError, EOFError or
+    ValueError when the file cannot be read as such an image.
+    """
+    try:
+        with gzip.open(path, "rb") as f:
+            header = read_header(f)
+            skip = header["vox_offset"] - header["size"]
+            while skip:
+                block = f.read(min(skip, 1024 * 1024))
+                if not block:
+                    raise ValueError("Truncated NIfTI extension area")
+                skip -= len(block)
+            digest = hashlib.sha256()
+            for block in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(block)
+    except (zlib.error, struct.error) as e:
+        raise ValueError(f"Unreadable NIfTI data ({type(e).__name__})") from None
+    fields = {name: tuple("nan" if isinstance(x, float) and math.isnan(x) else x for x in values)
+              for name, values in header["fields"].items()}
+    return fields, digest.hexdigest()
 
 
 def validate_and_gzip(source, destination):
@@ -32,35 +118,9 @@ def validate_and_gzip(source, destination):
     try:
         opener = gzip.open if str(source).endswith(".gz") else open
         with opener(source, "rb") as src:
-            first = src.read(4)
-            if len(first) != 4:
-                raise ValueError("Truncated NIfTI header")
-            endian = "<" if struct.unpack("<i", first)[0] in (348, 540) else ">"
-            size = struct.unpack(endian + "i", first)[0]
-            if size not in (348, 540):
-                raise ValueError("Invalid NIfTI header size")
-            header = first + src.read(size - 4)
-            if len(header) != size:
-                raise ValueError("Truncated NIfTI header")
-            if size == 348:
-                if header[344:348] != b"n+1\0":
-                    raise ValueError("Expected single-file NIfTI-1")
-                dims = struct.unpack_from(endian + "8h", header, 40)
-                bitpix = struct.unpack_from(endian + "h", header, 72)[0]
-                raw_offset = struct.unpack_from(endian + "f", header, 108)[0]
-                if not math.isfinite(raw_offset) or raw_offset != int(raw_offset):
-                    raise ValueError("Invalid NIfTI voxel offset")
-                offset = int(raw_offset)
-            else:
-                if header[4:12] != b"n+2\0\r\n\x1a\n":
-                    raise ValueError("Expected single-file NIfTI-2")
-                dims = struct.unpack_from(endian + "8q", header, 16)
-                bitpix = struct.unpack_from(endian + "h", header, 14)[0]
-                offset = struct.unpack_from(endian + "q", header, 168)[0]
-            if not 1 <= dims[0] <= 7 or any(d <= 0 for d in dims[1:dims[0]+1]) or bitpix <= 0:
-                raise ValueError("Invalid NIfTI dimensions/bit depth")
-            if not size + 4 <= offset <= 16 * 1024 * 1024:
-                raise ValueError("Invalid or unusually large NIfTI extension area")
+            parsed = read_header(src)
+            header, size, offset = parsed["bytes"], parsed["size"], parsed["vox_offset"]
+            dims, bitpix = parsed["dims"], parsed["bitpix"]
             extensions = src.read(offset - size)
             if len(extensions) != offset - size:
                 raise ValueError("Truncated NIfTI extension area")
