@@ -125,11 +125,13 @@ def check(n, want, result):
         if not os.path.exists(n.path(rel)):
             out.append(f"{rel} missing")
     for rel in want.get("held", []):
+        # From 0.4.0 a held ZIP may wait in HELD_FOR_REVIEW/ or CORRUPTED_FILE/ under its Uploads/ path.
+        placed = rel if rel in n.written else "Uploads/" + rel.split("/", 1)[-1]
         if not os.path.exists(n.path(rel)):
-            out.append(f"held ZIP {rel} moved")
-        elif want.get("zip_sha256_unchanged") and rel in n.written:
+            out.append(f"held ZIP {rel} missing")
+        elif want.get("zip_sha256_unchanged") and placed in n.written:
             with open(n.path(rel), "rb") as f:
-                if hashlib.sha256(f.read()).hexdigest() != n.written[rel]:
+                if hashlib.sha256(f.read()).hexdigest() != n.written[placed]:
                     out.append(f"{rel} changed")
     issues = n.issues()
     for rel in want.get("held", []):
@@ -309,6 +311,12 @@ def test_r4_nam_15_date_tolerance(tmp_path, tol, gap):
     assert result.code == (2 if held else 0)
 
 
+# Where each damaged ZIP waits after one run (README, Held ZIPs, 0.4.0): the truncated and bad-CRC ZIPs are new,
+# so they may still be copying and stay in Uploads/; an encrypted ZIP is not damaged and is held for review.
+HELD_AT = {"truncated": "Uploads/batch1/S715/a1.zip", "bad_crc": "Uploads/batch1/S716/a1.zip",
+           "encrypted": "HELD_FOR_REVIEW/batch1/S717/a1.zip"}
+
+
 @pytest.mark.parametrize("key", ["truncated", "bad_crc", "encrypted"])
 def test_r4_nam_10_each_damage_kind_alone(tmp_path, key):
     """R4-NAM-10, one damaged ZIP at a time: unnamed, with a blocking issue, and prepare ends
@@ -316,8 +324,7 @@ def test_r4_nam_10_each_damage_kind_alone(tmp_path, key):
     exam = EXAMS["NAM-10-DAMAGED-ZIPS"]
     n = Naming(tmp_path, exam)
     n.place([key])
-    session = next(s for s in exam["sessions"] if s.get("key") == key)
     result = n.run()
-    problems = check(n, {"held": [session["upload_path"]], "zip_sha256_unchanged": True}, result)
+    problems = check(n, {"held": [HELD_AT[key]], "zip_sha256_unchanged": True}, result)
     assert result.code == 2, (result.code, result.stderr[-600:])
     assert not problems, problems

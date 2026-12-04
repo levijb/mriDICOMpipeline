@@ -9,8 +9,10 @@ from pathlib import Path
 import shutil
 import stat
 import tempfile
+import time
 import uuid
 import zipfile
+import zlib
 
 from . import classify, config, fsutil, receipts, recovery, reports, roster
 
@@ -54,6 +56,15 @@ def days_apart(header_dates, date):
 UNLISTED = ("Subject/date absent from reference CSV; update reference or use --allow-unlisted-dates "
             "for known IDs")
 AUDIT_HOLD = "Accepted canonical ZIP changed (found by --audit); the prepared session and its outputs are unchanged"
+ENCRYPTED = "Encrypted ZIP; upload an unencrypted export"
+UNSUPPORTED = ("The ZIP uses a compression method that cannot be read (NotImplementedError); re-export it with "
+               "standard compression")
+
+# Folders below DicomUploads (owner request, 2026-12-03): incoming ZIPs, and the ZIPs held for a person, which
+# are set aside so that Uploads empties completely. Every run checks the held ones again like incoming ones.
+UPLOADS, HELD, CORRUPTED = "Uploads", "HELD_FOR_REVIEW", "CORRUPTED_FILE"
+# A damaged ZIP leaves Uploads for CORRUPTED_FILE only once unchanged this long: a younger one may still be copying.
+QUIET_SECONDS = 3600
 
 
 class HoldError(ValueError):
@@ -64,18 +75,183 @@ class ZipChanged(HoldError):
     """An accepted canonical ZIP's bytes changed (Q3). Its issue clears only once the bytes match again."""
 
 
-def hold_issue(issue_key, sid, label, error, path):
-    """The prepare: issue for an error; a changed-ZIP hold is marked so that plain runs check it by hash."""
-    issue = reports.problem(issue_key, "prepare", sid, label, str(error), path)
+class ZipDamaged(HoldError):
+    """The ZIP itself cannot be read: cut short by a transfer, or damaged.
+
+    Only the exception's type name is kept: zipfile's messages name members, and member paths can carry
+    patient names (P8).
+    """
+    def __init__(self, kind):
+        super().__init__(f"Cut short or damaged ZIP ({kind})")
+        self.kind = kind
+
+
+class Encrypted(HoldError):
+    """A member preparation would read is encrypted (found from its flag bit, not from an error message)."""
+
+
+def damage(error):
+    """The ZipDamaged hold for an error raised by the ZIP layer (BadZipFile, zlib.error, EOFError, RuntimeError)."""
+    return ZipDamaged("zlib.error" if isinstance(error, zlib.error) else type(error).__name__)
+
+
+def skipped_member(member):
+    """Viewer and other non-image members that preparation never opens."""
+    parts = member.filename.replace("\\", "/").split("/")
+    return "ddv" in [p.lower() for p in parts] or Path(member.filename).suffix.lower() in SKIP_EXT
+
+
+def refuse_encrypted(archive):
+    """Hold a ZIP in which a member preparation would open is encrypted (flag bit 0, APPNOTE 4.4.4).
+
+    Encrypted viewer files alone do not count: they are never opened.
+    """
+    if any(m.flag_bits & 0x1 for m in archive.infolist() if not m.is_dir() and not skipped_member(m)):
+        raise Encrypted(ENCRYPTED)
+
+
+def hold_issue(issue_key, sid, label, error, path, reason=None):
+    """The prepare: issue for an error, with reason (default: the error's text).
+
+    A changed-ZIP hold is marked so that plain runs check it by hash. A damaged ZIP keeps its error type and
+    any other hold its own text, so that a later run that does not read the ZIP again can still word the
+    issue for wherever the ZIP is then (the reason column can carry notes about its place).
+    """
+    issue = reports.problem(issue_key, "prepare", sid, label, str(error) if reason is None else reason, path)
     if isinstance(error, ZipChanged):
         issue["zip_changed"] = True
+    if isinstance(error, ZipDamaged):
+        issue["zip_damaged"] = error.kind
+    elif isinstance(error, HoldError):
+        issue["held_reason"] = str(error)
     return issue
 
 
+def held_error(issue):
+    """The hold an open issue records, for a ZIP held at an earlier run that is not read again."""
+    if issue.get("zip_damaged"):
+        return ZipDamaged(issue["zip_damaged"])
+    if issue.get("zip_changed"):
+        return ZipChanged(issue.get("reason", ""))
+    # Issues written before 0.4.0 have no held_reason, and one of their reasons said where the ZIP was.
+    return HoldError(issue.get("held_reason") or issue.get("reason", "").replace("; ZIP retained in Uploads. Use",
+                                                                                 "; use"))
+
+
+def upload_root(path, cfg):
+    """(name, folder) of the folder below DicomUploads that path is in: Uploads, HELD_FOR_REVIEW or
+    CORRUPTED_FILE; None anywhere else, such as SubjectsSorted."""
+    for name in (UPLOADS, HELD, CORRUPTED):
+        root = cfg.uploads / name
+        if Path(path).is_relative_to(root):
+            return name, root
+    return None
+
+
+def hold_folder(error):
+    """The folder a held ZIP is set aside in: CORRUPTED_FILE for a damaged ZIP, HELD_FOR_REVIEW for every other
+    hold, and None for a changed canonical ZIP and for errors that are not holds (they stay where they are)."""
+    if isinstance(error, ZipChanged) or not isinstance(error, HoldError):
+        return None
+    return CORRUPTED if isinstance(error, ZipDamaged) else HELD
+
+
+def quiet(path):
+    """True when the file has not changed for QUIET_SECONDS.
+
+    On POSIX the newer of mtime and ctime counts: a copy tool can set mtime back, but not ctime.
+    """
+    try:
+        info = os.stat(path)
+    except OSError:
+        return False
+    changed = info.st_mtime if os.name == "nt" else max(info.st_mtime, info.st_ctime)
+    return time.time() - changed >= QUIET_SECONDS
+
+
+def set_aside(source, error, cfg, fingerprint, label="", dry_run=False):
+    """Set a held ZIP aside in HELD_FOR_REVIEW or CORRUPTED_FILE (owner request, 2026-12-03).
+
+    The ZIP keeps its path relative to the folder it is in, so Uploads/a/b.zip becomes HELD_FOR_REVIEW/a/b.zip
+    and an unnamed ZIP keeps its subject folder. Only ZIPs in Uploads, HELD_FOR_REVIEW or CORRUPTED_FILE move;
+    a damaged ZIP leaves Uploads only once quiet, and nothing ever overwrites a file. The move is one rename,
+    checked like move_archive. Returns (the ZIP's path afterwards, the issue reason, where it went: '-> FOLDER'
+    when it moved, or 'stays ...').
+    """
+    source = Path(source)
+    folder, found = hold_folder(error), upload_root(source, cfg)
+    reason = str(error)
+    if isinstance(error, ZipDamaged):
+        if found is None:
+            reason = f"Cut short or damaged ZIP ({error.kind}); replace it with a fresh copy"
+        elif found[0] == UPLOADS and not quiet(source):
+            return source, (f"Damaged or still-copying ZIP ({error.kind}); checked again at the next run, and moved "
+                            f"to {CORRUPTED} once unchanged for an hour"), "stays (still copying?)"
+        else:
+            reason = (f"Cut short or damaged ZIP ({error.kind}); get a fresh copy into Uploads, and delete this one "
+                      "once the fresh copy is prepared"
+                      + (" (its session is not converted while this copy waits)" if label else ""))
+    if folder is None or found is None or source.is_symlink():
+        return source, reason, "stays"
+    if found[0] == folder:
+        return source, reason, f"stays in {folder}"
+    destination = cfg.uploads / folder / source.relative_to(found[1])
+    if os.path.lexists(destination):
+        return (source, f"{reason}; a ZIP with this name already waits in {folder}; compare the two and delete one",
+                f"stays (a ZIP with this name already waits in {folder})")
+    if dry_run:
+        return source, reason, f"-> {folder}"
+    try:
+        fsutil.owned(source, cfg.uploads)
+        fsutil.owned(destination, cfg.uploads / folder)
+        if fsutil.signature(source) != fingerprint:
+            return source, reason, "stays (it changed while being checked; checked again at the next run)"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        # The folders share the filesystem of Uploads: a failed rename is never replaced by a copy.
+        fsutil.retry_locked(lambda: source.rename(destination))
+    except (OSError, ValueError) as e:
+        return source, reason, f"stays (could not move it to {folder}: {type(e).__name__}; the next run tries again)"
+    return destination, reason, f"-> {folder}"
+
+
+def moved_state(state, old, new):
+    """State event fields that move a set-aside ZIP's issue and cached sources entry to its new path."""
+    event = {"clear_issues": ["prepare:" + str(old)], "drop_sources": [str(old)]}
+    cached = state.data["sources"].get(str(old))
+    if cached:
+        event["sources"] = [dict(cached, path=str(new))]
+    return event
+
+
+def record_hold(cfg, state, logger, source, error, sid, label, fingerprint, moves):
+    """A hold found by the coordinator (naming or planning): set the ZIP aside (not in a dry run) and record
+    its issue at the path it has afterwards; returns (path, reason, where).
+
+    The rename comes first and the state event right after it. A run killed in between leaves the issue at the
+    old path: the next run finds the ZIP at its new path, checks it again there (no cache entry matches that
+    path), and the stale-issue cleanup at the end of planning clears the old issue.
+    """
+    path, reason, where = set_aside(source, error, cfg, fingerprint, label, cfg.dry_run)
+    if where.startswith("stays (could not"):
+        logger.warning("Held %s %s", source, where)
+    if cfg.dry_run:
+        return path, reason, where
+    issue = hold_issue("prepare:" + str(path), sid, label, error, path, reason)
+    if path != source:
+        moves.append((source, path))
+        logger.info("MOVED %s -> %s", source.relative_to(cfg.uploads).as_posix(),
+                    path.relative_to(cfg.uploads).as_posix())
+        state.checkpoint(dict(moved_state(state, source, path), issues=[issue]))
+    elif state.data["issues"].get(issue["key"]) != issue:
+        state.checkpoint({"issues": [issue]})
+    return path, reason, where
+
+
 def discover(cfg):
-    """ZIP paths under SubjectsSorted (accepted, canonical) and Uploads (incoming)."""
+    """ZIP paths under SubjectsSorted (accepted, canonical), Uploads (incoming), then HELD_FOR_REVIEW and
+    CORRUPTED_FILE (held; checked again every run like incoming ZIPs, after them)."""
     result = []
-    for root in (cfg.uploads / "SubjectsSorted", cfg.uploads / "Uploads"):
+    for root in (cfg.uploads / "SubjectsSorted", cfg.uploads / UPLOADS, cfg.uploads / HELD, cfg.uploads / CORRUPTED):
         for folder, dirs, files in os.walk(root, followlinks=False):
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (Path(folder) / d).is_symlink())
             for name in sorted(files):
@@ -117,14 +293,14 @@ def extract_archive(source, stage, stop=None, accept_multi_study=False):
     files, series, study_keys, dates, seen = [], {}, set(), set(), {}
     skipped, pixel_bytes, repeated = 0, 0, 0
     with zipfile.ZipFile(source) as archive:
+        refuse_encrypted(archive)
         members = archive.infolist()
         for number, member in enumerate(members, 1):
             if stop is not None and stop.is_set():
                 raise InterruptedError("Preparation interrupted")
             if member.is_dir():
                 continue
-            parts = member.filename.replace("\\", "/").split("/")
-            if "ddv" in [p.lower() for p in parts] or Path(member.filename).suffix.lower() in SKIP_EXT:
+            if skipped_member(member):
                 skipped += 1
                 continue
             # Where a refused object is, without its name: member paths can carry patient names (P8).
@@ -143,6 +319,8 @@ def extract_archive(source, stage, stop=None, accept_multi_study=False):
                 f.seek(0)
                 try:
                     ds = pydicom.dcmread(f, force=not magic, stop_before_pixels=True, specific_tags=DICOM_TAGS)
+                except (zipfile.BadZipFile, zlib.error):
+                    raise  # only the ZIP layer raises these: the ZIP is damaged, not the object
                 except Exception as e:
                     if magic or named:
                         raise ValueError(f"Unreadable DICOM header in archive ({where})") from e
@@ -278,22 +456,23 @@ def _remove_empty(folder):
 
 
 def remove_emptied_folders(cfg, moved, logger):
-    """Delete the folders in Uploads that moving ZIPs out of them left empty (owner request, 2026-11-24).
+    """Delete the folders that moving ZIPs out of them left empty (owner requests, 2026-11-24 and 2026-12-03).
 
-    moved: the Uploads paths this run moved ZIPs from. In each top-level Uploads folder they came from,
-    every empty folder is deleted, deepest first, then the top-level folder itself if nothing is left.
-    A folder holding any file (a held ZIP, desktop.ini, notes) stays, as do hidden folders, links and
-    Uploads itself.
+    moved: the paths this run moved ZIPs from, in Uploads, HELD_FOR_REVIEW or CORRUPTED_FILE (to SubjectsSorted,
+    or set aside). In each top-level folder they came from, every empty folder is deleted, deepest first, then
+    the top-level folder itself if nothing is left. A folder holding any file (a held ZIP, desktop.ini, notes)
+    stays, as do hidden folders, links, and Uploads, HELD_FOR_REVIEW and CORRUPTED_FILE themselves.
     """
-    uploads, tops = cfg.uploads / "Uploads", set()
+    tops = set()
     for path in map(Path, moved):
-        parts = path.relative_to(uploads).parts if path.is_relative_to(uploads) else ()
-        if len(parts) > 1:  # a ZIP directly in Uploads leaves no folder behind
-            tops.add(uploads / parts[0])
+        found = upload_root(path, cfg)
+        parts = path.relative_to(found[1]).parts if found else ()
+        if len(parts) > 1:  # a ZIP directly in one of the folders leaves no folder behind
+            tops.add(found[1] / parts[0])
     for top in sorted(tops):
         removed = _remove_empty(top)
         if removed:
-            logger.info("Removed %s empty folder%s left in %s after its ZIPs moved to SubjectsSorted",
+            logger.info("Removed %s empty folder%s left in %s after ZIPs moved out of it",
                         removed, "" if removed == 1 else "s", top)
 
 
@@ -343,20 +522,22 @@ def prepare_one(candidate, previous, cfg, stop=None):
         elif valid_previous and previous["archive_sha256"] == digest and not (cfg.force_reextract and is_canonical):
             event["outcome"] = "duplicate"
         else:
-            check_free_space(source, cfg.work, cfg.dicoms)
             accept = key in cfg.accept_multi_study or bool((previous or {}).get("accepted_multi_study"))
             try:
+                check_free_space(source, cfg.work, cfg.dicoms)
                 inventory = extract_archive(source, stage, stop, accept)
-            except (zipfile.BadZipFile, RuntimeError) as e:
-                # zipfile's messages name the member, and member paths can carry patient names (P8).
-                raise ValueError(f"Damaged or unreadable ZIP ({type(e).__name__}); member names are not "
-                                 "reported") from None
+            except NotImplementedError:
+                raise ValueError(UNSUPPORTED) from None  # a RuntimeError, but the ZIP is not damaged
+            except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as e:
+                # A hold, set aside in CORRUPTED_FILE once quiet. zipfile's messages name the member, and member
+                # paths can carry patient names (P8), so only the error type is kept.
+                raise damage(e) from None
             if fsutil.signature(source) != fingerprint:
                 raise ValueError("Upload changed during extraction; wait for transfer completion")
             if valid_previous and not is_canonical:
                 if inventory["content_sha256"] != previous["content_sha256"]:
-                    raise HoldError("Different DICOM contents for an existing session; ZIP retained in Uploads. "
-                                    "Use an explicit _2 session or resolve the conflict")
+                    raise HoldError("Different DICOM contents for an existing session; use an explicit _2 session "
+                                    "or resolve the conflict")
                 event["outcome"] = "duplicate"
             else:
                 if destination.exists() and not (destination / receipts.RECEIPT).exists():
@@ -407,12 +588,23 @@ def prepare_one(candidate, previous, cfg, stop=None):
     except Exception as e:
         held, interrupted = isinstance(e, HoldError), isinstance(e, InterruptedError)
         outcome = "held" if held else "interrupted" if interrupted else "failed"
-        event.update(outcome=outcome, note=str(e))
+        path, reason, where = active_source, str(e), "stays"
+        if held:
+            # The worker sets its own holds aside. The coordinator saves this event right after: see
+            # record_hold for a run killed in between.
+            path, reason, where = set_aside(active_source, e, cfg, fingerprint, label)
+        note = reason if path == active_source else f"{reason}; moved to {path}"
+        event.update(outcome=outcome, note=note + (f" ({where})" if where.startswith("stays (could not") else ""))
         event.pop("session", None)
-        issue_key = "prepare:" + str(active_source)
+        if path != active_source:
+            # The issue and the cached sources entry follow the ZIP.
+            event["clear_issues"].append("prepare:" + str(active_source))
+            event["drop_sources"] = [str(active_source)]
+            event["set_aside"] = [str(active_source), str(path)]
+        issue_key = "prepare:" + str(path)
         event["clear_issues"].append(issue_key)
-        event["issues"] = [hold_issue(issue_key, sid, label, e, active_source)]
-        event["source"] = {"path": str(active_source), "signature": fingerprint, "key": key, "outcome": outcome,
+        event["issues"] = [hold_issue(issue_key, sid, label, e, path, reason)]
+        event["source"] = {"path": str(path), "signature": fingerprint, "key": key, "outcome": outcome,
                             "against": previous.get("archive_sha256", "") if previous else "", "version": config.SCHEMA_VERSION}
         if not previous and not held:
             event["session"] = {"subject_id": sid, "date": date, "label": label, "status": outcome, "version": config.SCHEMA_VERSION}
@@ -421,30 +613,41 @@ def prepare_one(candidate, previous, cfg, stop=None):
     return event
 
 
-def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None):
+def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, stop=None, moves=None):
     """Work items per subject.
 
     skip: unnamed ZIPs the naming step held or (in a dry run) would rename.
-    held: a list that collects (subject, path, reason) for each held ZIP, for the dry-run summary.
+    held: a list that collects (subject, path, reason, where) for each held ZIP, for the dry-run summary.
+    stop: the run's stop event, checked between ZIPs; a stop ends planning (the caller then starts no work).
+    moves: a list that collects (old path, new path) for each held ZIP set aside.
     """
     tasks, counts = {}, {"cached": 0, "held": 0}
     held = [] if held is None else held
+    moves = [] if moves is None else moves
     recovering = recovery.blocked_keys(state)
     discovered = discover(cfg)
+    progress = reports.Progress(logger, "Planning", len(discovered), "ZIPs checked")
 
-    def hold(reason):
+    def hold(path, reason, where="stays"):
         counts["held"] += 1
-        held.append((sid, source, reason))
+        held.append((sid, path, reason, where))
 
-    for source in discovered:
+    for number, source in enumerate(discovered):
+        if stop is not None and stop.is_set():
+            return tasks, counts  # the stale-issue cleanup below waits for a run that plans everything
+        progress(number)
         if source in skip:
             continue
         issue_key = "prepare:" + str(source)
         sid = label = ""
+        fingerprint = None
         try:
             if source.is_symlink():
                 raise ValueError("Symbolic-link ZIPs are not accepted")
-            sid, date, label = roster.parse_name(source.name)
+            try:
+                sid, date, label = roster.parse_name(source.name)
+            except ValueError as e:
+                raise HoldError(str(e)) from None
             key = f"{sid}/{label}"
             if cfg.sessions is not None and key not in cfg.sessions:
                 continue
@@ -454,14 +657,14 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None):
             unchanged = cached.get("signature") == fingerprint and cached.get("version") == config.SCHEMA_VERSION
             valid = prior.get("status") == "ready" and prior.get("extraction", {}).get("root") == str(cfg.dicoms / "Subjects" / sid / label) and receipts.fast_valid(prior["extraction"], "extract", cfg.audit)
             if not cfg.force_reextract and unchanged:
+                issue = state.data["issues"].get(issue_key)
                 if valid and str(source) == prior.get("archive") and fingerprint == prior.get("archive_signature"):
-                    issue = state.data["issues"].get(issue_key)
                     if cfg.audit or (issue or {}).get("zip_changed"):
                         # --audit catches an edit that kept the size and mtime (Q3), in dry runs too (P7).
                         # An open changed-ZIP hold is checked the same way until the bytes match again.
-                        if fsutil.sha256(source) != prior.get("archive_sha256"):
+                        if fsutil.sha256(source, stop) != prior.get("archive_sha256"):
                             if (issue or {}).get("zip_changed"):
-                                hold(issue.get("reason", ""))
+                                hold(source, issue.get("reason", ""))
                                 continue
                             raise ZipChanged(AUDIT_HOLD)
                     if issue and not cfg.dry_run:
@@ -470,9 +673,13 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None):
                         state.checkpoint({"clear_issues": [issue_key]})
                     counts["cached"] += 1
                     continue
-                if cached.get("outcome") == "held" and key not in cfg.accept_multi_study | cfg.accept_date_mismatch:
-                    # Not hashed again until the ZIP changes; its issue stays open.
-                    hold(state.data["issues"].get(issue_key, {}).get("reason", "held at an earlier run; see issues.csv"))
+                if (cached.get("outcome") == "held" and issue
+                        and key not in cfg.accept_multi_study | cfg.accept_date_mismatch):
+                    # Not hashed again until the ZIP changes; its issue stays open. It is set aside here when
+                    # it was held in Uploads: by a version before 0.4.0, or while it was still copying. Without
+                    # its open issue the cache is not trusted (the ZIP left this path and came back, or a run
+                    # was killed right after setting it aside), and the ZIP is checked again.
+                    hold(*record_hold(cfg, state, logger, source, held_error(issue), sid, label, fingerprint, moves))
                     continue
                 if cached.get("against", "") == prior.get("archive_sha256", "") and cached.get("outcome") in ("duplicate", "failed"):
                     if (cached["outcome"] == "duplicate" and valid) or (cached["outcome"] == "failed" and not cfg.retry_failed):
@@ -481,18 +688,24 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None):
             # Only ZIPs about to be worked on are checked against the roster: an issue on a cached ZIP
             # could never clear, and convert checks the roster again before converting.
             if sid not in ids or ((sid, date) not in pairs and not cfg.allow_unlisted_dates):
-                raise ValueError(UNLISTED)
+                raise HoldError(UNLISTED)
             if key in recovering:
-                # A folder crash recovery would not touch waits for a person (Q12).
-                hold(f"unresolved crash-recovery issue for {key}; see issues.csv")
+                # A folder crash recovery would not touch waits for a person (Q12); the ZIP itself is fine.
+                hold(source, f"unresolved crash-recovery issue for {key}; see issues.csv")
                 logger.warning("Held %s: unresolved crash-recovery issue for %s; see issues.csv", source, key)
                 continue
             tasks.setdefault(sid, []).append((source, sid, date, label, fingerprint))
+        except InterruptedError:  # an OSError: the stop arrived during --audit hashing
+            return tasks, counts
         except (OSError, ValueError) as e:
-            hold(str(e))
-            logger.warning("Held %s: %s", source, e)
-            if not cfg.dry_run:
-                state.checkpoint({"issues": [hold_issue(issue_key, sid, label, e, source)]})
+            if fingerprint is None:
+                try:
+                    fingerprint = fsutil.signature(source)
+                except OSError:
+                    pass  # it cannot be set aside: set_aside compares the signature first
+            path, reason, where = record_hold(cfg, state, logger, source, e, sid, label, fingerprint, moves)
+            logger.warning("Held %s: %s", path, reason)
+            hold(path, reason, where)
     if not cfg.dry_run:
         # Removed/renamed incoming conflicts must not remain permanently unresolved.
         stale = [k for k, v in state.data["issues"].items() if k.startswith("prepare:") and v.get("path") and not Path(v["path"]).exists()]
@@ -518,7 +731,8 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None):
 def dry_run_summary(tasks, counts, held, names):
     """The block that ends prepare --dry-run: what would happen, then everything a person should look at.
 
-    held: [(subject, path, reason)]; names: [(subject, path, new name, note)] proposed by the naming step.
+    held: [(subject, path, reason, where)], where is '-> HELD_FOR_REVIEW', '-> CORRUPTED_FILE' or 'stays ...';
+    names: [(subject, path, new name, note)] proposed by the naming step.
     """
     rule = "=" * 72
     checks = [n for n in names if n[3]]
@@ -528,9 +742,12 @@ def dry_run_summary(tasks, counts, held, names):
              f"  {counts['cached']:>5}  already prepared (no work)",
              f"  {len(held):>5}  HELD: not prepared until fixed (listed below)"]
     if held:
+        to_review, to_corrupted = (sum(h[3] == f"-> {folder}" for h in held) for folder in (HELD, CORRUPTED))
+        lines.append(f"         {to_review} -> {HELD}, {to_corrupted} -> {CORRUPTED}, "
+                     f"{len(held) - to_review - to_corrupted} stay where they are")
         lines += ["", "", f"HELD ({len(held)})"]
-        for sid, path, reason in sorted(held, key=lambda h: (h[0], str(h[1]))):
-            lines += ["", f"  {sid or '?'}  {path}", f"        {reason}"]
+        for sid, path, reason, where in sorted(held, key=lambda h: (h[0], str(h[1]))):
+            lines += ["", f"  {sid or '?'}  {path}", f"        {reason}", f"        {where}"]
     if checks:
         lines += ["", "", f"CHECK THESE NAMES ({len(checks)}: near dates, extra sessions, re-exports)"]
         for sid, path, name, note in sorted(checks, key=lambda n: (n[0], n[2])):

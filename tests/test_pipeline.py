@@ -13,7 +13,7 @@ import pytest
 
 from mri_dicom_pipeline import classify, config, convert, fsutil, locks, nifti, prepare
 from mri_dicom_pipeline.state import State
-from support import archive, call, dicom_bytes, state
+from support import archive, call, dicom_bytes, set_aside_path, state
 
 
 def test_prepare_incremental_and_suffix(project, tmp_path, monkeypatch):
@@ -48,7 +48,7 @@ def test_duplicates_and_conflicts_are_cached(project, tmp_path, monkeypatch):
     assert repack.exists()
     changed = archive(project, 'conflict/S001_20260725.zip', dicom_bytes(tmp_path, 7))
     assert call(project, 'prepare') == 2
-    assert changed.exists()
+    assert set_aside_path(project, changed).exists()  # held for review, and cached there
     monkeypatch.setattr(prepare, 'prepare_one', lambda *a: pytest.fail('Cached conflict retried'))
     assert call(project, 'prepare') == 2
 

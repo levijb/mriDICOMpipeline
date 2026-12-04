@@ -1,13 +1,14 @@
 {
  "catalog": "cleanup",
- "description": "The Uploads/ cleanup layouts A-K (TG-CLN, R-NAM-10). A layout lists what sits below DicomUploads/Uploads/ before prepare: ZIPs built from this file's sessions, plain and hidden files, empty folders, and a link (a junction on Windows, a symbolic link on Linux) whose target <tmp>/outside/target/ contains one empty folder sub/. 'after_present' and 'after_absent' are relative to DicomUploads/ (or <tmp>/). Expected results follow the owner's D-14 statement with the OQ-13 answer and the README of the commit under test. P only.",
+ "description": "The Uploads/ cleanup layouts A-K (TG-CLN, R-NAM-10). A layout lists what sits below DicomUploads/Uploads/ (for layouts L and M, below HELD_FOR_REVIEW/ or CORRUPTED_FILE/, from 0.4.0) before prepare: ZIPs built from this file's sessions, plain and hidden files, empty folders, and a link (a junction on Windows, a symbolic link on Linux) whose target <tmp>/outside/target/ contains one empty folder sub/. 'after_present' and 'after_absent' are relative to DicomUploads/ (or <tmp>/). Expected results follow the owner's D-14 statement with the OQ-13 answer and the README of the commit under test. P only.",
  "protocols_from": [
   "structural",
   "naming"
  ],
  "sources": {
   "D-14": "round 4 spec D-14 and R-NAM-10 (owner's statement of the cleanup, with the OQ-13 answer of 2026-11-24)",
-  "README-CLEAN": "README, Uploads and canonical ZIPs (folder cleanup, commit 4d8a362)"
+  "README-CLEAN": "README, Uploads and canonical ZIPs (folder cleanup, commit 4d8a362)",
+  "README-HELD": "README, Held ZIPs (held ZIPs set aside in HELD_FOR_REVIEW/ and CORRUPTED_FILE/, 0.4.0; owner request 2026-12-03)"
  },
  "exams": [
   {
@@ -151,16 +152,17 @@
     "R-NAM-10": {
      "outcome": {
       "after_absent": [
-       "Uploads/b1/S803"
+       "Uploads/b1/S803",
+       "Uploads/b1/S804",
+       "Uploads/b1"
       ],
       "after_present": [
-       "Uploads/b1",
-       "Uploads/b1/S804",
-       "Uploads/b1/S804/y.zip"
+       "Uploads",
+       "HELD_FOR_REVIEW/b1/S804/y.zip"
       ]
      },
      "oracle": "P",
-     "source": "D-14 (y is held: unlisted date)"
+     "source": "D-14; README-HELD (y is held for an unlisted date and set aside in HELD_FOR_REVIEW/, so its folders empty too)"
     }
    }
   },
@@ -366,7 +368,8 @@
        "uid_series": 2,
        "protocol": "NAM_SMALL"
       }
-     ]
+     ],
+     "corrupt": "truncate"
     }
    ],
    "layout": [
@@ -384,7 +387,7 @@
       ]
      },
      "oracle": "P",
-     "source": "D-14 (no ZIP moved: nothing removed)"
+     "source": "D-14; README-HELD (no ZIP moved: nothing removed; the held ZIP is damaged and new, so it may still be copying and stays in Uploads)"
     }
    }
   },
@@ -529,6 +532,100 @@
      },
      "oracle": "P",
      "source": "D-14 (links and junctions are entries; never followed; their targets untouched)"
+    }
+   }
+  },
+  {
+   "id": "CLN-13-L",
+   "uid_exam": 813,
+   "family": "cleanup",
+   "roster_rows": [
+    [
+     "S813",
+     "11/20/2026"
+    ]
+   ],
+   "sessions": [
+    {
+     "label": "20261120",
+     "upload_path": "HELD_FOR_REVIEW/b1/S813/x.zip",
+     "study_date": "20261120",
+     "series": [
+      {
+       "uid_series": 2,
+       "protocol": "NAM_SMALL"
+      }
+     ]
+    }
+   ],
+   "layout": [
+    {
+     "zip": "20261120"
+    }
+   ],
+   "expected": {
+    "R-NAM-10": {
+     "outcome": {
+      "after_absent": [
+       "HELD_FOR_REVIEW/b1/S813/x.zip",
+       "HELD_FOR_REVIEW/b1/S813",
+       "HELD_FOR_REVIEW/b1"
+      ],
+      "after_present": [
+       "HELD_FOR_REVIEW",
+       "SubjectsSorted/S813/S813_20261120.zip",
+       "Uploads"
+      ]
+     },
+     "oracle": "P",
+     "source": "D-14; README-HELD (a ZIP waiting in HELD_FOR_REVIEW/ that can now be prepared is named, prepared and sorted; the folders it leaves empty go, HELD_FOR_REVIEW/ itself stays)"
+    }
+   }
+  },
+  {
+   "id": "CLN-14-M",
+   "uid_exam": 814,
+   "family": "cleanup",
+   "roster_rows": [
+    [
+     "S814",
+     "11/20/2026"
+    ]
+   ],
+   "sessions": [
+    {
+     "label": "20261120",
+     "upload_path": "CORRUPTED_FILE/b1/S814/x.zip",
+     "study_date": "20261120",
+     "series": [
+      {
+       "uid_series": 2,
+       "protocol": "NAM_SMALL"
+      }
+     ]
+    }
+   ],
+   "layout": [
+    {
+     "zip": "20261120"
+    }
+   ],
+   "expected": {
+    "R-NAM-10": {
+     "outcome": {
+      "after_absent": [
+       "CORRUPTED_FILE/b1/S814/x.zip",
+       "CORRUPTED_FILE/b1/S814",
+       "CORRUPTED_FILE/b1"
+      ],
+      "after_present": [
+       "CORRUPTED_FILE",
+       "SubjectsSorted/S814/S814_20261120.zip",
+       "Uploads"
+      ]
+     },
+     "oracle": "P",
+     "source": "D-14; README-HELD (a ZIP waiting in CORRUPTED_FILE/ that can now be prepared is named, prepared and sorted; the folders it leaves empty go, CORRUPTED_FILE/ itself stays)"
     }
    }
   }
