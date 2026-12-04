@@ -468,6 +468,35 @@ def test_real_converter_select_native_t1_and_reformat(project, tmp_path, real_dc
     assert (t1_row['outcome'], t1_row['family'], t1_row['series_numbers']) == ('selected', 'T1_3D_IRGRE', '3')
 
 
+def test_real_converter_select_leaves_the_t1s_reslice_and_overlay_mask_in_niftis(project, tmp_path, real_dcm2niix):
+    """0.5.0: the T1 folder holds the scan and its sidecar only. Its overlay mask (_ROI1) and a Siemens XA style
+    reslice (no MPR token, so a map linked to the scan, fate selected_derived) stay in Niftis/; the reports say why."""
+    study, frame = generate_uid(), generate_uid()
+    t1 = {'MRAcquisitionType': '3D', 'ScanningSequence': ['GR'], 'SequenceVariant': ['SS'], 'ScanOptions': ['IR_GEMS'],
+          'RepetitionTime': 6.0, 'EchoTime': 2.4, 'InversionTime': 450.0, 'FlipAngle': 13.0, 'FrameOfReferenceUID': frame,
+          'AcquisitionTime': '100500', 'AcquisitionMatrix': [0, 16, 16, 0], 'InPlanePhaseEncodingDirection': 'ROW',
+          'ImageType': ['ORIGINAL', 'PRIMARY', 'OTHER'], **GE}
+    _, native = mr_series(tmp_path, slices=20, study=study, description='SAG 3D T1 BRAVO', series_number=3, rows=16,
+                          columns=16, fields=t1, overlay=True)
+    reslice_type = ['DERIVED', 'PRIMARY', 'M', 'NONE', 'PARALLEL']
+    _, reslice = mr_series(tmp_path, slices=20, study=study, description='AX T1 RESLICE', series_number=301,
+                           rows=16, columns=16, fields=dict(t1, ImageType=reslice_type))
+    archive_objects(project, 'S001_20260725.zip', native + reslice)
+    assert call(project, 'prepare') == 0
+    assert call(project, 'convert', '--dcm2niix-bin', real_dcm2niix) == 0
+    assert list((project / 'Niftis/Subjects/S001/20260725').rglob('*_ROI1.nii.gz'))
+    assert run_select(project, tmp_path) == 0
+    out = project / 'Selected/Subjects/S001/20260725'
+    assert sorted(p.name.endswith('.nii.gz') for p in (out / 'T1').iterdir()) == [False, True]  # the scan and its .json
+    with (project / 'Selected/selection_volumes.csv').open(newline='') as f:
+        volumes = {r['series_number']: r for r in csv.DictReader(f)}
+    assert (volumes['3']['fate'], volumes['3']['selected_path'].split('/')[0]) == ('selected', 'T1')
+    assert (volumes['301']['kind'], volumes['301']['fate'], volumes['301']['export_status'],
+            volumes['301']['export_reason']) == ('map', 'selected_derived', 'omitted', 'derived_not_exported')
+    omitted = json.loads((out / 'selection.json').read_text())['omitted']
+    assert sorted(o['reason'] for o in omitted) == ['companion_not_exported', 'derived_not_exported']
+
+
 def test_real_converter_duplicate_copies_pass_the_image_check(project, tmp_path, real_dcm2niix):
     """Two series with the same pixel data under different SeriesNumber and SeriesInstanceUID: one acquisition
     saved twice. The copy's AcquisitionTime is 0.5 s later (still one acquisition identity), so dcm2niix writes

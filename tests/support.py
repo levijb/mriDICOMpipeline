@@ -235,6 +235,9 @@ Switches (environment variables):
   FAKE_CONVERTER_KEEP     folder to copy the raw .nii output into
   FAKE_CONVERTER_OVERLAY  also write <volume>_ROI1.nii, a mask with no sidecar, as dcm2niix does
                           for a DICOM overlay plane
+  FAKE_CONVERTER_COMPANIONS  comma-separated <series number>:<suffix> pairs, for example
+                          "3:_Eq_1,3:_Tilt_1": also write <volume><suffix>.nii with no sidecar, as dcm2niix
+                          does for an evenly resampled (_Eq_1) or tilt-corrected (_Tilt_1) copy
   FAKE_CONVERTER_XA       write the SeriesTime for %j, as dcm2niix does for Siemens XA images
                           exported as classic DICOM (its issue 394)
   FAKE_CONVERTER_DIMS     realistic output for selection tests: dims (Columns, Rows, images in the
@@ -287,9 +290,13 @@ for uid, ds in series.items():
     elif mark == 'voxels':
         data = struct.pack('<h', int(ds.get('SeriesNumber', 1))) * voxels
     (out / (stem + '.nii')).write_bytes(bytes(h) + data)
+    for pair in filter(None, os.environ.get('FAKE_CONVERTER_COMPANIONS', '').split(',')):
+        number, _, suffix = pair.partition(':')
+        if number == str(ds.get('SeriesNumber', 1)):
+            (out / (stem + suffix + '.nii')).write_bytes(bytes(h) + data)
     if os.environ.get('FAKE_CONVERTER_OVERLAY'):
         struct.pack_into('<hh', h, 70, 2, 8)  # uint8
-        (out / (stem + '_ROI1.nii')).write_bytes(bytes(h) + bytes([1, 0, 0, 0]))
+        (out / (stem + '_ROI1.nii')).write_bytes(bytes(h) + bytes([1]) + bytes(voxels - 1))  # sized like the volume
     sidecar = {'SeriesDescription': str(ds.get('SeriesDescription', '')), 'PatientName': 'FAKE_PRIVATE_NAME',
                'PatientID': 'FAKE_PRIVATE_ID', 'AccessionNumber': 'FAKE_PRIVATE_ACCESSION',
                'SeriesNumber': int(ds.get('SeriesNumber', 1)), 'EchoTime': 0.03,

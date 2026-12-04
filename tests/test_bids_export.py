@@ -9,8 +9,8 @@ from pydicom.uid import generate_uid
 import pytest
 
 from support import run_with_crash
-from test_selection import (DIRECTIONS, DWI, FLAIR, T1, convert_sessions, digest, first_study, rows, second_study,
-                            select, series, tree, write_profile)
+from test_selection import (DERIVED_SERIES, DIRECTIONS, DWI, FLAIR, STRUCTURAL_EXTRAS, SWI, T1, convert_sessions,
+                            digest, exam, first_study, rows, second_study, select, series, tree, write_profile)
 
 P = 'sub-S001_ses-20260725'
 SESSION = 'BIDS/sub-S001/ses-20260725'
@@ -42,8 +42,6 @@ def bids_exam(tmp_path, repeat=False, post=False):
     return objects
 
 
-SWI = {'MRAcquisitionType': '3D', 'ScanningSequence': ['GR'], 'RepetitionTime': 40.0, 'EchoTime': 20.0,
-       'FlipAngle': 15.0}
 TOF = {'MRAcquisitionType': '3D', 'ScanningSequence': ['GR'], 'RepetitionTime': 22.0, 'EchoTime': 3.4,
        'FlipAngle': 18.0}
 
@@ -171,6 +169,31 @@ def test_susceptibility_and_angiography_names(project, tmp_path, converter):
     status = {v['series_number']: v['export_status'] for v in rows(project / 'BIDS/selection_volumes.csv')}
     assert [status[n] for n in ('20', '21', '22', '23', '24', '30', '31')] == \
         ['standard', 'standard', 'conventional', 'conventional', 'conventional', 'standard', 'standard']
+
+
+def test_structural_runs_export_one_image_and_name_what_they_leave_out(project, tmp_path, converter, monkeypatch):
+    """The reslice, secondary image and projection of the T1 and FLAIR are omitted with the default layout's reason
+    (derived_not_exported, formerly no_bids_mapping); the DWI trace and the processed SWI are still exported. No
+    exported file differs from 0.4.0: a structural run was already one file."""
+    monkeypatch.setenv('FAKE_CONVERTER_OVERLAY', '1')
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': exam(tmp_path, extra=DERIVED_SERIES)})
+    assert select(project, tmp_path, '--bids', '--publish') == 0
+    out = project / SESSION
+    assert [f for f in tree(out / 'anat') if f.endswith('.nii.gz')] == sorted(
+        f'{P}_{s}.nii.gz' for s in ('T1w', 'FLAIR', 'T2w', 'acq-swi_part-mag_T2starw', 'acq-swi_part-phase_T2starw',
+                                    'acq-swi_swi'))
+    assert [f for f in tree(out / 'dwi') if f.endswith('.nii.gz')] == [f'{P}_dwi.nii.gz', f'{P}_trace.nii.gz']
+    volumes = {v['series_number']: v for v in rows(project / 'BIDS/selection_volumes.csv')}
+    for number in STRUCTURAL_EXTRAS:
+        v = volumes[number]
+        assert (v['fate'], v['selected_path'], v['export_status'], v['export_reason'], v['published']) == \
+            ('selected_derived', '', 'omitted', 'derived_not_exported', '')
+    assert [volumes[n]['export_status'] for n in ('3', '5', '901', '22')] == \
+        ['standard', 'standard', 'standard', 'conventional']
+    manifest = sidecar(out / '.selection.json')
+    reasons = {Path(o['source']).name: o['reason'] for o in manifest['omitted']}
+    assert {reasons[Path(volumes[n]['source']).name] for n in STRUCTURAL_EXTRAS} == {'derived_not_exported'}
+    assert reasons[Path(volumes['3']['source']).name[:-7] + '_ROI1.nii.gz'] == 'companion_not_exported'
 
 
 def test_two_sessions_on_one_date_are_one_bids_session(project, tmp_path, converter):

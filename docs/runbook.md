@@ -118,20 +118,6 @@ they are too.
   not a hold). List its members in order (`python -m zipfile -l <ZIP>`),
   find member N, and export that session again. The reason never shows
   member names, because they can contain patient names.
-* **`prepare:` issue, "Subject/date absent from reference CSV".** A named ZIP
-  whose subject, or whose ZIP-name date, `sessions.csv` does not list. It
-  waits in `HELD_FOR_REVIEW/`. The reason puts the ZIP-name date beside the
-  DICOM StudyDate and the subject's listed date nearest the name's date, for
-  example `ZIP-name date 20261108; DICOM StudyDate 20261107 (listed for
-  S001); nearest listed date for S001: 20261107 (1 day away)`. There the
-  name is the mistake: rename the ZIP to `S001_20261107.zip` where it waits.
-  When the two dates agree and the date is missing from `sessions.csv`, add
-  it there (or rerun with `--allow-unlisted-dates`). `S001 is not in the
-  reference CSV` means the subject is missing; `no StudyDate in the headers`
-  means only the name can tell the date. The headers are read once per ZIP
-  (cached in `Reports/.naming_cache.json`) and the reason is rebuilt at every
-  run, so it follows `sessions.csv`. A ZIP found damaged while its headers are
-  read waits in `CORRUPTED_FILE/` instead, as any damaged ZIP does.
 * **`prepare:` issue on an unnamed ZIP.** The ZIP waits unnamed in
   `HELD_FOR_REVIEW/`, in its subject's folder. "not listed for this subject":
   add the date to `sessions.csv`, or rerun with `--allow-unlisted-dates`.
@@ -159,9 +145,6 @@ they are too.
   wrong, rename the ZIP to the right date where it waits and rerun; the old
   issue clears itself. If the name is right,
   accept it: `mri-dicom-pipeline prepare --accept-date-mismatch S001/20260725`.
-  The reason ends by saying whether the DICOM date is listed for the subject
-  (`; 20260801 is listed for S001`): when it is, the ZIP name is likely the
-  mistake.
 * **`prepare:` issue, "share a SOP Instance UID but have different bytes".**
   The export contains conflicting copies of an image. Re-export the session
   and upload the new ZIP as a new `_N` session.
@@ -468,12 +451,6 @@ changes. Install it and run the usual commands:
 * With `--bids` no exported file changes: a structural run was already one
   file. The reason on a structural scan's derived images reads
   `derived_not_exported` instead of `no_bids_mapping`.
-* The first `prepare` rewrites the reason of every named ZIP held as
-  "Subject/date absent from reference CSV" so that it shows the DICOM
-  StudyDate: it reads each one's header sample once and caches it. A ZIP held
-  for a date mismatch before 0.5.0 is not read again while it is unchanged, so
-  it keeps its reason until it is renamed or replaced; new date-mismatch holds
-  say whether the DICOM date is listed.
 
 ## Upgrading to 0.4.0
 

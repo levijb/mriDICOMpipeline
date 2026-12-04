@@ -35,8 +35,9 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # SELECTOR_VERSION is in every selection manifest, so changing it republishes every visit. It is built from
 # SELECTION_RELEASE, not from the package version: set SELECTION_RELEASE to the release's package version
 # whenever a change can alter what select writes (decisions, manifests, exported files, the decision columns
-# of the reports). A release that changes none of these, such as 0.4.0 (prepare only), keeps it.
-SELECTION_RELEASE = "0.3.0"
+# of the reports). A release that changes none of these, such as 0.4.0 (prepare only), keeps it. 0.5.0: a
+# structural role folder holds one image (rules.withheld).
+SELECTION_RELEASE = "0.5.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",
@@ -364,14 +365,36 @@ def _dump(data):
 COPY_FATES = {"selected", "selected_derived", "companion", "kept"}
 
 
-def copied(v, fate, profile):
+def copied(v, fate, profile, withheld=None):
     """True when a volume goes into the output folder: a listed modality, and its selection or, with
-    extras, also its alternatives in OTHER/ (owner decision 2026-11-18: no extras by default)."""
+    extras, also its alternatives in OTHER/ (owner decision 2026-11-18: no extras by default).
+
+    withheld (rules.withheld): volumes a structural role folder does not hold; they are copied only with
+    extras, into OTHER/<role>/ (export_folder). Without it, every volume a selection brings counts, as
+    the BIDS plan takes them (it omits the withheld ones with their reason).
+    """
     if v.role is None:
         return profile["extras"] and profile["modalities"] is None
     if not rules.listed(v.role, profile):
         return False
-    return fate["fate"] in COPY_FATES or profile["extras"]
+    return fate["fate"] in COPY_FATES and v not in (withheld or {}) or profile["extras"]
+
+
+def export_folder(v, fate, withheld):
+    """The folder a copied volume goes to: OTHER/<role>/ for one its structural role folder does not hold
+    (copied only with extras), else its fate's folder."""
+    return "OTHER/" + v.role if v in withheld else fate["folder"]
+
+
+def held_by_structural_folder(v, fate, withheld):
+    """True for the one image a structural role folder holds; nothing is copied beside it but its sidecar."""
+    return fate["folder"] in rules.ONE_IMAGE_ROLES and fate["fate"] in ("selected", "selected_derived") \
+        and v not in withheld
+
+
+def exported_companions(v, fate, withheld):
+    """The companions copied beside a volume: none beside a structural image (no _ROI, _Eq, _Tilt or _ADC)."""
+    return [] if held_by_structural_folder(v, fate, withheld) else v.companions
 
 
 def _roles(decisions, profile):
@@ -384,24 +407,34 @@ def _roles(decisions, profile):
     return roles
 
 
-def _manifest(subject, label, sessions, session, decisions, fates, conversions, profile, digest_profile):
+def _manifest(subject, label, sessions, session, decisions, fates, conversions, profile, digest_profile, withheld):
+    """What a visit folder holds. omitted lists, as in the BIDS manifest, the files a structural role folder does
+    not hold: withheld volumes that were not copied, and the companions of its image (companion_not_exported)."""
     roles = _roles(decisions, profile)
-    files = []
+    files, omitted = [], []
     for v in session.volumes:
         fate = fates[v]
-        if not copied(v, fate, profile):
+        if not copied(v, fate, profile, withheld):
+            if v in withheld and rules.listed(v.role, profile):
+                omitted.append({"source": v.relpath, "reason": withheld[v]})
             continue
-        files.append({"path": _new_name(subject, label, fate["folder"], v, ".nii.gz"), "source": v.relpath,
+        folder = export_folder(v, fate, withheld)
+        files.append({"path": _new_name(subject, label, folder, v, ".nii.gz"), "source": v.relpath,
                       "source_sha256": v.sha256, "role": v.role or "", "fate": fate["fate"]})
+        exported = exported_companions(v, fate, withheld)
         for c in v.companions:
-            files.append({"path": _new_name(subject, label, fate["folder"], v, _suffix(v, c)),
-                          "source": str(Path(v.relpath).parent.as_posix() + "/" + Path(c["name"]).name),
+            source = str(Path(v.relpath).parent.as_posix() + "/" + Path(c["name"]).name)
+            if c not in exported:
+                omitted.append({"source": source, "reason": "companion_not_exported"})
+                continue
+            files.append({"path": _new_name(subject, label, folder, v, _suffix(v, c)), "source": source,
                           "source_sha256": c["sha256"], "role": v.role or "", "fate": fate["fate"]})
     return {"profile": profile["name"], "profile_version": profile["version"], "profile_sha256": digest_profile,
             "selector_version": SELECTOR_VERSION, "subject_id": subject, "session": label,
             "sessions": [{"session": s, "conversion_receipt_id": c.get("receipt_id")}
                          for s, c in zip(sessions, conversions)],
-            "roles": roles, "files": sorted(files, key=lambda f: f["path"])}
+            "roles": roles, "files": sorted(files, key=lambda f: f["path"]),
+            "omitted": sorted(omitted, key=lambda f: f["source"])}
 
 
 def _suffix(v, companion):
@@ -437,20 +470,21 @@ def _bids_manifest(subject, label, sessions, plan, decisions, conversions, profi
             "omitted": sorted(omitted, key=lambda f: f["source"])}
 
 
-def _default_outputs(cfg, subject, label, chosen, fates, profile):
+def _default_outputs(cfg, subject, label, chosen, fates, profile, withheld):
     outputs = []
     for v in chosen:
         fate = fates[v]
+        folder = export_folder(v, fate, withheld)
         source = cfg.niftis / v.relpath
         nifti_folder = cfg.niftis / Path(*Path(v.relpath).parts[:3])  # Subjects/<id>/<its own session>
-        outputs.append(("copy", _new_name(subject, label, fate["folder"], v, ".nii.gz"), source, v.sha256))
-        for c in v.companions:
-            outputs.append(("copy", _new_name(subject, label, fate["folder"], v, _suffix(v, c)),
+        outputs.append(("copy", _new_name(subject, label, folder, v, ".nii.gz"), source, v.sha256))
+        for c in exported_companions(v, fate, withheld):
+            outputs.append(("copy", _new_name(subject, label, folder, v, _suffix(v, c)),
                             nifti_folder / c["name"], c["sha256"]))
         added = {"selection_role": v.role or "", "selection_fate": fate["fate"],
                  "selection_candidate_id": fate["candidate_id"], "selection_profile": profile["name"],
                  "source_nifti": v.relpath}
-        outputs.append(("sidecar", _new_name(subject, label, fate["folder"], v, ".json"),
+        outputs.append(("sidecar", _new_name(subject, label, folder, v, ".json"),
                         source.with_name(source.name[:-7] + ".json"), v.json_sha256,
                         lambda raw, added=added: dict(json.loads(raw), **added)))
     return outputs
@@ -489,10 +523,11 @@ def publish_session(cfg, subject, label, sessions, session, decisions, fates, co
     """
     if plan is None:
         destination = cfg.output / "Subjects" / subject / label
-        chosen = [v for v in session.volumes if copied(v, fates[v], profile)]
+        withheld = rules.withheld(decisions, fates)
+        chosen = [v for v in session.volumes if copied(v, fates[v], profile, withheld)]
         manifest = _dump(_manifest(subject, label, sessions, session, decisions, fates, conversions, profile,
-                                   digest_profile))
-        outputs = _default_outputs(cfg, subject, label, chosen, fates, profile)
+                                   digest_profile, withheld))
+        outputs = _default_outputs(cfg, subject, label, chosen, fates, profile, withheld)
         outputs.append(("bytes", "selection.json", manifest))
         layout = {}
     else:
@@ -583,11 +618,11 @@ def cleanup_output(cfg, logger):
                 logger.warning("Could not clean up %s: %s", p, e)
 
 
-def _role_rows(subject, label, sessions, decisions, fates, prov, profile):
+def _role_rows(subject, label, sessions, decisions, fates, prov, profile, withheld):
     rows = []
-    counts = {}
+    counts = {}  # n_files: the volumes filed in each role folder, so 1 for a structural selection
     for v, fate in fates.items():
-        if fate["fate"] in COPY_FATES:
+        if fate["fate"] in COPY_FATES and v not in withheld:
             counts[fate["folder"]] = counts.get(fate["folder"], 0) + 1
     for role in rules.REPORT_ROLES:
         if not rules.listed(role, profile):
@@ -737,7 +772,10 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
             accepted_partial=any(conversion.get("accepted_errors") for conversion in conversions),
             same_image=image_comparer(cfg, logger, key, cost))
         review += sum(d["outcome"] == "review_required" for r, d in decisions.items() if rules.listed(r, profile))
-        chosen = [v for v in session.volumes if copied(v, fates[v], profile)]
+        withheld = rules.withheld(decisions, fates)
+        # The BIDS plan takes every volume a selection brings and omits the withheld ones with their reason; the
+        # default layout copies only the others (and, with extras, the withheld ones into OTHER/<role>/).
+        chosen = [v for v in session.volumes if copied(v, fates[v], profile, None if cfg.bids else withheld)]
         plan, plan_error = None, ""
         if cfg.bids:
             try:
@@ -752,7 +790,7 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
         if missing:
             for d in decisions.values():
                 d["warnings"] = sorted(set(d["warnings"]) | {"session_incomplete"})
-        role_rows += _role_rows(subject, label, sessions, decisions, fates, prov, profile)
+        role_rows += _role_rows(subject, label, sessions, decisions, fates, prov, profile, withheld)
         entries = {id(e["volume"]): e for e in plan or ()}
         chosen_ids = {id(v) for v in chosen}
         planned = []  # rows whose file is in the plan: published only once the visit is in the root
@@ -770,8 +808,11 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
                         row["published"] = False
                         planned.append(row)
             else:
-                path = _new_name(subject, label, fate["folder"], v, ".nii.gz") if id(v) in chosen_ids else ""
+                path = _new_name(subject, label, export_folder(v, fate, withheld), v, ".nii.gz") \
+                    if id(v) in chosen_ids else ""
                 row = _volume_row(subject, label, v, fate, info, path)
+                if v in withheld:  # the default layout's export columns name only what the one-image rule holds back
+                    row.update(export_status="" if path else "omitted", export_reason=withheld[v])
             volume_rows.append(row)
         outcome_text = ", ".join(f"{role}={decisions[role]['outcome']}" for role in rules.REPORT_ROLES
                                  if decisions[role]["outcome"] != "missing" and rules.listed(role, profile))

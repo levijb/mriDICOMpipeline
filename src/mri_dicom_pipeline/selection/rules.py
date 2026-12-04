@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 
-from .identity import KEPT_ROLES, close, native_sampling, native_text
+from .identity import KEPT_ROLES, close, family_role, native_sampling, native_text
 
 # 2: rotated 3D slice counts, vendor sequence conventions (2026-11-19). 3: round 4 phase 4 (2026-11-25): the SWI
 # token is derived, acquisition join order, duplicates need one role, no SWI_PHASE candidates, the no-parent
@@ -907,6 +907,45 @@ def _fate(v, decisions, info, partners, selected_groups, excluded_groups):
     else:
         folder = "OTHER/" + v.role
     return {"fate": fate, "folder": folder, "candidate_id": candidate}
+
+
+# ---- what a structural role folder holds (6.6, 0.5.0) ---------------------------------------------------------
+
+# A structural role folder holds one image, the acquired scan (owner decision 2026-12-04). The other roles keep
+# their derived volumes and companions: their maps are often what people use.
+ONE_IMAGE_ROLES = frozenset({"T1", "T1_POST", "T2", "FLAIR"})
+
+
+def structural_image(acq):
+    """The one volume of a selected structural acquisition that its role folder holds and BIDS exports (design
+    section 11): its first magnitude echo whose own family names the acquisition's role, else its primary.
+
+    The PD echo of a dual-echo PD/T2 chosen by an override is then left out, although it is the acquisition's
+    primary (5.5; R4-F-034). Of a multi-echo T1 only the first echo is kept, and of a magnitude with a saved phase
+    only the magnitude.
+    """
+    role = "T1" if acq.role in ("T1", "T1_POST") else acq.role
+    mags = [m for m in acq.members if m.part != "phase"] or acq.members
+    named = sorted((m for m in mags if family_role(m.family) == role),
+                   key=lambda m: (m.te is None, m.te or 0, m.relpath))
+    return named[0] if named else acq.primary
+
+
+def withheld(decisions, fates):
+    """{volume: reason} for the volumes whose fate would put them in a structural role folder that the folder does
+    not hold (6.6): every derived volume (reslices, projections, secondary images, other maps),
+    derived_not_exported, and every other member of the selected acquisition (other echoes, phase parts),
+    secondary_echo.
+
+    Decisions and fates are unchanged: only what is copied changes. A kept structural volume (a profile with
+    "reduce": false) is not withheld.
+    """
+    images = {structural_image(d["winner"]) for role, d in decisions.items()
+              if role in ONE_IMAGE_ROLES and d["winner"] is not None and hasattr(d["winner"], "primary")}
+    return {v: "derived_not_exported" if fate["fate"] == "selected_derived" else "secondary_echo"
+            for v, fate in fates.items()
+            if fate["folder"] in ONE_IMAGE_ROLES and fate["fate"] in ("selected", "selected_derived")
+            and v not in images}
 
 
 def role_facts(d):
