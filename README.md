@@ -138,7 +138,10 @@ folders on Windows, so every spelling of such an ID is ignored, with a warning
 naming the rows. IDs equal to a Windows device name (`CON`, `PRN`, `AUX`,
 `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, in any case) are rejected. IDs without
 dates still register the subject, but do not authorize an unlisted date.
-ZIPs with unknown IDs or dates are held for review in `HELD_FOR_REVIEW/`. For an intentionally
+ZIPs with unknown IDs or dates are held for review in `HELD_FOR_REVIEW/`. The reason puts the
+ZIP-name date beside the DICOM StudyDate (and whether that date is listed for the subject) and the
+subject's nearest listed date, so it shows whether to correct the reference or the ZIP name; the
+headers are read once per ZIP. For an intentionally
 unlisted date belonging to a known ID, pass `--allow-unlisted-dates` to both
 commands or update the reference. `prepare` checks the reference only for ZIPs
 it is about to work on; `convert` checks every session again before converting
@@ -235,7 +238,8 @@ space.
 Header dates are cross-checks only. A StudyDate that differs from the
 ZIP-name date by up to `--date-tolerance` days (default 2) is recorded as a
 warning. A StudyDate further away holds the ZIP until its name is corrected,
-or until the date is accepted with `--accept-date-mismatch SUBJECT/SESSION`.
+or until the date is accepted with `--accept-date-mismatch SUBJECT/SESSION`;
+the reason says whether the StudyDate is listed for the subject.
 `prepare --date-tolerance 0` holds any difference; a larger value widens the
 window for both this check and the naming of unnamed ZIPs.
 Subject identity never comes from patient identification fields or a matching
@@ -411,22 +415,36 @@ Each published session looks like this:
 
 ```text
 Selected/Subjects/S001/20260725/
-  T1/  T1_POST/  T2/  FLAIR/  GRE/   one acquisition each
+  T1/  T1_POST/  T2/  FLAIR/  one image each: the selected scan and its .json
+  GRE/        one acquisition
   DWI/        the diffusion source with .bval/.bvec (and any _ADC companion
               or reverse phase-encode b0 scan that belongs to it)
   ADC/  EADC/ scanner maps computed from that DWI source
   SWI/  SWI_PHASE/  SWI_MINIP/  QSM/  the selected susceptibility acquisition,
               its phase images and the products made from it
   LOCALIZER/  MRA/  MRV/  PERFUSION/  every volume (no selection rules yet)
-  OTHER/<modality>/     with --extras: reformats, alternatives and excluded volumes
+  OTHER/<modality>/     with --extras: reformats, alternatives, excluded volumes and
+                        what a structural folder leaves out
   OTHER/UNCLASSIFIED/   with --extras: volumes no rule could place
   selection.json
 ```
 
-* **One acquisition can be several files:** its echoes, its magnitude and
-  phase images, its gradient files. Scanner products (ADC, minIP, the
-  processed SWI image) join their own folder only when the acquisition they
-  were made from is the one selected. When the export holds no scan of the
+* **A structural folder holds one image.** `T1/`, `T1_POST/`, `T2/` and
+  `FLAIR/` each hold the selected scan and its sidecar, so a script that
+  takes `T1/*.nii.gz` gets one file. Scanner reslices, projections and
+  secondary images of the scan stay in `Niftis/`, and so do its other echoes
+  and its phase image (of a dual-echo PD/T2 the T2 echo is copied, of a
+  multi-echo T1 the first echo; its combined image is a scanner product and
+  stays too) and dcm2niix's `_ROI`, `_Eq` and `_Tilt` companions. The
+  decisions are the same: `selection_volumes.csv` lists each volume left out
+  with its fate, `export_status` `omitted` and `export_reason`
+  (`derived_not_exported` or `secondary_echo`), and `selection.json` lists
+  them and the companions under `omitted`. `--extras` copies the volumes to
+  `OTHER/<modality>/`.
+* **Elsewhere one acquisition can be several files:** its echoes, its
+  magnitude and phase images, its gradient files. Scanner products (ADC,
+  minIP, the processed SWI image) join their own folder only when the
+  acquisition they were made from is the one selected. When the export holds no scan of the
   kind a product is made from (an ADC without any diffusion series), the
   product is selected on its own if it is the only one of its kind:
   `selected_fallback` with `decided_by` `no_parent`. Two or more go to
@@ -441,8 +459,9 @@ Selected/Subjects/S001/20260725/
   grid), diffusion directions and b-value, phase images and echo count.
   Scans below the consensus tier (a 2D T1, a 5 mm FLAIR) are selected as
   `selected_fallback` unless `--no-fallback` is given.
-* **Nothing is guessed.** Repeats of one protocol, maps that cannot be tied to
-  a unique source among the scans present, and missing evidence that could
+* **Nothing is guessed.** Repeats of one protocol, scanner products (ADC,
+  minIP, processed SWI, QSM) that cannot be tied to a unique source among the
+  scans present, and missing evidence that could
   change the choice give `review_required`. The folder then stays empty until
   a reviewer decides in `selection_overrides.csv` (see the runbook).
   Duplicate copies (one acquisition saved under two series numbers, usually
@@ -469,7 +488,7 @@ What to select and copy:
 | `--output-root DIR` | reports and sessions go to DIR (default `PROJECT_ROOT/Selected`), for example a new analysis project |
 | `--subjects CSV` | only subjects in the CSV's `subject_id` column (or `--subject-column`) |
 | `--modalities T1,FLAIR` | only these folders are selected, reported and copied (folder names, any letter case). SWI brings its phase images; scanner maps such as ADC must be listed to be copied |
-| `--extras` | also copy the scans that were not selected, into `OTHER/<modality>/` (and `OTHER/UNCLASSIFIED/` when no modalities are listed); off by default |
+| `--extras` | also copy the scans that were not selected, and the volumes a structural folder leaves out, into `OTHER/<modality>/` (and `OTHER/UNCLASSIFIED/` when no modalities are listed); off by default |
 | `--complete-only` | publish a session only when every modality in `--modalities` has a selection |
 
 Requirements (a scan that fails one cannot be selected; when none passes,
@@ -508,7 +527,8 @@ hash in the reports; use one output folder per set of criteria.
 `source_not_ready`), with
 the deciding rule, the runner-up, reasons, warnings and the winner's
 facts. `selection_volumes.csv` has one row per volume, with its role, its
-acquisition, its fate and the folder it went to. `select` exits 0 when
+acquisition, its fate and the folder it went to; for a volume a structural
+folder leaves out, `export_status` and `export_reason` say why. `select` exits 0 when
 nothing needs attention and 2 when a role needs review, a session could not
 be evaluated (other than not yet converted), or a publication was refused.
 It never writes to `DicomExtracted/`, `Niftis/` or the pipeline state, and
@@ -566,8 +586,9 @@ BIDS/
   listed in `.bidsignore`.
 * **Not exported:** localizers, perfusion, unclassified scans, a structural
   scan's other echoes (of a dual-echo PD/T2 chosen as T2, the T2 echo is
-  exported and the PD echo is not), and dcm2niix's `_Eq`, `_ROI` and `_Tilt`
-  companions.
+  exported and the PD echo is not) and its reslices, projections and
+  secondary images (`derived_not_exported`, as in the default layout), and
+  dcm2niix's `_Eq`, `_ROI` and `_Tilt` companions.
   `selection_volumes.csv` gives each file's `export_status` in the plan
   (`standard`, `conventional` or `omitted`) and `export_reason`. Its
   `published` column is `true` only when this run left the file in the root

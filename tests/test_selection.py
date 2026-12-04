@@ -34,6 +34,8 @@ DWI = {'MRAcquisitionType': '2D', 'ScanningSequence': ['EP', 'SE'], 'RepetitionT
        'FlipAngle': 90.0, 'ImageComments': json.dumps({
            'bval': [0] + [1000] * 6, 'bvec': [[0] + [d[i] for d in DIRECTIONS] for i in range(3)],
            'sidecar': {'PhaseEncodingDirection': 'j-'}})}
+SWI = {'MRAcquisitionType': '3D', 'ScanningSequence': ['GR'], 'RepetitionTime': 40.0, 'EchoTime': 20.0,
+       'FlipAngle': 15.0}
 # Synthetic series are 10 x 10 x 10 mm, so the coverage screen is switched off.
 TEST_PROFILE = {'roles': {role: {'min_extent_mm': None} for role in ('T1', 'T1_POST', 'T2', 'FLAIR')}}
 
@@ -597,7 +599,111 @@ def test_scanner_requirements(project, tmp_path, converter):
     assert select(project, tmp_path, '--field-strength', 'three') == 2
 
 
-# ---- Upgrading from 0.3.0 (held-ZIP round) ------------------------------------------------------------
+# ---- One image per structural folder (0.5.0) ------------------------------------------------------------
+
+# Scanner derivatives of the selected scans, as in the first real publish: a Siemens XA reslice of the T1 (no MPR
+# token, so a map) and a secondary image of it, and a projection of the FLAIR. The roles that keep their
+# derivatives get some too: a trace image of the DWI, and an SWI with its phase and processed image.
+DERIVED_SERIES = [
+    (301, 'AX T1 RESLICE', '100500', dict(T1, ImageType=['DERIVED', 'PRIMARY', 'M', 'NONE', 'PARALLEL'])),
+    (302, 'T1 SECONDARY', '100500', dict(T1, ImageType=['DERIVED', 'SECONDARY', 'OTHER'])),
+    (501, 'FLAIR PROJECTION', '101000', dict(FLAIR, ImageType=['DERIVED', 'PRIMARY', 'PROJECTION IMAGE'])),
+    (901, 'DWI TRACE', '102000', dict({k: v for k, v in DWI.items() if k != 'ImageComments'},
+                                      ImageType=['DERIVED', 'PRIMARY', 'DIFFUSION', 'TRACEW'])),
+    (20, 'AX SWI', '103000', dict(SWI, ImageType=['ORIGINAL', 'PRIMARY', 'M'])),
+    (21, 'AX SWI', '103000', dict(SWI, ImageType=['ORIGINAL', 'PRIMARY', 'P'])),
+    (22, 'AX SWI', '103100', dict(SWI, ImageType=['DERIVED', 'PRIMARY', 'SWI']))]
+STRUCTURAL_IMAGES = {'T1': '3', 'FLAIR': '5', 'T2': '7'}  # role: series number of the acquired scan
+STRUCTURAL_EXTRAS = ('301', '302', '501')
+
+
+def files_in(root, folder):
+    """The file names directly in one folder of a published visit."""
+    return sorted(p.name for p in (root / folder).iterdir() if p.is_file()) if (root / folder).is_dir() else []
+
+
+def volumes_by_series(project, output='Selected'):
+    return {v['series_number']: v for v in rows(project / output / 'selection_volumes.csv')}
+
+
+def test_structural_folders_hold_one_image_and_other_roles_keep_their_derivatives(project, tmp_path, converter,
+                                                                                 monkeypatch):
+    """T1/, FLAIR/ and T2/ hold the acquired scan and its sidecar only: the reslice, the secondary image and the
+    projection stay in Niftis/, and so do the scan's _ROI and _Tilt companions. Their fates are unchanged; the
+    reports name why each was left out. DWI/, SWI/ and the kept localizer keep their derivatives and companions.
+    With --extras the withheld volumes go to OTHER/<role>/."""
+    monkeypatch.setenv('FAKE_CONVERTER_OVERLAY', '1')
+    monkeypatch.setenv('FAKE_CONVERTER_COMPANIONS', '2:_Tilt_1,3:_Tilt_1')
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': exam(tmp_path, extra=DERIVED_SERIES)})
+    assert select(project, tmp_path, '--publish') == 0
+    out, volumes, files = project / SELECTED, volumes_by_series(project), set(tree(project / SELECTED))
+    for role, number in STRUCTURAL_IMAGES.items():
+        image = volumes[number]
+        assert (image['fate'], image['export_status'], image['export_reason']) == ('selected', '', '')
+        stem = Path(image['selected_path']).name[:-7]
+        assert files_in(out, role) == [stem + '.json', stem + '.nii.gz']
+        assert (out / image['selected_path']).read_bytes() == (project / 'Niftis' / image['source']).read_bytes()
+    assert [volumes[n]['kind'] for n in STRUCTURAL_EXTRAS] == ['map', 'map', 'projection']
+    for number in STRUCTURAL_EXTRAS:
+        v = volumes[number]
+        assert (v['fate'], v['selected_path'], v['export_status'], v['export_reason']) == \
+            ('selected_derived', '', 'omitted', 'derived_not_exported')
+    for number, folder, fate in (('9', 'DWI', 'selected'), ('901', 'DWI', 'selected_derived'),
+                                 ('20', 'SWI', 'selected'), ('21', 'SWI_PHASE', 'selected'),
+                                 ('22', 'SWI', 'selected_derived'), ('2', 'LOCALIZER', 'kept')):
+        v = volumes[number]
+        assert (v['fate'], v['export_status'], v['export_reason']) == (fate, '', '')
+        stem = v['selected_path'][:-7]
+        assert stem.startswith(folder + '/') and {stem + s for s in ('.nii.gz', '.json', '_ROI1.nii.gz')} <= files
+    assert {volumes['9']['selected_path'][:-7] + s for s in ('.bval', '.bvec')} <= files
+    assert volumes['2']['selected_path'][:-7] + '_Tilt_1.nii.gz' in files
+    decided = roles(project)
+    assert [decided[('S001', '20260725', r)]['n_files'] for r in ('T1', 'FLAIR', 'T2', 'DWI', 'SWI')] == \
+        ['1', '1', '1', '2', '2']
+    manifest = json.loads((out / 'selection.json').read_text())
+    left_out = {(Path(volumes[n]['source']).name, 'derived_not_exported') for n in STRUCTURAL_EXTRAS}
+    left_out |= {(Path(volumes[n]['source']).name[:-7] + suffix, 'companion_not_exported')
+                 for n, suffix in (('3', '_ROI1.nii.gz'), ('3', '_Tilt_1.nii.gz'), ('5', '_ROI1.nii.gz'),
+                                   ('7', '_ROI1.nii.gz'))}
+    assert {(Path(o['source']).name, o['reason']) for o in manifest['omitted']} == left_out
+    assert not {f['source'] for f in manifest['files']} & {o['source'] for o in manifest['omitted']}
+    assert select(project, tmp_path, '--publish', '--extras') == 0
+    volumes = volumes_by_series(project)
+    for number, role in zip(STRUCTURAL_EXTRAS, ('T1', 'T1', 'FLAIR')):
+        v = volumes[number]
+        assert v['selected_path'].startswith(f'OTHER/{role}/') and (v['fate'], v['export_status'], v['export_reason']) \
+            == ('selected_derived', '', 'derived_not_exported')
+        assert (out / (v['selected_path'][:-7] + '_ROI1.nii.gz')).is_file()
+    for role in STRUCTURAL_IMAGES:
+        assert sum(name.endswith('.nii.gz') for name in files_in(out, role)) == 1
+
+
+def test_an_override_of_a_structural_scan_copies_one_image(project, tmp_path, converter, monkeypatch):
+    """A choose row fills a structural folder as an automatic pick does. This T1 has dcm2niix's _Eq_1 copy, so only
+    an override can select it (uneven_spacing): its folder then holds the original and its sidecar, while the _Eq_1
+    copy and the reslice stay in Niftis/. The kept localizer still gets its _Eq_1 copy."""
+    monkeypatch.setenv('FAKE_CONVERTER_COMPANIONS', '2:_Eq_1,3:_Eq_1')
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': exam(tmp_path, extra=DERIVED_SERIES[:1])})
+    assert select(project, tmp_path, '--publish') == 0
+    t1 = roles(project)[('S001', '20260725', 'T1')]
+    assert (t1['outcome'], t1['reasons']) == ('no_eligible_candidate', 'uneven_spacing(1)')
+    volumes = volumes_by_series(project)
+    (project / 'selection_overrides.csv').write_text(
+        'subject_id,session,role,action,candidate_id\n' f"S001,20260725,T1,choose,{volumes['3']['candidate_id']}\n")
+    assert select(project, tmp_path, '--publish') == 0
+    t1, volumes, out = roles(project)[('S001', '20260725', 'T1')], volumes_by_series(project), project / SELECTED
+    assert (t1['outcome'], t1['decided_by'], t1['n_files']) == ('selected', 'override', '1')
+    stem = Path(volumes['3']['selected_path']).name[:-7]
+    assert files_in(out, 'T1') == [stem + '.json', stem + '.nii.gz']
+    assert (volumes['301']['fate'], volumes['301']['export_status'], volumes['301']['export_reason']) == \
+        ('selected_derived', 'omitted', 'derived_not_exported')
+    manifest = json.loads((out / 'selection.json').read_text())
+    omitted = {(Path(o['source']).name, o['reason']) for o in manifest['omitted']}
+    assert (Path(volumes['3']['source']).name[:-7] + '_Eq_1.nii.gz', 'companion_not_exported') in omitted
+    assert volumes['2']['selected_path'][:-7] + '_Eq_1.nii.gz' in tree(out)
+
+
+# ---- Upgrading from 0.3.0 (held-ZIP round; 0.4.0 select writes what 0.3.0 wrote) ----------------------
 
 # main at the 0.3.0 release, before the held-ZIP round. CI checks out the full history (fetch-depth 0), as the
 # R4-DST tests need, so there this test fails instead of skipping when the commit is missing.
@@ -605,9 +711,10 @@ RELEASE_0_3_0 = '827f23c'
 
 
 def test_selector_version_does_not_follow_the_package_version():
-    """0.4.0 changed prepare only, so every selection manifest keeps 0.3.0+rules4 and nothing is republished."""
-    assert selection.SELECTION_RELEASE == '0.3.0'
-    assert selection.SELECTOR_VERSION == '0.3.0+rules4'
+    """SELECTOR_VERSION comes from SELECTION_RELEASE, not the package version: 0.4.0 changed prepare only and kept
+    0.3.0+rules4; 0.5.0 changes what select copies (one image per structural folder), so it is 0.5.0+rules4."""
+    assert selection.SELECTION_RELEASE == '0.5.0'
+    assert selection.SELECTOR_VERSION == '0.5.0+rules4'
 
 
 def release_0_3_0(tmp_path):
@@ -639,29 +746,52 @@ def run_0_3_0(env, tmp_path, phase, project, *extra):
     assert result.returncode == 0, (phase, result.stdout[-3000:], result.stderr[-3000:])
 
 
-def test_upgrade_from_0_3_0_rehashes_reconverts_and_republishes_nothing(project, tmp_path, converter, monkeypatch,
-                                                                       capsys):
-    """After the 0.3.0 release prepared, converted and published (both layouts), 0.4.0 hashes no
-    ZIP, converts no session and reports every visit unchanged; the published folders keep their bytes."""
+def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(project, tmp_path, converter,
+                                                                          monkeypatch, capsys):
+    """After the 0.3.0 release prepared, converted and published (both layouts), 0.5.0 hashes no ZIP and converts
+    no session. Its manifests name 0.5.0+rules4, so each visit is republished once: every image, sidecar, gradient
+    file and BIDS dataset file keeps its bytes, and the T1 reslice that 0.3.0 copied into T1/ is gone. The next
+    run reports every visit unchanged."""
     env = release_0_3_0(tmp_path)
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
-        archive_objects(project, name, exam(tmp_path))
+        archive_objects(project, name, exam(tmp_path, extra=DERIVED_SERIES[:1]))
     profile = write_profile(tmp_path)
     run_0_3_0(env, tmp_path, 'prepare', project)
     run_0_3_0(env, tmp_path, 'convert', project, '--dcm2niix-bin', converter)
     run_0_3_0(env, tmp_path, 'select', project, '--profile', profile, '--publish')
     run_0_3_0(env, tmp_path, 'select', project, '--profile', profile, '--bids', '--publish')
     published = {root: digest(project / root) for root in ('Selected', 'BIDS')}
+    reslices = set()
+    for v in rows(project / 'Selected/selection_volumes.csv'):
+        if v['series_number'] == '301':
+            stem = f"Subjects/{v['subject_id']}/{v['session']}/{v['selected_path'][:-7]}"
+            reslices |= {stem + '.nii.gz', stem + '.json'}
+    assert len(reslices) == 4 and all('/T1/' in p for p in reslices)  # 0.3.0 copied each visit's reslice
     hashed, original = [], fsutil.sha256
     monkeypatch.setattr(fsutil, 'sha256', lambda *args, **kwargs: hashed.append(args[0]) or original(*args, **kwargs))
     assert call(project, 'prepare') == 0
     assert hashed == []
-    monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.4.0 converted a session again'))
+    monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.5.0 converted a session again'))
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
+    log_path = project / 'Reports/pipeline.log'
+    seen = len(log_path.read_text(encoding='utf-8'))
     capsys.readouterr()
     for layout in ((), ('--bids',)):
         assert select(project, tmp_path, *layout, '--publish') == 0
         assert 'evaluated=2 cached=2' in capsys.readouterr().out.split(' END ', 1)[1]
-    log = (project / 'Reports/pipeline.log').read_text(encoding='utf-8')
-    assert log.count('published=0 unchanged=2 ') == 2  # one END line per layout, from the 0.4.0 runs
-    assert {root: digest(project / root) for root in ('Selected', 'BIDS')} == published
+    assert log_path.read_text(encoding='utf-8')[seen:].count('published=2 unchanged=0 ') == 2  # one per layout
+    republished = {root: digest(project / root) for root in ('Selected', 'BIDS')}
+    # Only the reports, the manifests and the receipts change, and the reslices leave T1/.
+    rewritten = ('selection.csv', 'selection_volumes.csv', 'selection.json', '.selection.json',
+                 '.pipeline_complete.json', '.inventory.json')
+    for root in ('Selected', 'BIDS'):
+        kept = {p: h for p, h in published[root].items() if p.rsplit('/', 1)[-1] not in rewritten and p not in reslices}
+        now = {p: h for p, h in republished[root].items() if p.rsplit('/', 1)[-1] not in rewritten}
+        assert now == kept
+    manifest = json.loads((project / 'Selected/Subjects/S001/20260725/selection.json').read_text())
+    assert manifest['selector_version'] == '0.5.0+rules4'
+    seen = len(log_path.read_text(encoding='utf-8'))
+    for layout in ((), ('--bids',)):
+        assert select(project, tmp_path, *layout, '--publish') == 0
+    assert log_path.read_text(encoding='utf-8')[seen:].count('published=0 unchanged=2 ') == 2
+    assert {root: digest(project / root) for root in ('Selected', 'BIDS')} == republished

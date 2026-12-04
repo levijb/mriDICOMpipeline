@@ -19,8 +19,8 @@ import re
 import uuid
 
 from .. import __version__, fsutil, nifti, receipts
-from .identity import family_role
-from .rules import selection_role
+from . import rules
+from .rules import selection_role, structural_image
 
 EXPORTER_REVISION = 2  # 2: a visit with nothing exportable is recorded too, by its hidden files only (R4-F-003)
 # The newest release the current validator (bids-validator-deno 3.0.2) knows; 1.11.2 only fixed the text.
@@ -65,13 +65,16 @@ class PlanError(ValueError):
 def plan_visit(subject, label, chosen, fates, decisions, agent, grid):
     """One entry per chosen volume, in order: what it becomes in the BIDS tree (4.4).
 
-    chosen: the volumes the default layout copies (no extras); grid(volume): (dims, rows) of its
-    NIfTI or None. Entry keys: volume, status (standard, conventional, omitted), reason, datatype,
-    suffix, entities, extra (sidecar additions), path (inside the session folder), fate, candidate_id.
+    chosen: the volumes a selection brings to a role folder (fates selected, selected_derived, companion
+    and kept; no extras); those a structural role folder does not hold (rules.withheld) are omitted
+    with their reason, so each structural run is one file. grid(volume): (dims, rows) of its NIfTI or
+    None. Entry keys: volume, status (standard, conventional, omitted), reason, datatype, suffix,
+    entities, extra (sidecar additions), path (inside the session folder), fate, candidate_id.
     """
     if not LABEL.fullmatch(subject):
         raise PlanError(f"subject ID {subject!r} is not a BIDS label (letters and digits only)")
-    entries = [_entry(v, fates[v], agent) for v in chosen]
+    withheld = rules.withheld(decisions, fates)
+    entries = [_entry(v, fates[v], agent, withheld.get(v, "")) for v in chosen]
     _parts(entries)
     _echoes(entries)
     for e in _live(entries):
@@ -113,7 +116,7 @@ def _set(e, datatype, suffix, extra=None, **entities):
     return e
 
 
-def _entry(v, fate, agent):
+def _entry(v, fate, agent, withheld=""):
     e = {"volume": v, "status": "omitted", "reason": "", "datatype": "", "suffix": "", "entities": {}, "extra": {},
          "path": "", "fate": fate["fate"], "candidate_id": fate["candidate_id"], "gre": False}
     # Runs are numbered per acquisition: a derived group runs with its parent, a kept volume with its series.
@@ -127,6 +130,8 @@ def _entry(v, fate, agent):
     role, native = v.role, v.kind == "native"
     if role is None or role in NOT_EXPORTED:
         return _omit(e, "role_not_exported")
+    if withheld:  # not held by its structural role folder in either layout (derived_not_exported, secondary_echo)
+        return _omit(e, withheld)
     if fate["fate"] == "companion":  # a reverse phase-encoding b0 of the selected DWI (4.3)
         e["family"] = "fmap"
         direction = str(v.sidecar.get("PhaseEncodingDirection") or "")
@@ -138,7 +143,7 @@ def _entry(v, fate, agent):
     if role in STRUCTURAL or role == "DWI" and native:
         if not native:
             return _omit(e, "no_bids_mapping")
-        if v.acq is not None and v is not (v.acq.primary if role == "DWI" else _structural_echo(v.acq)):
+        if v.acq is not None and v is not (v.acq.primary if role == "DWI" else structural_image(v.acq)):
             return _omit(e, "secondary_echo")
         if role == "DWI":
             return _set(e, "dwi", "dwi")
@@ -168,17 +173,6 @@ def _entry(v, fate, agent):
                         rec="mip" if v.kind == "projection" else None)
         return _omit(e, "no_bids_mapping")
     return _omit(e, "no_bids_mapping")
-
-
-def _structural_echo(acq):
-    """The one volume of a structural acquisition that BIDS exports (design section 11): its first echo whose
-    own family names the acquisition's role, else its primary. The PD echo of a dual-echo PD/T2 chosen by an
-    override is then omitted as a secondary echo, although it is the acquisition's primary (5.5; R4-F-034)."""
-    role = "T1" if acq.role in ("T1", "T1_POST") else acq.role
-    mags = [m for m in acq.members if m.part != "phase"] or acq.members
-    named = sorted((m for m in mags if family_role(m.family) == role),
-                   key=lambda m: (m.te is None, m.te or 0, m.relpath))
-    return named[0] if named else acq.primary
 
 
 def _seconds(value):

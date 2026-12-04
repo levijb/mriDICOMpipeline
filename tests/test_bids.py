@@ -11,7 +11,7 @@ from mri_dicom_pipeline import nifti
 from mri_dicom_pipeline.selection import bids, command as selection, metadata as selection_metadata
 from mri_dicom_pipeline.selection import identity as si
 from mri_dicom_pipeline.selection import rules as sr
-from test_selection_rules import decide, dwi, ge_flair, ge_t1, ge_t2, rec, swi_parts, vol
+from test_selection_rules import decide, dwi, ge_flair, ge_t1, ge_t2, rec, reformat_of, swi_parts, vol
 
 GRID = ([10, 10, 10], [[1.0, 0, 0, 0], [0, 1.0, 0, 0], [0, 0, 1.0, 0]])
 LOG = logging.getLogger("test_bids")
@@ -198,6 +198,16 @@ def test_structural_secondary_echo_and_localizer_are_omitted():
     assert status[("T2", 80.0)] == ("standard", "")
     assert status[("T2", 101.8)] == ("omitted", "secondary_echo")
     assert status[("LOCALIZER", None)] == ("omitted", "role_not_exported")
+
+
+def test_structural_derived_volumes_are_omitted_with_the_default_layouts_reason():
+    """One file per structural run, as before 0.5.0; the reason is now derived_not_exported (rules.withheld), the
+    same in both layouts, where it was no_bids_mapping."""
+    t1 = ge_t1()
+    reslice = reformat_of(t1, "der", 301, image_type=["DERIVED", "PRIMARY", "M", "NONE", "PARALLEL"])
+    entries, _ = plan([vol(t1, "T1"), vol(reslice, "T1")])
+    assert by_key(entries) == {"t1": [(f"anat/{P}_T1w.nii.gz", "standard", "")],
+                               "der": [("", "omitted", "derived_not_exported")]}
 
 
 def test_kept_angiography_runs_only_where_names_repeat():

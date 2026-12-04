@@ -932,3 +932,99 @@ def test_session_requirements():
 def test_criteria_validation(data, message):
     with pytest.raises(ValueError, match=message):
         sr.load_profile(data)
+
+
+# ---- one image per structural folder (0.5.0) ---------------------------------------------------------------------
+
+# Scanner derivatives seen in the first publish: Siemens XA reslices carry no MPR or REFORMATTED token (kind map).
+STRUCTURAL_DERIVED = {"parallel_reslice": (["DERIVED", "PRIMARY", "M", "NONE", "PARALLEL"], "map"),
+                      "resampled_reslice": (["DERIVED", "PRIMARY", "M", "NONE", "RESAMPLED"], "map"),
+                      "projection": (["DERIVED", "PRIMARY", "PROJECTION IMAGE"], "projection"),
+                      "secondary": (["DERIVED", "SECONDARY", "OTHER"], "map")}
+
+
+@pytest.mark.parametrize("name", sorted(STRUCTURAL_DERIVED))
+@pytest.mark.parametrize("role", ["T1", "FLAIR"])
+def test_derived_volumes_of_a_structural_selection_are_withheld(name, role):
+    """Their fate stays selected_derived (decisions do not change); only the copy rule leaves them out."""
+    image_type, kind = STRUCTURAL_DERIVED[name]
+    source = ge_t1() if role == "T1" else ge_flair()
+    derived = reformat_of(source, "der", 301, image_type=image_type)
+    session, decisions, fates, _ = decide([vol(source, role), vol(derived, role)])
+    [scan], [extra] = by_series(session, source["series_key"]), by_series(session, "der")
+    assert extra.kind == kind and extra.group.parent is scan.acq
+    assert decisions[role]["winner"] is scan.acq
+    assert fates[extra] == {"fate": "selected_derived", "folder": role, "candidate_id": extra.group.id}
+    assert sr.withheld(decisions, fates) == {extra: "derived_not_exported"}
+
+
+def test_dwi_and_swi_keep_their_derived_volumes():
+    spec = dwi(dirs=30)
+    volumes = [dwi_vol(spec)]
+    for i, (image_type, _) in enumerate(STRUCTURAL_DERIVED.values()):
+        volumes.append(vol(dict(copy.deepcopy(spec[0]), series_key=f"der{i}", series_number=901 + i,
+                                image_type=image_type + ["DIFFUSION"]), "DWI"))
+    session, decisions, fates, _ = decide(volumes)
+    assert {fates[v]["fate"] for v in session.volumes if v.kind != "native"} == {"selected_derived"}
+    assert sr.withheld(decisions, fates) == {}
+    mag, vols = swi_parts()
+    processed = dict(copy.deepcopy(mag), series_key="proc", series_number=12, image_type=["DERIVED", "PRIMARY", "SWI"])
+    session, decisions, fates, _ = decide(vols + [vol(processed, "SWI")])
+    assert fate_of(session, fates, "proc") == ({"selected_derived"}, {"SWI"})
+    assert sr.withheld(decisions, fates) == {}
+
+
+def test_a_saved_phase_stays_out_of_the_structural_folder():
+    t1 = ge_t1(parts={"mag": 176, "phase": 176})
+    mag = vol(t1, "T1", image_type=["ORIGINAL", "PRIMARY", "M"])
+    phase = vol(t1, "T1", image_type=["ORIGINAL", "PRIMARY", "P"])
+    session, decisions, fates, _ = decide([mag, phase])
+    assert mag.acq is phase.acq and mag.acq.has_phase and decisions["T1"]["winner"] is mag.acq
+    assert (fates[mag]["fate"], fates[phase]["fate"]) == ("selected", "selected")
+    assert sr.structural_image(mag.acq) is mag
+    assert sr.withheld(decisions, fates) == {phase: "secondary_echo"}
+
+
+def test_an_overridden_dual_echo_pd_t2_keeps_its_t2_echo():
+    r = rec("pdt2", 4, mr_acq="2D", scan_seq=["SE"], tr_ms=3000.0, flip_deg=90.0, orientation="AX",
+            echoes=[{"te_ms": 12.0, "echo_number": 1, "n_instances": 30},
+                    {"te_ms": 96.0, "echo_number": 2, "n_instances": 50}], n_positions=50, thick_mm=3.0, step_mm=3.0,
+            extent_mm=150.0, pos_min=0.0, pos_max=147.0)
+    volumes = lambda: [vol(r, "T2", te=12.0), vol(r, "T2", te=96.0)]
+    session, decisions, *_ = decide(volumes())
+    assert decisions["T2"]["outcome"] == "review_required"
+    ov = {"T2": {"choose": session.acquisitions[0].id, "none": False, "exclude": set()}}
+    session, decisions, fates, _ = decide(volumes(), overrides=ov)
+    pd, t2 = sorted(session.volumes, key=lambda v: v.te)
+    assert (decisions["T2"]["outcome"], decisions["T2"]["decided_by"]) == ("selected", "override")
+    assert pd is t2.acq.primary and sr.structural_image(t2.acq) is t2
+    assert sr.withheld(decisions, fates) == {pd: "secondary_echo"}
+
+
+def test_a_multi_echo_t1_keeps_its_first_echo_and_withholds_the_combined_image():
+    """MEMPRAGE: the manager's decision A' (2026-12-04). The scanner's combined image is a derived map linked to
+    the echoes; it is listed in the reports, not copied."""
+    tes = (1.6, 3.5, 5.4, 7.3)
+    mem = rec("mem", 3, scan_seq=["GR", "IR"], seq_var=["SK", "SP", "MP"], tr_ms=2530.0, ti_ms=1100.0, flip_deg=7.0,
+              manufacturer="SIEMENS", echoes=[{"te_ms": t, "echo_number": i + 1, "n_instances": 176}
+                                              for i, t in enumerate(tes)])
+    rms = dict(copy.deepcopy(mem), series_key="rms", series_number=4, echoes=[], te_ms=1.6,
+               image_type=["DERIVED", "PRIMARY", "M", "ND"])
+    echoes = [vol(mem, "T1", te=t) for t in tes]
+    session, decisions, fates, _ = decide(echoes + [vol(rms, "T1")])
+    [combined] = by_series(session, "rms")
+    acq = echoes[0].acq
+    assert acq.n_echoes == 4 and decisions["T1"]["winner"] is acq and combined.group.parent is acq
+    assert {fates[v]["fate"] for v in echoes} == {"selected"} and fates[combined]["fate"] == "selected_derived"
+    assert sr.structural_image(acq) is echoes[0]
+    assert sr.withheld(decisions, fates) == {**{v: "secondary_echo" for v in echoes[1:]},
+                                             combined: "derived_not_exported"}
+
+
+def test_a_structural_role_that_keeps_every_volume_withholds_nothing():
+    t1 = ge_t1()
+    profile = sr.load_profile({"roles": {"T1": {"reduce": False}}})
+    session, decisions, fates, _ = decide([vol(t1, "T1"), vol(reformat_of(t1, "der", 301, image_type=[
+        "DERIVED", "PRIMARY", "M", "NONE", "PARALLEL"]), "T1")], profile)
+    assert decisions["T1"]["outcome"] == "kept_all" and {f["fate"] for f in fates.values()} == {"kept"}
+    assert sr.withheld(decisions, fates) == {}

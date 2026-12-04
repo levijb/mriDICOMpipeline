@@ -53,8 +53,46 @@ def days_apart(header_dates, date):
     return max(gaps)
 
 
-UNLISTED = ("Subject/date absent from reference CSV; update reference or use --allow-unlisted-dates "
-            "for known IDs")
+# The opening words of the hold of a named ZIP that the reference CSV does not list (unlisted_reason);
+# tools/realdata/held_zips_summary.py matches on them.
+UNLISTED = "Subject/date absent from reference CSV"
+
+
+def _days(a, b):
+    return abs((datetime.strptime(a, "%Y%m%d") - datetime.strptime(b, "%Y%m%d")).days)
+
+
+def listed_note(header_dates, listed, sid):
+    """'; 20261108 is listed for S001' (or 'is not listed') for each header StudyDate; '' without the subject's
+    listed dates. Tells a reviewer of a date-mismatch hold whether to rename the ZIP or accept the mismatch."""
+    if listed is None or not header_dates:
+        return ""
+    return "; " + ", ".join(f"{d} is {'' if d in listed else 'not '}listed for {sid}" for d in header_dates)
+
+
+def unlisted_reason(sid, date, header_dates, listed, known):
+    """The hold of a named ZIP whose subject or ZIP-name date the reference CSV does not list, with the DICOM
+    StudyDate beside the name's date (owner request, 2026-12-04): either may be the mistake.
+
+    header_dates: the StudyDates of the ZIP's header sample (naming.zip_facts); listed: the subject's dates in
+    the reference CSV; known: whether the subject is in it. The nearest listed date is the one nearest the
+    ZIP-name date.
+    """
+    if not header_dates:
+        dicom = "no StudyDate in the headers"
+    else:
+        dicom = f"DICOM StudyDate{'s' * (len(header_dates) > 1)} " + ", ".join(
+            d + (f" ({'' if d in listed else 'not '}listed for {sid})" if known else "") for d in header_dates)
+    if not known:
+        roster_note = f"{sid} is not in the reference CSV"
+    elif not listed:
+        roster_note = f"no dates listed for {sid}"
+    else:
+        nearest = min(listed, key=lambda d: (_days(d, date), d))
+        gap = _days(nearest, date)
+        roster_note = f"nearest listed date for {sid}: {nearest} ({gap} day{'s' * (gap != 1)} away)"
+    return (f"{UNLISTED}: ZIP-name date {date}; {dicom}; {roster_note}; update the reference CSV, rename the ZIP, "
+            "or use --allow-unlisted-dates for known IDs")
 AUDIT_HOLD = "Accepted canonical ZIP changed (found by --audit); the prepared session and its outputs are unchanged"
 ENCRYPTED = "Encrypted ZIP; upload an unencrypted export"
 UNSUPPORTED = ("The ZIP uses a compression method that cannot be read (NotImplementedError); re-export it with "
@@ -477,7 +515,10 @@ def remove_emptied_folders(cfg, moved, logger):
 
 
 def prepare_one(candidate, previous, cfg, stop=None):
-    source, sid, date, label, fingerprint = candidate
+    """Prepare one ZIP. candidate: (path, subject, ZIP-name date, label, file signature[, the subject's listed
+    dates, for the date-mismatch reason])."""
+    source, sid, date, label, fingerprint = candidate[:5]
+    listed = candidate[5] if len(candidate) > 5 else None
     key, issue_key = f"{sid}/{label}", "prepare:" + str(source)
     active_source = source
     stage = Path(tempfile.mkdtemp(prefix="prepare_", dir=cfg.work))
@@ -548,7 +589,8 @@ def prepare_one(candidate, previous, cfg, stop=None):
                     raise HoldError(f"DICOM StudyDate {', '.join(inventory['header_dates'])} is {gap} days from the "
                                     f"ZIP-name date {date} for {sid} (more than the {cfg.date_tolerance}-day "
                                     "tolerance); correct the ZIP name, or accept it with "
-                                    "--accept-date-mismatch SUBJECT/SESSION")
+                                    "--accept-date-mismatch SUBJECT/SESSION"
+                                    + listed_note(inventory["header_dates"], listed, sid))
                 if stop is not None and stop.is_set():
                     raise InterruptedError("Preparation interrupted")
                 if move_archive(source, canonical, cfg, fingerprint):
@@ -613,17 +655,39 @@ def prepare_one(candidate, previous, cfg, stop=None):
     return event
 
 
-def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, stop=None, moves=None):
-    """Work items per subject.
+def header_dates(facts, source):
+    """The StudyDates of a ZIP's header sample, read once per path and file signature (naming.Facts).
+
+    Damage found while reading holds the ZIP as damaged (ZipDamaged: it needs a fresh copy whatever its name
+    says); an encrypted member holds it as encrypted.
+    """
+    try:
+        return facts.get(source)["dates"]
+    except NotImplementedError:
+        raise ValueError(UNSUPPORTED) from None  # a RuntimeError, but the ZIP is not damaged
+    except (zipfile.BadZipFile, RuntimeError, EOFError) as e:
+        raise damage(e) from None  # damaged, or still copying: set_aside tells which
+
+
+def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, stop=None, moves=None, facts=None):
+    """Work items per subject: (path, subject, ZIP-name date, label, file signature, the subject's listed dates).
 
     skip: unnamed ZIPs the naming step held or (in a dry run) would rename.
     held: a list that collects (subject, path, reason, where) for each held ZIP, for the dry-run summary.
     stop: the run's stop event, checked between ZIPs; a stop ends planning (the caller then starts no work).
     moves: a list that collects (old path, new path) for each held ZIP set aside.
+    facts: the run's naming.Facts, shared with the naming step and saved by the caller: the header samples
+    of named ZIPs the reference CSV does not list are cached there too, so each is read once.
     """
     tasks, counts = {}, {"cached": 0, "held": 0}
     held = [] if held is None else held
     moves = [] if moves is None else moves
+    if facts is None:
+        from . import naming  # naming imports this module
+        facts = naming.Facts(cfg)
+    listed = {}
+    for listed_sid, listed_date in pairs:
+        listed.setdefault(listed_sid, set()).add(listed_date)
     recovering = recovery.blocked_keys(state)
     discovered = discover(cfg)
     progress = reports.Progress(logger, "Planning", len(discovered), "ZIPs checked")
@@ -688,13 +752,16 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, st
             # Only ZIPs about to be worked on are checked against the roster: an issue on a cached ZIP
             # could never clear, and convert checks the roster again before converting.
             if sid not in ids or ((sid, date) not in pairs and not cfg.allow_unlisted_dates):
-                raise HoldError(UNLISTED)
+                # A held ZIP is checked here again at every run (planning keeps no cache entry for it), so its
+                # reason follows the reference CSV; its headers are read once (facts).
+                raise HoldError(unlisted_reason(sid, date, header_dates(facts, source), listed.get(sid, set()),
+                                                sid in ids))
             if key in recovering:
                 # A folder crash recovery would not touch waits for a person (Q12); the ZIP itself is fine.
                 hold(source, f"unresolved crash-recovery issue for {key}; see issues.csv")
                 logger.warning("Held %s: unresolved crash-recovery issue for %s; see issues.csv", source, key)
                 continue
-            tasks.setdefault(sid, []).append((source, sid, date, label, fingerprint))
+            tasks.setdefault(sid, []).append((source, sid, date, label, fingerprint, frozenset(listed.get(sid, ()))))
         except InterruptedError:  # an OSError: the stop arrived during --audit hashing
             return tasks, counts
         except (OSError, ValueError) as e:
@@ -704,6 +771,8 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, st
                 except OSError:
                     pass  # it cannot be set aside: set_aside compares the signature first
             path, reason, where = record_hold(cfg, state, logger, source, e, sid, label, fingerprint, moves)
+            if path != source:
+                facts.move(source, path)  # its cached header sample, if any, follows it
             logger.warning("Held %s: %s", path, reason)
             hold(path, reason, where)
     if not cfg.dry_run:
