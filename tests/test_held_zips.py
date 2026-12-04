@@ -326,19 +326,25 @@ def test_zip_moves_between_the_folders_when_its_reason_changes(project, tmp_path
 
 # ---- Clashes and fresh copies ----------------------------------------------------------------
 
+UNLISTED_0802 = ('Subject/date absent from reference CSV: ZIP-name date 20260802; DICOM StudyDate 20260802 (not listed '
+                 'for S001); nearest listed date for S001: 20260801 (1 day away); update the reference CSV, rename '
+                 'the ZIP, or use --allow-unlisted-dates for known IDs')
+
+
 def test_name_clash_overwrites_nothing_and_holds_in_place(project, tmp_path):
-    waiting = folder(project, 'HELD_FOR_REVIEW') / 'batch/S001_20260802.zip'
-    waiting.parent.mkdir(parents=True)
-    waiting.write_bytes(b'another file with this name')
+    # Another export with this name already waits; from 0.5.0 its headers are read too, so it is a real ZIP (a
+    # file that is not one would now be held as damaged, in CORRUPTED_FILE).
+    waiting = zip_at(folder(project, 'HELD_FOR_REVIEW') / 'batch/S001_20260802.zip', objects(tmp_path, date='20260802'))
+    waiting_bytes = waiting.read_bytes()
     old = upload(project, 'batch/S001_20260802.zip', objects(tmp_path, date='20260802'))  # an unlisted date
     before = old.read_bytes()
     assert call(project, 'prepare') == 2
-    assert old.read_bytes() == before and waiting.read_bytes() == b'another file with this name'
+    assert old.read_bytes() == before and waiting.read_bytes() == waiting_bytes
     assert state(project)['issues'][f'prepare:{old}']['reason'] == (
-        f'{prepare.UNLISTED}; a ZIP with this name already waits in HELD_FOR_REVIEW; compare the two and delete one')
+        f'{UNLISTED_0802}; a ZIP with this name already waits in HELD_FOR_REVIEW; compare the two and delete one')
     waiting.unlink()  # compared, and one deleted
     assert call(project, 'prepare') == 2
-    assert assert_moved(project, old, waiting)['reason'] == prepare.UNLISTED
+    assert assert_moved(project, old, waiting)['reason'] == UNLISTED_0802
 
 
 def test_fresh_copy_is_prepared_while_the_broken_copy_waits(project, tmp_path, monkeypatch):
@@ -632,3 +638,95 @@ def test_each_locked_run_says_which_stage_its_unresolved_issues_belong_to(projec
     set_aside_path(project, held).unlink()
     assert call(project, 'prepare') == 0
     assert line_after_end(project, 'prepare') == 'Unresolved issues by stage: none'
+
+
+# ---- Both dates in the holds of named ZIPs (0.5.0) -----------------------------------------------------
+
+TAIL = 'update the reference CSV, rename the ZIP, or use --allow-unlisted-dates for known IDs'
+
+
+def unlisted_issue(project, path):
+    """The issue of a named ZIP the reference CSV does not list, now waiting in HELD_FOR_REVIEW."""
+    return assert_moved(project, path, set_aside_path(project, path))
+
+
+@pytest.mark.parametrize('study_date, dicom', [
+    ('20260801', 'DICOM StudyDate 20260801 (listed for S001)'),  # the name was the mistake: rename the ZIP
+    ('20260802', 'DICOM StudyDate 20260802 (not listed for S001)'),  # the dates agree: update the roster
+    ('', 'no StudyDate in the headers'),
+], ids=['dicom-date-listed', 'same-date', 'no-studydate'])
+def test_unlisted_named_zip_shows_its_dicom_date(project, tmp_path, study_date, dicom):
+    old = upload(project, 'batch/S001_20260802.zip', objects(tmp_path, date=study_date))
+    assert call(project, 'prepare') == 2
+    assert unlisted_issue(project, old)['reason'] == (
+        f'Subject/date absent from reference CSV: ZIP-name date 20260802; {dicom}; nearest listed date for S001: '
+        f'20260801 (1 day away); {TAIL}')
+
+
+def test_unlisted_named_zip_lists_several_dicom_dates(project, tmp_path):
+    old = upload(project, 'S001_20260810.zip', objects(tmp_path, date='20260801') + objects(tmp_path, date='20260803'))
+    assert call(project, 'prepare') == 2
+    assert unlisted_issue(project, old)['reason'] == (
+        'Subject/date absent from reference CSV: ZIP-name date 20260810; DICOM StudyDates 20260801 (listed for '
+        f'S001), 20260803 (not listed for S001); nearest listed date for S001: 20260801 (9 days away); {TAIL}')
+
+
+def test_subject_missing_from_the_roster_says_so(project, tmp_path):
+    old = upload(project, 'S999_20260725.zip', objects(tmp_path))
+    assert call(project, 'prepare') == 2
+    assert unlisted_issue(project, old)['reason'] == (
+        'Subject/date absent from reference CSV: ZIP-name date 20260725; DICOM StudyDate 20260725; S999 is not in '
+        f'the reference CSV; {TAIL}')
+
+
+def test_subject_listed_without_dates(project, tmp_path):
+    add_roster_row(project, 'S003', '')  # registers the ID only
+    old = upload(project, 'S003_20260725.zip', objects(tmp_path))
+    assert call(project, 'prepare') == 2
+    assert unlisted_issue(project, old)['reason'] == (
+        'Subject/date absent from reference CSV: ZIP-name date 20260725; DICOM StudyDate 20260725 (not listed for '
+        f'S003); no dates listed for S003; {TAIL}')
+
+
+@pytest.mark.parametrize('quiet', [False, True], ids=['still-copying', 'quiet'])
+def test_damage_found_reading_an_unlisted_zip_is_a_damaged_hold(project, tmp_path, monkeypatch, quiet):
+    """The header read for the reason finds the damage: the ZIP needs a fresh copy whatever its name says."""
+    if quiet:
+        monkeypatch.setattr(prepare, 'QUIET_SECONDS', 0)
+    old = truncate(upload(project, 'batch/S001_20260802.zip', objects(tmp_path, date='20260802')))
+    assert call(project, 'prepare') == 2
+    if not quiet:
+        assert old.exists() and state(project)['issues'][f'prepare:{old}']['reason'] == STILL_COPYING
+        return
+    issue = assert_moved(project, old, set_aside_path(project, old, 'CORRUPTED_FILE'))
+    assert issue['zip_damaged'] == 'BadZipFile'
+    assert issue['reason'] == f'Cut short or damaged ZIP (BadZipFile); {FRESH_COPY}{WAITS}'
+
+
+def test_unlisted_zip_headers_are_read_once_and_its_reason_follows_the_roster(project, tmp_path, monkeypatch):
+    """A held ZIP is checked against the roster at every run, but its header sample is read only once: the
+    cached entry follows it to HELD_FOR_REVIEW, keeps its file signature, and outlives the cache pruning."""
+    read, original = [], naming.zip_facts
+    monkeypatch.setattr(naming, 'zip_facts', lambda path: read.append(Path(path).name) or original(path))
+    old = upload(project, 'batch/S001_20260810.zip', objects(tmp_path, date='20260810'))
+    assert call(project, 'prepare') == 2
+    waiting = set_aside_path(project, old)
+    assert 'nearest listed date for S001: 20260801 (9 days away)' in unlisted_issue(project, old)['reason']
+    assert naming_cache(project)[str(waiting)]['dates'] == ['20260810']
+    add_roster_row(project, 'S001', '8/8/2026')  # a nearer date, still not the ZIP's
+    assert call(project, 'prepare') == 2
+    issue = state(project)['issues'][f'prepare:{waiting}']
+    assert 'nearest listed date for S001: 20260808 (2 days away)' in issue['reason']
+    assert read == ['S001_20260810.zip']  # once, across both runs
+    assert str(waiting) in naming_cache(project)
+
+
+@pytest.mark.parametrize('study_date, note', [('20260801', '20260801 is listed for S001'),
+                                              ('20260710', '20260710 is not listed for S001')])
+def test_date_mismatch_reason_says_whether_the_dicom_date_is_listed(project, tmp_path, study_date, note):
+    old = upload(project, 'S001_20260725.zip', objects(tmp_path, date=study_date))
+    assert call(project, 'prepare') == 2
+    gap = 7 if study_date == '20260801' else 15
+    assert unlisted_issue(project, old)['reason'] == (
+        f'DICOM StudyDate {study_date} is {gap} days from the ZIP-name date 20260725 for S001 (more than the 2-day '
+        f'tolerance); correct the ZIP name, or accept it with --accept-date-mismatch SUBJECT/SESSION; {note}')

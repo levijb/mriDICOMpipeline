@@ -118,6 +118,20 @@ they are too.
   not a hold). List its members in order (`python -m zipfile -l <ZIP>`),
   find member N, and export that session again. The reason never shows
   member names, because they can contain patient names.
+* **`prepare:` issue, "Subject/date absent from reference CSV".** A named ZIP
+  whose subject, or whose ZIP-name date, `sessions.csv` does not list. It
+  waits in `HELD_FOR_REVIEW/`. The reason puts the ZIP-name date beside the
+  DICOM StudyDate and the subject's listed date nearest the name's date, for
+  example `ZIP-name date 20261108; DICOM StudyDate 20261107 (listed for
+  S001); nearest listed date for S001: 20261107 (1 day away)`. There the
+  name is the mistake: rename the ZIP to `S001_20261107.zip` where it waits.
+  When the two dates agree and the date is missing from `sessions.csv`, add
+  it there (or rerun with `--allow-unlisted-dates`). `S001 is not in the
+  reference CSV` means the subject is missing; `no StudyDate in the headers`
+  means only the name can tell the date. The headers are read once per ZIP
+  (cached in `Reports/.naming_cache.json`) and the reason is rebuilt at every
+  run, so it follows `sessions.csv`. A ZIP found damaged while its headers are
+  read waits in `CORRUPTED_FILE/` instead, as any damaged ZIP does.
 * **`prepare:` issue on an unnamed ZIP.** The ZIP waits unnamed in
   `HELD_FOR_REVIEW/`, in its subject's folder. "not listed for this subject":
   add the date to `sessions.csv`, or rerun with `--allow-unlisted-dates`.
@@ -145,6 +159,9 @@ they are too.
   wrong, rename the ZIP to the right date where it waits and rerun; the old
   issue clears itself. If the name is right,
   accept it: `mri-dicom-pipeline prepare --accept-date-mismatch S001/20260725`.
+  The reason ends by saying whether the DICOM date is listed for the subject
+  (`; 20260801 is listed for S001`): when it is, the ZIP name is likely the
+  mistake.
 * **`prepare:` issue, "share a SOP Instance UID but have different bytes".**
   The export contains conflicting copies of an image. Re-export the session
   and upload the new ZIP as a new `_N` session.
@@ -340,6 +357,20 @@ holds files not in its inventory, such as analysis outputs saved inside it;
 the run exits 2 and names them. Move them out and run again. A folder
 without a selection receipt is never replaced.
 
+A structural folder (`T1/`, `T1_POST/`, `T2/`, `FLAIR/`) holds one image, the
+selected scan, and its sidecar. The scanner's reslices, projections and
+secondary images of that scan, its other echoes and its phase image, and
+dcm2niix's `_ROI`, `_Eq` and `_Tilt` companions are not copied. To find them,
+look in `selection_volumes.csv` for rows with an `export_reason`
+(`derived_not_exported` or `secondary_echo`): their `source` column names the
+file in `Niftis/`, and companions sit next to their image there. Each visit's
+`selection.json` lists the same files under `omitted`. Run with `--extras` to
+copy the volumes into `OTHER/<modality>/` instead. A scan with uneven slice
+spacing can only be selected by an override (`uneven_spacing`); its folder
+then holds the original, and dcm2niix's evenly resampled `_Eq_1` copy stays
+in `Niftis/` next to it. DWI, SWI, QSM, GRE and the scanner-map folders keep
+their derived images and companions.
+
 If a `--publish` run is killed, the next `--publish` run finishes or undoes
 the interrupted publication before it starts and logs `RECONCILED` when it
 restores a folder. `Reports/.selection_cache/` can be deleted at any time;
@@ -418,6 +449,31 @@ If the state folder is lost entirely, or a run points at the wrong
 published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
+
+## Upgrading to 0.5.0
+
+0.5.0 changes what `select` copies into the structural folders; no decision
+changes. Install it and run the usual commands:
+
+* `prepare` and `convert` do nothing new: no ZIP is hashed again and no
+  session is converted again.
+* The next `select --publish` republishes every visit once, because each
+  visit's `selection.json` now names `selector_version` `0.5.0+rules4` (the
+  log's END line counts them as `published`). The files a visit keeps are
+  byte-identical copies, as before; reslices, projections, secondary images,
+  other echoes and companions leave `T1/`, `T1_POST/`, `T2/` and `FLAIR/`. A
+  folder that holds files not in its inventory is refused as usual.
+* In `selection.csv` the decisions, reasons and warnings are unchanged;
+  `n_files` counts the files in each folder, so 1 for a structural folder.
+* With `--bids` no exported file changes: a structural run was already one
+  file. The reason on a structural scan's derived images reads
+  `derived_not_exported` instead of `no_bids_mapping`.
+* The first `prepare` rewrites the reason of every named ZIP held as
+  "Subject/date absent from reference CSV" so that it shows the DICOM
+  StudyDate: it reads each one's header sample once and caches it. A ZIP held
+  for a date mismatch before 0.5.0 is not read again while it is unchanged, so
+  it keeps its reason until it is renamed or replaced; new date-mismatch holds
+  say whether the DICOM date is listed.
 
 ## Upgrading to 0.4.0
 

@@ -131,10 +131,15 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
     if phase == "prepare":
         # Unnamed ZIPs in subject folders get their ID_YYYYMMDD name first (owner request, 2026-11-18).
         # Both steps stop between ZIPs at a stop signal (both can read many ZIPs before any work starts).
-        skip, held, names = naming.name_uploads(cfg, state, ids, pairs, logger, stopper.event, moves)
+        # One header-sample cache for both, saved once: it keeps only the ZIPs this run looked at.
+        facts = naming.Facts(cfg)
+        skip, held, names = naming.name_uploads(cfg, state, ids, pairs, logger, stopper.event, moves, facts)
         named_held = len(held)
-        tasks, counts = prepare.plan_prepare(cfg, state, ids, pairs, logger, skip, held, stopper.event, moves)
+        tasks, counts = prepare.plan_prepare(cfg, state, ids, pairs, logger, skip, held, stopper.event, moves,
+                                             facts)
         counts["held"] += named_held
+        if not cfg.dry_run:
+            facts.save(prune=not stopper.event.is_set())  # after a stop, the ZIPs not reached keep their entries
     else:
         tasks, counts = convert.plan_convert(cfg, state, ids, pairs, logger)
     if cfg.limit:

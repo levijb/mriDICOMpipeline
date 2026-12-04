@@ -228,7 +228,9 @@ def test_zip_whose_id_differs_from_the_roster_by_case_is_held(project, tmp_path)
     assert call(project, 'prepare') == 2
     assert set_aside_path(project, upload).exists() and not state(project)['sessions']
     [issue] = prepare_issues(project)
-    assert state(project)['issues'][issue]['reason'] == prepare.UNLISTED
+    assert state(project)['issues'][issue]['reason'] == (
+        'Subject/date absent from reference CSV: ZIP-name date 20260725; DICOM StudyDate 20260725; s001 is not in '
+        'the reference CSV; update the reference CSV, rename the ZIP, or use --allow-unlisted-dates for known IDs')
     assert not (project / 'DicomUploads/SubjectsSorted').exists()
     assert not (project / 'DicomExtracted/Subjects').exists()
 
@@ -833,7 +835,10 @@ def test_date_held_zip_renamed_to_an_unlisted_date(project, tmp_path):
     renamed = held.rename(held.with_name('S001_20260901.zip'))
     assert call(project, 'prepare') == 2
     assert list(state(project)['issues']) == [f'prepare:{renamed}']
-    assert state(project)['issues'][f'prepare:{renamed}']['reason'] == prepare.UNLISTED
+    assert state(project)['issues'][f'prepare:{renamed}']['reason'] == (
+        'Subject/date absent from reference CSV: ZIP-name date 20260901; DICOM StudyDate 20260725 (listed for S001); '
+        'nearest listed date for S001: 20260801 (31 days away); update the reference CSV, rename the ZIP, or use '
+        '--allow-unlisted-dates for known IDs')
 
 
 def test_upload_whose_canonical_path_is_taken_fails(project, tmp_path):

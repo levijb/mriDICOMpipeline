@@ -143,8 +143,12 @@ def _session_studies(entry):
         return set()
 
 
-class _Facts:
-    """Header facts per ZIP, cached by path and file signature in Reports/.naming_cache.json."""
+class Facts:
+    """Header facts per ZIP, cached by path and file signature in Reports/.naming_cache.json.
+
+    One instance serves a prepare run's naming step and its planning (the header dates of named ZIPs the
+    reference CSV does not list, prepare.header_dates); save() keeps only the entries the run used.
+    """
     def __init__(self, cfg):
         self.path = cfg.reports / CACHE
         try:
@@ -191,7 +195,7 @@ def follow_moves(cfg, moves):
 
     moves: (old path, new path) pairs. A rename keeps the file signature, so the entry still matches.
     """
-    facts = _Facts(cfg)
+    facts = Facts(cfg)
     found = [(str(old), str(new)) for old, new in moves if str(old) in facts.data]
     for old, new in found:
         facts.data[new] = facts.data.pop(old)
@@ -265,16 +269,19 @@ def _finish_pending(cfg, facts, logger):
         facts.save(prune=False)
 
 
-def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None):
+def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=None):
     """Rename unnamed upload ZIPs.
 
     stop: the run's stop event, checked between ZIPs. A stop ends the scan; the cache keeps what was read.
     moves: a list that collects (old path, new path) for each held ZIP set aside.
+    facts: the run's Facts, shared with planning; the caller then saves it. Without it, the step uses its own
+    and saves it.
     Returns (paths preparation must leave alone this run, held [(subject, path, reason, where)],
     names [(subject, path, new name, note)], renamed or in a dry run proposed).
     """
     moves = [] if moves is None else moves
-    facts = _Facts(cfg)
+    own = facts is None
+    facts = Facts(cfg) if own else facts
     if not cfg.dry_run:
         _finish_pending(cfg, facts, logger)
     found = candidates(cfg)
@@ -378,7 +385,7 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None):
         held.append((sid, new, reason, where))
     if stopped():
         skip.update(found)  # planning stops too; nothing it has not checked is touched
-    if not cfg.dry_run:
+    if own and not cfg.dry_run:
         facts.save(prune=not stopped())  # after a stop, the ZIPs not reached keep their entries
     if renamed:
         logger.info("Named %s upload ZIP(s) from their subject folder and StudyDate%s; see %s", renamed,
