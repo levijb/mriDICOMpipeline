@@ -138,7 +138,10 @@ folders on Windows, so every spelling of such an ID is ignored, with a warning
 naming the rows. IDs equal to a Windows device name (`CON`, `PRN`, `AUX`,
 `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, in any case) are rejected. IDs without
 dates still register the subject, but do not authorize an unlisted date.
-ZIPs with unknown IDs or dates are held for review in `HELD_FOR_REVIEW/`. For an intentionally
+ZIPs with unknown IDs or dates are held for review in `HELD_FOR_REVIEW/`. The reason puts the
+ZIP-name date beside the DICOM StudyDate (and whether that date is listed for the subject) and the
+subject's nearest listed date, so it shows whether to correct the reference or the ZIP name; the
+headers are read once per ZIP. For an intentionally
 unlisted date belonging to a known ID, pass `--allow-unlisted-dates` to both
 commands or update the reference. `prepare` checks the reference only for ZIPs
 it is about to work on; `convert` checks every session again before converting
@@ -235,7 +238,8 @@ space.
 Header dates are cross-checks only. A StudyDate that differs from the
 ZIP-name date by up to `--date-tolerance` days (default 2) is recorded as a
 warning. A StudyDate further away holds the ZIP until its name is corrected,
-or until the date is accepted with `--accept-date-mismatch SUBJECT/SESSION`.
+or until the date is accepted with `--accept-date-mismatch SUBJECT/SESSION`;
+the reason says whether the StudyDate is listed for the subject.
 `prepare --date-tolerance 0` holds any difference; a larger value widens the
 window for both this check and the naming of unnamed ZIPs.
 Subject identity never comes from patient identification fields or a matching
