@@ -127,11 +127,13 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
     summary["reconciled"] = recovery.reconcile(cfg, phase, state, logger, cfg.dry_run)
     if summary["reconciled"] and not cfg.dry_run:
         logger.info("Resolved %s open operations (interrupted runs or pending cleanups)", summary["reconciled"])
+    moves = []  # (old, new) for each held ZIP set aside in HELD_FOR_REVIEW or CORRUPTED_FILE
     if phase == "prepare":
         # Unnamed ZIPs in subject folders get their ID_YYYYMMDD name first (owner request, 2026-11-18).
-        skip, held, names = naming.name_uploads(cfg, state, ids, pairs, logger)
+        # Both steps stop between ZIPs at a stop signal (both can read many ZIPs before any work starts).
+        skip, held, names = naming.name_uploads(cfg, state, ids, pairs, logger, stopper.event, moves)
         named_held = len(held)
-        tasks, counts = prepare.plan_prepare(cfg, state, ids, pairs, logger, skip, held)
+        tasks, counts = prepare.plan_prepare(cfg, state, ids, pairs, logger, skip, held, stopper.event, moves)
         counts["held"] += named_held
     else:
         tasks, counts = convert.plan_convert(cfg, state, ids, pairs, logger)
@@ -147,6 +149,9 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
     once_named = f" (plus {len(names)} unnamed ZIPs once named)" if phase == "prepare" and cfg.dry_run and names else ""
     logger.info("Plan: %s work items across %s subjects%s; %s cached; %s held for review. Cached checks did not read old DICOM headers.", pending, len(tasks), once_named, counts["cached"], counts["held"])
     if cfg.dry_run:
+        if stopper.signum is not None:
+            logger.warning("Stop requested; the dry run ends before its summary. Nothing was changed")
+            return 143 if stopper.signum == signal.SIGTERM else 130
         for sid, items in tasks.items():
             for item in items:
                 logger.info("WOULD %s %s/%s", phase, sid, item[3] if phase == "prepare" else item["label"])
@@ -164,15 +169,21 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
     events, stop = queue.Queue(), stopper.event
     counts.update(completed=0, duplicate=0, failed=0)
     last_progress, last_report = time.monotonic(), time.monotonic()
-    moved = []  # Uploads paths that prepare moved ZIPs from
+    moved = [old for old, _ in moves]  # paths prepare moved ZIPs from: set aside, or to SubjectsSorted
     if stop.is_set():
-        tasks = {}  # A stop that arrived before the workers started.
+        # A stop that arrived before the workers started, for example during the naming scan or planning.
+        logger.warning("Stop requested before any work started; no work items are started")
+        tasks = {}
 
     def accept(event):
         state.checkpoint(event)
         recovery.clear_intents(cfg.reports, event.get("intents", []))
         if event.get("moved_from"):
             moved.append(event["moved_from"])
+        if event.get("set_aside"):
+            old, new = event["set_aside"]
+            moves.append((old, new))
+            moved.append(old)
         outcome = event["outcome"]
         counts[OUTCOME_COUNTERS.get(outcome, "completed")] += 1
         level = logging.ERROR if outcome in ("failed", "interrupted") else logging.WARNING if outcome == "held" else logging.INFO
@@ -219,6 +230,12 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
     if moved:
         # After the workers, so no folder is deleted while a ZIP in it is still being worked on.
         prepare.remove_emptied_folders(cfg, moved, logger)
+    if moves:
+        try:
+            naming.follow_moves(cfg, moves)
+        except (OSError, ValueError) as e:
+            logger.warning("Could not update %s for the ZIPs set aside: %s; their headers are read again when "
+                           "needed", cfg.reports / naming.CACHE, e)
     terminated, interrupted = stopper.signum == signal.SIGTERM, stopper.signum is not None
     unresolved = reports.unresolved(state)
     outcome = ("terminated" if terminated else "interrupted" if interrupted
@@ -226,5 +243,7 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
     elapsed = round(time.monotonic()-started, 2)
     summary.update(counts, outcome=outcome, unresolved=unresolved)
     logger.info("RUN %s END outcome=%s completed=%s cached=%s duplicates=%s failed=%s held=%s unresolved=%s elapsed=%ss", run_id, outcome, counts["completed"], counts["cached"], counts["duplicate"], counts["failed"], counts["held"], unresolved, elapsed)
+    # Unresolved issues of every stage count toward each run's exit code; this says whose they are.
+    logger.info("Unresolved issues by stage: %s", reports.unresolved_by_stage(state))
     logger.info("Read %s first; unresolved problems: %s", cfg.reports / "pipeline.log", cfg.reports / "issues.csv")
     return 143 if terminated else 130 if interrupted else 2 if outcome != "ok" else 0

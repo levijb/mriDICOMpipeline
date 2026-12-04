@@ -1,6 +1,6 @@
 {
  "catalog": "naming",
- "description": "Naming of unnamed upload ZIPs and the header date check (TG-NAM, R-NAM-1 to R-NAM-9). Each session is one ZIP holding one small 2D series (16 x 16 x 10). 'upload_path' and every path in an expected outcome is relative to DicomUploads/. A session label 'held' means the ZIP is expected to stay unnamed. 'steps' lists the prepare runs a test makes, in order; 'zip' fields name sessions by label or by their 'key'. 'corrupt' asks the test to damage the ZIP after building it. All expectations are policy (P only, oracle rule 2).",
+ "description": "Naming of unnamed upload ZIPs and the header date check (TG-NAM, R-NAM-1 to R-NAM-9). Each session is one ZIP holding one small 2D series (16 x 16 x 10). 'upload_path' and every path in an expected outcome is relative to DicomUploads/. A session label 'held' means the ZIP is expected to stay unnamed. 'steps' lists the prepare runs a test makes, in order; 'zip' fields name sessions by label or by their 'key'. 'corrupt' asks the test to damage the ZIP after building it. All expectations are policy (P only, oracle rule 2). From 0.4.0 a held ZIP is set aside with its path relative to Uploads/ kept: in HELD_FOR_REVIEW/ (held for a person), in CORRUPTED_FILE/ (damaged and unchanged for an hour), or still in Uploads/ (damaged and new, so possibly still copying; a symbolic link). 'held' lists where each held ZIP is then (README, Held ZIPs).",
  "protocols_from": [
   "structural"
  ],
@@ -201,7 +201,7 @@
      "outcome": {
       "renames": {},
       "held": [
-       "Uploads/batch1/S703/a1.zip"
+       "HELD_FOR_REVIEW/batch1/S703/a1.zip"
       ],
       "issues": [
        {
@@ -263,7 +263,7 @@
      "outcome": {
       "step1": {
        "held": [
-        "Uploads/batch1/S704/a1.zip"
+        "HELD_FOR_REVIEW/batch1/S704/a1.zip"
        ],
        "issues": [
         {
@@ -273,7 +273,7 @@
       },
       "step2": {
        "renames": {
-        "Uploads/batch1/S704/a1.zip": "Uploads/batch1/S704/S704_20261110.zip"
+        "HELD_FOR_REVIEW/batch1/S704/a1.zip": "HELD_FOR_REVIEW/batch1/S704/S704_20261110.zip"
        }
       }
      },
@@ -553,7 +553,7 @@
     "R-NAM-5": {
      "outcome": {
       "held": [
-       "Uploads/batch1/S708/a1.zip"
+       "HELD_FOR_REVIEW/batch1/S708/a1.zip"
       ],
       "issues": [
        {
@@ -619,7 +619,7 @@
     "R-NAM-5": {
      "outcome": {
       "held": [
-       "Uploads/batch1/S709/a1.zip"
+       "HELD_FOR_REVIEW/batch1/S709/a1.zip"
       ],
       "issues": [
        {
@@ -667,7 +667,7 @@
     "R-NAM-5": {
      "outcome": {
       "held": [
-       "Uploads/batch1/S710/a1.zip"
+       "HELD_FOR_REVIEW/batch1/S710/a1.zip"
       ],
       "issues": [
        {
@@ -715,7 +715,7 @@
     "R-NAM-5": {
      "outcome": {
       "held": [
-       "Uploads/batch1/NOTANID/a1.zip"
+       "HELD_FOR_REVIEW/batch1/NOTANID/a1.zip"
       ],
       "issues": [
        {
@@ -763,7 +763,7 @@
     "R-NAM-5": {
      "outcome": {
       "held": [
-       "Uploads/x7f3k.zip"
+       "HELD_FOR_REVIEW/x7f3k.zip"
       ],
       "renames": {},
       "issues": [
@@ -823,7 +823,7 @@
     "R-NAM-5": {
      "outcome": {
       "held": [
-       "Uploads/batch1/S713/copy.zip"
+       "HELD_FOR_REVIEW/batch1/S713/copy.zip"
       ],
       "renames": {},
       "issues": [
@@ -986,7 +986,7 @@
        "held": [
         "Uploads/batch1/S715/a1.zip",
         "Uploads/batch1/S716/a1.zip",
-        "Uploads/batch1/S717/a1.zip",
+        "HELD_FOR_REVIEW/batch1/S717/a1.zip",
         "Uploads/batch1/S718/a1.zip"
        ]
       },
@@ -997,7 +997,7 @@
        "held": [
         "Uploads/batch1/S715/a1.zip",
         "Uploads/batch1/S716/a1.zip",
-        "Uploads/batch1/S717/a1.zip"
+        "HELD_FOR_REVIEW/batch1/S717/a1.zip"
        ]
       }
      },

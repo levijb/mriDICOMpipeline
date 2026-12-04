@@ -15,7 +15,7 @@ import pytest
 
 from mri_dicom_pipeline import config, convert, fsutil, locks, prepare, runner
 from support import (OTHER_SOP_CLASSES, archive, archive_objects, archive_with_damaged_member, call,
-                     csa_non_image_bytes, dicom_bytes, mr_series, other_class_objects, state)
+                     csa_non_image_bytes, dicom_bytes, mr_series, other_class_objects, set_aside_path, state)
 
 KEY = 'S001/20260725'
 CANONICAL = 'DicomUploads/SubjectsSorted/S001/S001_20260725.zip'
@@ -166,7 +166,13 @@ def test_zip_without_dicom_objects_fails_and_is_retried_when_replaced(project, t
     before = upload.read_bytes()
     assert call(project, 'prepare') == 2
     assert upload.read_bytes() == before and not (project / EXTRACTED).exists()
-    assert prepare_issues(project) and state(project)['sessions'][KEY]['status'] == 'failed'
+    [issue] = prepare_issues(project)
+    if kind == 'zero-bytes':
+        # The ZIP itself cannot be read: a damaged-ZIP hold, left in Uploads while it may still be copying.
+        assert KEY not in state(project)['sessions']
+        assert 'Damaged or still-copying ZIP (BadZipFile)' in state(project)['issues'][issue]['reason']
+    else:
+        assert state(project)['sessions'][KEY]['status'] == 'failed'
     archive(project, 'S001_20260725.zip', dicom_bytes(tmp_path))  # the same path, with usable contents
     assert call(project, 'prepare') == 0
     assert state(project)['sessions'][KEY]['status'] == 'ready' and not prepare_issues(project)
@@ -220,7 +226,7 @@ def test_zip_whose_id_differs_from_the_roster_by_case_is_held(project, tmp_path)
     """The roster says S001, so s001_20260725.zip is an unknown ID: it is held, and no s001 folder is made."""
     upload = archive(project, 's001_20260725.zip', dicom_bytes(tmp_path))
     assert call(project, 'prepare') == 2
-    assert upload.exists() and not state(project)['sessions']
+    assert set_aside_path(project, upload).exists() and not state(project)['sessions']
     [issue] = prepare_issues(project)
     assert state(project)['issues'][issue]['reason'] == prepare.UNLISTED
     assert not (project / 'DicomUploads/SubjectsSorted').exists()
@@ -248,7 +254,7 @@ def test_unlisted_date_needs_the_option_on_both_commands(project, tmp_path, conv
     """README: for an unlisted date of a known ID, pass --allow-unlisted-dates to both commands."""
     upload = archive(project, 'S001_20260802.zip', dicom_bytes(tmp_path, fields={'StudyDate': '20260802'}))
     assert call(project, 'prepare') == 2
-    assert upload.exists() and not state(project)['sessions']
+    assert set_aside_path(project, upload).exists() and not state(project)['sessions']
     assert call(project, 'prepare', '--allow-unlisted-dates') == 0
     with monkeypatch.context() as patch:
         patch.setattr(convert, 'convert_one', fail_if_called)
@@ -396,14 +402,16 @@ def test_conflicting_repeated_instance_held(project, tmp_path):
     objects = [dicom_bytes(tmp_path, value=v, sop_uid=uid, study=study, series=series) for v in (1, 2)]
     upload = archive_objects(project, 'S001_20260725.zip', objects)
     assert call(project, 'prepare') == 2
-    assert upload.exists() and not (project / EXTRACTED).exists()
+    assert set_aside_path(project, upload).exists() and not (project / EXTRACTED).exists()
 
 
 def test_multi_study_held_until_accepted(project, tmp_path):
     upload = archive_objects(project, 'S001_20260725.zip', [dicom_bytes(tmp_path), dicom_bytes(tmp_path)])
     assert call(project, 'prepare') == 2
-    assert upload.exists() and KEY not in state(project)['sessions']
+    held = set_aside_path(project, upload)
+    assert held.exists() and KEY not in state(project)['sessions']
     assert call(project, 'prepare', '--accept-multi-study', KEY) == 0
+    assert not held.exists() and (project / CANONICAL).exists()
     assert state(project)['sessions'][KEY]['accepted_multi_study'] is True
     assert call(project, 'prepare') == 0
 
@@ -412,7 +420,7 @@ def test_date_3_days_from_zip_name_held_until_accepted(project, tmp_path):
     """A StudyDate more than 2 days from the ZIP-name date is held until accepted; the accepted gap stays a warning."""
     upload = archive(project, 'S001_20260728.zip', dicom_bytes(tmp_path))  # the headers say 20260725: 3 days
     assert call(project, 'prepare', '--allow-unlisted-dates') == 2
-    assert upload.exists() and 'S001/20260728' not in state(project)['sessions']
+    assert set_aside_path(project, upload).exists() and 'S001/20260728' not in state(project)['sessions']
     [issue] = prepare_issues(project)
     assert ('StudyDate 20260725 is 3 days from the ZIP-name date 20260728 for S001'
             in state(project)['issues'][issue]['reason'])
@@ -456,7 +464,8 @@ def test_date_hold_starts_past_the_tolerance_in_either_direction(project, tmp_pa
     upload = archive(project, 'S001_20260725.zip', dicom_bytes(tmp_path, fields={'StudyDate': study_date}))
     option = [] if tolerance is None else ['--date-tolerance', tolerance]
     assert call(project, 'prepare', *option) == (2 if held else 0)
-    assert upload.exists() == held and (KEY in state(project)['sessions']) == (not held)
+    assert not upload.exists() and set_aside_path(project, upload).exists() == held
+    assert (KEY in state(project)['sessions']) == (not held)
     assert bool(prepare_issues(project)) == held
     assert (f'date:{KEY}' in state(project)['issues']) == (not held)
 
@@ -465,7 +474,8 @@ def test_renaming_a_date_held_zip_clears_the_hold(project, tmp_path):
     """Runbook: if the name is wrong, rename the ZIP to the right date and rerun; the old issue clears itself."""
     upload = archive(project, 'S001_20260822.zip', dicom_bytes(tmp_path))  # the headers say 20260725: 28 days
     assert call(project, 'prepare', '--allow-unlisted-dates') == 2 and prepare_issues(project)
-    upload.rename(upload.with_name('S001_20260725.zip'))
+    held = set_aside_path(project, upload)  # renamed where it waits, in HELD_FOR_REVIEW
+    held.rename(held.with_name('S001_20260725.zip'))
     assert call(project, 'prepare') == 0
     assert state(project)['sessions'][KEY]['status'] == 'ready' and not state(project)['issues']
 
@@ -509,7 +519,7 @@ def test_accept_date_mismatch_does_not_release_a_multi_study_hold(project, tmp_p
     upload = archive_objects(project, 'S001_20260725.zip', [dicom_bytes(tmp_path), dicom_bytes(tmp_path)])
     assert call(project, 'prepare') == 2
     assert call(project, 'prepare', '--accept-date-mismatch', KEY) == 2
-    assert upload.exists() and KEY not in state(project)['sessions']
+    assert set_aside_path(project, upload).exists() and KEY not in state(project)['sessions']
     [issue] = prepare_issues(project)
     assert 'holds 2 studies' in state(project)['issues'][issue]['reason']
 
@@ -526,7 +536,7 @@ def test_accepted_date_mismatch_lasts_for_those_zip_bytes_only(project, tmp_path
     assert len(list(extracted.iterdir())) == 1
     other = archive(project, 'S001_20260822.zip', dicom_bytes(tmp_path, value=9))
     assert call(project, 'prepare', *options) == 2
-    assert other.exists() and 'Different DICOM contents' in json.dumps(state(project)['issues'])
+    assert set_aside_path(project, other).exists() and 'Different DICOM contents' in json.dumps(state(project)['issues'])
 
 
 def test_roster_issue_never_outlives_its_cause(project, tmp_path):
@@ -558,7 +568,9 @@ def test_zip_member_names_stay_out_of_reports(project, tmp_path, damage):
         at = data.index(b'FAKE_PRIVATE_NAME') + 16
         data[at:at + 1] = b'X'
     upload.write_bytes(bytes(data))
-    assert call(project, 'prepare') == 2 and upload.exists()
+    assert call(project, 'prepare') == 2
+    # An encrypted ZIP waits in HELD_FOR_REVIEW; the other is damaged and new, so it stays (still copying?).
+    assert (set_aside_path(project, upload) if damage == 'encrypted' else upload).exists()
     for path in (project / 'Reports').rglob('*'):
         if path.is_file():
             assert b'FAKE_PRIVATE' not in path.read_bytes(), path
@@ -816,6 +828,7 @@ def test_date_held_zip_renamed_to_an_unlisted_date(project, tmp_path):
     """Plan E-06: renaming a date-held ZIP to a date the roster lacks gives one new issue, on the new path."""
     held = archive(project, 'S001_20260801.zip', dicom_bytes(tmp_path))  # the headers say 20260725: 7 days
     assert call(project, 'prepare') == 2
+    held = set_aside_path(project, held)
     assert '7 days' in state(project)['issues'][f'prepare:{held}']['reason']
     renamed = held.rename(held.with_name('S001_20260901.zip'))
     assert call(project, 'prepare') == 2

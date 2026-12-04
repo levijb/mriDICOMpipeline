@@ -6,14 +6,19 @@ describes the commands and reports.
 Every command prints where its logs and reports are. Start with
 `Reports/pipeline.log`, then `Reports/issues.csv`. Exit code 0 means nothing
 needs attention; 2 means `issues.csv` lists blocking problems; 143 and 130
-mean the run was stopped by SIGTERM or Ctrl+C.
+mean the run was stopped by SIGTERM or Ctrl+C. Blocking problems of any stage
+count: a held ZIP makes `convert` exit 2 too. The line after each run's `END`
+line says whose they are, for example
+`Unresolved issues by stage: prepare 22, convert 3` (or `none`).
 
 ## First production run
 
 1.  Keep a copy of every ZIP outside the project. `prepare` moves accepted
     ZIPs into `DicomUploads/SubjectsSorted/` and never modifies or deletes
     them, but a separate copy protects against mistakes outside the pipeline.
-    Upload folders left empty by the move are deleted at the end of the run.
+    ZIPs that need a person are moved to `DicomUploads/HELD_FOR_REVIEW/` or
+    `DicomUploads/CORRUPTED_FILE/` (see "Where held ZIPs wait" below). Upload
+    folders left empty by the moves are deleted at the end of the run.
 2.  Put `sessions.csv` in the project folder and check that every subject ID
     and scan date is listed.
 3.  Put the ZIPs in `DicomUploads/Uploads/`, or, if they already have their
@@ -25,15 +30,20 @@ mean the run was stopped by SIGTERM or Ctrl+C.
 4.  Preview: `mri-dicom-pipeline prepare --dry-run`. The dry run lists what
     it would do, including each `WOULD RENAME` for an unnamed ZIP, and writes
     nothing. It ends with a `DRY RUN SUMMARY`: read its `HELD` list (each
-    ZIP with its reason) and its `CHECK THESE NAMES` list (near dates, a
-    second session on one date, re-exports) before the real run.
+    ZIP with its reason and where it would go: `-> HELD_FOR_REVIEW`,
+    `-> CORRUPTED_FILE`, or `stays (still copying?)`) and its
+    `CHECK THESE NAMES` list (near dates, a second session on one date,
+    re-exports) before the real run. Ctrl+C stops a dry run at any point; it
+    then prints no summary.
 5.  Run `mri-dicom-pipeline prepare`, then `mri-dicom-pipeline convert`.
 6.  Read `Reports/session_status.csv`. A session with
     `conversion_status = converted` has every required series. Look at
     `excused_series` for series that were not converted by design.
 
 A ZIP that cannot be accepted (an unlisted ID, a bad file name, a held
-conflict) stays where it is and appears in `issues.csv`.
+conflict) is moved to `HELD_FOR_REVIEW/` and appears in `issues.csv`; when
+`prepare` is done, `Uploads/` holds only ZIPs that failed (see below) or are
+still copying.
 
 ## Before running from more than one machine (two-node lock check)
 
@@ -57,6 +67,43 @@ two machines (for example two cluster nodes) on the same storage:
 
 `issues.csv` names the session, the stage, the reason, and a path.
 
+### Where held ZIPs wait
+
+A held ZIP keeps its path relative to `Uploads/`, below one of two folders
+next to it in `DicomUploads/`; its issue names that path:
+
+* `HELD_FOR_REVIEW/`: every hold that needs a decision (the reasons below).
+* `CORRUPTED_FILE/`: a ZIP that cannot be read, cut short by a download or
+  upload or damaged, once it has been unchanged for an hour. A younger one
+  stays in `Uploads/` ("Damaged or still-copying ZIP") and moves at a later
+  run if it does not change.
+
+**Releasing a held ZIP needs no moving by hand.** Fix the cause and rerun
+`prepare`: add the date or ID to `sessions.csv`, or pass the option the
+reason names (`--allow-unlisted-dates`, `--accept-date-mismatch
+SUBJECT/SESSION`, `--accept-multi-study SUBJECT/SESSION`). Every run checks
+both folders again, and a released ZIP goes to `SubjectsSorted/` as usual.
+You can also rename a ZIP, or move it into its subject's folder, where it
+waits. If its reason changes (a copy that was still running completes and
+turns out to have an unlisted date), it moves to the other folder.
+
+**`CORRUPTED_FILE/`:** get a fresh copy of the ZIP into `Uploads/` and run
+`prepare`. Once the fresh copy is prepared, delete the broken copy and run
+`prepare` again, which clears its issue. If the broken copy has a session
+name (`S001_20260725.zip`), that session is not converted while the copy
+waits: delete it, run `prepare`, then run `convert`. A broken copy that is
+completed where it waits (its size or time changes) is read again instead.
+
+**A ZIP in `Uploads/` or `HELD_FOR_REVIEW/` with no row in `issues.csv`** is a
+copy of a session that is already prepared (the log said `DUPLICATE` when it
+was found). Delete it.
+
+Nothing in `SubjectsSorted/` ever moves; symbolic links, ZIPs whose
+preparation failed and ZIPs waiting for a crash-recovery decision stay where
+they are too.
+
+### Reasons
+
 * **`prepare:` issue, "Accepted canonical ZIP changed".** Different bytes
   appeared at a ZIP's place in `SubjectsSorted/`. The prepared session and
   its outputs are unchanged, and conversion of that session is blocked.
@@ -67,23 +114,24 @@ two machines (for example two cluster nodes) on the same storage:
   as a new session, for example `S001_20260725_2.zip`.
 * **`prepare:` issue, "Unreadable DICOM header in archive (member N of M,
   X bytes)".** A file in the ZIP looks cut off, for example by an interrupted
-  export. The ZIP stays where it is. List its members in order
-  (`python -m zipfile -l <ZIP>`), find member N, and export that session
-  again. The reason never shows member names, because they can contain
-  patient names.
-* **`prepare:` issue on an unnamed ZIP.** The ZIP stays where it is,
-  unnamed. "not listed for this subject": add the date to `sessions.csv`, or
-  rerun with `--allow-unlisted-dates`. "within N days of 2 listed dates", "No
-  StudyDate", "several StudyDates" or "already exists in this folder": name
-  the ZIP `ID_YYYYMMDD.zip` (or `_2`) yourself. "not a subject ID": move it
-  into a folder named after its subject. Renames are listed in
+  export. The ZIP itself is readable, so it stays where it is (a failure,
+  not a hold). List its members in order (`python -m zipfile -l <ZIP>`),
+  find member N, and export that session again. The reason never shows
+  member names, because they can contain patient names.
+* **`prepare:` issue on an unnamed ZIP.** The ZIP waits unnamed in
+  `HELD_FOR_REVIEW/`, in its subject's folder. "not listed for this subject":
+  add the date to `sessions.csv`, or rerun with `--allow-unlisted-dates`.
+  "within N days of 2 listed dates", "No StudyDate", "several StudyDates" or
+  "already exists in this folder": name the ZIP `ID_YYYYMMDD.zip` (or `_2`)
+  yourself where it waits. "not a subject ID": move it into a folder named
+  after its subject, there or in `Uploads/`. Renames are listed in
   `Reports/renamed_uploads.csv`; a `second session on this date` note means
   two different studies share that date, so check that both belong to the
   subject.
 * **`prepare:` issue, "Different DICOM contents for an existing session".**
   An upload carries different images under an existing session name. The ZIP
-  stays in `Uploads/`. Rename it with an `_N` suffix if it is a separate
-  session, or remove it.
+  waits in `HELD_FOR_REVIEW/`. Rename it with an `_N` suffix if it is a
+  separate session, or remove it.
 * **`prepare:` issue, "holds N studies".** One ZIP mixes more than one study,
   which can mean two people's exams were exported together. Split it into
   separate `_N` ZIPs, or, if it is one session, accept it:
@@ -92,13 +140,34 @@ two machines (for example two cluster nodes) on the same storage:
   The scan date in the DICOM headers is more than `--date-tolerance` days
   (default 2) from the date in the ZIP name, which usually means the name was
   mistyped. If your exports often differ by a few days, rerun with a larger
-  `--date-tolerance`. The ZIP stays where it
-  is and nothing is published. If the name is wrong, rename the ZIP to the
-  right date and rerun; the old issue clears itself. If the name is right,
+  `--date-tolerance`. The ZIP waits in `HELD_FOR_REVIEW/` (or in place, if it
+  was put in `SubjectsSorted/`) and nothing is published. If the name is
+  wrong, rename the ZIP to the right date where it waits and rerun; the old
+  issue clears itself. If the name is right,
   accept it: `mri-dicom-pipeline prepare --accept-date-mismatch S001/20260725`.
 * **`prepare:` issue, "share a SOP Instance UID but have different bytes".**
   The export contains conflicting copies of an image. Re-export the session
   and upload the new ZIP as a new `_N` session.
+* **`prepare:` issue, "Cut short or damaged ZIP (...)".** The ZIP itself
+  cannot be read and waits in `CORRUPTED_FILE/`. Get a fresh copy into
+  `Uploads/` (see "Where held ZIPs wait"). The reason names the error type
+  only, never a member name.
+* **`prepare:` issue, "Damaged or still-copying ZIP (...)".** The same, for a
+  ZIP changed less than an hour ago: it stays in `Uploads/` in case it is
+  still being copied. If a copy is running, let it finish; otherwise the ZIP
+  moves to `CORRUPTED_FILE/` at a run an hour after it last changed.
+* **`prepare:` issue, "Encrypted ZIP".** The ZIP waits in
+  `HELD_FOR_REVIEW/`. Upload an unencrypted export, and delete this one.
+* **`prepare:` issue, "a ZIP with this name already waits in
+  HELD_FOR_REVIEW" (or `CORRUPTED_FILE`).** The ZIP could not be set aside
+  because a ZIP with the same path already waits there; nothing was
+  overwritten, and the ZIP stays where it is. Compare the two and delete
+  one; the next run moves the other if it is still held.
+* **`prepare:` issue, "compression method that cannot be read".** The ZIP was
+  made with a compression method Python's `zipfile` does not read (for
+  example Deflate64, which Windows uses for large ZIPs). It stays in
+  `Uploads/`. Re-create the ZIP with standard compression, or extract and
+  re-zip it.
 * **`prepare:` issue, "Not enough free space".** Free disk space (the ZIP's
   size plus a reserve of 5% of the filesystem, at most 50 GiB), then rerun.
 * **`prepare:` or `convert:` issue, "Access is denied" or "being used by
@@ -350,6 +419,24 @@ published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
 
+## Upgrading to 0.4.0
+
+0.4.0 changes `prepare` only. Install it and run the usual commands:
+
+* Nothing is prepared, converted or published again: `prepare` hashes no ZIP
+  it already knows, `convert` converts nothing, and `select --publish`
+  reports every visit `unchanged` (selection manifests keep
+  `selector_version` `0.3.0+rules4`).
+* The first `prepare` sets aside the ZIPs that 0.3.0 left held in `Uploads/`:
+  those that cannot be read (and have not changed for an hour) to
+  `CORRUPTED_FILE/`, the rest to `HELD_FOR_REVIEW/`. It reads none of them
+  again to do so; their issues follow them. Run `prepare --dry-run` first to
+  see where each would go.
+* A ZIP that 0.3.0 recorded as `failed` for ZIP-level damage ("Damaged or
+  unreadable ZIP", "File is not a zip file") stays cached as failed: it is
+  held and moved once its size or time changes, or at a run with
+  `--retry-failed`.
+
 ## Rolling back to 0.1.0
 
 Reinstall 0.1.0 and point it at a new, empty `--report-root`; 0.1.0 refuses a
@@ -393,6 +480,13 @@ the limit, and start the command with `exec` so the signal reaches it:
 #SBATCH --signal=B:TERM@120
 exec mri-dicom-pipeline convert --project-root /path/to/study
 ```
+
+From 0.4.0, a SIGTERM (or Ctrl+C) also stops `prepare` while it reads the
+headers of unnamed ZIPs or plans its work, between two ZIPs, instead of after
+the whole scan. Nothing starts; the header cache keeps what was read. Long
+naming scans and plans log `Naming scan: N of M unnamed ZIPs read` and
+`Planning: N of M ZIPs checked` every 30 seconds. Do not suspend a run with
+Ctrl+Z: a suspended run keeps its locks.
 
 ## Quota exhaustion
 

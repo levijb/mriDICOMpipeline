@@ -60,6 +60,8 @@ study/
   DicomUploads/
     Uploads/                         # incoming ZIPs at any nesting depth
       11_133_upload/S001/x7f3k.zip   # an unnamed ZIP in its subject's folder
+    HELD_FOR_REVIEW/                 # held ZIPs that need a person (made when needed)
+    CORRUPTED_FILE/                  # ZIPs that are cut short or damaged (made when needed)
     SubjectsSorted/S001/
       S001_20260725.zip
       S001_20260725_2.zip
@@ -101,14 +103,18 @@ The ZIP is renamed in place (`S001_20260725.zip` in the same folder) and then
 moved into SubjectsSorted like any accepted ZIP. A ZIP that cannot be named
 (no StudyDate, several StudyDates, no matching listed date, two listed dates
 in range, a folder that is not a subject ID, a name already used in that
-folder, a damaged or encrypted ZIP) stays unnamed with an issue. Every rename
+folder, a damaged or encrypted ZIP) stays unnamed with an issue, and is set
+aside in `HELD_FOR_REVIEW/` or `CORRUPTED_FILE/` with its subject folder (see
+"Held ZIPs"). Unnamed ZIPs there are read again at each run like those in
+`Uploads/`, and named where they wait once they can be. Every rename
 is appended to `Reports/renamed_uploads.csv` (old and new path, StudyDate,
 listed date, note), which is also the record for undoing one; if a run is
 killed right after a rename, the next run writes its row. `prepare --dry-run`
 prints each proposed name as `WOULD RENAME` and renames nothing. It ends with
 a summary: how many ZIPs would be named, prepared or skipped, then every held
-ZIP with its reason, and every proposed name worth checking (a near date, an
-extra `_N` session, a re-export). Date reasons give the StudyDate, the listed
+ZIP with its reason and where it would go (`-> HELD_FOR_REVIEW`,
+`-> CORRUPTED_FILE`, or `stays (still copying?)`), and every proposed name
+worth checking (a near date, an extra `_N` session, a re-export). Date reasons give the StudyDate, the listed
 or ZIP-name date and the subject. The headers of a
 ZIP are read once (a sample of its DICOM objects) and cached in
 `Reports/.naming_cache.json` until the ZIP changes; preparation still checks
@@ -132,7 +138,7 @@ folders on Windows, so every spelling of such an ID is ignored, with a warning
 naming the rows. IDs equal to a Windows device name (`CON`, `PRN`, `AUX`,
 `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, in any case) are rejected. IDs without
 dates still register the subject, but do not authorize an unlisted date.
-Unknown IDs and dates are held in Uploads for review. For an intentionally
+ZIPs with unknown IDs or dates are held for review in `HELD_FOR_REVIEW/`. For an intentionally
 unlisted date belonging to a known ID, pass `--allow-unlisted-dates` to both
 commands or update the reference. `prepare` checks the reference only for ZIPs
 it is about to work on; `convert` checks every session again before converting
@@ -142,17 +148,22 @@ it.
 
 Do not run `prepare` while copies into `Uploads/` are in progress, or copy each
 ZIP under a temporary name (not ending in `.zip`) and rename it when the copy
-is done. A partly copied ZIP fails to open, and it is retried automatically
-once its size or modification time changes.
+is done. A partly copied ZIP cannot be opened: it is held where it is while it
+may still be copying, and read again once its size or modification time
+changes (see "Held ZIPs").
 
 Preparation moves accepted ZIPs into SubjectsSorted. It never modifies or
-deletes a ZIP, and a ZIP it cannot accept stays where it is, with an issue.
+deletes a ZIP. A ZIP held for a person is set aside with an issue (see "Held
+ZIPs"); a ZIP whose preparation failed (for example for lack of space, or an
+unreadable DICOM object inside a readable ZIP) stays where it is, with an
+issue, and is tried again with `--retry-failed` or once it changes.
 At the end of the run it deletes the folders the moves left empty: in each
-top-level folder below `Uploads/` that a ZIP was moved out of, every empty
-folder goes (including ones that were already empty), then that top-level
-folder itself if nothing is left in it. A folder holding any file (a held
-ZIP, `desktop.ini`, notes) stays, as do hidden folders, links, top-level
-folders no ZIP was moved out of, and `Uploads/` itself.
+top-level folder below `Uploads/`, `HELD_FOR_REVIEW/` or `CORRUPTED_FILE/`
+that a ZIP was moved out of, every empty folder goes (including ones that
+were already empty), then that top-level folder itself if nothing is left in
+it. A folder holding any file (a ZIP still waiting, `desktop.ini`, notes)
+stays, as do hidden folders, links, top-level folders no ZIP was moved out
+of, and `Uploads/`, `HELD_FOR_REVIEW/` and `CORRUPTED_FILE/` themselves.
 **An accepted ZIP in SubjectsSorted is immutable:** if different bytes appear
 at that path (for example a re-export copied over it), the session is held
 and its extraction and NIfTI outputs stay unchanged. A corrected export
@@ -161,6 +172,41 @@ from backup) are accepted without extracting again. While such a hold is open,
 each run hashes that ZIP again, and the hold clears once the original bytes
 are back. `--force-reextract` never accepts changed bytes. A prepared session whose canonical ZIP disappears gets
 a nonblocking `missing:` issue; conversion continues from the extracted copy.
+
+### Held ZIPs
+
+A ZIP that waits for a person is moved out of `Uploads/`, so that `Uploads/`
+empties completely and everything that needs attention is in one place. It
+keeps its path relative to `Uploads/` (`Uploads/a/S001/x.zip` becomes
+`HELD_FOR_REVIEW/a/S001/x.zip`, keeping the subject folder an unnamed ZIP
+needs), and its issue in `issues.csv` and the log name the new path:
+
+* `HELD_FOR_REVIEW/`: a ZIP held for review: an unknown ID or an unlisted
+  date, a name that is not `ID_YYYYMMDD.zip` directly in `Uploads/`, an
+  unnamed ZIP that cannot be named, a StudyDate too far from the ZIP-name
+  date, more than one study, two objects sharing a SOP Instance UID,
+  different contents for an existing session, an extraction on disk that
+  does not match, or an encrypted ZIP (upload an unencrypted export).
+* `CORRUPTED_FILE/`: a ZIP that cannot be read (cut short by a download or
+  upload, or damaged), once it has been unchanged for an hour (on Linux the
+  newer of its modification and change times counts). A younger one stays in
+  `Uploads/` with an issue, since it may still be copying, and is checked
+  again at the next run.
+
+Every run checks the ZIPs in both folders again, exactly as it would in
+`Uploads/`, and never reads a ZIP again just because it moved. A held ZIP is
+released without moving it by hand: correct the reference CSV, or rerun with
+`--allow-unlisted-dates`, `--accept-date-mismatch SUBJECT/SESSION` or
+`--accept-multi-study SUBJECT/SESSION`; it is then prepared and moved into
+SubjectsSorted. A ZIP renamed or completed where it waits is read again, and
+a ZIP moves between the two folders when its reason changes. For a ZIP in
+`CORRUPTED_FILE/`, put a fresh copy in `Uploads/`, and delete the broken copy
+once the fresh one is prepared; a broken copy with a session name keeps that
+session from being converted until it is deleted. Nothing is overwritten: if
+a ZIP with the same name already waits there, the ZIP stays where it is,
+with an issue that says so. Never moved: ZIPs in SubjectsSorted, symbolic
+links, ZIPs whose preparation failed, ZIPs waiting for a crash-recovery
+decision, and duplicates. `prepare --dry-run` moves nothing.
 
 Viewer software, previews, DICOMDIR indices and non-DICOM files are omitted
 from extracted output; **extensionless DICOM objects are supported**. Archive
@@ -204,7 +250,8 @@ copied into published metadata.
 ## Fast repeated runs
 
 The first run hashes each new ZIP and inventories its DICOMs. Later preparation
-runs scan **ZIP paths under Uploads/SubjectsSorted only**, compare size/mtime
+runs scan **ZIP paths under Uploads, HELD_FOR_REVIEW, CORRUPTED_FILE and
+SubjectsSorted only**, compare size/mtime
 with cached state, and check small completion records/directory timestamps.
 They do not enumerate or read old DICOM files. Conversion selects sessions
 from the cache; it does not perform another Python DICOM header pre-scan.
@@ -243,7 +290,9 @@ reach new scans beyond already completed ones.
 
 An exact repeat ZIP is skipped. A differently packaged ZIP containing the
 same set of DICOM file contents is also skipped. Its incoming copy stays
-in Uploads and its outcome is cached; later runs do not repeatedly hash it.
+where it is (in Uploads, or in HELD_FOR_REVIEW for a copy released from
+there) and its outcome is cached; later runs do not repeatedly hash it. Such
+a copy has no row in `issues.csv` and can be deleted.
 Different DICOM contents with the same session name are held, preserving both
 archives. Resolve the naming explicitly, for example `_2` for a second
 session. Different anonymized headers can make the same acquisition appear
@@ -326,6 +375,11 @@ converters are stopped (on Linux with every process they started), sessions
 still running are recorded as interrupted with their working files kept, and
 nothing more is published. The exit code is 143 after SIGTERM and 130 after
 Ctrl+C. On Windows, processes started by the converter are not stopped.
+`prepare` also stops between ZIPs while it reads ZIP headers to name them or
+plans its work, before any work starts: the header cache keeps what was
+read, ZIPs already set aside stay where they are, and no work starts. A
+stopped `--dry-run` ends without its summary. While naming and planning,
+`prepare` logs its progress every 30 seconds.
 
 A nonzero converter exit, timeout, no valid volumes or unresolved artifacts
 cannot become a successful cache entry. Valid partial output goes under
@@ -538,8 +592,8 @@ The outputs carry identifiers and dates through these channels, and the
 pipeline does not de-identify any of them:
 
 * file and folder names (subject ID and session date);
-* the paths of upload ZIPs below `Uploads/`, including the names of the
-  folders they were uploaded in, in `Reports/renamed_uploads.csv`,
+* the paths of upload ZIPs below `Uploads/`, `HELD_FOR_REVIEW/` and
+  `CORRUPTED_FILE/`, including the names of the folders they were uploaded in, in `Reports/renamed_uploads.csv`,
   `Reports/.naming_cache.json`, `issues.csv`, the state files and the logs.
   `Reports/.naming_cache.json` also holds the log rows of renames in
   progress (subject ID, session, old and new path) until they are written
@@ -611,7 +665,11 @@ open by a crash and resolved at startup) and `notes`.
 
 Start with pipeline.log, then issues.csv. Header-date mismatches and missing
 canonical ZIPs do not block conversion. Other unresolved problems produce exit
-status 2. Success is 0; SIGTERM returns 143 and Ctrl+C returns 130. A report
+status 2, whichever stage they belong to: a held ZIP keeps every `convert`
+run's exit status at 2 until it is resolved. Right after its `END` line, each
+run that is not a dry run logs which stage the unresolved problems belong to,
+for example `Unresolved issues by stage: prepare 22, convert 3`, or `none`.
+Success is 0; SIGTERM returns 143 and Ctrl+C returns 130. A report
 file held open by another program (for example Excel on Windows) does not stop
 a run; it is rewritten at the next report write. `--dry-run` writes no project
 data or logs and performs no conversion; it hashes files only when combined

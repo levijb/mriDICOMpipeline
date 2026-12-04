@@ -6,7 +6,7 @@ from pydicom.uid import generate_uid
 import pytest
 
 from mri_dicom_pipeline import naming
-from support import archive_objects, call, mr_series, state
+from support import archive_objects, call, mr_series, set_aside_path, state
 
 # The project fixture's roster: S001 on 2026-07-25 and 2026-08-01, S002 on 2026-07-25.
 
@@ -57,26 +57,29 @@ def test_study_date_near_a_listed_date_takes_the_listed_date(project, tmp_path):
 def test_unlisted_study_date_is_held_until_allowed(project, tmp_path):
     source = upload(project, 'batch/S001/a.zip', exam(tmp_path, date='20260710'))
     assert call(project, 'prepare') == 2
-    assert source.exists()
-    reason = issues(project)['prepare:' + str(source)]['reason']
+    held = set_aside_path(project, source)
+    assert held.exists() and not source.exists()
+    reason = issues(project)['prepare:' + str(held)]['reason']
     assert 'not listed' in reason and '15 days' in reason
-    assert call(project, 'prepare', '--allow-unlisted-dates') == 0
-    assert sorted_zip(project, 'S001_20260710.zip').exists()
-    assert 'prepare:' + str(source) not in issues(project)
+    assert call(project, 'prepare', '--allow-unlisted-dates') == 0  # named in HELD_FOR_REVIEW, then sorted
+    assert sorted_zip(project, 'S001_20260710.zip').exists() and not held.exists()
+    assert 'prepare:' + str(held) not in issues(project)
 
 
 def test_study_date_close_to_two_listed_dates_is_held(project, tmp_path):
     source = upload(project, 'batch/S001/a.zip', exam(tmp_path, date='20260728'))
     assert call(project, 'prepare', '--date-tolerance', 4) == 2  # 3 days from 07-25 and 4 from 08-01
-    assert source.exists() and 'within 4 days of 2 listed dates' in issues(project)['prepare:' + str(source)]['reason']
+    held = set_aside_path(project, source)
+    assert held.exists() and 'within 4 days of 2 listed dates' in issues(project)['prepare:' + str(held)]['reason']
     assert call(project, 'prepare') == 2  # neither is within the default 2 days
-    assert 'not listed' in issues(project)['prepare:' + str(source)]['reason']
+    assert 'not listed' in issues(project)['prepare:' + str(held)]['reason']
 
 
 def test_folder_that_is_not_a_subject_is_held(project, tmp_path):
     source = upload(project, 'batch/S999/a.zip', exam(tmp_path))
     loose = upload(project, 'b.zip', exam(tmp_path))
     assert call(project, 'prepare') == 2
+    source, loose = set_aside_path(project, source), set_aside_path(project, loose)
     assert source.exists() and 'not a subject ID' in issues(project)['prepare:' + str(source)]['reason']
     assert loose.exists() and 'ID_YYYYMMDD' in issues(project)['prepare:' + str(loose)]['reason']
 
@@ -115,8 +118,9 @@ def test_re_export_of_a_prepared_study_is_named_alike_and_found_duplicate(projec
 def test_folders_left_empty_by_moving_zips_out_of_uploads_are_deleted(project, tmp_path):
     """Owner request 2026-11-24: once its ZIPs move to SubjectsSorted, an emptied upload folder is deleted.
 
-    Only empty folders go, and only in top-level folders a ZIP moved out of: a folder still holding a held
-    ZIP or any other file stays, as do untouched folders, hidden folders and Uploads itself.
+    Only empty folders go, and only in top-level folders a ZIP moved out of: a folder still holding any file
+    stays, as do untouched folders, hidden folders and Uploads itself. A held ZIP is set aside in
+    HELD_FOR_REVIEW (owner request 2026-12-03), so its folder empties too.
     """
     uploads = project / 'DicomUploads/Uploads'
     upload(project, '11_133_upload/S001/x7f3k.zip', exam(tmp_path))
@@ -132,7 +136,7 @@ def test_folders_left_empty_by_moving_zips_out_of_uploads_are_deleted(project, t
     for name in ('S001_20260725.zip', 'S001_20260725_2.zip', 'S001_20260801.zip', 'S002_20260725.zip'):
         assert sorted_zip(project, name).exists(), name
     assert not (uploads / '11_133_upload').exists()
-    assert held.exists() and not (uploads / 'batch/S001').exists()
+    assert set_aside_path(project, held).exists() and not (uploads / 'batch').exists()
     assert (uploads / 'notes/readme.txt').exists() and (uploads / 'notes/.sync').is_dir()
     assert not (uploads / 'notes/S001').exists()
     assert (uploads / 'untouched/empty').is_dir() and uploads.is_dir()

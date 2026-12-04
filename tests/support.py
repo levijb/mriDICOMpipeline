@@ -194,6 +194,12 @@ def archive_with_damaged_member(root, relative, name, data, compression=zipfile.
     return p
 
 
+def set_aside_path(root, upload, folder='HELD_FOR_REVIEW'):
+    """Where prepare sets a held ZIP from Uploads/ aside: the same relative path below folder."""
+    uploads = root / 'DicomUploads'
+    return uploads / folder / Path(upload).relative_to(uploads / 'Uploads')
+
+
 def archive(root, relative, data):
     p = root / 'DicomUploads' / 'Uploads' / relative
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -362,7 +368,10 @@ CRASH_POINTS = {
     'journaled': ('clear-intents', None),
     # index.json became index.json.bak; the new index is not in place yet.
     'index-rotated': ('replace', lambda src, dst: Path(dst).name == 'index.json.bak'),
+    # A held ZIP was set aside in HELD_FOR_REVIEW/ or CORRUPTED_FILE/; its state event is not saved yet.
+    'set-aside': ('rename', lambda src, dst: bool(HELD_FOLDERS & set(dst.parts)) and not HELD_FOLDERS & set(src.parts)),
 }
+HELD_FOLDERS = {'HELD_FOR_REVIEW', 'CORRUPTED_FILE'}
 
 
 def child_env(**extra):

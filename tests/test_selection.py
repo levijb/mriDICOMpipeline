@@ -3,13 +3,18 @@ import csv
 import gzip
 import hashlib
 import inspect
+import io
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
+import tarfile
 
 from pydicom.uid import generate_uid
 import pytest
 
-from mri_dicom_pipeline import locks, runner
+from mri_dicom_pipeline import convert, fsutil, locks, runner
 from mri_dicom_pipeline.selection import command as selection, metadata as selection_metadata
 from support import archive_objects, call, mr_series, run_with_crash
 
@@ -590,3 +595,73 @@ def test_scanner_requirements(project, tmp_path, converter):
     assert select(project, tmp_path, '--manufacturer', 'SIEMENS') == 0
     assert roles(project)[('S001', '20260725', 'T1')]['reasons'] == 'manufacturer'
     assert select(project, tmp_path, '--field-strength', 'three') == 2
+
+
+# ---- Upgrading from 0.3.0 (held-ZIP round) ------------------------------------------------------------
+
+# main at the 0.3.0 release, before the held-ZIP round. CI checks out the full history (fetch-depth 0), as the
+# R4-DST tests need, so there this test fails instead of skipping when the commit is missing.
+RELEASE_0_3_0 = '827f23c'
+
+
+def test_selector_version_does_not_follow_the_package_version():
+    """0.4.0 changed prepare only, so every selection manifest keeps 0.3.0+rules4 and nothing is republished."""
+    assert selection.SELECTION_RELEASE == '0.3.0'
+    assert selection.SELECTOR_VERSION == '0.3.0+rules4'
+
+
+def release_0_3_0(tmp_path):
+    """The 0.3.0 package (its src/ folder) from git, and an environment that imports it first."""
+    repo = Path(__file__).resolve().parents[1]
+    try:
+        data = subprocess.run(['git', 'archive', '--format=tar', RELEASE_0_3_0, 'src'], cwd=repo,
+                              capture_output=True, check=True, timeout=120).stdout
+    except (OSError, subprocess.SubprocessError) as e:
+        if os.environ.get('CI'):
+            pytest.fail(f'the 0.3.0 release {RELEASE_0_3_0} cannot be read from git ({type(e).__name__}); '
+                        'CI needs the full history')
+        pytest.skip(f'git or the 0.3.0 release {RELEASE_0_3_0} is not available here')
+    root = tmp_path / 'release-0.3.0'
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        tar.extractall(root, filter='data')
+    env = dict(os.environ, PYTHONPATH=str(root / 'src'))
+    found = subprocess.run([sys.executable, '-c', 'import mri_dicom_pipeline as m; print(m.__version__, m.__file__)'],
+                           env=env, cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    version, _, location = found.stdout.strip().partition(' ')
+    assert version == '0.3.0' and Path(location).is_relative_to(root), found.stdout + found.stderr
+    return env
+
+
+def run_0_3_0(env, tmp_path, phase, project, *extra):
+    code = 'import sys; from mri_dicom_pipeline import runner; sys.exit(runner.main(sys.argv[1], sys.argv[2:]))'
+    result = subprocess.run([sys.executable, '-c', code, phase, '--project-root', str(project), *map(str, extra)],
+                            env=env, cwd=tmp_path, capture_output=True, text=True, timeout=600)
+    assert result.returncode == 0, (phase, result.stdout[-3000:], result.stderr[-3000:])
+
+
+def test_upgrade_from_0_3_0_rehashes_reconverts_and_republishes_nothing(project, tmp_path, converter, monkeypatch,
+                                                                       capsys):
+    """After the 0.3.0 release prepared, converted and published (both layouts), 0.4.0 hashes no
+    ZIP, converts no session and reports every visit unchanged; the published folders keep their bytes."""
+    env = release_0_3_0(tmp_path)
+    for name in ('S001_20260725.zip', 'S002_20260725.zip'):
+        archive_objects(project, name, exam(tmp_path))
+    profile = write_profile(tmp_path)
+    run_0_3_0(env, tmp_path, 'prepare', project)
+    run_0_3_0(env, tmp_path, 'convert', project, '--dcm2niix-bin', converter)
+    run_0_3_0(env, tmp_path, 'select', project, '--profile', profile, '--publish')
+    run_0_3_0(env, tmp_path, 'select', project, '--profile', profile, '--bids', '--publish')
+    published = {root: digest(project / root) for root in ('Selected', 'BIDS')}
+    hashed, original = [], fsutil.sha256
+    monkeypatch.setattr(fsutil, 'sha256', lambda *args, **kwargs: hashed.append(args[0]) or original(*args, **kwargs))
+    assert call(project, 'prepare') == 0
+    assert hashed == []
+    monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.4.0 converted a session again'))
+    assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
+    capsys.readouterr()
+    for layout in ((), ('--bids',)):
+        assert select(project, tmp_path, *layout, '--publish') == 0
+        assert 'evaluated=2 cached=2' in capsys.readouterr().out.split(' END ', 1)[1]
+    log = (project / 'Reports/pipeline.log').read_text(encoding='utf-8')
+    assert log.count('published=0 unchanged=2 ') == 2  # one END line per layout, from the 0.4.0 runs
+    assert {root: digest(project / root) for root in ('Selected', 'BIDS')} == published

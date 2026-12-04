@@ -32,7 +32,12 @@ from . import rules
 from ..state import State, refuse_moved_project
 
 OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
-SELECTOR_VERSION = f"{__version__}+rules{rules.RULES_REVISION}"
+# SELECTOR_VERSION is in every selection manifest, so changing it republishes every visit. It is built from
+# SELECTION_RELEASE, not from the package version: set SELECTION_RELEASE to the release's package version
+# whenever a change can alter what select writes (decisions, manifests, exported files, the decision columns
+# of the reports). A release that changes none of these, such as 0.4.0 (prepare only), keeps it.
+SELECTION_RELEASE = "0.3.0"
+SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",
     "rule_recommendation", "runner_up", "n_candidates", "n_eligible", "reasons", "warnings", "series_numbers",
@@ -826,5 +831,6 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
                 counts["evaluated"], counts["cached"], counts["not_ready"], counts["excluded"], counts["incomplete"],
                 review, counts["published"], counts["unchanged"], counts["skipped"], counts["refused"])
     if not cfg.dry_run:
+        logger.info("Unresolved issues by stage: %s", reports.unresolved_by_stage(state))
         logger.info("Reports: %s and %s", cfg.output / "selection.csv", cfg.output / "selection_volumes.csv")
     return 143 if terminated else 130 if interrupted else 2 if issues else 0

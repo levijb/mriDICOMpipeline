@@ -11,8 +11,10 @@ is renamed in place before preparation plans its work:
   and the run says so; the same study gets the existing name, so preparation
   treats it as a duplicate or a conflict as usual.
 
-Anything else is held with an issue and left unnamed. Each rename is appended to
-Reports/renamed_uploads.csv. Preparation then checks every DICOM object as usual.
+Anything else is held with an issue and left unnamed, and set aside in HELD_FOR_REVIEW or
+CORRUPTED_FILE (prepare.set_aside). Unnamed ZIPs there are read again like those in Uploads, and are
+named in place once they can be. Each rename is appended to Reports/renamed_uploads.csv.
+Preparation then checks every DICOM object as usual.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from pathlib import Path
 import zipfile
 import zlib
 
-from . import fsutil, prepare, roster
+from . import fsutil, prepare, reports, roster
 
 NAME_LOG = "renamed_uploads.csv"
 NAME_FIELDS = ["run_id", "subject_id", "session", "old_path", "new_path", "study_date", "listed_date", "note"]
@@ -36,11 +38,12 @@ SAMPLE = 100  # DICOM headers read per ZIP; preparation later reads every object
 
 
 def candidates(cfg):
-    """Unnamed ZIPs inside a folder below DicomUploads/Uploads (never directly in it)."""
-    root = cfg.uploads / "Uploads"
+    """Unnamed ZIPs inside a folder below DicomUploads/Uploads, HELD_FOR_REVIEW or CORRUPTED_FILE (never
+    directly in one of them)."""
     found = []
     for path in prepare.discover(cfg):
-        if not path.is_relative_to(root) or path.parent == root:
+        place = prepare.upload_root(path, cfg)
+        if place is None or path.parent == place[1]:
             continue
         try:
             roster.parse_name(path.name)
@@ -49,15 +52,11 @@ def candidates(cfg):
     return found
 
 
-def _skipped(member):
-    parts = member.filename.replace("\\", "/").split("/")
-    return "ddv" in [p.lower() for p in parts] or Path(member.filename).suffix.lower() in prepare.SKIP_EXT
-
-
 def zip_facts(path):
     """StudyDates and studies (hashed StudyInstanceUID -> StudyTime) from a sample of the ZIP's DICOM headers.
 
     Corrupt compressed data in a member is reported as zipfile.BadZipFile, like the ZIP's other damage (R4-F-001).
+    An encrypted member that preparation would read raises prepare.Encrypted.
     """
     try:
         return _zip_facts(path)
@@ -69,7 +68,8 @@ def _zip_facts(path):
     import pydicom
     dates, studies = set(), {}
     with zipfile.ZipFile(path) as archive:
-        members = [m for m in archive.infolist() if not m.is_dir() and not _skipped(m)]
+        prepare.refuse_encrypted(archive)
+        members = [m for m in archive.infolist() if not m.is_dir() and not prepare.skipped_member(m)]
         for member in members[::max(1, len(members) // SAMPLE)]:
             with archive.open(member) as f:
                 head = f.read(132)
@@ -165,13 +165,16 @@ class _Facts:
             return cached
         facts = zip_facts(path)
         if fsutil.signature(path) != signature:
-            raise prepare.HoldError("Upload changed while its headers were read; wait for the transfer to finish")
+            # Still being copied: held where it is, and read again at the next run.
+            raise ValueError("Upload changed while its headers were read; wait for the transfer to finish")
         self.data[str(path)] = dict(facts, signature=signature)
         self.used.add(str(path))
         return self.data[str(path)]
 
     def move(self, old, new):
-        self.data[str(new)] = dict(self.data.pop(str(old)), signature=fsutil.signature(new))
+        """The ZIP was renamed or set aside: its cached facts, if any, follow it."""
+        if str(old) in self.data:
+            self.data[str(new)] = dict(self.data.pop(str(old)), signature=fsutil.signature(new))
         self.used.discard(str(old))
         self.used.add(str(new))
 
@@ -181,6 +184,19 @@ class _Facts:
         if self.pending:
             data[PENDING] = self.pending
         fsutil.atomic_json(self.path, data)
+
+
+def follow_moves(cfg, moves):
+    """Move the cached facts of ZIPs that planning or a worker set aside after the naming step saved its cache.
+
+    moves: (old path, new path) pairs. A rename keeps the file signature, so the entry still matches.
+    """
+    facts = _Facts(cfg)
+    found = [(str(old), str(new)) for old, new in moves if str(old) in facts.data]
+    for old, new in found:
+        facts.data[new] = facts.data.pop(old)
+    if found:
+        facts.save(prune=False)
 
 
 def _taken(state, facts, named, sid, date, assigned):
@@ -249,37 +265,50 @@ def _finish_pending(cfg, facts, logger):
         facts.save(prune=False)
 
 
-def name_uploads(cfg, state, ids, pairs, logger):
+def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None):
     """Rename unnamed upload ZIPs.
 
-    Returns (paths preparation must leave alone this run, held [(subject, path, reason)],
+    stop: the run's stop event, checked between ZIPs. A stop ends the scan; the cache keeps what was read.
+    moves: a list that collects (old path, new path) for each held ZIP set aside.
+    Returns (paths preparation must leave alone this run, held [(subject, path, reason, where)],
     names [(subject, path, new name, note)], renamed or in a dry run proposed).
     """
+    moves = [] if moves is None else moves
     facts = _Facts(cfg)
     if not cfg.dry_run:
         _finish_pending(cfg, facts, logger)
     found = candidates(cfg)
     if not found:
         return set(), [], []
+
+    def stopped():
+        return stop is not None and stop.is_set()
+
     named = [p for p in prepare.discover(cfg) if p not in set(found)]
-    skip, holds, resolved, names = set(), [], [], []
+    skip, holds, resolved, names, held = set(), [], [], [], []
     listed = {}
     for sid, date in pairs:
         listed.setdefault(sid, set()).add(date)
-    for path in found:
-        sid = path.parent.name
-        issue_key = "prepare:" + str(path)
+    progress = reports.Progress(logger, "Naming scan", len(found), "unnamed ZIPs read")
+    for number, path in enumerate(found):
+        if stopped():
+            break
+        progress(number)
+        sid, fingerprint = path.parent.name, None
         try:
             if path.is_symlink():
-                raise prepare.HoldError("Symbolic-link ZIPs are not accepted")
+                raise ValueError("Symbolic-link ZIPs are not accepted")  # never set aside
+            fingerprint = fsutil.signature(path)
             if not roster.valid_id(sid) or sid not in ids:
                 raise prepare.HoldError(f"Unnamed ZIP in a folder that is not a subject ID in the reference CSV "
                                         f"({sid!r}); put it in a folder named after its subject, or name it "
                                         "ID_YYYYMMDD.zip by hand")
             try:
                 info = facts.get(path)
-            except (zipfile.BadZipFile, RuntimeError, EOFError):
-                raise ValueError("Damaged, encrypted or still-copying ZIP; it is read again at the next run") from None
+            except NotImplementedError:
+                raise ValueError(prepare.UNSUPPORTED) from None  # a RuntimeError, but the ZIP is not damaged
+            except (zipfile.BadZipFile, RuntimeError, EOFError) as e:
+                raise prepare.damage(e) from None  # damaged, or still copying: prepare.set_aside tells which
             if not info["studies"]:
                 raise prepare.HoldError("No DICOM objects with a StudyInstanceUID found; name the ZIP by hand")
             date, note = resolve_date(info["dates"], listed.get(sid, set()), cfg.allow_unlisted_dates,
@@ -290,9 +319,11 @@ def name_uploads(cfg, state, ids, pairs, logger):
             resolved.append((sid, date, first_time, str(path), path, info, note))
         except (OSError, ValueError) as e:
             skip.add(path)
-            holds.append((issue_key, sid, path, e))
+            holds.append((sid, path, e, fingerprint))
     assigned, renamed, extra_sessions = {}, 0, 0
     for sid, date, _, _, path, info, note in sorted(resolved, key=lambda r: r[:4]):
+        if stopped():
+            break
         studies = set(info["studies"])
         labels = _taken(state, facts, named, sid, date, assigned)
         same = sorted(label for label, keys in labels.items() if keys & studies)
@@ -311,8 +342,9 @@ def name_uploads(cfg, state, ids, pairs, logger):
         target = path.parent / f"{sid}_{label}.zip"
         if target.exists():
             skip.add(path)
-            holds.append(("prepare:" + str(path), sid, path, prepare.HoldError(
-                f"{target.name} already exists in this folder; move one of the two ZIPs or name it by hand")))
+            holds.append((sid, path, prepare.HoldError(
+                f"{target.name} already exists in this folder; move one of the two ZIPs or name it by hand"),
+                info["signature"]))
             continue
         assigned.setdefault((sid, date), {}).setdefault(label, set()).update(studies)
         names.append((sid, path, target.name, note))
@@ -335,14 +367,21 @@ def name_uploads(cfg, state, ids, pairs, logger):
         if _append_log(cfg, [row], logger):
             facts.pending.remove(row)
         state.checkpoint({"clear_issues": ["prepare:" + str(path)]})
-    for issue_key, sid, path, error in holds:
-        logger.warning("Held %s: %s", path, error)
-        if not cfg.dry_run:
-            state.checkpoint({"issues": [prepare.hold_issue(issue_key, sid, "", error, path)]})
+    for sid, path, error, fingerprint in holds:
+        if stopped():
+            break
+        new, reason, where = prepare.record_hold(cfg, state, logger, path, error, sid, "", fingerprint, moves)
+        if new != path:
+            facts.move(path, new)
+            skip.add(new)  # planning would find it again in its new folder
+        logger.warning("Held %s: %s", new, reason)
+        held.append((sid, new, reason, where))
+    if stopped():
+        skip.update(found)  # planning stops too; nothing it has not checked is touched
     if not cfg.dry_run:
-        facts.save()
+        facts.save(prune=not stopped())  # after a stop, the ZIPs not reached keep their entries
     if renamed:
         logger.info("Named %s upload ZIP(s) from their subject folder and StudyDate%s; see %s", renamed,
                     f", {extra_sessions} as a further session on a date that already had one" if extra_sessions else "",
                     cfg.reports / NAME_LOG)
-    return skip, [(sid, path, str(error)) for _, sid, path, error in holds], names
+    return skip, held, names

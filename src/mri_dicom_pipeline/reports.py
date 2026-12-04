@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import csv
 import logging
 from logging.handlers import RotatingFileHandler
 import os
 import sys
+import time
 import uuid
 
 
@@ -26,6 +28,24 @@ def setup_log(reports, phase, dry_run):
         handler.setFormatter(fmt)
         logger.addHandler(handler)
     return logger
+
+
+# How often a long loop that reads ZIPs before any work starts (the naming scan, planning) logs its progress.
+PROGRESS_SECONDS = 30
+
+
+class Progress:
+    """Logs "<what>: N of M <items>; Ss elapsed" at most every PROGRESS_SECONDS; call it with N before each item."""
+    def __init__(self, logger, what, total, items):
+        self.logger, self.what, self.total, self.items = logger, what, total, items
+        self.started = self.last = time.monotonic()
+
+    def __call__(self, done):
+        now = time.monotonic()
+        if now - self.last >= PROGRESS_SECONDS:
+            self.logger.info("%s: %s of %s %s; %ss elapsed", self.what, done, self.total, self.items,
+                             int(now - self.started))
+            self.last = now
 
 
 def write_csv(path, rows, fields):
@@ -116,3 +136,16 @@ NONBLOCKING_PREFIXES = ("date:", "missing:", "spacing:")
 
 def unresolved(state):
     return sum(not key.startswith(NONBLOCKING_PREFIXES) for key in state.data["issues"])
+
+
+def unresolved_by_stage(state):
+    """The blocking issues per stage, for example "prepare 22, convert 3", or "none".
+
+    Logged after each locked run's END line: a held ZIP keeps every convert run's exit code at 2 until it is
+    resolved, and this line says which stage the unresolved issues belong to.
+    """
+    counts = Counter(issue.get("stage") or "unknown" for key, issue in state.data["issues"].items()
+                     if not key.startswith(NONBLOCKING_PREFIXES))
+    order = ("prepare", "convert")
+    stages = sorted(counts, key=lambda s: (order.index(s) if s in order else len(order), s))
+    return ", ".join(f"{stage} {counts[stage]}" for stage in stages) or "none"
