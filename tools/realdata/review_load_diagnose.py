@@ -23,7 +23,12 @@ Sections:
      the parameters of volumes whose parameters name no family.
   E  mixed_series: what differs between the stacks of each mixed series.
   F  Candidate rules (variants()): how many review rows each would decide, and every decision outside them it
-     would change. K0 runs this script's copy of today's contrast rule and must change nothing.
+     would change. K0 runs this script's copy of today's contrast rule and must change nothing. Run 2 adds the
+     gap and naming combinations of the proposed contrast rule (R5), the label-scoped families with stated
+     ranges (U2), the MPRAGE boundary (B1) and the proposed final combinations (FINAL).
+  H  Changes explained: for the variants marked for it, every decision whose outcome, candidate or reasons
+     change, with the mechanism (winners' contrast, acquisitions changing role, phase changes, secondary post
+     evidence, candidates acquired at one time).
 
 Read only: files are opened for reading and nothing is written. Printed: counts, roles, reasons, families,
 vocabulary tokens (identity.VOCABULARY), ImageType values, sequence fields, timings in ms, minutes and series
@@ -171,7 +176,7 @@ class Visit:
         own = self.parts[self.part_of(record["relpath"])]["series"]
         return sorted(k for k, s in own.items() if not s.get("mixed") and s.get("series_number") == number)
 
-    def analyze(self, profile, hook=None, tweak=None, phases=None):
+    def analyze(self, profile, hook=None, tweak=None, patches=None):
         volumes = []
         for r in self.records:
             series = self.series.get(r["sidecar"].get("source_series_key"))
@@ -181,14 +186,15 @@ class Visit:
                                            token=r["token"], companions=r["companions"], sidecar=r["sidecar"],
                                            dims=r["dims"], gradients=r["gradients"], series=series,
                                            json_sha256=r["json_sha256"]))
-        original = identity.assign_phases
-        if phases is not None:
-            identity.assign_phases = phases
+        originals = {name: getattr(identity, name) for name in patches or {}}
+        for name, function in (patches or {}).items():
+            setattr(identity, name, function)
         try:
             session = identity.analyze(self.series, volumes, profile["roles"]["DWI"].get("min_tensor_directions", 6),
                                        profile["contrast_unknown"])
         finally:
-            identity.assign_phases = original
+            for name, function in originals.items():
+                setattr(identity, name, function)
         if tweak is not None:
             tweak(session, self.series)
         return session
@@ -197,9 +203,30 @@ class Visit:
 # ---- contrast (identity.assign_phases, rule 5) -------------------------------------------------------------
 
 def acquired(s):
-    """A series acquired on the scanner: it has an MR acquisition type and is no secondary image (a screen save or
-    a scanned document, whose time is not a scan time)."""
-    return s.get("mr_acq") in ("2D", "3D") and "SECONDARY" not in (s.get("image_type") or [])[:2]
+    """A series acquired on the scanner: no secondary image (ImageType value 1 or 2 SECONDARY: a screen save or a
+    scanned document, whose time is not a scan time), and it has acquisition parameters (an MR acquisition type or
+    a scanning sequence; old Philips headers give the sequence without the type)."""
+    return "SECONDARY" not in (s.get("image_type") or [])[:2] and bool(s.get("mr_acq") or s.get("scan_seq"))
+
+
+def post_word(s):
+    """True when a series' own description says post: a description phase of post (POST, +C, GAD, GADO,
+    CONTRAST) or the vocabulary token C."""
+    s = s or {}
+    return s.get("desc_phase") == "post" or "C" in (s.get("desc_tokens") or [])
+
+
+def naming(items, own_word, mode):
+    """The exam's naming condition. mode None: no condition. 'all': every post series named, the T1 not. 'first':
+    the earliest post series (by time) named, the T1 not."""
+    if mode is None:
+        return True
+    if own_word or not items:
+        return False
+    if mode == "all":
+        return all(it["word"] for it in items)
+    timed = [it for it in items if it["t"] is not None]
+    return bool(timed) and min(timed, key=lambda it: it["t"])["word"]
 
 
 def anchor_items(series_records, acquisitions, first, exclude=frozenset()):
@@ -212,13 +239,14 @@ def anchor_items(series_records, acquisitions, first, exclude=frozenset()):
         found = first.get(s["series_key"])
         if found and found[0] == "post":
             items.append({"key": s["series_key"], "t": s.get("acq_rel_s"), "n": s.get("series_number"),
-                          "evidence": found[1], "part": s.get("visit_part", 0), "acquired": acquired(s), "acq": None})
+                          "evidence": found[1], "part": s.get("visit_part", 0), "acquired": acquired(s), "acq": None,
+                          "word": post_word(s)})
     for a in acquisitions:
         keys = {m.series["series_key"] for m in a.members if m.series and not m.mixed}
         if a.phase == "post" and a.evidence == "reformat_description" and not keys & exclude:
             items.append({"key": None, "t": a.primary.s("acq_rel_s"), "n": a.primary.s("series_number"),
                           "evidence": "reformat_description", "part": a.primary.s("visit_part", 0), "acquired": True,
-                          "acq": a})
+                          "acq": a, "word": post_word(None if a.primary.mixed else a.primary.series)})
     return items
 
 
@@ -264,17 +292,41 @@ def number_status(s, series):
         s["series_key"]) is None else "usable"
 
 
-def gated(rule, min_gap_s):
-    """A rule whose 'pre' needs the T1 at least min_gap_s before every post series when some series could be
-    compared by time only (no usable number on one side)."""
-    def gate_rule(t, n, items):
+def gated(rule, min_gap_s, naming_mode=None, always=False):
+    """A rule whose 'pre' by time alone (some post series compared by time only: no usable number on one side)
+    needs the T1 at least min_gap_s before every post series, and the naming condition (naming()). always: the
+    gates apply to every 'pre', also one that both measures give."""
+    def gate_rule(t, n, items, own_word=False):
         found = rule(t, n, items)
-        if found == "pre" and not all(n is not None and it["n"] is not None for it in items):
+        if found == "pre" and (always or not all(n is not None and it["n"] is not None for it in items)):
             times = [it["t"] for it in items if it["t"] is not None]
-            if t is None or not times or min(times) - t < min_gap_s:
+            if t is None or not times or min(times) - t < min_gap_s or not naming(items, own_word, naming_mode):
                 return None
         return found
     return gate_rule
+
+
+COMBOS = [(0, None), (5, None), (10, None), (0, "all"), (5, "all"), (10, "all"), (0, "first"), (5, "first"),
+          (10, "first")]
+
+
+def combo_name(gap, mode):
+    return f"gap {gap:>2} min, naming {mode or 'none'}"
+
+
+def combined(t, n, items, own_word=False):
+    """Today's rule, then K2 where it says nothing."""
+    return rule_today(t, n, items) or rule_every(t, n, items)
+
+
+def r5_strict(gap, mode):
+    """The strict variant: the gates apply to every pre by timing, today's included."""
+    return phases_with(gated(combined, gap * 60, mode, always=True), acquired_only=True, clean=True)
+
+
+def r5_rule(gap, mode):
+    """The proposed rule 5: today's rule on cleaned numbers and acquired anchors, then K2 with the gates."""
+    return phases_with(gated(rule_every, gap * 60, mode), acquired_only=True, keep_today=True, clean=True)
 
 
 def gap_bin(t, items):
@@ -326,8 +378,10 @@ def phases_with(rule, acquired_only=False, keep_today=False, clean=False):
             s = s or {}
             return numbers.get(s.get("series_key")) if clean else s.get("series_number")
 
-        def fallback(item, t, number):
-            timed = (rule_today(t, number, items) or rule(t, number, items)) if keep_today else rule(t, number, items)
+        def fallback(item, t, number, own_word):
+            timed = rule(t, number, items, own_word=own_word)
+            if keep_today:
+                timed = rule_today(t, number, items) or timed
             if timed:
                 item.phase, item.evidence = timed, "timing"
             elif not any_post and contrast_unknown == "presume_pre":
@@ -338,12 +392,13 @@ def phases_with(rule, acquired_only=False, keep_today=False, clean=False):
         for acq in acquisitions:
             if acq.evidence == "none" and acq.phase == "unknown":
                 p = acq.primary
-                fallback(acq, p.s("acq_rel_s"), number(None if p.mixed else p.series))
+                fallback(acq, p.s("acq_rel_s"), number(None if p.mixed else p.series),
+                         post_word(None if p.mixed else p.series))
         for group in groups:
             if group.series and group.series["series_key"] in first:
                 group.phase, group.evidence = first[group.series["series_key"]]
             else:
-                fallback(group, (group.series or {}).get("acq_rel_s"), number(group.series))
+                fallback(group, (group.series or {}).get("acq_rel_s"), number(group.series), post_word(group.series))
     return assign
 
 
@@ -357,7 +412,7 @@ def anchor_item(items):
     return min(both, key=lambda it: (it["t"], it["n"])) if both else None
 
 
-def rule_today(t, n, items):
+def rule_today(t, n, items, own_word=False):
     """identity.assign_phases' by_timing: against the earliest post series that has both fields."""
     anchor = anchor_of(items)
     if anchor is None or t is None or n is None:
@@ -369,7 +424,7 @@ def rule_today(t, n, items):
     return None
 
 
-def rule_every(t, n, items):
+def rule_every(t, n, items, own_word=False):
     """Candidate K2: against every post-evidence series, on each measure both have (at least one per series).
     pre when every comparison says before; post when, against some series, every comparison says after and no
     series contradicts; anything else (a contradiction, an equal value, a series with nothing to compare) None."""
@@ -392,7 +447,7 @@ def rule_every(t, n, items):
 def rule_one(measure):
     """Candidates K3 (time only) and K4 (series number only): before every post series by that measure, or after
     the earliest; series without the measure are ignored."""
-    def rule(t, n, items):
+    def rule(t, n, items, own_word=False):
         x = t if measure == "t" else n
         known = [it[measure] for it in items if it[measure] is not None]
         if x is None or not known:
@@ -428,6 +483,15 @@ def contrast_facts(acq, session, series, exclude_own=False):
     n_clean = numbers.get((p.series or {}).get("series_key")) if not p.mixed else None
     k7 = rule_today(t, n_clean, clean_items) or rule_every(t, n_clean, clean_items)
     k8 = rule_today(t, n_clean, clean_items) or gated(rule_every, 600)(t, n_clean, clean_items)
+    own_word = post_word(None if p.mixed else p.series)
+    timeless = [dict(it, n=None) for it in acq_items]
+    combos = {}
+    for gap, mode in COMBOS:
+        rule = gated(rule_every, gap * 60, mode)
+        combos[combo_name(gap, mode)] = (
+            rule_today(t, n_clean, clean_items) or rule(t, n_clean, clean_items, own_word=own_word) or "none",
+            rule(t, None, timeless, own_word=own_word) or "none",
+            gated(combined, gap * 60, mode, always=True)(t, n_clean, clean_items, own_word=own_word) or "none")
     own_part = p.s("visit_part", 0)
     session_series = [s for s in series.values() if s.get("visit_part", 0) == own_part]
     zeros = sum(1 for s in session_series if s.get("series_number") is not None
@@ -471,6 +535,11 @@ def contrast_facts(acq, session, series, exclude_own=False):
         "gap_to_acquired_post": gap_bin(t, acq_items),
         "K7_clean": k7 or "none",
         "K8_clean_gap10": k8 or "none",
+        "own_word": own_word,
+        "acq_position": over_all(t, [it["t"] for it in acq_items]),
+        "N_all": naming(acq_items, own_word, "all"),
+        "N_first": naming(acq_items, own_word, "first"),
+        "combos": combos,
     }
 
 
@@ -497,6 +566,33 @@ CONTRAST_KEYS = ("manufacturer", "label", "family", "visit_sessions", "post_evid
                  "vs_anchor", "vs_every_post", "time_to_anchor", "phase_tokens", "desc_tokens", "own_agent_tag", "today",
                  "K2_every", "K2_basis", "K3_time", "K4_number", "K5_acquired", "K6_acq+every", "t1_number",
                  "numbers_in_session", "gap_to_acquired_post", "K7_clean", "K8_clean_gap10")
+
+
+def print_combinations(the63, known, winners):
+    """Run 2: what each combination of gap and naming condition decides, on the 63, on the T1s whose phase is
+    known, and on today's T1 decisions made by timing (pre)."""
+    groups = [("the 63", the63)] + [(g, [f for f in known if f["group"] == g]) for g in (
+        "known pre", "known post, the first acquired post series", "known post, after another acquired post series")]
+    groups.append(("timing-pre winners today", winners))
+    print("\n  RUN 2: naming condition (every acquired post series named and the T1 not | the earliest named and the"
+          " T1 not | the T1 named), by group:")
+    for label, facts in groups:
+        print(f"    {label:<45} n {len(facts):4d}   N_all {sum(f['N_all'] for f in facts):4d}   N_first "
+              f"{sum(f['N_first'] for f in facts):4d}   T1 named {sum(f['own_word'] for f in facts):4d}")
+    print("    columns: the 63 | known pre | known post, first acquired post series | known post, after another |"
+          " today's timing-pre winners")
+    for title, index in (("FULL rule (today's rule on cleaned numbers and acquired anchors, then gated K2)", 0),
+                         ("TIME-ALONE part only (as if no series number could be used)", 1),
+                         ("STRICT rule (the gates apply to every pre by timing, today's included)", 2)):
+        print(f"\n  RUN 2: {title}: pre / post / none")
+        print("    " + " " * 30 + "".join(f"{f'({len(facts)})':>18}" for _label, facts in groups))
+        for gap, mode in COMBOS:
+            name = combo_name(gap, mode)
+            cells = []
+            for _label, facts in groups:
+                c = Counter(f["combos"][name][index] for f in facts)
+                cells.append(f"{c['pre']}/{c['post']}/{c['none']}")
+            print(f"    {name:<30}" + "".join(f"{cell:>18}" for cell in cells))
 
 
 def print_contrast(title, facts, keys=CONTRAST_KEYS, limit=12):
@@ -638,24 +734,8 @@ def flair_t1ir(v):
     return v.folder == "FLAIR" and v.family == "T1_2D_IR"
 
 
-def flair_t1ir_token(v):
-    return flair_t1ir(v) and "T1" in (v.s("desc_tokens") or [])
-
-
-def flair_t1_any(v):
-    return v.folder == "FLAIR" and v.family in rules.FAMILIES["T1"]
-
-
 def t2_flair(v):
     return v.folder == "T2" and v.family.startswith("FLAIR_")
-
-
-def by_number_hook(visit, record, series):
-    """Candidate M1: a volume without a series record takes the one series of its session with its number."""
-    if series is not None:
-        return series
-    keys = visit.by_number(record)
-    return visit.series.get(keys[0]) if len(keys) == 1 else None
 
 
 def label_family(v):
@@ -693,6 +773,64 @@ def family_profile(profile):
     return out
 
 
+def label_family_r5(v):
+    """The proposed label-scoped families (U1 with stated ranges), for a volume whose role came from its label
+    (rule 5) because its parameters name no family. Times in ms.
+      T1_3D_TSE: label T1 or T1_POST; 3D; SE; no IR, no TI, no GR or EP; TR 300-800; TE 5-25.
+      T1_2D_GRE: label T1 or T1_POST; 2D; GR; no IR, no TI, no EP, no MP; TR 150-500; TE 5 or less.
+      FLAIR_3D_LOWTI: label FLAIR; 3D; inversion spin echo (IR or a TI, no GR or EP); TI 1200-1400; TR 4000 or
+      more; TE 70 or more."""
+    p = params(v)
+    seq, var = set(p["scan_seq"]), set(p["seq_var"])
+    tr, te, ti = p["tr"], p["te"], p["ti"]
+    if tr is None or te is None:
+        return None
+    if v.folder in ("T1", "T1_POST"):
+        if p["mr_acq"] == "3D" and "SE" in seq and not seq & {"GR", "EP", "IR"} and not ti and 300 <= tr <= 800 \
+                and 5 <= te <= 25:
+            return "T1_3D_TSE"
+        if p["mr_acq"] == "2D" and "GR" in seq and not seq & {"IR", "EP"} and not ti and "MP" not in var \
+                and 150 <= tr <= 500 and te <= 5:
+            return "T1_2D_GRE"
+    if v.folder == "FLAIR" and p["mr_acq"] == "3D" and ("IR" in seq or ti) and not seq & {"GR", "EP"} \
+            and ti is not None and 1200 <= ti < 1400 and tr >= 4000 and te >= 70:
+        return "FLAIR_3D_LOWTI"
+    return None
+
+
+def family_tweak_r5(session, series):
+    """label_family_r5 as setup_volume would apply it: a T1 family also marks the volume T1-family, so a post
+    phase makes it T1_POST (split_t1)."""
+    for v in session.volumes:
+        if v.family == "UNCLASSIFIED" and v.role_rule == 5:
+            found = label_family_r5(v)
+            if found:
+                v.family = found
+                v.t1_family = found.startswith("T1_")
+    identity.split_t1(session.acquisitions, session.groups)
+
+
+def family_profile_r5(profile):
+    out = copy.deepcopy(profile)
+    for role, families in (("T1", ["T1_3D_TSE", "T1_2D_GRE"]), ("T1_POST", ["T1_3D_TSE", "T1_2D_GRE"]),
+                           ("FLAIR", ["FLAIR_3D_LOWTI"])):
+        for tier in out["roles"][role]["tiers"]:
+            if tier["name"] == "any":
+                tier["families"] = tier["families"] + families
+    return out
+
+
+ORIGINAL_FAMILY = identity.structural_family
+
+
+def family_b1(p):
+    """Candidate B1: a 3D inversion-prepared gradient echo with TR exactly 3000 ms is T1_3D_IRGRE (today tr < 3000)."""
+    found = ORIGINAL_FAMILY(p)
+    if found is None and p.get("tr") is not None and abs(p["tr"] - 3000) < 1e-6:
+        return "T1_3D_IRGRE" if ORIGINAL_FAMILY(dict(p, tr=2999.999)) == "T1_3D_IRGRE" else None
+    return found
+
+
 def chain(*tweaks):
     def tweak(session, series):
         for t in tweaks:
@@ -701,43 +839,98 @@ def chain(*tweaks):
 
 
 def variants(profile):
-    later, earlier, families = copy.deepcopy(profile), copy.deepcopy(profile), family_profile(profile)
-    later["repeat_policy"], earlier["repeat_policy"] = "later", "earlier"
-    k6 = phases_with(rule_every, acquired_only=True, keep_today=True)
-    k7 = phases_with(rule_every, acquired_only=True, keep_today=True, clean=True)
-    k8 = phases_with(gated(rule_every, 600), acquired_only=True, keep_today=True, clean=True)
+    """(name, profile, record hook, session tweak, identity patches, explain) of every candidate rule."""
+    later = copy.deepcopy(profile)
+    later["repeat_policy"] = "later"
     labels = chain(label_tweak(flair_t1ir), label_tweak(t2_flair))
-    return [
+    out = [
         ("K0 check: today's rule 5 through this script's copy (must change nothing)", profile, None, None,
-         phases_with(rule_today)),
-        ("K2 contrast: where today's rule says nothing, before/after every post series, missing fields tolerated,"
-         " no contradiction", profile, None, None, phases_with(rule_every, keep_today=True)),
-        ("K3 contrast: where today's rule says nothing, time only", profile, None, None,
-         phases_with(rule_one("t"), keep_today=True)),
-        ("K4 contrast: where today's rule says nothing, series number only", profile, None, None,
-         phases_with(rule_one("n"), keep_today=True)),
+         {"assign_phases": phases_with(rule_today)}, False),
         ("K5 contrast: today's rule, anchored on acquired series only (no secondary images)", profile, None, None,
-         phases_with(rule_today, acquired_only=True)),
-        ("K6 contrast: K5, then K2 on acquired series where K5 says nothing", profile, None, None, k6),
-        ("K7 contrast: K6 with unusable series numbers (0, or reused at another time) counted as missing", profile,
-         None, None, k7),
-        ("K8 contrast: K7, and a pre by time alone needs the T1 10 min or more before every post series", profile,
-         None, None, k8),
-        ("L1 label: FLAIR label + T1_2D_IR family is no conflict", profile, None, label_tweak(flair_t1ir), None),
-        ("L1t label: as L1, only with a T1 vocabulary token", profile, None, label_tweak(flair_t1ir_token), None),
-        ("L1a label: FLAIR label + any T1 family", profile, None, label_tweak(flair_t1_any), None),
-        ("L2 label: T2 label + FLAIR family is no conflict", profile, None, label_tweak(t2_flair), None),
-        ("M1 metadata: a volume without a record takes its session's one series with its number",
-         profile, by_number_hook, None, None),
-        ("U1 label-scoped families (see label_family), T1 ones in the T1 'any' tier", families, None, family_tweak,
-         None),
-        ("R1 profile repeat_policy later", later, None, None, None),
-        ("R2 profile repeat_policy earlier", earlier, None, None, None),
-        ("ALL code rules: K8 + L1 + L2 + M1", profile, by_number_hook, labels, k8),
-        ("ALL code rules + repeat_policy later", later, by_number_hook, labels, k8),
-        ("ALL code rules + U1 + repeat_policy later", family_profile(later), by_number_hook,
-         chain(family_tweak, labels), k8),
+         {"assign_phases": phases_with(rule_today, acquired_only=True)}, True),
+        ("K7 contrast: K5 + unusable numbers missing + K2 where today's says nothing (no gates)", profile, None, None,
+         {"assign_phases": phases_with(rule_every, acquired_only=True, keep_today=True, clean=True)}, False),
     ]
+    for gap, mode in COMBOS[1:]:
+        out.append((f"R5 contrast: K7 with time-alone pre gated by {combo_name(gap, mode)}", profile, None, None,
+                    {"assign_phases": r5_rule(gap, mode)}, False))
+    out += [
+        ("L1 label: FLAIR label + T1_2D_IR family is no conflict", profile, None, label_tweak(flair_t1ir), None, False),
+        ("L2 label: T2 label + FLAIR family is no conflict", profile, None, label_tweak(t2_flair), None, False),
+        ("U1 (run 1) label-scoped families, FLAIR TI 1000-1400 as FLAIR_3D", family_profile(profile), None,
+         family_tweak, None, False),
+        ("U2 label-scoped families with the stated ranges, 'any' tier only (label_family_r5)",
+         family_profile_r5(profile), None, family_tweak_r5, None, True),
+        ("B1 MPRAGE boundary: TR 3000 ms is T1_3D_IRGRE", profile, None, None, {"structural_family": family_b1}, True),
+        ("R1 profile repeat_policy later", later, None, None, None, False),
+    ]
+    for gap, mode in ((5, "all"), (10, "all")):
+        out.append((f"R5-STRICT contrast: every pre by timing gated by {combo_name(gap, mode)}", profile, None, None,
+                    {"assign_phases": r5_strict(gap, mode)}, True))
+    for gap, mode in ((5, "all"), (10, "all"), (5, "first"), (10, None)):
+        out.append((f"FINAL R5 ({combo_name(gap, mode)}) + L1 + L2 + U2 + B1 + repeat_policy later",
+                    family_profile_r5(later), None, chain(family_tweak_r5, labels),
+                    {"assign_phases": r5_rule(gap, mode), "structural_family": family_b1}, True))
+    for gap, mode in ((5, "all"), (10, "all")):
+        out.append((f"FINAL-CODE R5 ({combo_name(gap, mode)}) + L1 + L2 + U2 + B1, profile as given (step 3 compares"
+                    f" the implemented code with this)", family_profile_r5(profile), None, chain(family_tweak_r5, labels),
+                    {"assign_phases": r5_rule(gap, mode), "structural_family": family_b1}, False))
+    return out
+
+
+def explain(role, before, after, session, s2, visit):
+    """One changed decision, as a pattern: outcomes and reasons, the winners' contrast, acquisitions that changed
+    role, the candidates' phase changes, secondary post evidence in the visit, candidates acquired at one time."""
+    base = {a.id: a for a in session.acquisitions}
+    new = {a.id: a for a in s2.acquisitions}
+    ids = {i for acqs in (base, new) for i, a in acqs.items() if rules.selection_role(a.role) == role}
+    moved, phases = Counter(), set()
+    for i in ids:
+        a, b = base.get(i), new.get(i)
+        if a is None or b is None:
+            moved["regrouped"] += 1
+            continue
+        if a.role != b.role:
+            moved[f"{a.role}->{b.role}"] += 1
+        if (a.phase, a.evidence) != (b.phase, b.evidence):
+            phases.add(f"{a.phase}:{a.evidence}->{b.phase}:{b.evidence}")
+
+    def winner(d):
+        w = d["winner"]
+        return "-" if w is None or not hasattr(w, "primary") else f"{w.phase}:{w.evidence}/{w.family}"
+
+    times = sorted(a.primary.s("acq_rel_s") for a in new.values()
+                   if rules.selection_role(a.role) == role and a.primary.s("acq_rel_s") is not None)
+    same_time = any(b - a < 1 for a, b in zip(times, times[1:]))
+    secondary = any(not it["acquired"] for it in post_items(session, visit.series))
+    return (role, f"{before['outcome']} [{';'.join(names(command.fmt(before['reasons'])))}]",
+            f"{after['outcome']} [{';'.join(names(command.fmt(after['reasons'])))}]",
+            f"winner {winner(before)} -> {winner(after)}",
+            "moved " + (", ".join(f"{k} {n}" for k, n in sorted(moved.items())) or "none"),
+            "phases " + ("; ".join(sorted(phases)) or "unchanged"),
+            f"secondary post evidence {'yes' if secondary else 'no'}",
+            f"candidates at one time {'yes' if same_time else 'no'}")
+
+
+def convention(session, series):
+    """T1-family acquisitions acquired after a named acquired post series of their session: named, tagged only,
+    or neither; and whether every other acquired post series of the visit is named (a naming-convention exam)."""
+    out = Counter()
+    first = identity.series_phases(list(series.values()))
+    for acq in session.acquisitions:
+        p = acq.primary
+        if acq.role not in ("T1", "T1_POST") or p.mixed or p.series is None or p.s("acq_rel_s") is None:
+            continue
+        own = {m.series["series_key"] for m in acq.members if m.series and not m.mixed}
+        items = [it for it in anchor_items(list(series.values()), session.acquisitions, first, frozenset(own))
+                 if it["acquired"] and it["part"] == p.s("visit_part", 0)]
+        if not any(it["word"] and it["t"] is not None and it["t"] < p.s("acq_rel_s") for it in items):
+            continue
+        own_word = post_word(p.series)
+        kind = "named" if own_word else "tagged, not named" if acq.evidence in ("agent_tag", "bolus_time") else \
+            "neither named nor tagged"
+        out[("naming-convention exam" if all(it["word"] for it in items) else "mixed naming", kind)] += 1
+    return out
 
 
 # ---- main ---------------------------------------------------------------------------------------------------
@@ -751,6 +944,7 @@ def main(argv=None):
     ap.add_argument("--overrides", help="reviewer overrides; default PROJECT/selection_overrides.csv if present")
     ap.add_argument("--no-images", action="store_true", help="don't read NIfTI files to compare duplicate copies")
     ap.add_argument("--no-dicom", action="store_true", help="don't read DICOM headers (sections C-E lose detail)")
+    ap.add_argument("--no-listing", action="store_true", help="leave out the per-case listing of section B")
     args = ap.parse_args(argv)
     started = time.monotonic()
     project = Path(args.project)
@@ -790,6 +984,8 @@ def main(argv=None):
     variant_list = variants(profile)
     repro, repro_diff, skipped, load_errors, visit_errors = Counter(), Counter(), Counter(), Counter(), Counter()
     sim = [Counter() for _ in variant_list]
+    explained = [Counter() for _ in variant_list]
+    conventions = Counter()
     contrast_rows, timing_rows, known_rows = [], defaultdict(list), []
     label_rows, meta_rows, mixed_rows, repeat_rows = [], [], [], []
     wanted = defaultdict(set)  # (subject, label) -> series keys whose headers are read
@@ -895,20 +1091,25 @@ def main(argv=None):
                 if not f["n_posts"]:
                     continue
                 f["known"] = f"{acq.evidence}:{acq.phase}"
-                position = f["vs_every_post"][0]
+                position = f["acq_position"]
                 f["group"] = ("known pre" if acq.phase == "pre" else
                               "known post, time unknown" if position in ("t1_missing", "posts_missing") else
-                              "known post, the first post series by time" if position == "before_all" else
-                              "known post, after another post series")
+                              "known post, the first acquired post series" if position == "before_all" else
+                              "known post, after another acquired post series")
                 known_rows.append(f)
+        conventions.update(convention(session, visit.series))
         # F. candidate rules
-        for k, (_name, vprofile, hook, tweak, phases) in enumerate(variant_list):
-            s2 = visit.analyze(vprofile, hook, tweak, phases)
+        for k, (_name, vprofile, hook, tweak, patches, wanted_explain) in enumerate(variant_list):
+            s2 = visit.analyze(vprofile, hook, tweak, patches)
             d2, _f2, _i2 = rules.decide_session(s2, vprofile, ov, same_image=same)
             for role, row in roles.items():
                 if row["outcome"] in NOT_EVALUATED:
                     continue
                 before, after = decisions[role], d2[role]
+                changed = (before["outcome"], before["candidate_id"], before["reasons"]) != (
+                    after["outcome"], after["candidate_id"], after["reasons"])
+                if wanted_explain and changed:
+                    explained[k][explain(role, before, after, session, s2, visit)] += 1
                 if before["outcome"] == "review_required":
                     if after["outcome"] == "review_required":
                         change = "still review" + ("" if after["reasons"] == before["reasons"] else
@@ -976,9 +1177,10 @@ def main(argv=None):
     show("joint: T1 number | numbers in its session | minutes to the first acquired post | K7 | K8:",
          Counter((f["t1_number"], f["numbers_in_session"], f["gap_to_acquired_post"], f["K7_clean"],
                   f["K8_clean_gap10"]) for f in contrast_rows), indent="    ")
-    print("\n    each case (sorted by content; times in minutes and series numbers relative to the T1):")
-    for text in sorted(f["listing"] for f in contrast_rows):
-        print("    " + text.replace("\n", "\n    "))
+    if not args.no_listing:
+        print("\n    each case (sorted by content; times in minutes and series numbers relative to the T1):")
+        for text in sorted(f["listing"] for f in contrast_rows):
+            print("    " + text.replace("\n", "\n    "))
     for phase, facts in sorted(timing_rows.items()):
         print_contrast(f"comparison: T1 decisions made by timing, phase {phase}", facts,
                        keys=("manufacturer", "post_evidence", "post_sources", "post_kinds", "posts_missing",
@@ -988,8 +1190,8 @@ def main(argv=None):
     print(f"\n  timing rules tried on T1-family acquisitions whose phase is known from their own series (bolus time,"
           f" agent tag, description, reformat description), with their own series left out of the post list;"
           f" acquisitions with no other post series not counted: {len(known_rows)}")
-    print("  (a known-post T1 that is the first post series looks like a pre scan to every timing rule: that group"
-          " measures the blind spot)")
+    print("  (a known-post T1 that is the first acquired post series looks like a pre scan to every timing rule: that"
+          " group measures the blind spot)")
     show("group | evidence:", Counter((f["group"], f["known"]) for f in known_rows), indent="    ")
     show("group | minutes to the first acquired post series:",
          Counter((f["group"], f["gap_to_acquired_post"]) for f in known_rows), indent="    ")
@@ -999,6 +1201,9 @@ def main(argv=None):
     show("group | rule says pre: today, K2 | time to the anchor:",
          Counter((f["group"], f"{f['today']}, {f['K2_every']}", f["time_to_anchor"]) for f in known_rows
                  if "pre" in (f["today"], f["K2_every"])), indent="    ")
+    print_combinations(contrast_rows, known_rows, timing_rows.get("pre", []))
+    show("post T1s acquired after a named acquired post series (exam kind | the T1's own evidence):", conventions,
+         indent="    ")
     show("known pre called post by today's rule or K2 | visit sessions | anchor session | anchor source | kind:",
          Counter((f["visit_sessions"], f["anchor_session"], f["anchor_source"], f["anchor_kind"]) for f in known_rows
                  if f["group"] == "known pre" and "post" in (f["today"], f["K2_every"])), indent="    ")
@@ -1079,6 +1284,13 @@ def main(argv=None):
         print("    " + ", ".join(f"{key} {n}" for key, n in sorted(total.items())))
         show("", Counter({key: n for key, n in sim[k].items() if not key[1].startswith("still review")
                           or "reasons now" in key[1]}), indent="    ")
+    print("\nH. CHANGES EXPLAINED (variants marked for it; every row whose outcome, candidate or reasons changed)")
+    print("  role | before [reasons] | after [reasons] | winners' contrast | acquisitions that changed role |"
+          " candidates' phase changes | secondary post evidence in the visit | candidates acquired at one time")
+    for k, (name, *_rest) in enumerate(variant_list):
+        if explained[k]:
+            print(f"\n  {name}")
+            show("", explained[k], indent="    ")
     print(f"\ndone in {time.monotonic() - started:.0f} s")
     return 0
 
