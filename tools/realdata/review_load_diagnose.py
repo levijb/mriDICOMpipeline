@@ -30,10 +30,16 @@ Sections:
      change, with the mechanism (winners' contrast, acquisitions changing role, phase changes, secondary post
      evidence, candidates acquired at one time).
 
-Read only: files are opened for reading and nothing is written. Printed: counts, roles, reasons, families,
-vocabulary tokens (identity.VOCABULARY), ImageType values, sequence fields, timings in ms, minutes and series
-number differences relative to a T1, manufacturers and models; never a subject ID, date, time of day, path,
-file name, UID or series description. Needs the installed package (pydicom for the headers). On a cluster, run
+Step 3 (rules revision 5) uses two options, with review_load_compare.py:
+  --save-final-code FILE, run with the package before (0.5.0) and the profile the new select run will use, writes
+  the FINAL-CODE decisions (gap 5 min, naming all + L1 + L2 + U2 + B1) that the implemented select must reproduce;
+  --save-base FILE writes the decisions of the installed package. Each file holds one entry per selection.csv row,
+  in its order, and a digest of that order: no subject, session, path or description.
+
+Read only: files are opened for reading, and nothing is written but those two files. Printed: counts, roles,
+reasons, families, vocabulary tokens (identity.VOCABULARY), ImageType values, sequence fields, timings in ms,
+minutes and series number differences relative to a T1, manufacturers and models; never a subject ID, date, time
+of day, path, file name, UID or series description. Needs the installed package (pydicom for the headers). On a cluster, run
 it as a job: it reads every visit's cache and some sessions' DICOM headers.
 """
 
@@ -43,6 +49,7 @@ import argparse
 from collections import Counter, defaultdict
 import copy
 import csv
+import hashlib
 import json
 import logging
 import os
@@ -933,6 +940,30 @@ def convention(session, series):
     return out
 
 
+DECISION_CELLS = ("outcome", "decided_by", "candidate_id", "rule_recommendation", "reasons")
+
+
+def decision_cells(d):
+    """A decision as selection.csv writes its decision columns."""
+    return [command.fmt(d[k]) for k in DECISION_CELLS]
+
+
+def rows_key(rows):
+    """A digest of selection.csv's row order (subject, session, role), so a saved file is only ever read against the
+    same selection.csv. One sha256 over every row's key: no row can be read back from it."""
+    return hashlib.sha256("\n".join(f"{r['subject_id']}/{r['session']}/{r['role']}" for r in rows).encode()).hexdigest()
+
+
+def save_decisions(path, rows, decisions, kind):
+    """One entry per selection.csv row, in its order: the decision cells, or null for a row not decided here.
+    No subject, session, path or description."""
+    data = {"kind": kind, "selector": command.SELECTOR_VERSION, "cells": list(DECISION_CELLS), "rows": len(rows),
+            "rows_sha256": rows_key(rows),
+            "decisions": [decisions.get((r["subject_id"], r["session"], r["role"])) for r in rows]}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+
+
 # ---- main ---------------------------------------------------------------------------------------------------
 
 def main(argv=None):
@@ -945,6 +976,11 @@ def main(argv=None):
     ap.add_argument("--no-images", action="store_true", help="don't read NIfTI files to compare duplicate copies")
     ap.add_argument("--no-dicom", action="store_true", help="don't read DICOM headers (sections C-E lose detail)")
     ap.add_argument("--no-listing", action="store_true", help="leave out the per-case listing of section B")
+    ap.add_argument("--save-final-code", metavar="FILE",
+                    help="write the decisions of FINAL-CODE (gap 5 min, naming all) for review_load_compare.py: one "
+                         "entry per selection.csv row, in its order, with no subject, session or path")
+    ap.add_argument("--save-base", metavar="FILE",
+                    help="write the decisions of the installed package (the run here) the same way")
     args = ap.parse_args(argv)
     started = time.monotonic()
     project = Path(args.project)
@@ -982,6 +1018,9 @@ def main(argv=None):
     show("selected or selected_fallback by role:", decided)
 
     variant_list = variants(profile)
+    saved = {"base": {}, "final_code": {}}
+    final_code = next(k for k, v in enumerate(variant_list) if v[0].startswith("FINAL-CODE")
+                      and combo_name(5, "all") in v[0])
     repro, repro_diff, skipped, load_errors, visit_errors = Counter(), Counter(), Counter(), Counter(), Counter()
     sim = [Counter() for _ in variant_list]
     explained = [Counter() for _ in variant_list]
@@ -1098,10 +1137,15 @@ def main(argv=None):
                               "known post, after another acquired post series")
                 known_rows.append(f)
         conventions.update(convention(session, visit.series))
+        for role in roles:
+            saved["base"][(subject, label, role)] = decision_cells(decisions[role])
         # F. candidate rules
         for k, (_name, vprofile, hook, tweak, patches, wanted_explain) in enumerate(variant_list):
             s2 = visit.analyze(vprofile, hook, tweak, patches)
             d2, _f2, _i2 = rules.decide_session(s2, vprofile, ov, same_image=same)
+            if k == final_code:
+                for role in roles:
+                    saved["final_code"][(subject, label, role)] = decision_cells(d2[role])
             for role, row in roles.items():
                 if row["outcome"] in NOT_EVALUATED:
                     continue
@@ -1291,6 +1335,11 @@ def main(argv=None):
         if explained[k]:
             print(f"\n  {name}")
             show("", explained[k], indent="    ")
+    for option, kind in ((args.save_final_code, "final_code"), (args.save_base, "base")):
+        if option:
+            save_decisions(option, rows, saved[kind], kind)
+            done = sum(1 for r in rows if (r["subject_id"], r["session"], r["role"]) in saved[kind])
+            print(f"saved {kind} decisions of {done} of {len(rows)} rows")
     print(f"\ndone in {time.monotonic() - started:.0f} s")
     return 0
 
