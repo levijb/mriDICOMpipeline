@@ -183,7 +183,7 @@ def test_r4_or_04_family_bands_at_the_5_4_bounds():
     assert "T1_3D_IRGRE" in fam(ti_ms=300.0) and "T1_3D_IRGRE" not in fam(ti_ms=299.9)
     assert "T1_3D_IRGRE" in fam(ti_ms=1300.0) and "T1_3D_IRGRE" not in fam(ti_ms=1300.1)
     assert "T1_3D_IRGRE" in fam(te_ms=10.0) and "T1_3D_IRGRE" not in fam(te_ms=10.1)
-    assert "T1_3D_IRGRE" in fam(tr_ms=2999.9) and "T1_3D_IRGRE" not in fam(tr_ms=3000.0)
+    assert "T1_3D_IRGRE" in fam(tr_ms=3000.0) and "T1_3D_IRGRE" not in fam(tr_ms=3000.1)
     # Rules revision 2: TI without IR still prepares; RM counts as gradient echo.
     assert "T1_3D_IRGRE" in fam(scan_seq=["RM"])
     # Not prepared, single echo, short TR: T1_3D_GRE (TI 0 is no inversion).

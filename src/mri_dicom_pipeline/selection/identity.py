@@ -46,6 +46,17 @@ RUNGS = {"reformat": ("reference", "frame_of_reference", "parameters", "acquisit
                         "series_order"),
          "map": ("reference", "frame_of_reference", "geometry", "parameters", "acquisition_time", "series_order")}
 STRUCTURAL_ROLE = {"T1": "T1", "FLAIR": "FLAIR", "T2": "T2"}
+# Label and parameter family pairs that agree although their roles differ (5.4, rules revision 5): a T1-weighted
+# inversion recovery labelled FLAIR ("T1 FLAIR") and a FLAIR labelled T2 (Siemens "t2_spc_da-fl", "t2_tirm").
+LABEL_FAMILY_AGREES = frozenset({("FLAIR", "T1_2D_IR"), ("T2", "FLAIR_3D"), ("T2", "FLAIR_2D")})
+# Families given by the label when the parameters name none (label_family); profiles list them in fallback tiers.
+LABEL_FAMILIES = frozenset({"T1_3D_TSE", "T1_2D_GRE", "FLAIR_3D_LOWTI"})
+# Rule 5 (5.7, rules revision 5): a pre by time alone needs the scan this far before the first post series, and
+# series numbers shared by series acquired further apart than NUMBER_SPREAD_S cannot order series.
+TIMING_MIN_GAP_S = 300
+NUMBER_SPREAD_S = 60
+# In a visit, each later session's series numbers are moved past the earlier ones' by this much (command.py).
+VISIT_NUMBER_GAP = 1_000_000
 
 
 def short_hash(text):
@@ -150,8 +161,8 @@ def structural_family(p):
         return all(v is not None for v in values)
 
     if mr == "3D" and gradient_echo and prepared and known(ti, te, tr) and 300 <= ti <= 1300 and te <= 10 \
-            and tr < 3000:
-        return "T1_3D_IRGRE"
+            and tr <= 3000:
+        return "T1_3D_IRGRE"  # TR 3000 ms is in (rules revision 5): a Skyra MPRAGE uses it
     if mr == "3D" and "GR" in seq and "MP" in var and ti is None and known(te, tr) and te <= 10 and tr <= 50:
         return "T1_3D_IRGRE"  # Philips 3D T1 TFE; its TR is one shot's
     if mr == "3D" and "GR" in seq and not prepared and p.get("single_echo", True) and known(te, tr) \
@@ -168,6 +179,35 @@ def structural_family(p):
             return "T2_3D_TSE"
         if mr == "2D" and tr >= 2000 and 60 <= te <= 200:
             return "T2_2D_TSE"
+    return None
+
+
+def label_family(label, p):
+    """A family for a volume whose role comes from its label because its parameters name none (5.4, rules revision
+    5), or None. The label must agree and the parameters must sit inside these ranges (times in ms):
+
+      T1_3D_TSE (T1 SPACE or CUBE): label T1 or T1_POST; 3D; SE; no IR, no TI, no GR or EP; TR 300-800; TE 5-25.
+      T1_2D_GRE: label T1 or T1_POST; 2D; GR; no IR, no TI, no EP, no MP; TR 150-500; TE 5 or less.
+      FLAIR_3D_LOWTI (GE CUBE FLAIR): label FLAIR; 3D; inversion spin echo (IR or a TI, no GR or EP); TI 1200-1400;
+      TR 4000 or more; TE 70 or more.
+
+    A T2 or PD SPACE has a longer TR and TE, a T2* GRE a longer TE, and a T1-IR a short TE, so none of them fits.
+    Profiles list these families in fallback tiers only.
+    """
+    seq, var = set(p.get("scan_seq") or ()), set(p.get("seq_var") or ())
+    mr, tr, te, ti = p.get("mr_acq"), p.get("tr"), p.get("te"), p.get("ti")
+    if tr is None or te is None:
+        return None
+    if label in ("T1", "T1_POST"):
+        if mr == "3D" and "SE" in seq and not seq & {"GR", "EP", "IR"} and not ti and 300 <= tr <= 800 \
+                and 5 <= te <= 25:
+            return "T1_3D_TSE"
+        if mr == "2D" and "GR" in seq and not seq & {"IR", "EP"} and not ti and "MP" not in var and 150 <= tr <= 500 \
+                and te <= 5:
+            return "T1_2D_GRE"
+    if label == "FLAIR" and mr == "3D" and ("IR" in seq or ti) and not seq & {"GR", "EP"} and ti is not None \
+            and 1200 <= ti < 1400 and tr >= 4000 and te >= 70:
+        return "FLAIR_3D_LOWTI"
     return None
 
 
@@ -351,6 +391,7 @@ def setup_volume(v, min_tensor_directions):
     mr_acq = params["mr_acq"]
     structural = structural_family(params)
     label = v.folder
+    labelled = None
     if label == "LOCALIZER" or v.s("localizer") or "LOCALIZER" in v.image_type:
         v.role, v.role_rule = "LOCALIZER", 1
     elif label in SPECIALIZED:
@@ -363,10 +404,14 @@ def setup_volume(v, min_tensor_directions):
         v.role, v.role_rule = family_role(structural), 4
         v.t1_family = v.role == "T1"
         label_role = "T1" if label == "T1_POST" else label
-        if label in STRUCTURAL_LABELS and label_role != v.role:
+        if label in STRUCTURAL_LABELS and label_role != v.role and (label, structural) not in LABEL_FAMILY_AGREES:
             v.warnings.append("label_parameter_conflict")
     elif label in STRUCTURAL_LABELS:
         v.role, v.role_rule = label, 5
+        labelled = label_family(label, params)
+        if labelled:
+            v.t1_family = family_role(labelled) == "T1"
+            v.warnings.append("family_by_label")
     if v.role in (None, "LOCALIZER"):
         v.family = v.role or ""
     elif v.role == "DWI":
@@ -374,7 +419,7 @@ def setup_volume(v, min_tensor_directions):
         v.family = ("UNCLASSIFIED" if v.role_rule != 3 else "DWI_UNKNOWN" if lost
                     else dwi_family(v.gradients, min_tensor_directions))
     elif v.role in ("T1", "T1_POST", "T2", "FLAIR"):
-        v.family = structural or "UNCLASSIFIED"
+        v.family = structural or labelled or "UNCLASSIFIED"
     else:
         v.family = generic_family(v.role, mr_acq)
     derived = (bool(v.image_type) and v.image_type[0] == "DERIVED") or bool(DERIVED_TOKENS & set(v.image_type))
@@ -604,8 +649,43 @@ def series_phases(series_records):
     return phases
 
 
+def acquired_series(s):
+    """True for a series acquired on the scanner, which rule 5 can time against (5.7, rules revision 5): no
+    secondary image (ImageType value 1 or 2 SECONDARY: screen saves, scanned documents, secondary reformats, whose
+    time is not a scan time) and acquisition parameters (an MR acquisition type or a scanning sequence; old Philips
+    headers give the sequence without the type)."""
+    return "SECONDARY" not in (s.get("image_type") or [])[:2] and bool(s.get("mr_acq") or s.get("scan_seq"))
+
+
+def usable_numbers(series_records, spread_s=NUMBER_SPREAD_S):
+    """{series_key: series number, or None when it cannot order series} for rule 5 (5.7, rules revision 5).
+
+    A number is unusable when it is missing, 0 (a placeholder: real exports give it to many series) or shared with
+    a series of the same session acquired more than spread_s apart (the numbering restarted). Copies acquired at one
+    time keep their number.
+    """
+    times = {}
+    for s in series_records:
+        times.setdefault((s.get("visit_part", 0), s.get("series_number")), []).append(s.get("acq_rel_s"))
+    usable = {}
+    for s in series_records:
+        number, part = s.get("series_number"), s.get("visit_part", 0)
+        known = [t for t in times[(part, number)] if t is not None]
+        unusable = number is None or number - part * VISIT_NUMBER_GAP == 0 or (
+            len(known) > 1 and max(known) - min(known) > spread_s)
+        usable[s["series_key"]] = None if unusable else number
+    return usable
+
+
+def post_word(s):
+    """True when a series' own description says post: a description phase of post (POST, +C, GAD, GADO, CONTRAST)
+    or the vocabulary token C."""
+    s = s or {}
+    return s.get("desc_phase") == "post" or "C" in (s.get("desc_tokens") or [])
+
+
 def assign_phases(acquisitions, groups, series_records, contrast_unknown):
-    """Contrast phase of every acquisition and derived group (5.7, rules 1-7)."""
+    """Contrast phase of every acquisition and derived group (5.7, rules 1-7; rule 5 as of rules revision 5)."""
     first = series_phases(series_records)
     for acq in acquisitions:
         found = {first[m.series["series_key"]] for m in acq.members
@@ -621,42 +701,84 @@ def assign_phases(acquisitions, groups, series_records, contrast_unknown):
                                and g.series and g.series.get("desc_phase")})
             if len(reformat) == 1:
                 acq.phase, acq.evidence = reformat[0], "reformat_description"
-    # Rule 5: timing against the earliest series with post evidence from rules 1-4.
-    posts = [(s.get("acq_rel_s"), s.get("series_number")) for s in series_records
-             if not s.get("mixed") and first.get(s["series_key"], ("",))[0] == "post"]
-    posts += [(a.primary.s("acq_rel_s"), a.primary.s("series_number")) for a in acquisitions
-              if a.phase == "post" and a.evidence == "reformat_description"]
-    posts = [p for p in posts if p[0] is not None and p[1] is not None]
-    anchor = min(posts) if posts else None
+    # Rule 5 times against the series with post evidence from rules 1-4 (rules revision 5): only those acquired on
+    # the scanner, by their time and their usable series number.
+    every = [(s.get("acq_rel_s"), s.get("series_number"), s["series_key"], acquired_series(s), post_word(s))
+             for s in series_records if not s.get("mixed") and first.get(s["series_key"], ("",))[0] == "post"]
+    for a in acquisitions:
+        if a.phase == "post" and a.evidence == "reformat_description":
+            series = None if a.primary.mixed else a.primary.series
+            every.append((a.primary.s("acq_rel_s"), a.primary.s("series_number"), (series or {}).get("series_key"),
+                          True, post_word(series)))
+    # Any post evidence at all, acquired or not, rules out presuming pre: a scanned contrast form is a reason to doubt.
+    any_post = any(t is not None and n is not None for t, n, *_ in every) or any(p == "post" for p, _ in first.values())
+    numbers = usable_numbers(series_records)
+    posts = [{"t": t, "n": numbers.get(key), "named": named} for t, _, key, acquired, named in every if acquired]
+    timed_posts = [(p["t"], p["n"]) for p in posts if p["t"] is not None and p["n"] is not None]
+    anchor = min(timed_posts) if timed_posts else None
 
-    def by_timing(t, number):
-        if anchor is None or t is None or number is None:
+    def named_exam(own_named):
+        """The naming condition: every acquired post series says post in its own description, the scan does not."""
+        return bool(posts) and not own_named and all(p["named"] for p in posts)
+
+    def by_timing(t, number, own_named):
+        """(phase, evidence) by rule 5, or None."""
+        if anchor is not None and t is not None and number is not None:
+            if t > anchor[0] and number > anchor[1]:
+                return "post", "timing"
+            if t < anchor[0] and number < anchor[1]:
+                return "pre", "timing"
+        # Where the anchor gives nothing, compare with every post series on each measure both have; any
+        # contradiction, equal value or series with nothing to compare leaves the phase unknown.
+        if not posts:
             return None
-        if t > anchor[0] and number > anchor[1]:
-            return "post"
-        if t < anchor[0] and number < anchor[1]:
-            return "pre"
-        return None
+        after = False
+        for p in posts:
+            pairs = [(x, y) for x, y in ((t, p["t"]), (number, p["n"])) if x is not None and y is not None]
+            if not pairs:
+                return None
+            if all(x < y for x, y in pairs):
+                continue
+            if all(x > y for x, y in pairs):
+                after = True
+                continue
+            return None
+        alone = not all(number is not None and p["n"] is not None for p in posts)
+        evidence = "time_order" if alone else "timing"
+        if after:
+            return "post", evidence
+        if alone:
+            # A pre by time alone could be the first post series without evidence of its own: it must lie well
+            # before every post series, in an exam that names its post series (the blind spot, 5.7).
+            times = [p["t"] for p in posts if p["t"] is not None]
+            if t is None or not times or min(times) - t < TIMING_MIN_GAP_S or not named_exam(own_named):
+                return None
+        return "pre", evidence
 
-    def fallback(item, t, number):
-        timed = by_timing(t, number)
+    def fallback(item, t, number, own_named):
+        timed = by_timing(t, number, own_named)
         if timed:
-            item.phase, item.evidence = timed, "timing"
-        elif not posts and not any(p == "post" for p, _ in first.values()) and contrast_unknown == "presume_pre":
+            item.phase, item.evidence = timed
+        elif not any_post and contrast_unknown == "presume_pre":
             item.phase, item.evidence = "pre", "presumed"
         else:
             item.phase, item.evidence = "unknown", "none"
 
     for acq in acquisitions:
         if acq.evidence == "none" and acq.phase == "unknown":
-            fallback(acq, acq.primary.s("acq_rel_s"), acq.primary.s("series_number"))
+            series = None if acq.primary.mixed else acq.primary.series
+            fallback(acq, acq.primary.s("acq_rel_s"), numbers.get((series or {}).get("series_key")), post_word(series))
+            if acq.phase == "pre" and acq.evidence in ("timing", "time_order") and not named_exam(post_word(series)):
+                # Pre by timing in an exam that doesn't name its post series: a list to spot-check (rules revision 5).
+                acq.warnings.append("contrast_timing_unconfirmed")
     for group in groups:
         # Each series gets its own phase (5.7), a linked reformat too: its link gives it its parent's role
         # (split_t1), not its parent's phase (R4-F-005).
         if group.series and group.series["series_key"] in first:
             group.phase, group.evidence = first[group.series["series_key"]]
         else:
-            fallback(group, (group.series or {}).get("acq_rel_s"), (group.series or {}).get("series_number"))
+            fallback(group, (group.series or {}).get("acq_rel_s"),
+                     numbers.get((group.series or {}).get("series_key")), post_word(group.series))
 
 
 def split_t1(acquisitions, groups):

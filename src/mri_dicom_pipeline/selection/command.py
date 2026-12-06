@@ -36,8 +36,8 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # SELECTION_RELEASE, not from the package version: set SELECTION_RELEASE to the release's package version
 # whenever a change can alter what select writes (decisions, manifests, exported files, the decision columns
 # of the reports). A release that changes none of these, such as 0.4.0 (prepare only), keeps it. 0.5.0: a
-# structural role folder holds one image (rules.withheld).
-SELECTION_RELEASE = "0.5.0"
+# structural role folder holds one image (rules.withheld). 0.6.0: rules revision 5 (fewer review choices).
+SELECTION_RELEASE = "0.6.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",
@@ -60,7 +60,7 @@ CHANGE_FIELDS = ("manufacturer", "model", "field_t", "family", "mr_acq")
 # series numbers are moved past the earlier ones', so timing rules (contrast phase, repeat order) see the
 # _2 session as the later one, as preparation names it, without storing times of day.
 VISIT_GAP_S = 86400
-VISIT_NUMBER_GAP = 1_000_000
+VISIT_NUMBER_GAP = identity.VISIT_NUMBER_GAP  # rule 5 needs it to tell a session's series number 0
 
 
 def session_order(label):

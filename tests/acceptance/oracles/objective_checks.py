@@ -79,7 +79,7 @@ def families(rec, te_ms=None):
     single_echo = not rec.get("echoes")
     no_ti = ti is None or ti == 0
     out = []
-    if acq == "3D" and gradient_echo(rec) and prepared(rec) and _between(ti, 300, 1300) and te is not None and te <= 10 and tr is not None and tr < 3000:
+    if acq == "3D" and gradient_echo(rec) and prepared(rec) and _between(ti, 300, 1300) and te is not None and te <= 10 and tr is not None and tr <= 3000:
         out.append("T1_3D_IRGRE")
     elif acq == "3D" and "GR" in ss and "MP" in sv and no_ti and te is not None and te <= 10 and tr is not None and tr <= 50:
         out.append("T1_3D_IRGRE")
