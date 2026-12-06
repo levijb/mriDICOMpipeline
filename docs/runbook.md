@@ -273,6 +273,23 @@ and the `session_incomplete` warning marks sessions left out by
 `--complete-only`. Use a new output folder when the criteria change, so each
 folder holds one consistent set.
 
+### A project profile
+
+`--profile FILE` merges a JSON profile over the built-in rules. A project
+that takes the later of two repeat scans instead of reviewing them keeps a
+profile in its project folder, for example `selection_profile.json`:
+
+```json
+{"name": "bmi", "version": 1, "repeat_policy": "later"}
+```
+
+and passes `--profile selection_profile.json` to every `select` run of that
+output folder, report runs included. The profile's name and hash are in
+every `selection.json`, so switching it on republishes every visit once;
+switch it on together with a release that republishes anyway. Repeats whose
+order is unreliable (times less than a second apart, or times and series
+numbers in different orders) still go to review.
+
 ### Reviewing selection.csv
 
 Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
@@ -303,9 +320,15 @@ Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
     scanner map (ADC, EADC, minIP, processed SWI, QSM) could not be tied to
     one source, or two or more maps of one kind exist and the export holds
     no scan they could come from. `choose` one.
-  * `contrast_unknown`: the T1 may be postcontrast.
+  * `contrast_unknown`: the T1 may be postcontrast. No bolus time, agent tag
+    or description word says, and timing against the post-contrast series
+    did not decide: time and series number disagree, the scan lies less than
+    5 minutes before the first post series, or the exam does not name its post
+    series. Open it and `choose` or `exclude`.
   * `label_parameter_conflict`: the description and the sequence parameters
-    disagree, for example a FLAIR described as T1.
+    disagree, for example a FLAIR described as T1. A "T1 FLAIR" (selected as
+    the T1) and a dark-fluid SPACE labelled T2 (selected as the FLAIR) are no
+    conflict.
   * `orphan_phase`: phase images did not group with the magnitude images.
   * `metadata_unavailable(N)`, `no_gradient_table(N)`, `native_unknown(N)` and
     similar counts: headers lack a field the rules or a requirement need (for
@@ -313,6 +336,22 @@ Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
     `selection_volumes.csv`; `choose` one if it meets your criteria.
   * `override_stale`: an override names a candidate that no longer exists
     (its files changed); update or remove the row.
+* **Warnings to spot-check** on selected rows:
+  * `contrast_timing_unconfirmed`: the scan is precontrast by timing only, in
+    an exam whose post-contrast series do not all say "post" in their
+    description (or whose scan says so itself). A post-contrast T1 that is
+    the first post series of its exam and has no evidence of its own looks
+    precontrast to timing; the naming check guards decisions made by time
+    alone, and this warning lists the timing decisions it does not cover. In
+    a 708-visit real dataset (December 2026), 2 of 150 first post-contrast
+    T1s, with their own evidence set aside, passed the checks for a decision
+    by time alone: about 1.3%. Open each flagged scan and confirm it is
+    precontrast; `exclude` it otherwise.
+  * `contrast_by_timing`: precontrast or postcontrast by timing
+    (`contrast_evidence` `timing`, or `time_order` when time alone decided).
+  * `family_by_label`: a T1 SPACE or CUBE, a 2D T1 gradient echo or a GE CUBE
+    FLAIR with a short inversion time, taken by its label within the stated
+    parameter ranges; always `selected_fallback`.
 * **`no_eligible_candidate`:** every candidate was ruled out; `reasons` counts
   the reasons, for example `postcontrast(2)`, `not_3d(1)` or `not_isotropic(1)`.
 * **`session_excluded`:** the session's scanner failed `--field-strength` or
@@ -449,6 +488,35 @@ If the state folder is lost entirely, or a run points at the wrong
 published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
+
+## Upgrading to 0.6.0
+
+0.6.0 brings selection rules revision 5, which leaves fewer choices to a
+person; prepare and convert are unchanged. Install it and run the usual
+commands:
+
+* `prepare` and `convert` do nothing new, and `select` reads no DICOM header
+  again: the rules use facts already in the header cache.
+* The next `select --publish` republishes every visit once, because each
+  visit's `selection.json` now names `selector_version` `0.6.0+rules5`. Only
+  the visits whose decisions change get other files.
+* Decisions that change, and why:
+  * T1s that were left to a person become selected: T1-FLAIRs filed under
+    `FLAIR/`, T1 SPACE or CUBE and 2D T1 gradient echoes (`family_by_label`),
+    and T1s whose contrast phase timing now decides (`contrast_evidence`
+    `timing` or `time_order`). Dark-fluid SPACE FLAIRs labelled T2 become the
+    FLAIR.
+  * Some visits whose T1 was `missing` get it back: a scanned contrast
+    document captured before the exam had made their precontrast T1
+    postcontrast. A few decisions go to review the other way round, when
+    that document was the only evidence for them.
+  * Ties that a wrong contrast phase had broken go to review
+    (`order_unreliable`), or the precontrast scan wins.
+* Warnings: `contrast_timing_unconfirmed` and `family_by_label` are new (see
+  "Reviewing selection.csv").
+* Before publishing, run `select` without `--publish` and compare its
+  `selection.csv` with a copy of the old one, so that every changed decision
+  is seen before the files change.
 
 ## Upgrading to 0.5.0
 

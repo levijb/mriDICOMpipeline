@@ -454,6 +454,26 @@ Selected/Subjects/S001/20260725/
   DWI. Headers are read once per session and cached in
   `Reports/.selection_cache/`, so reruns open no DICOM file (a release that
   changes the cached facts reads them once more).
+* **The description's label is a hint.** A "T1 FLAIR" (a T1-weighted
+  inversion recovery that the classifier files under `FLAIR/`) is selected as
+  the T1, and a dark-fluid SPACE labelled T2 as the FLAIR, when their
+  parameters say so. A T1 SPACE or CUBE, a 2D T1 gradient echo and a GE CUBE
+  FLAIR with a short inversion time, which no parameter family names, are
+  taken by their label when their parameters lie within stated ranges, as
+  `selected_fallback` only and with the warning `family_by_label`.
+* **Contrast phase** comes from a bolus time, the contrast agent tag, or a
+  post or pre word in the description. Without them, a scan is timed against
+  the series that have such post evidence: before them all it is
+  precontrast, after one it is postcontrast. Only series acquired on the
+  scanner count (not screen saves or scanned documents), and series number 0
+  or a number reused within a session is ignored. A scan placed before them
+  by acquisition time alone must lie 5 minutes or more before the first one,
+  in an exam whose post-contrast series all say so in their description while
+  the scan does not (`contrast_evidence` `time_order`). When nothing decides,
+  a T1 goes to review (`contrast_unknown`); a session with no contrast
+  evidence at all is presumed precontrast. A pre-by-timing scan in an exam
+  that does not name its post series is marked `contrast_timing_unconfirmed`
+  for a spot check (see the runbook).
 * **"Best" means the best protocol fit,** not image quality: 3D before 2D,
   native resolution (from the acquisition matrix, not the reconstructed
   grid), diffusion directions and b-value, phase images and echo count.
@@ -470,7 +490,9 @@ Selected/Subjects/S001/20260725/
   are equal and their scaling is equal to within 1 part in 100,000, selects
   the lower series number (`decided_by` `duplicate_copy`). Copies that differ
   give `review_required` (`duplicate_copies_differ`). A profile with
-  `"duplicate_policy": "review"` sends every duplicate to review.
+  `"duplicate_policy": "review"` sends every duplicate to review, and one
+  with `"repeat_policy": "later"` (or `"earlier"`) takes that scan of a
+  repeat whose order the times and series numbers agree on.
 * **Sessions on one date are one visit.** Two studies of a subject on one day
   (`20260725` and `20260725_2`) usually hold different modalities, so their
   scans are ranked together and published to one folder,
