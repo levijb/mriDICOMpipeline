@@ -17,7 +17,8 @@ line says whose they are, for example
     ZIPs into `DicomUploads/SubjectsSorted/` and never modifies or deletes
     them, but a separate copy protects against mistakes outside the pipeline.
     ZIPs that need a person are moved to `DicomUploads/HELD_FOR_REVIEW/` or
-    `DicomUploads/CORRUPTED_FILE/` (see "Where held ZIPs wait" below). Upload
+    `DicomUploads/CORRUPTED_FILE/`, and copies of sessions already prepared
+    to `DicomUploads/DUPLICATES/` (see "Where held ZIPs wait" below). Upload
     folders left empty by the moves are deleted at the end of the run.
 2.  Put `sessions.csv` in the project folder and check that every subject ID
     and scan date is listed.
@@ -31,9 +32,10 @@ line says whose they are, for example
     it would do, including each `WOULD RENAME` for an unnamed ZIP, and writes
     nothing. It ends with a `DRY RUN SUMMARY`: read its `HELD` list (each
     ZIP with its reason and where it would go: `-> HELD_FOR_REVIEW`,
-    `-> CORRUPTED_FILE`, or `stays (still copying?)`) and its
-    `CHECK THESE NAMES` list (near dates, a second session on one date,
-    re-exports) before the real run. Ctrl+C stops a dry run at any point; it
+    `-> CORRUPTED_FILE`, or `stays (still copying?)`), its `DUPLICATES`
+    list (copies of prepared sessions found in the cache, and where each
+    would go) and its `CHECK THESE NAMES` list (near dates, a second session
+    on one date, re-exports) before the real run. Ctrl+C stops a dry run at any point; it
     then prints no summary.
 5.  Run `mri-dicom-pipeline prepare`, then `mri-dicom-pipeline convert`.
 6.  Read `Reports/session_status.csv`. A session with
@@ -42,8 +44,8 @@ line says whose they are, for example
 
 A ZIP that cannot be accepted (an unlisted ID, a bad file name, a held
 conflict) is moved to `HELD_FOR_REVIEW/` and appears in `issues.csv`; when
-`prepare` is done, `Uploads/` holds only ZIPs that failed (see below) or are
-still copying.
+`prepare` is done, `Uploads/` holds only ZIPs that failed (see below), are
+still copying, or are copies that could not be set aside in `DUPLICATES/`.
 
 ## Before running from more than one machine (two-node lock check)
 
@@ -78,6 +80,15 @@ next to it in `DicomUploads/`; its issue names that path:
   stays in `Uploads/` ("Damaged or still-copying ZIP") and moves at a later
   run if it does not change.
 
+A third folder holds what needs no decision:
+
+* `DUPLICATES/`: copies of sessions already prepared, either the same
+  archive or the same DICOM objects in another one. Nothing reads them
+  again; delete them (with their folders) when convenient. They have no row
+  in `issues.csv`. The log names each move, and a line before the run's
+  `END` line counts them: `Set aside 3 duplicates in .../DUPLICATES (copies
+  of prepared sessions; delete them)`.
+
 **Releasing a held ZIP needs no moving by hand.** Fix the cause and rerun
 `prepare`: add the date or ID to `sessions.csv`, or pass the option the
 reason names (`--allow-unlisted-dates`, `--accept-date-mismatch
@@ -95,8 +106,11 @@ waits: delete it, run `prepare`, then run `convert`. A broken copy that is
 completed where it waits (its size or time changes) is read again instead.
 
 **A ZIP in `Uploads/` or `HELD_FOR_REVIEW/` with no row in `issues.csv`** is a
-copy of a session that is already prepared (the log said `DUPLICATE` when it
-was found). Delete it.
+copy of a prepared session that could not be set aside; the log says why at
+every run. Usually a ZIP with the same name already waits in `DUPLICATES/`
+(`stays (a ZIP with this name already waits in DUPLICATES)`): both are copies
+of the session, so delete either. Once nothing is in the way, the next run
+moves it without reading it again.
 
 Nothing in `SubjectsSorted/` ever moves; symbolic links, ZIPs whose
 preparation failed and ZIPs waiting for a crash-recovery decision stay where
@@ -390,8 +404,9 @@ mri-dicom-pipeline select
 1. Open `index.html` in the sheet folder. It lists every row by role and
    reason; each row's page shows the reason in the words above, the rule's
    recommendation and runner-up, the override rows the choice already has,
-   and every candidate side by side: its facts and the middle slice in each
-   plane. Rows about contrast also show the exam's series in acquisition
+   and every candidate side by side, as the columns of a table: its facts
+   and the middle slice in each plane, the same fact on the same line. A
+   choice with more than three candidates gets a table for each three. Rows about contrast also show the exam's series in acquisition
    order, in minutes from the first series, with each series' own
    post-contrast evidence. The first acquired post series (the earliest with
    its own post evidence, acquired on the scanner, with a usable series
@@ -414,6 +429,21 @@ mri-dicom-pipeline select
    `selection_overrides.csv` to `selection_overrides.backup-<date-time>.csv`
    beside it and appends the new rows; it never changes or removes a row.
    `--dry-run` shows what it would append.
+
+**On a desktop with no web browser** (the cluster's remote desktop), use
+LibreOffice:
+
+* Right-click `index.html`, then Open With, then LibreOffice Writer. Ctrl+click
+  follows a link: a row on the index, previous and next, and back to the
+  index. LibreOffice may open each page in its own window.
+* On a small screen, View, then Zoom, then Page Width makes the page fill the
+  window.
+* Close the pages without saving them.
+* Open `decisions.csv` in LibreOffice Calc: in the Text Import window, choose
+  the character set Unicode (UTF-8) and the separator Comma. Fill it in, then
+  save it where it is with File, then Save, and choose Use Text CSV Format
+  (keep the comma as the field delimiter if asked). Keep it in the sheet
+  folder.
 
 `review` takes no lock and writes nothing but its new sheet folder, so it can
 run while `select` runs. A row gets no line in `decisions.csv` when a
@@ -553,6 +583,17 @@ If the state folder is lost entirely, or a run points at the wrong
 published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
+
+## Upgrading to 0.8.0
+
+0.8.0 sets copies of prepared sessions aside in `DicomUploads/DUPLICATES/`
+(see "Where held ZIPs wait"), and lays out the review pages so that they
+read well in LibreOffice Writer as well as in a browser. Install it and run
+the usual commands. The first `prepare` sets aside the copies already
+waiting in `Uploads/` or `HELD_FOR_REVIEW/` from its cache, reading none of
+them; nothing is extracted or converted again, and `select --publish`
+reports every visit `unchanged` (`selector_version` stays `0.6.0+rules5`).
+Sheets made by 0.7.0 still apply; make a new sheet for the new pages.
 
 ## Upgrading to 0.7.0
 

@@ -7,14 +7,16 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
+import zipfile
 
 from pydicom.uid import generate_uid
 import pytest
 
-from mri_dicom_pipeline import __version__, convert, fsutil, locks, runner
+from mri_dicom_pipeline import __version__, convert, fsutil, locks, prepare, runner
 from mri_dicom_pipeline.selection import command as selection, metadata as selection_metadata
 from support import archive_objects, call, mr_series, run_with_crash
 
@@ -719,43 +721,49 @@ def test_an_override_of_a_structural_scan_copies_one_image(project, tmp_path, co
 # ---- Upgrading from 0.3.0 (held-ZIP round; 0.4.0 select writes what 0.3.0 wrote) ----------------------
 
 # main at the 0.3.0 release, before the held-ZIP round. CI checks out the full history (fetch-depth 0), as the
-# R4-DST tests need, so there this test fails instead of skipping when the commit is missing.
+# R4-DST tests need, so there these tests fail instead of skipping when the commit is missing.
 RELEASE_0_3_0 = '827f23c'
+RELEASE_0_7_0 = '508d7de'  # main after PR #7, merged with a merge commit
 
 
 def test_selector_version_does_not_follow_the_package_version():
     """SELECTOR_VERSION comes from SELECTION_RELEASE, not the package version: 0.4.0 changed prepare only and kept
     0.3.0+rules4; 0.5.0 changed what select copies (one image per structural folder), 0.5.0+rules4; 0.6.0 brings
     rules revision 5 (fewer review choices), so it is 0.6.0+rules5. 0.7.0 adds the review command, which only reads
-    what select wrote, and keeps 0.6.0+rules5, so nothing republishes."""
-    assert __version__ == '0.7.0'
+    what select wrote, and keeps 0.6.0+rules5, so nothing republishes. 0.8.0 changes the review pages and sets
+    prepare's duplicates aside, and keeps it too."""
+    assert __version__ == '0.8.0'
     assert selection.SELECTION_RELEASE == '0.6.0'
     assert selection.SELECTOR_VERSION == '0.6.0+rules5'
 
 
-def release_0_3_0(tmp_path):
-    """The 0.3.0 package (its src/ folder) from git, and an environment that imports it first."""
+def old_release(tmp_path, commit, release):
+    """An older release's package (its src/ folder) from git, and an environment that imports it first."""
     repo = Path(__file__).resolve().parents[1]
     try:
-        data = subprocess.run(['git', 'archive', '--format=tar', RELEASE_0_3_0, 'src'], cwd=repo,
+        data = subprocess.run(['git', 'archive', '--format=tar', commit, 'src'], cwd=repo,
                               capture_output=True, check=True, timeout=120).stdout
     except (OSError, subprocess.SubprocessError) as e:
         if os.environ.get('CI'):
-            pytest.fail(f'the 0.3.0 release {RELEASE_0_3_0} cannot be read from git ({type(e).__name__}); '
+            pytest.fail(f'the {release} release {commit} cannot be read from git ({type(e).__name__}); '
                         'CI needs the full history')
-        pytest.skip(f'git or the 0.3.0 release {RELEASE_0_3_0} is not available here')
-    root = tmp_path / 'release-0.3.0'
+        pytest.skip(f'git or the {release} release {commit} is not available here')
+    root = tmp_path / f'release-{release}'
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         tar.extractall(root, filter='data')
     env = dict(os.environ, PYTHONPATH=str(root / 'src'))
     found = subprocess.run([sys.executable, '-c', 'import mri_dicom_pipeline as m; print(m.__version__, m.__file__)'],
                            env=env, cwd=tmp_path, capture_output=True, text=True, timeout=120)
     version, _, location = found.stdout.strip().partition(' ')
-    assert version == '0.3.0' and Path(location).is_relative_to(root), found.stdout + found.stderr
+    assert version == release and Path(location).is_relative_to(root), found.stdout + found.stderr
     return env
 
 
-def run_0_3_0(env, tmp_path, phase, project, *extra):
+def release_0_3_0(tmp_path):
+    return old_release(tmp_path, RELEASE_0_3_0, '0.3.0')
+
+
+def run_release(env, tmp_path, phase, project, *extra):
     code = 'import sys; from mri_dicom_pipeline import runner; sys.exit(runner.main(sys.argv[1], sys.argv[2:]))'
     result = subprocess.run([sys.executable, '-c', code, phase, '--project-root', str(project), *map(str, extra)],
                             env=env, cwd=tmp_path, capture_output=True, text=True, timeout=600)
@@ -772,10 +780,10 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path, extra=DERIVED_SERIES[:1]))
     profile = write_profile(tmp_path)
-    run_0_3_0(env, tmp_path, 'prepare', project)
-    run_0_3_0(env, tmp_path, 'convert', project, '--dcm2niix-bin', converter)
-    run_0_3_0(env, tmp_path, 'select', project, '--profile', profile, '--publish')
-    run_0_3_0(env, tmp_path, 'select', project, '--profile', profile, '--bids', '--publish')
+    run_release(env, tmp_path, 'prepare', project)
+    run_release(env, tmp_path, 'convert', project, '--dcm2niix-bin', converter)
+    run_release(env, tmp_path, 'select', project, '--profile', profile, '--publish')
+    run_release(env, tmp_path, 'select', project, '--profile', profile, '--bids', '--publish')
     published = {root: digest(project / root) for root in ('Selected', 'BIDS')}
     reslices = set()
     for v in rows(project / 'Selected/selection_volumes.csv'):
@@ -811,3 +819,47 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
         assert select(project, tmp_path, *layout, '--publish') == 0
     assert log_path.read_text(encoding='utf-8')[seen:].count('published=0 unchanged=2 ') == 2
     assert {root: digest(project / root) for root in ('Selected', 'BIDS')} == republished
+
+
+def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(project, tmp_path, converter,
+                                                                            monkeypatch, capsys):
+    """0.7.0 left two copies of prepared sessions in Uploads/, cached as duplicates: the same archive, and the same
+    objects in another archive. 0.8.0 sets both aside in DUPLICATES/ from its cache, reading no ZIP, and converts
+    and republishes nothing: SELECTOR_VERSION is unchanged."""
+    env = old_release(tmp_path, RELEASE_0_7_0, '0.7.0')
+    for name in ('S001_20260725.zip', 'S002_20260725.zip'):
+        archive_objects(project, name, exam(tmp_path))
+    profile = write_profile(tmp_path)
+    run_release(env, tmp_path, 'prepare', project)
+    uploads = project / 'DicomUploads'
+    same = uploads / 'Uploads/again/S001_20260725.zip'
+    same.parent.mkdir(parents=True)
+    shutil.copy2(uploads / 'SubjectsSorted/S001/S001_20260725.zip', same)
+    repack = uploads / 'Uploads/repack/S002_20260725.zip'
+    repack.parent.mkdir(parents=True)
+    with zipfile.ZipFile(uploads / 'SubjectsSorted/S002/S002_20260725.zip') as z:
+        members = [z.read(info) for info in z.infolist()]
+    with zipfile.ZipFile(repack, 'w', zipfile.ZIP_DEFLATED) as z:
+        for i, data in enumerate(reversed(members)):
+            z.writestr(f'other/{i}.dcm', data)
+    run_release(env, tmp_path, 'prepare', project)
+    assert same.exists() and repack.exists()  # 0.7.0 leaves the copies where they are
+    run_release(env, tmp_path, 'convert', project, '--dcm2niix-bin', converter)
+    run_release(env, tmp_path, 'select', project, '--profile', profile, '--publish')
+    published = digest(project / 'Selected')
+    monkeypatch.setattr(fsutil, 'sha256', lambda *args, **kwargs: pytest.fail('0.8.0 hashed a ZIP'))
+    monkeypatch.setattr(prepare, 'extract_archive', lambda *args, **kwargs: pytest.fail('0.8.0 read a ZIP'))
+    log_path = project / 'Reports/pipeline.log'
+    seen = len(log_path.read_text(encoding='utf-8'))
+    assert call(project, 'prepare') == 0
+    assert (uploads / 'DUPLICATES/again/S001_20260725.zip').exists()
+    assert (uploads / 'DUPLICATES/repack/S002_20260725.zip').exists()
+    assert not same.exists() and not repack.exists() and not any((uploads / 'Uploads').iterdir())
+    assert json.loads((project / 'Reports/.state/index.json').read_text())['issues'] == {}
+    assert 'Set aside 2 duplicates in ' in log_path.read_text(encoding='utf-8')[seen:]
+    monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.8.0 converted a session'))
+    assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
+    seen = len(log_path.read_text(encoding='utf-8'))
+    assert select(project, tmp_path, '--publish') == 0
+    assert 'published=0 unchanged=2 ' in log_path.read_text(encoding='utf-8')[seen:]
+    assert digest(project / 'Selected') == published

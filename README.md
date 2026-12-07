@@ -62,6 +62,7 @@ study/
       11_133_upload/S001/x7f3k.zip   # an unnamed ZIP in its subject's folder
     HELD_FOR_REVIEW/                 # held ZIPs that need a person (made when needed)
     CORRUPTED_FILE/                  # ZIPs that are cut short or damaged (made when needed)
+    DUPLICATES/                      # copies of prepared sessions, to delete (made when needed; never read)
     SubjectsSorted/S001/
       S001_20260725.zip
       S001_20260725_2.zip
@@ -97,7 +98,8 @@ processes it as usual in the same run:
   in the same run) gets the next suffix, `_2`, `_3`, numbered in order of
   StudyTime; the log says so in a warning;
 * a re-export of a study that already has a session gets that session's name,
-  and preparation then finds it a duplicate (or holds a conflict) as usual.
+  and preparation then finds it a duplicate and sets it aside in
+  `DUPLICATES/` (or holds a conflict) as usual.
 
 The ZIP is renamed in place (`S001_20260725.zip` in the same folder) and then
 moved into SubjectsSorted like any accepted ZIP. A ZIP that cannot be named
@@ -113,7 +115,8 @@ killed right after a rename, the next run writes its row. `prepare --dry-run`
 prints each proposed name as `WOULD RENAME` and renames nothing. It ends with
 a summary: how many ZIPs would be named, prepared or skipped, then every held
 ZIP with its reason and where it would go (`-> HELD_FOR_REVIEW`,
-`-> CORRUPTED_FILE`, or `stays (still copying?)`), and every proposed name
+`-> CORRUPTED_FILE`, or `stays (still copying?)`), every copy of a prepared
+session it finds in the cache and where it would go (`-> DUPLICATES`), and every proposed name
 worth checking (a near date, an extra `_N` session, a re-export). Date reasons give the StudyDate, the listed
 or ZIP-name date and the subject. The headers of a
 ZIP are read once (a sample of its DICOM objects) and cached in
@@ -167,6 +170,7 @@ were already empty), then that top-level folder itself if nothing is left in
 it. A folder holding any file (a ZIP still waiting, `desktop.ini`, notes)
 stays, as do hidden folders, links, top-level folders no ZIP was moved out
 of, and `Uploads/`, `HELD_FOR_REVIEW/` and `CORRUPTED_FILE/` themselves.
+`DUPLICATES/` is never cleaned up or read: delete its ZIPs and folders by hand.
 **An accepted ZIP in SubjectsSorted is immutable:** if different bytes appear
 at that path (for example a re-export copied over it), the session is held
 and its extraction and NIfTI outputs stay unchanged. A corrected export
@@ -208,8 +212,26 @@ once the fresh one is prepared; a broken copy with a session name keeps that
 session from being converted until it is deleted. Nothing is overwritten: if
 a ZIP with the same name already waits there, the ZIP stays where it is,
 with an issue that says so. Never moved: ZIPs in SubjectsSorted, symbolic
-links, ZIPs whose preparation failed, ZIPs waiting for a crash-recovery
-decision, and duplicates. `prepare --dry-run` moves nothing.
+links, ZIPs whose preparation failed, and ZIPs waiting for a crash-recovery
+decision. `prepare --dry-run` moves nothing.
+
+**Duplicates (0.8.0).** A copy of a session that is already prepared, either
+the same archive or the same DICOM objects in another archive, is moved the
+same way to `DUPLICATES/` (`Uploads/a/S001_20260725.zip` becomes
+`DUPLICATES/a/S001_20260725.zip`). It is a leftover to delete, not a problem:
+it gets no row in `issues.csv` and does not change the exit code. The log
+names each move, and a line before the run's `END` line counts them
+(`Set aside 3 duplicates in .../DUPLICATES (copies of prepared sessions;
+delete them)`). Copies found by an earlier version, which waited in `Uploads/`
+or `HELD_FOR_REVIEW/`, are set aside from the cache without being read again.
+Nothing reads `DUPLICATES/`, so deleting a ZIP there changes nothing; a copy
+put back into `Uploads/` is read like any new upload. A name clash in
+`DUPLICATES/` keeps the copy where it is, cached, with a log line at each run
+until one of the two is deleted. The state forgets a copy before it moves, so
+a run killed in between reads that one ZIP once more at the next run. A
+different archive with different contents is not a duplicate: it is held in
+`HELD_FOR_REVIEW/`. `prepare --dry-run` lists the copies it finds in the
+cache; a new copy is found only by reading it, in the real run.
 
 Viewer software, previews, DICOMDIR indices and non-DICOM files are omitted
 from extracted output; **extensionless DICOM objects are supported**. Archive
@@ -255,7 +277,7 @@ copied into published metadata.
 
 The first run hashes each new ZIP and inventories its DICOMs. Later preparation
 runs scan **ZIP paths under Uploads, HELD_FOR_REVIEW, CORRUPTED_FILE and
-SubjectsSorted only**, compare size/mtime
+SubjectsSorted only** (never DUPLICATES), compare size/mtime
 with cached state, and check small completion records/directory timestamps.
 They do not enumerate or read old DICOM files. Conversion selects sessions
 from the cache; it does not perform another Python DICOM header pre-scan.
@@ -293,10 +315,10 @@ successful caches. `--limit N` selects work after cache checks, so a pilot can
 reach new scans beyond already completed ones.
 
 An exact repeat ZIP is skipped. A differently packaged ZIP containing the
-same set of DICOM file contents is also skipped. Its incoming copy stays
-where it is (in Uploads, or in HELD_FOR_REVIEW for a copy released from
-there) and its outcome is cached; later runs do not repeatedly hash it. Such
-a copy has no row in `issues.csv` and can be deleted.
+same set of DICOM file contents is also skipped. Its incoming copy is set
+aside in `DUPLICATES/` with no row in `issues.csv` (see "Duplicates"), and
+can be deleted; a copy that a name clash keeps where it is stays cached, and
+later runs do not repeatedly hash it.
 Different DICOM contents with the same session name are held, preserving both
 archives. Resolve the naming explicitly, for example `_2` for a second
 session. Different anonymized headers can make the same acquisition appear
@@ -599,8 +621,8 @@ Reports/review/20261206_101500/
   `exclude` or `none` in `action`; `candidate_id` holds the recommendation's
   letter (on a spot-check, the selected scan's), and another letter names
   another candidate. A spreadsheet can change an ID, but not a letter.
-* **`--apply` checks before it writes.** It reads the file as Excel saves it
-  (UTF-8, or plain CSV in Windows-1252) and checks every decided line against
+* **`--apply` checks before it writes.** It reads the file as Excel or LibreOffice
+  Calc saves it (UTF-8, or plain CSV in Windows-1252) and checks every decided line against
   the sheet and the current reports. When a line is wrong, or contradicts a
   row already in the overrides file (a second `choose` or `none` for a
   choice, or a `choose` of a candidate it excludes), it refuses the whole
@@ -615,7 +637,12 @@ Reports/review/20261206_101500/
   refuses to read reports that `select` is rewriting, and a row whose files
   changed since `select` ran is marked and gets no line.
 * **Portable and private.** The folder holds no scripts and no outside links,
-  so a copy opens offline or through a web portal. Its pages show subject
+  so a copy opens offline or through a web portal. The pages read in a
+  browser and in LibreOffice Writer, which opens them as a document on a
+  portrait page: a row's candidates are the columns of a table (three to a
+  table), with the same fact on the same line and the slices side by side,
+  and `decisions.csv` can be filled in with LibreOffice Calc (save it with
+  Use Text CSV Format and a comma separator). Its pages show subject
   IDs, dates, series descriptions and images: keep it private. It is never
   written into the output folder that collaborators read, and a review root
   inside it is refused.
@@ -714,8 +741,8 @@ The outputs carry identifiers and dates through these channels, and the
 pipeline does not de-identify any of them:
 
 * file and folder names (subject ID and session date);
-* the paths of upload ZIPs below `Uploads/`, `HELD_FOR_REVIEW/` and
-  `CORRUPTED_FILE/`, including the names of the folders they were uploaded in, in `Reports/renamed_uploads.csv`,
+* the paths of upload ZIPs below `Uploads/`, `HELD_FOR_REVIEW/`,
+  `CORRUPTED_FILE/` and `DUPLICATES/`, including the names of the folders they were uploaded in, in `Reports/renamed_uploads.csv`,
   `Reports/.naming_cache.json`, `issues.csv`, the state files and the logs.
   `Reports/.naming_cache.json` also holds the log rows of renames in
   progress (subject ID, session, old and new path) until they are written
