@@ -404,10 +404,10 @@ def test_a_project_profile_takes_the_later_repeat(project, tmp_path, converter):
     later_t1 = [(2, 'SAG 3D T1 BRAVO', '140000', T1)]
     convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': first_study(tmp_path),
                                                     'S001_20260725_2.zip': second_study(tmp_path, later_t1)})
-    profile = write_profile(tmp_path, dict(TEST_PROFILE, name='bmi', version=1, repeat_policy='later'))
+    profile = write_profile(tmp_path, dict(TEST_PROFILE, name='project_a', version=1, repeat_policy='later'))
     assert runner.main('select', ['--project-root', str(project), '--profile', str(profile)]) == 0
     t1 = roles(project)[('S001', '20260725', 'T1')]
-    assert (t1['outcome'], t1['decided_by'], t1['profile']) == ('selected', 'repeat_order', 'bmi')
+    assert (t1['outcome'], t1['decided_by'], t1['profile']) == ('selected', 'repeat_order', 'project_a')
     assert '/20260725_2/' in t1['source'] and 'repeat_order_tiebreak' in t1['warnings'].split(';')
 
 

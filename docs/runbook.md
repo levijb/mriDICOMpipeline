@@ -280,7 +280,7 @@ that takes the later of two repeat scans instead of reviewing them keeps a
 profile in its project folder, for example `selection_profile.json`:
 
 ```json
-{"name": "bmi", "version": 1, "repeat_policy": "later"}
+{"name": "my_study", "version": 1, "repeat_policy": "later"}
 ```
 
 and passes `--profile selection_profile.json` to every `select` run of that
