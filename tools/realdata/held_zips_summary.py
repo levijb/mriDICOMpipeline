@@ -55,6 +55,8 @@ WHERE = [
 COUNTS = re.compile(r"^\s+(\d+)\s+(unnamed ZIPs would be named and prepared|named ZIPs would be prepared|"
                     r"already prepared \(no work\)|HELD: not prepared until fixed)")
 BREAKDOWN = re.compile(r"^\s+(\d+ -> HELD_FOR_REVIEW, \d+ -> CORRUPTED_FILE, \d+ stay where they are)$")
+DUPLICATE_BREAKDOWN = re.compile(r"^\s+\d+ of them are copies of prepared sessions: (\d+ -> DUPLICATES, \d+ stay where "
+                                 r"they are)$")
 
 
 def category(text, table):
@@ -73,7 +75,7 @@ def held_entries(lines):
     listed = int(re.match(r"^HELD \((\d+)\)$", lines[start]).group(1))
     entries, block = [], []
     for line in lines[start + 1:] + [""]:
-        if line.startswith(("CHECK THESE NAMES", "Run without --dry-run")):
+        if line.startswith(("DUPLICATES (", "CHECK THESE NAMES", "Run without --dry-run")):
             break
         if line.strip():
             block.append(line)
@@ -117,6 +119,11 @@ def main(argv=None):
             print(f"  {int(m.group(1)):>5}  {m.group(2)}")
     breakdown = next((m.group(1) for m in map(BREAKDOWN.match, lines) if m), None)
     print(f"  destinations: {breakdown or 'no breakdown line (nothing held)'}")
+    duplicates = next((re.match(r"^DUPLICATES \((\d+):", line) for line in lines if line.startswith("DUPLICATES (")),
+                      None)
+    copies = next((m.group(1) for m in (DUPLICATE_BREAKDOWN.match(line) for line in lines) if m), None)
+    print(f"  cached copies of prepared sessions (0.8.0): {duplicates.group(1) if duplicates else 0}"
+          + (f" ({copies})" if copies else ""))
     checks = next((re.match(r"^CHECK THESE NAMES \((\d+):", line) for line in lines
                    if line.startswith("CHECK THESE NAMES")), None)
     print(f"  names to check: {checks.group(1) if checks else 0}")

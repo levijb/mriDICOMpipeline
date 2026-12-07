@@ -363,7 +363,7 @@ def state(root):
 
 
 # Crash points for run_with_crash: (kind, rule). A "rename" point kills the
-# process right after a Path.rename that matches the rule (source, target).
+# process right after a Path.rename that matches the rule (source, target), a "before-rename" point right before it.
 CRASH_POINTS = {
     # The upload ZIP was renamed into SubjectsSorted; no publish intent yet.
     'zip-moved': ('rename', lambda src, dst: src.suffix.lower() == '.zip'),
@@ -383,6 +383,10 @@ CRASH_POINTS = {
     'index-rotated': ('replace', lambda src, dst: Path(dst).name == 'index.json.bak'),
     # A held ZIP was set aside in HELD_FOR_REVIEW/ or CORRUPTED_FILE/; its state event is not saved yet.
     'set-aside': ('rename', lambda src, dst: bool(HELD_FOLDERS & set(dst.parts)) and not HELD_FOLDERS & set(src.parts)),
+    # A copy of a prepared session was set aside in DUPLICATES/ (0.8.0); nothing after the rename has run.
+    'duplicate-aside': ('rename', lambda src, dst: 'DUPLICATES' in dst.parts),
+    # The state has forgotten a copy of a prepared session; it has not moved to DUPLICATES/ yet.
+    'duplicate-forgotten': ('before-rename', lambda src, dst: 'DUPLICATES' in dst.parts),
 }
 HELD_FOLDERS = {'HELD_FOR_REVIEW', 'CORRUPTED_FILE'}
 
@@ -420,10 +424,13 @@ def _crash_child(point, phase, argv):
         os._exit(137)
 
     original_rename = Path.rename
-    if kind == 'rename':
+    if kind in ('rename', 'before-rename'):
         def rename(self, target):
+            matched = rule(Path(self), Path(target))
+            if matched and kind == 'before-rename':
+                die()
             result = original_rename(self, target)
-            if rule(Path(self), Path(target)):
+            if matched:
                 die()
             return result
         Path.rename = rename

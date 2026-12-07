@@ -505,7 +505,7 @@
        "no_session": [
         "20261101_2"
        ],
-       "preparation": "duplicate (same DICOM contents): skipped, the copy stays in Uploads"
+       "preparation": "duplicate (same DICOM contents): skipped, the copy is set aside in DUPLICATES"
       }
      },
      "oracle": "P",

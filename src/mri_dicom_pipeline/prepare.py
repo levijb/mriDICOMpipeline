@@ -101,6 +101,9 @@ UNSUPPORTED = ("The ZIP uses a compression method that cannot be read (NotImplem
 # Folders below DicomUploads (owner request, 2026-12-03): incoming ZIPs, and the ZIPs held for a person, which
 # are set aside so that Uploads empties completely. Every run checks the held ones again like incoming ones.
 UPLOADS, HELD, CORRUPTED = "Uploads", "HELD_FOR_REVIEW", "CORRUPTED_FILE"
+# Copies of sessions already prepared (0.8.0): the same archive, or the same DICOM objects in another archive. They
+# are leftovers to delete, not problems: no issue, and nothing ever reads them again (discover never walks here).
+DUPLICATES = "DUPLICATES"
 # A damaged ZIP leaves Uploads for CORRUPTED_FILE only once unchanged this long: a younger one may still be copying.
 QUIET_SECONDS = 3600
 
@@ -207,14 +210,43 @@ def quiet(path):
     return time.time() - changed >= QUIET_SECONDS
 
 
-def set_aside(source, error, cfg, fingerprint, label="", dry_run=False):
-    """Set a held ZIP aside in HELD_FOR_REVIEW or CORRUPTED_FILE (owner request, 2026-12-03).
+def move_aside(source, folder, cfg, fingerprint, dry_run=False):
+    """Move a ZIP to the same path below DicomUploads/folder: the move both kinds of setting aside share.
 
-    The ZIP keeps its path relative to the folder it is in, so Uploads/a/b.zip becomes HELD_FOR_REVIEW/a/b.zip
-    and an unnamed ZIP keeps its subject folder. Only ZIPs in Uploads, HELD_FOR_REVIEW or CORRUPTED_FILE move;
-    a damaged ZIP leaves Uploads only once quiet, and nothing ever overwrites a file. The move is one rename,
-    checked like move_archive. Returns (the ZIP's path afterwards, the issue reason, where it went: '-> FOLDER'
-    when it moved, or 'stays ...').
+    The ZIP keeps its path relative to the folder it is in, so Uploads/a/b.zip becomes FOLDER/a/b.zip and an
+    unnamed ZIP keeps its subject folder. Only ZIPs in Uploads, HELD_FOR_REVIEW or CORRUPTED_FILE move, never a
+    link, and nothing ever overwrites a file. The move is one rename on the filesystem of DicomUploads, checked
+    like move_archive; a dry run moves nothing. Returns (the ZIP's path afterwards, where: '-> FOLDER' when it
+    moved or would move, or 'stays ...').
+    """
+    found = upload_root(source, cfg)
+    if found is None or source.is_symlink():
+        return source, "stays"
+    if found[0] == folder:
+        return source, f"stays in {folder}"
+    destination = cfg.uploads / folder / source.relative_to(found[1])
+    if os.path.lexists(destination):
+        return source, f"stays (a ZIP with this name already waits in {folder})"
+    if dry_run:
+        return source, f"-> {folder}"
+    try:
+        fsutil.owned(source, cfg.uploads)
+        fsutil.owned(destination, cfg.uploads / folder)
+        if fsutil.signature(source) != fingerprint:
+            return source, "stays (it changed while being checked; checked again at the next run)"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        # The folders share the filesystem of Uploads: a failed rename is never replaced by a copy.
+        fsutil.retry_locked(lambda: source.rename(destination))
+    except (OSError, ValueError) as e:
+        return source, f"stays (could not move it to {folder}: {type(e).__name__}; the next run tries again)"
+    return destination, f"-> {folder}"
+
+
+def set_aside(source, error, cfg, fingerprint, label="", dry_run=False):
+    """Set a held ZIP aside in HELD_FOR_REVIEW or CORRUPTED_FILE (owner request, 2026-12-03), by move_aside.
+
+    A damaged ZIP leaves Uploads only once quiet. Returns (the ZIP's path afterwards, the issue reason, where it
+    went: '-> FOLDER' when it moved, or 'stays ...').
     """
     source = Path(source)
     folder, found = hold_folder(error), upload_root(source, cfg)
@@ -229,27 +261,50 @@ def set_aside(source, error, cfg, fingerprint, label="", dry_run=False):
             reason = (f"Cut short or damaged ZIP ({error.kind}); get a fresh copy into Uploads, and delete this one "
                       "once the fresh copy is prepared"
                       + (" (its session is not converted while this copy waits)" if label else ""))
-    if folder is None or found is None or source.is_symlink():
+    if folder is None:
         return source, reason, "stays"
-    if found[0] == folder:
-        return source, reason, f"stays in {folder}"
-    destination = cfg.uploads / folder / source.relative_to(found[1])
-    if os.path.lexists(destination):
-        return (source, f"{reason}; a ZIP with this name already waits in {folder}; compare the two and delete one",
-                f"stays (a ZIP with this name already waits in {folder})")
-    if dry_run:
-        return source, reason, f"-> {folder}"
-    try:
-        fsutil.owned(source, cfg.uploads)
-        fsutil.owned(destination, cfg.uploads / folder)
-        if fsutil.signature(source) != fingerprint:
-            return source, reason, "stays (it changed while being checked; checked again at the next run)"
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        # The folders share the filesystem of Uploads: a failed rename is never replaced by a copy.
-        fsutil.retry_locked(lambda: source.rename(destination))
-    except (OSError, ValueError) as e:
-        return source, reason, f"stays (could not move it to {folder}: {type(e).__name__}; the next run tries again)"
-    return destination, reason, f"-> {folder}"
+    path, where = move_aside(source, folder, cfg, fingerprint, dry_run)
+    if where.startswith("stays (a ZIP with this name"):
+        reason = f"{reason}; a ZIP with this name already waits in {folder}; compare the two and delete one"
+    return path, reason, where
+
+
+def record_duplicate(cfg, state, source, entry, moves, event=None):
+    """Set a copy of a prepared session aside in DUPLICATES (0.8.0), with no issue; returns (path, where).
+
+    entry: the ZIP's sources entry (its cached one, or the one the worker's event would record), whose signature
+    the move checks. event: the worker's event, which this saves; None for a duplicate found in the cache.
+
+    The state forgets the ZIP first, then the ZIP moves. A run killed in between leaves the ZIP where it was with
+    no cache entry, and the next run reads it once more and moves it; a run killed after the move leaves nothing
+    in the state that names either path. A ZIP that stays (a name clash, SubjectsSorted, a failed move) keeps its
+    entry, so later runs find it cached and try again without reading it.
+    """
+    source = Path(source)
+    path, where = move_aside(source, DUPLICATES, cfg, entry["signature"], dry_run=True)
+    if cfg.dry_run or where != f"-> {DUPLICATES}":
+        if event is not None and not cfg.dry_run:
+            state.checkpoint(event)
+        return path, where
+    forget = {k: v for k, v in (event or {}).items() if k != "source"}
+    forget["drop_sources"] = [str(source)]
+    forget["clear_issues"] = list(dict.fromkeys(forget.get("clear_issues", []) + ["prepare:" + str(source)]))
+    state.checkpoint(forget)
+    path, where = move_aside(source, DUPLICATES, cfg, entry["signature"])
+    if path == source:
+        state.checkpoint({"sources": [entry]})  # it stays: keep it cached
+    else:
+        moves.append((source, path))
+    return path, where
+
+
+def duplicate_note(cfg, source, path, where):
+    """Where a duplicate went, or why it stays, for its log line."""
+    if path != source:
+        return f"moved to {Path(path).relative_to(cfg.uploads).as_posix()} (delete it)"
+    if where.startswith("stays (a ZIP with this name"):
+        return f"{where}: both are copies of the session; delete one"
+    return where if where.startswith("stays (") else "skipped"  # in SubjectsSorted it stays, as before 0.8.0
 
 
 def moved_state(state, old, new):
@@ -287,7 +342,8 @@ def record_hold(cfg, state, logger, source, error, sid, label, fingerprint, move
 
 def discover(cfg):
     """ZIP paths under SubjectsSorted (accepted, canonical), Uploads (incoming), then HELD_FOR_REVIEW and
-    CORRUPTED_FILE (held; checked again every run like incoming ZIPs, after them)."""
+    CORRUPTED_FILE (held; checked again every run like incoming ZIPs, after them). Never DUPLICATES: a ZIP there
+    is never read again."""
     result = []
     for root in (cfg.uploads / "SubjectsSorted", cfg.uploads / UPLOADS, cfg.uploads / HELD, cfg.uploads / CORRUPTED):
         for folder, dirs, files in os.walk(root, followlinks=False):
@@ -561,7 +617,8 @@ def prepare_one(candidate, previous, cfg, stop=None):
             event["sources"] = [{"path": str(canonical), "signature": fsutil.signature(canonical), "key": key,
                                  "outcome": "prepared", "against": digest, "version": config.SCHEMA_VERSION}]
         elif valid_previous and previous["archive_sha256"] == digest and not (cfg.force_reextract and is_canonical):
-            event["outcome"] = "duplicate"
+            # The coordinator sets it aside in DUPLICATES (record_duplicate).
+            event.update(outcome="duplicate", duplicate_of="archive")
         else:
             accept = key in cfg.accept_multi_study or bool((previous or {}).get("accepted_multi_study"))
             try:
@@ -579,7 +636,7 @@ def prepare_one(candidate, previous, cfg, stop=None):
                 if inventory["content_sha256"] != previous["content_sha256"]:
                     raise HoldError("Different DICOM contents for an existing session; use an explicit _2 session "
                                     "or resolve the conflict")
-                event["outcome"] = "duplicate"
+                event.update(outcome="duplicate", duplicate_of="content")
             else:
                 if destination.exists() and not (destination / receipts.RECEIPT).exists():
                     raise ValueError("Extracted destination is not owned by this pipeline; refusing replacement")
@@ -669,7 +726,8 @@ def header_dates(facts, source):
         raise damage(e) from None  # damaged, or still copying: set_aside tells which
 
 
-def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, stop=None, moves=None, facts=None):
+def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, stop=None, moves=None, facts=None,
+                 duplicates=None):
     """Work items per subject: (path, subject, ZIP-name date, label, file signature, the subject's listed dates).
 
     skip: unnamed ZIPs the naming step held or (in a dry run) would rename.
@@ -678,10 +736,14 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, st
     moves: a list that collects (old path, new path) for each held ZIP set aside.
     facts: the run's naming.Facts, shared with the naming step and saved by the caller: the header samples
     of named ZIPs the reference CSV does not list are cached there too, so each is read once.
+    duplicates: a list that collects (subject, old path, new path, where) for each cached copy of a prepared
+    session in an upload folder, set aside in DUPLICATES from the cache without reading it (in a dry run: where
+    it would go).
     """
     tasks, counts = {}, {"cached": 0, "held": 0}
     held = [] if held is None else held
     moves = [] if moves is None else moves
+    duplicates = [] if duplicates is None else duplicates
     if facts is None:
         from . import naming  # naming imports this module
         facts = naming.Facts(cfg)
@@ -748,6 +810,18 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, st
                 if cached.get("against", "") == prior.get("archive_sha256", "") and cached.get("outcome") in ("duplicate", "failed"):
                     if (cached["outcome"] == "duplicate" and valid) or (cached["outcome"] == "failed" and not cfg.retry_failed):
                         counts["cached"] += 1
+                        if cached["outcome"] == "duplicate":
+                            # Set aside from the cache: no ZIP is read (0.8.0; duplicates found before stay cached).
+                            path, where = record_duplicate(cfg, state, source, dict(cached), moves)
+                            if where != "stays":
+                                duplicates.append((sid, source, path, where))
+                                note = duplicate_note(cfg, source, path, where)
+                                if path != source:
+                                    logger.info("MOVED %s -> %s (a copy of prepared session %s; delete it)",
+                                                source.relative_to(cfg.uploads).as_posix(),
+                                                path.relative_to(cfg.uploads).as_posix(), key)
+                                elif not where.startswith("->"):
+                                    logger.warning("Duplicate %s of prepared session %s %s", source, key, note)
                         continue
             # Only ZIPs about to be worked on are checked against the roster: an issue on a cached ZIP
             # could never clear, and convert checks the roster again before converting.
@@ -797,19 +871,25 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, st
     return tasks, counts
 
 
-def dry_run_summary(tasks, counts, held, names):
+def dry_run_summary(tasks, counts, held, names, duplicates=()):
     """The block that ends prepare --dry-run: what would happen, then everything a person should look at.
 
     held: [(subject, path, reason, where)], where is '-> HELD_FOR_REVIEW', '-> CORRUPTED_FILE' or 'stays ...';
-    names: [(subject, path, new name, note)] proposed by the naming step.
+    names: [(subject, path, new name, note)] proposed by the naming step;
+    duplicates: [(subject, path, path, where)] of cached copies of prepared sessions, where is '-> DUPLICATES' or
+    'stays (...)'. A new copy is found only by reading it, so a dry run counts it among the ZIPs to prepare.
     """
     rule = "=" * 72
     checks = [n for n in names if n[3]]
     lines = ["", rule, "DRY RUN SUMMARY (nothing was changed)", rule, "",
              f"  {len(names):>5}  unnamed ZIPs would be named and prepared",
              f"  {sum(len(items) for items in tasks.values()):>5}  named ZIPs would be prepared",
-             f"  {counts['cached']:>5}  already prepared (no work)",
-             f"  {len(held):>5}  HELD: not prepared until fixed (listed below)"]
+             f"  {counts['cached']:>5}  already prepared (no work)"]
+    if duplicates:
+        aside = sum(d[3] == f"-> {DUPLICATES}" for d in duplicates)
+        lines.append(f"         {len(duplicates)} of them are copies of prepared sessions: {aside} -> {DUPLICATES}, "
+                     f"{len(duplicates) - aside} stay where they are")
+    lines.append(f"  {len(held):>5}  HELD: not prepared until fixed (listed below)")
     if held:
         to_review, to_corrupted = (sum(h[3] == f"-> {folder}" for h in held) for folder in (HELD, CORRUPTED))
         lines.append(f"         {to_review} -> {HELD}, {to_corrupted} -> {CORRUPTED}, "
@@ -817,6 +897,10 @@ def dry_run_summary(tasks, counts, held, names):
         lines += ["", "", f"HELD ({len(held)})"]
         for sid, path, reason, where in sorted(held, key=lambda h: (h[0], str(h[1]))):
             lines += ["", f"  {sid or '?'}  {path}", f"        {reason}", f"        {where}"]
+    if duplicates:
+        lines += ["", "", f"DUPLICATES ({len(duplicates)}: copies of prepared sessions; delete them once set aside)"]
+        for sid, path, _, where in sorted(duplicates, key=lambda d: (d[0], str(d[1]))):
+            lines += ["", f"  {sid}  {path}", f"        {where}"]
     if checks:
         lines += ["", "", f"CHECK THESE NAMES ({len(checks)}: near dates, extra sessions, re-exports)"]
         for sid, path, name, note in sorted(checks, key=lambda n: (n[0], n[2])):
