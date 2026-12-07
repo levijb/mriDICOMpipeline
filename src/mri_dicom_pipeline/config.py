@@ -16,6 +16,8 @@ SCHEMA_VERSION = 3
 
 
 def config_parser(phase):
+    if phase == "review":
+        return review_parser()
     p = argparse.ArgumentParser(description={"prepare": "Sort, extract and cache DICOM ZIPs",
                                              "convert": "Convert prepared sessions with parallel subjects on one node",
                                              "select": "Choose one acquisition per modality folder for each converted "
@@ -99,7 +101,94 @@ def config_parser(phase):
     return p
 
 
+def review_parser():
+    p = argparse.ArgumentParser(
+        description="Write a review sheet for the choices select left to a person (a page per choice, with images, "
+                    "and decisions.csv to fill in), or append a filled decisions.csv to the overrides file")
+    p.add_argument("--project-root", type=Path, help="Study data directory; default: current working directory")
+    p.add_argument("--version", action="version", version=__version__)
+    p.add_argument("--selection-root", type=Path,
+                   help="The select output folder holding selection.csv and selection_volumes.csv; "
+                        "default: PROJECT_ROOT/Selected")
+    p.add_argument("--review-root", type=Path,
+                   help="Folder for review sheets; each run writes a new <date_time> folder in it; "
+                        "default: REPORT_ROOT/review")
+    p.add_argument("--roles", metavar="LIST", help="Only these roles, for example T1,FLAIR")
+    p.add_argument("--warnings", metavar="LIST",
+                   help="Also selected rows that carry any of these warnings, as spot-checks, for example "
+                        "contrast_timing_unconfirmed,family_by_label")
+    p.add_argument("--session", action="append", metavar="SUBJECT/SESSION",
+                   help="Only the visit of this session; repeatable")
+    p.add_argument("--overrides", type=Path,
+                   help="The reviewers' overrides file; default: PROJECT_ROOT/selection_overrides.csv, and with "
+                        "--apply the file the sheet recorded")
+    p.add_argument("--report-root", type=Path, help="Reports folder with the select cache; default: PROJECT_ROOT/Reports")
+    p.add_argument("--nifti-root", type=Path, help="Niftis root (read only)")
+    p.add_argument("--dicom-root", type=Path, help="DicomExtracted root (read only)")
+    p.add_argument("--dry-run", action="store_true",
+                   help="Count the rows, candidates and images (with --apply: check and show what would be "
+                        "appended); write nothing")
+    p.add_argument("--apply", type=Path, metavar="FILE",
+                   help="Check a sheet's filled decisions.csv and append its decided lines to the overrides file, "
+                        "after a dated backup")
+    return p
+
+
+def _names(text, option, pattern):
+    items = [x.strip() for x in str(text).split(",") if x.strip()]
+    if not items:
+        raise ValueError(f"--{option} needs at least one value")
+    for item in items:
+        if not re.fullmatch(pattern, item):
+            raise ValueError(f"--{option}: {item!r} is not a valid name")
+    return items
+
+
+def configure_review(args):
+    """Roots and options of review. It takes no lock (lock_roots is empty): it only reads the project, and writes
+    a new folder under the review root, or with --apply the overrides file."""
+    args.run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
+    args.lock_roots = []
+    if args.apply is not None:
+        given = [f"--{name.replace('_', '-')}" for name in ("project_root", "selection_root", "review_root", "roles",
+                                                           "warnings", "session", "report_root", "nifti_root",
+                                                           "dicom_root") if getattr(args, name)]
+        if given:
+            raise ValueError(f"--apply takes only --overrides and --dry-run, not {', '.join(given)}: the sheet "
+                             "records where its reports are")
+        args.apply = args.apply.resolve()
+        args.overrides = args.overrides.resolve() if args.overrides else None
+        return args
+    args.project_root = (args.project_root or Path.cwd()).resolve()
+    args.reports = (args.report_root or args.project_root / "Reports").resolve()
+    args.dicoms = (args.dicom_root or args.project_root / "DicomExtracted").resolve()
+    args.niftis = (args.nifti_root or args.project_root / "Niftis").resolve()
+    args.uploads = (args.project_root / "DicomUploads").resolve()
+    args.selection = (args.selection_root or args.project_root / "Selected").resolve()
+    args.overrides = (args.overrides or args.project_root / "selection_overrides.csv").resolve()
+    args.review_root = (args.review_root or args.reports / "review").resolve()
+    # The sheet never goes into a folder the pipeline owns or the collaborator reads.
+    for root in (args.selection, args.niftis, args.dicoms, args.uploads, args.reports / ".selection_cache",
+                 args.reports / ".state"):
+        a, b = args.review_root, root
+        if a == b or a.is_relative_to(b) or b.is_relative_to(a):
+            raise ValueError(f"The review root {a} overlaps {b}: choose another --review-root")
+    roles = set(_names(args.roles, "roles", r"[A-Za-z0-9_]+")) if args.roles else None
+    if roles:
+        roles = {r.upper() for r in roles}
+        from .selection import rules
+        unknown = sorted(roles - set(rules.REPORT_ROLES))
+        if unknown:
+            raise ValueError(f"--roles: unknown role {', '.join(unknown)}; roles are {', '.join(rules.REPORT_ROLES)}")
+    args.roles = roles
+    args.warnings = set(_names(args.warnings, "warnings", r"[a-z0-9_]+")) if args.warnings else None
+    args.sessions = {"/".join(roster.parse_key(v)) for v in args.session} if args.session else None
+    return args
+
+
 def configure(args, phase):
+    if phase == "review":
+        return configure_review(args)
     args.project_root = args.project_root.resolve()
     args.reports = (args.report_root or args.project_root / "Reports").resolve()
     args.reference = (args.reference_csv or args.project_root / "sessions.csv").resolve()

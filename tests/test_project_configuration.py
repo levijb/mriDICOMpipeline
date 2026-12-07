@@ -207,12 +207,13 @@ def test_old_state_rejected_without_writes(tmp_path, version):
     assert index.read_text() == original
 
 
-@pytest.mark.parametrize('args', [['--help'], ['--version'], ['prepare', '--help'], ['convert', '--help']])
+@pytest.mark.parametrize('args', [['--help'], ['--version'], ['prepare', '--help'], ['convert', '--help'],
+                                  ['select', '--help'], ['review', '--help'], ['review', '--version']])
 def test_public_cli_help(args, capsys):
     with pytest.raises(SystemExit) as exit:
         main(args)
     assert exit.value.code == 0
     output = capsys.readouterr().out
     assert output.strip()
-    if args == ['--version']:
+    if '--version' in args:
         assert __version__ in output

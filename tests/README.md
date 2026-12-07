@@ -5,7 +5,7 @@
 ## tests/ — the original suite
 
 Written with the package: synthetic DICOM ZIPs (`support.py`) and a simulated converter, covering
-preparation, conversion, crash recovery, locks, selection and the BIDS export.
+preparation, conversion, crash recovery, locks, selection, the BIDS export and the review sheet.
 `docs/readme-checklist.md` maps each README guarantee to the tests that establish it;
 `acceptance/test_regression.py` fails if a test it names no longer exists.
 

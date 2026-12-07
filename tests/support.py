@@ -247,6 +247,8 @@ Switches (environment variables):
   FAKE_CONVERTER_COPY_MARK  mark each volume with its SeriesNumber, as copies of one acquisition
                           under two series numbers can differ: "header" in intent_name (voxels
                           unchanged), "voxels" as every voxel's value
+  FAKE_CONVERTER_PATTERN  with FAKE_CONVERTER_DIMS, voxel values from their coordinates (x + 10 y + 100 z
+                          + 1000 * volume) instead of zeros, so review pages show an image
 """
 import json, os, pathlib, shutil, struct, subprocess, sys, time
 import pydicom
@@ -284,6 +286,10 @@ for uid, ds in series.items():
     h[148:165] = b'FAKE_PRIVATE_NAME'
     h[228:243] = b'FAKE_PRIVATE_ID'
     data = bytes(2 * voxels) if dims_mode else struct.pack('<4h', 1, 2, 3, 4)
+    if dims_mode and os.environ.get('FAKE_CONVERTER_PATTERN'):
+        nx, ny, nz = shape[:3]
+        data = struct.pack('<%dh' % voxels, *[(i % nx) + 10 * (i // nx % ny) + 100 * (i // (nx * ny) % nz)
+                                              + 1000 * (i // (nx * ny * nz)) for i in range(voxels)])
     mark = os.environ.get('FAKE_CONVERTER_COPY_MARK')
     if mark == 'header':
         h[328:344] = ('S%d' % int(ds.get('SeriesNumber', 1))).encode().ljust(16, b'\\0')
