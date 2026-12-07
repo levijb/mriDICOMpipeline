@@ -398,6 +398,19 @@ def test_same_modality_in_both_sessions_is_a_repeat_and_overrides_name_the_date(
     assert (t1['outcome'], t1['decided_by']) == ('selected', 'override') and '/20260725/' in t1['source']
 
 
+def test_a_project_profile_takes_the_later_repeat(project, tmp_path, converter):
+    """A project profile that sets repeat_policy later (as one real project does, 0.6.0) decides a repeat the default leaves to
+    a person; its name is in the reports."""
+    later_t1 = [(2, 'SAG 3D T1 BRAVO', '140000', T1)]
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': first_study(tmp_path),
+                                                    'S001_20260725_2.zip': second_study(tmp_path, later_t1)})
+    profile = write_profile(tmp_path, dict(TEST_PROFILE, name='project_a', version=1, repeat_policy='later'))
+    assert runner.main('select', ['--project-root', str(project), '--profile', str(profile)]) == 0
+    t1 = roles(project)[('S001', '20260725', 'T1')]
+    assert (t1['outcome'], t1['decided_by'], t1['profile']) == ('selected', 'repeat_order', 'project_a')
+    assert '/20260725_2/' in t1['source'] and 'repeat_order_tiebreak' in t1['warnings'].split(';')
+
+
 def test_contrast_in_the_second_session_makes_its_t1_the_t1_post(project, tmp_path, converter):
     # Within its study the post T1 comes first, so only the visit order shows the morning T1 is before it.
     post = [(2, 'SAG 3D T1 BRAVO', '140000', dict(T1, ContrastBolusAgent='GADAVIST'))]
@@ -712,9 +725,10 @@ RELEASE_0_3_0 = '827f23c'
 
 def test_selector_version_does_not_follow_the_package_version():
     """SELECTOR_VERSION comes from SELECTION_RELEASE, not the package version: 0.4.0 changed prepare only and kept
-    0.3.0+rules4; 0.5.0 changes what select copies (one image per structural folder), so it is 0.5.0+rules4."""
-    assert selection.SELECTION_RELEASE == '0.5.0'
-    assert selection.SELECTOR_VERSION == '0.5.0+rules4'
+    0.3.0+rules4; 0.5.0 changed what select copies (one image per structural folder), 0.5.0+rules4; 0.6.0 brings
+    rules revision 5 (fewer review choices), so it is 0.6.0+rules5."""
+    assert selection.SELECTION_RELEASE == '0.6.0'
+    assert selection.SELECTOR_VERSION == '0.6.0+rules5'
 
 
 def release_0_3_0(tmp_path):
@@ -748,8 +762,8 @@ def run_0_3_0(env, tmp_path, phase, project, *extra):
 
 def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(project, tmp_path, converter,
                                                                           monkeypatch, capsys):
-    """After the 0.3.0 release prepared, converted and published (both layouts), 0.5.0 hashes no ZIP and converts
-    no session. Its manifests name 0.5.0+rules4, so each visit is republished once: every image, sidecar, gradient
+    """After the 0.3.0 release prepared, converted and published (both layouts), 0.6.0 hashes no ZIP and converts
+    no session. Its manifests name 0.6.0+rules5, so each visit is republished once: every image, sidecar, gradient
     file and BIDS dataset file keeps its bytes, and the T1 reslice that 0.3.0 copied into T1/ is gone. The next
     run reports every visit unchanged."""
     env = release_0_3_0(tmp_path)
@@ -771,7 +785,7 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
     monkeypatch.setattr(fsutil, 'sha256', lambda *args, **kwargs: hashed.append(args[0]) or original(*args, **kwargs))
     assert call(project, 'prepare') == 0
     assert hashed == []
-    monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.5.0 converted a session again'))
+    monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.6.0 converted a session again'))
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
     log_path = project / 'Reports/pipeline.log'
     seen = len(log_path.read_text(encoding='utf-8'))
@@ -789,7 +803,7 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
         now = {p: h for p, h in republished[root].items() if p.rsplit('/', 1)[-1] not in rewritten}
         assert now == kept
     manifest = json.loads((project / 'Selected/Subjects/S001/20260725/selection.json').read_text())
-    assert manifest['selector_version'] == '0.5.0+rules4'
+    assert manifest['selector_version'] == '0.6.0+rules5'
     seen = len(log_path.read_text(encoding='utf-8'))
     for layout in ((), ('--bids',)):
         assert select(project, tmp_path, *layout, '--publish') == 0

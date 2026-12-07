@@ -4,7 +4,7 @@
         --baseline D:\\round4\\Selected_rules4_b2 --private D:\\round4\\private
     python tools/realdata/one_image_check.py output --root D:\\round4\\BIDS_050 --bids `
         --baseline D:\\round4\\Selected_rules4_b2 --private D:\\round4\\private
-    python tools/realdata/one_image_check.py output --root /path/to/BMI
+    python tools/realdata/one_image_check.py output --root /path/to/output
     python tools/realdata/one_image_check.py held --reports /path/to/project/Reports
 
 output: a select output root (the default Subjects/ layout, or a BIDS root with --bids), with its

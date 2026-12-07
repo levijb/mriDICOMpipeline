@@ -168,7 +168,7 @@
      "tr_ms": 2999.9
     },
     "family": "T1_3D_IRGRE",
-    "work": "TR < 3000"
+    "work": "TR <= 3000"
    },
    {
     "id": "F08",
@@ -176,8 +176,17 @@
     "set": {
      "tr_ms": 3000.0
     },
+    "family": "T1_3D_IRGRE",
+    "work": "TR 3000 ms is in from rules revision 5 (a Skyra MPRAGE uses it); before, TR < 3000 was strict"
+   },
+   {
+    "id": "F08B",
+    "base": "irgre",
+    "set": {
+     "tr_ms": 3000.1
+    },
     "family": null,
-    "work": "TR < 3000 is strict"
+    "work": "TR above 3000 names no family"
    },
    {
     "id": "F09",

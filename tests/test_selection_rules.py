@@ -171,6 +171,11 @@ def test_ge_3d_t1_native_family_and_native_resolution():
     ({'mr_acq': '2D', 'scan_seq': ['GR'], 'seq_var': ['SP'], 'tr': 603.0, 'te': 20.0, 'ti': None}, None),
     ({'mr_acq': '2D', 'scan_seq': ['GR'], 'seq_var': ['SP'], 'tr': 250.0, 'te': 2.46, 'ti': None}, None),
     ({'mr_acq': '3D', 'scan_seq': ['GR'], 'seq_var': ['SP'], 'tr': 25.0, 'te': 4.0, 'ti': None}, 'T1_3D_GRE'),
+    # Rules revision 5: a Skyra MPRAGE with TR 3000 ms is in; one ms more is not.
+    ({'mr_acq': '3D', 'scan_seq': ['GR', 'IR'], 'seq_var': ['SK', 'SP', 'MP'], 'tr': 3000.0, 'te': 3.0, 'ti': 900.0},
+     'T1_3D_IRGRE'),
+    ({'mr_acq': '3D', 'scan_seq': ['GR', 'IR'], 'seq_var': ['SK', 'SP', 'MP'], 'tr': 3001.0, 'te': 3.0, 'ti': 900.0},
+     None),
 ])
 def test_structural_family_vendor_conventions(params, family):
     """Header conventions from real GE, Siemens and Philips exports (2026-11-19)."""
@@ -1028,3 +1033,180 @@ def test_a_structural_role_that_keeps_every_volume_withholds_nothing():
         "DERIVED", "PRIMARY", "M", "NONE", "PARALLEL"]), "T1")], profile)
     assert decisions["T1"]["outcome"] == "kept_all" and {f["fate"] for f in fates.values()} == {"kept"}
     assert sr.withheld(decisions, fates) == {}
+
+
+# ---- rules revision 5 (0.6.0): fewer review choices on real data --------------------------------------------
+
+def decide_with(volumes, *series_only, profile=None):
+    """decide() with series that have no volume of their own, such as a scanned document."""
+    series = {v.series["series_key"]: v.series for v in volumes if v.series}
+    series.update({s["series_key"]: s for s in series_only})
+    session = si.analyze(series, volumes)
+    decisions, fates, info = sr.decide_session(session, profile or sr.load_profile())
+    check_invariant(session, decisions, fates)
+    return session, decisions, fates, info
+
+
+def contrast_form(number, acq_rel_s):
+    """A scanned contrast document as real exports hold it: a secondary image without acquisition parameters."""
+    return rec("form", number, image_type=["ORIGINAL", "SECONDARY"], mr_acq=None, scan_seq=[], seq_var=[],
+               desc_tokens=["CONTRAST"], desc_phase="post", acq_rel_s=acq_rel_s, manufacturer="DOCUMENTS")
+
+
+def named_post(key, number, acq_rel_s, **kw):
+    """A post-contrast T1 whose own description says so."""
+    return ge_t1(key, number, acq_rel_s=acq_rel_s, desc_phase="post", desc_tokens=["POST", "SAGITTAL", "T1"], **kw)
+
+
+def acq_phase(session, key):
+    a = by_series(session, key)[0].acq
+    return a.role, a.phase, a.evidence
+
+
+def test_rule5_times_against_acquired_series_only():
+    """A scanned contrast form captured before the exam made the pre T1 post (rules revision 4, seen in real data)."""
+    pre, post = ge_t1("pre", 3, acq_rel_s=300.0), named_post("post", 12, 1800.0)
+    session, decisions, *_ = decide_with([vol(pre, "T1"), vol(post, "T1_POST")], contrast_form(1, 100.0))
+    assert acq_phase(session, "pre") == ("T1", "pre", "timing")
+    assert decisions["T1"]["outcome"] == "selected" and "contrast_timing_unconfirmed" not in decisions["T1"]["warnings"]
+    screen = rec("screen", 93, image_type=["DERIVED", "SECONDARY", "SCREEN SAVE"], mr_acq=None, scan_seq=[],
+                 contrast_agent=True, acq_rel_s=200.0)
+    session, *_ = decide_with([vol(pre, "T1"), vol(post, "T1_POST")], screen)
+    assert acq_phase(session, "pre") == ("T1", "pre", "timing")
+    # Secondary post evidence alone times nothing, and it still rules out presuming pre.
+    session, decisions, *_ = decide_with([vol(pre, "T1")], contrast_form(1, 100.0))
+    assert acq_phase(session, "pre") == ("T1", "unknown", "none")
+    assert decisions["T1"]["reasons"] == ["contrast_unknown"]
+
+
+def test_rule5_series_numbers_that_cannot_order_series():
+    usable = si.usable_numbers([rec("a", 901, acq_rel_s=1500.0), rec("b", 901, acq_rel_s=1500.5), rec("zero", 0),
+                                rec("e1", 4, acq_rel_s=100.0), rec("e2", 4, acq_rel_s=3000.0),
+                                dict(rec("later", 2_000_000), visit_part=2), rec("none", None)])
+    assert usable == {"a": 901, "b": 901, "zero": None, "e1": None, "e2": None, "later": None, "none": None}
+    # Philips: number 0 on the T1 and on copies of the post series. Revision 4 compared 0 with 0: unknown.
+    pre = ge_t1("pre", 0, acq_rel_s=300.0)
+    session, decisions, *_ = decide([vol(pre, "T1"), vol(named_post("p0", 0, 1500.0), "T1_POST"),
+                                     vol(named_post("p901", 901, 1500.0), "T1_POST")])
+    assert acq_phase(session, "pre") == ("T1", "pre", "time_order")
+    assert decisions["T1"]["outcome"] == "selected" and "contrast_by_timing" in decisions["T1"]["warnings"]
+    # GE: the numbering restarted, so the post series have lower numbers than the earlier T1.
+    first_exam = [rec(f"e{n}", n, mr_acq="2D", scan_seq=["SE"], acq_rel_s=100.0 + n) for n in (4, 5)]
+    session, *_ = decide_with([vol(ge_t1("pre", 8, acq_rel_s=300.0), "T1"), vol(named_post("p4", 4, 3000.0), "T1_POST"),
+                               vol(named_post("p5", 5, 3300.0), "T1_POST")], *first_exam)
+    assert acq_phase(session, "pre") == ("T1", "pre", "time_order")
+
+
+@pytest.mark.parametrize("t1_kw, extra, expected", [
+    ({"acq_rel_s": 1200.0}, (), ("T1", "pre", "time_order")),                  # 5 min before: in
+    ({"acq_rel_s": 1300.0}, (), ("T1", "unknown", "none")),                    # 200 s before: the gap fails
+    ({"acq_rel_s": 300.0, "desc_tokens": ["AX", "C", "T1"]}, (), ("T1", "unknown", "none")),  # the T1 says C
+    ({"acq_rel_s": 300.0}, ("unnamed",), ("T1", "unknown", "none")),           # a post series without a post word
+    ({"acq_rel_s": 1700.0}, (), ("T1_POST", "post", "time_order")),            # after the post series
+])
+def test_rule5_pre_by_time_alone_needs_the_gap_and_named_post_series(t1_kw, extra, expected):
+    vols = [vol(ge_t1("t1", 0, **t1_kw), "T1"), vol(named_post("post", 901, 1500.0), "T1_POST")]
+    if "unnamed" in extra:
+        vols.append(vol(ge_t2(number=950, acq_rel_s=1600.0, contrast_agent=True), "T2"))
+    session, *_ = decide(vols)
+    assert acq_phase(session, "t1") == expected
+
+
+def test_rule5_keeps_a_contradiction_from_usable_numbers_unknown():
+    session, decisions, *_ = decide([vol(ge_t1("t1", 950, acq_rel_s=300.0), "T1"),
+                                     vol(named_post("post", 901, 1500.0), "T1_POST")])
+    assert acq_phase(session, "t1") == ("T1", "unknown", "none") and decisions["T1"]["reasons"] == ["contrast_unknown"]
+
+
+def test_contrast_timing_unconfirmed_marks_timing_in_exams_that_do_not_name_their_post_series():
+    session, decisions, *_ = decide([vol(ge_t1(), "T1"), vol(ge_t2(contrast_agent=True), "T2")])
+    assert acq_phase(session, "t1") == ("T1", "pre", "timing") and decisions["T1"]["outcome"] == "selected"
+    assert {"contrast_by_timing", "contrast_timing_unconfirmed"} <= set(decisions["T1"]["warnings"])
+    named = ge_t2(contrast_agent=True, desc_phase="post", desc_tokens=["AX", "POST", "T2"])
+    _, decisions, *_ = decide([vol(ge_t1(), "T1"), vol(named, "T2")])
+    assert "contrast_timing_unconfirmed" not in decisions["T1"]["warnings"]
+
+
+def test_label_and_family_pairs_that_agree_are_no_conflict():
+    t1_flair = rec("t1flair", 14, mr_acq="2D", scan_seq=["SE", "IR"], tr_ms=2500.0, te_ms=25.0, ti_ms=800.0, rows=512,
+                   cols=512, pixel_mm=[0.45, 0.45], acq_matrix=[320, 0, 0, 224], phase_dir="COL", thick_mm=5.0,
+                   step_mm=6.0, orientation="AX", n_positions=24, extent_mm=143.0)
+    session, decisions, *_ = decide([vol(t1_flair, "FLAIR")])
+    [v] = session.volumes
+    assert (v.role, v.family) == ("T1", "T1_2D_IR") and "label_parameter_conflict" not in v.warnings
+    assert (decisions["T1"]["outcome"], decisions["T1"]["tier"][1]["name"]) == ("selected_fallback", "2d")
+    dark_fluid = ge_flair("df", 6, seq_var=["SK", "SP", "MP"], tr_ms=5000.0, te_ms=340.0, ti_ms=1800.0)
+    session, decisions, *_ = decide([vol(dark_fluid, "T2")])
+    [v] = session.volumes
+    assert (v.role, v.family) == ("FLAIR", "FLAIR_3D") and "label_parameter_conflict" not in v.warnings
+    assert decisions["FLAIR"]["outcome"] == "selected"
+    # A FLAIR label on parameters that name no family is unchanged: review.
+    odd = rec("odd", 8, mr_acq="2D", scan_seq=["SE", "IR"], tr_ms=2500.0, te_ms=30.0, ti_ms=1350.0)
+    session, decisions, *_ = decide([vol(odd, "FLAIR")])
+    assert session.volumes[0].family == "UNCLASSIFIED" and decisions["FLAIR"]["outcome"] == "review_required"
+
+
+T1_TSE = {"mr_acq": "3D", "scan_seq": ["SE"], "seq_var": ["SK", "SP"], "tr": 700.0, "te": 11.0, "ti": None}
+T1_GRE = {"mr_acq": "2D", "scan_seq": ["GR"], "seq_var": ["SP"], "tr": 250.0, "te": 2.5, "ti": None}
+CUBE_FLAIR = {"mr_acq": "3D", "scan_seq": ["SE", "IR"], "seq_var": ["SK"], "tr": 4500.0, "te": 90.6, "ti": 1313.0}
+
+
+@pytest.mark.parametrize("label, params, changes, family", [
+    ("T1", T1_TSE, {}, "T1_3D_TSE"), ("T1_POST", T1_TSE, {}, "T1_3D_TSE"),
+    ("T1", T1_TSE, {"tr": 800.0, "te": 25.0}, "T1_3D_TSE"), ("T1", T1_TSE, {"tr": 300.0, "te": 5.0}, "T1_3D_TSE"),
+    ("T1", T1_TSE, {"tr": 801.0}, None), ("T1", T1_TSE, {"tr": 299.0}, None), ("T1", T1_TSE, {"te": 26.0}, None),
+    ("T1", T1_TSE, {"te": 4.9}, None), ("T1", T1_TSE, {"ti": 900.0}, None),
+    ("T1", T1_TSE, {"scan_seq": ["SE", "IR"]}, None), ("T1", T1_TSE, {"te": None}, None),
+    ("T1", T1_TSE, {"tr": 3000.0, "te": 100.0}, None),  # a T2 SPACE
+    ("T2", T1_TSE, {}, None), ("FLAIR", T1_TSE, {}, None), ("OTHER", T1_TSE, {}, None),
+    ("T1", T1_GRE, {}, "T1_2D_GRE"), ("T1", T1_GRE, {"tr": 500.0, "te": 5.0}, "T1_2D_GRE"),
+    ("T1", T1_GRE, {"tr": 501.0}, None), ("T1", T1_GRE, {"tr": 149.0}, None), ("T1", T1_GRE, {"te": 5.1}, None),
+    ("T1", T1_GRE, {"tr": 600.0, "te": 20.0}, None),  # a T2* GRE
+    ("T1", T1_GRE, {"seq_var": ["MP"]}, None), ("T1", T1_GRE, {"mr_acq": "3D"}, None),
+    ("FLAIR", CUBE_FLAIR, {}, "FLAIR_3D_LOWTI"), ("FLAIR", CUBE_FLAIR, {"ti": 1200.0}, "FLAIR_3D_LOWTI"),
+    ("FLAIR", CUBE_FLAIR, {"ti": 1199.0}, None), ("FLAIR", CUBE_FLAIR, {"ti": 1400.0}, None),
+    ("FLAIR", CUBE_FLAIR, {"te": 69.0}, None), ("FLAIR", CUBE_FLAIR, {"tr": 3999.0}, None),
+    ("FLAIR", CUBE_FLAIR, {"mr_acq": "2D"}, None), ("FLAIR", CUBE_FLAIR, {"mr_acq": None}, None),
+    ("T1", CUBE_FLAIR, {}, None),
+])
+def test_label_family_ranges(label, params, changes, family):
+    assert si.label_family(label, dict(params, **changes)) == family
+
+
+def space_t1(key="space", number=6, **kw):
+    """A Siemens T1 SPACE: 3D TSE, labelled T1, whose parameters name no family."""
+    fields = dict(manufacturer="SIEMENS", model="Skyra", scan_seq=["SE"], seq_var=["SK", "SP"], tr_ms=700.0,
+                  te_ms=11.0, flip_deg=120.0, acq_rel_s=500.0)
+    fields.update(kw)
+    return rec(key, number, **fields)
+
+
+def test_label_scoped_families_reach_the_fallback_tier_only():
+    session, decisions, *_ = decide([vol(space_t1(), "T1")])
+    [v] = session.volumes
+    assert (v.role, v.family, v.t1_family) == ("T1", "T1_3D_TSE", True) and "family_by_label" in v.warnings
+    d = decisions["T1"]
+    assert (d["outcome"], d["tier"][1]["name"]) == ("selected_fallback", "any") and "family_by_label" in d["warnings"]
+    # A T1 whose parameters name its family ranks first.
+    session, decisions, *_ = decide([vol(space_t1(), "T1"), vol(ge_t1(), "T1")])
+    assert decisions["T1"]["candidate_id"] == by_series(session, "t1")[0].acq.id
+    # The contrast rules apply in full: after contrast it is a T1_POST, and an unknown phase goes to review.
+    session, decisions, *_ = decide([vol(space_t1(desc_phase="post"), "T1")])
+    assert session.acquisitions[0].role == "T1_POST" and decisions["T1_POST"]["outcome"] == "selected_fallback"
+    _, decisions, *_ = decide([vol(space_t1(number=20), "T1"), vol(ge_t2(contrast_agent=True), "T2")])
+    assert decisions["T1"]["reasons"] == ["contrast_unknown"]
+    # A profile whose tiers don't list the family keeps the scan in review, as before.
+    own = sr.load_profile({"roles": {"T1": {"tiers": [sr.DEFAULT_PROFILE["roles"]["T1"]["tiers"][0]]}}})
+    _, decisions, *_ = decide([vol(space_t1(), "T1")], profile=own)
+    assert decisions["T1"]["outcome"] == "review_required" and decisions["T1"]["reasons"] == ["metadata_unavailable(1)"]
+    # The label must agree: the same scan labelled OTHER has no role.
+    session, *_ = decide([vol(space_t1(), "OTHER")])
+    assert session.volumes[0].role is None
+    # A CUBE FLAIR with a short inversion time is a fallback FLAIR, never above a 2D FLAIR's tiers.
+    cube = ge_flair("cube", 6, tr_ms=4500.0, te_ms=90.6, ti_ms=1313.0)
+    flair_2d = rec("fl2d", 7, mr_acq="2D", scan_seq=["SE", "IR"], tr_ms=9000.0, te_ms=120.0, ti_ms=2500.0, rows=512,
+                   cols=512, pixel_mm=[0.45, 0.45], acq_matrix=[320, 0, 0, 224], phase_dir="COL", thick_mm=5.0,
+                   step_mm=6.0, orientation="AX", n_positions=24, extent_mm=143.0, acq_rel_s=900.0)
+    session, decisions, *_ = decide([vol(cube, "FLAIR"), vol(flair_2d, "FLAIR")])
+    assert by_series(session, "cube")[0].family == "FLAIR_3D_LOWTI"
+    assert decisions["FLAIR"]["candidate_id"] == by_series(session, "fl2d")[0].acq.id

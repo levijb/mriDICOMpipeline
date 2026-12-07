@@ -11,23 +11,27 @@ import hashlib
 import json
 import re
 
-from .identity import KEPT_ROLES, close, family_role, native_sampling, native_text
+from .identity import KEPT_ROLES, LABEL_FAMILIES, close, family_role, native_sampling, native_text
 
 # 2: rotated 3D slice counts, vendor sequence conventions (2026-11-19). 3: round 4 phase 4 (2026-11-25): the SWI
 # token is derived, acquisition join order, duplicates need one role, no SWI_PHASE candidates, the no-parent
 # fallback, first-echo family, lost gradient tables, full-precision positions. 4: duplicate copies (2026-12-03):
-# a duplicate tie is selected when the copies hold the same image (duplicate_policy lower_series).
-RULES_REVISION = 4
+# a duplicate tie is selected when the copies hold the same image (duplicate_policy lower_series). 5: fewer review
+# choices on real data (2026-12-05): rule 5 times against acquired series only, with usable series numbers, and by
+# time alone behind a gap and a naming condition; label and family pairs that agree; label-scoped fallback
+# families; MPRAGE TR 3000 ms.
+RULES_REVISION = 5
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
 REPORT_ROLES = ("LOCALIZER", "T1", "T1_POST", "T2", "FLAIR", "DWI", "ADC", "EADC", "SWI", "SWI_MINIP", "QSM", "GRE",
                 "MRA", "MRV", "PERFUSION")
 PROFILE_ROLES = set(REPORT_ROLES)
-FAMILIES = {"T1": {"T1_3D_IRGRE", "T1_3D_GRE", "T1_2D_IR", "T1_2D_SE"},
-            "T1_POST": {"T1_3D_IRGRE", "T1_3D_GRE", "T1_2D_IR", "T1_2D_SE"},
-            "FLAIR": {"FLAIR_3D", "FLAIR_2D"}, "T2": {"T2_3D_TSE", "T2_2D_TSE"}, "DWI": {"DWI_TENSOR", "DWI_TRACE"},
+FAMILIES = {"T1": {"T1_3D_IRGRE", "T1_3D_GRE", "T1_2D_IR", "T1_2D_SE", "T1_3D_TSE", "T1_2D_GRE"},
+            "T1_POST": {"T1_3D_IRGRE", "T1_3D_GRE", "T1_2D_IR", "T1_2D_SE", "T1_3D_TSE", "T1_2D_GRE"},
+            "FLAIR": {"FLAIR_3D", "FLAIR_2D", "FLAIR_3D_LOWTI"}, "T2": {"T2_3D_TSE", "T2_2D_TSE"},
+            "DWI": {"DWI_TENSOR", "DWI_TRACE"},
             "SWI": {"SWI_3D", "SWI_2D"}, "QSM": {"QSM_3D", "QSM_2D"}, "GRE": {"GRE_3D", "GRE_2D"}}
-TWO_D_FAMILIES = {"T1_2D_IR", "T1_2D_SE", "FLAIR_2D", "T2_2D_TSE", "SWI_2D", "QSM_2D", "GRE_2D"}
+TWO_D_FAMILIES = {"T1_2D_IR", "T1_2D_SE", "T1_2D_GRE", "FLAIR_2D", "T2_2D_TSE", "SWI_2D", "QSM_2D", "GRE_2D"}
 THREE_D_ROLES = {"T1", "T1_POST", "T2", "FLAIR", "SWI", "QSM", "GRE"}
 RANKING = {"T1": ("tier", "orientation", "native", "gap", "variant"),
            "T1_POST": ("tier", "orientation", "native", "gap", "variant"),
@@ -58,21 +62,22 @@ DEFAULT_PROFILE = {
             {"name": "3d_gre", "families": ["T1_3D_GRE"], "max_in_plane_mm": 1.3, "max_slice_mm": 1.3, "fallback": True},
             {"name": "2d", "families": ["T1_2D_SE", "T1_2D_IR"], "max_in_plane_mm": 1.3, "max_slice_mm": 6.0,
              "orientation": AXES, "fallback": True},
-            {"name": "any", "families": ["T1_3D_IRGRE", "T1_3D_GRE", "T1_2D_SE", "T1_2D_IR"], "orientation": AXES,
-             "fallback": True}]),
+            {"name": "any", "families": ["T1_3D_IRGRE", "T1_3D_GRE", "T1_2D_SE", "T1_2D_IR", "T1_3D_TSE", "T1_2D_GRE"],
+             "orientation": AXES, "fallback": True}]),
         "T1_POST": dict(_STRUCTURAL, contrast="post", tiers=[
             {"name": "3d", "families": ["T1_3D_IRGRE", "T1_3D_GRE"], "max_in_plane_mm": 1.3, "max_slice_mm": 1.3},
             {"name": "2d", "families": ["T1_2D_SE", "T1_2D_IR"], "max_in_plane_mm": 1.3, "max_slice_mm": 6.0,
              "orientation": AXES, "fallback": True},
-            {"name": "any", "families": ["T1_3D_IRGRE", "T1_3D_GRE", "T1_2D_SE", "T1_2D_IR"], "orientation": AXES,
-             "fallback": True}]),
+            {"name": "any", "families": ["T1_3D_IRGRE", "T1_3D_GRE", "T1_2D_SE", "T1_2D_IR", "T1_3D_TSE", "T1_2D_GRE"],
+             "orientation": AXES, "fallback": True}]),
         "FLAIR": dict(_STRUCTURAL, contrast="prefer_pre", tiers=[
             {"name": "3d", "families": ["FLAIR_3D"], "max_in_plane_mm": 1.2, "max_slice_mm": 1.5},
             {"name": "2d_consensus", "families": ["FLAIR_2D"], "max_in_plane_mm": 1.2, "max_slice_mm": 3.0,
              "max_gap_mm": 0.1, "orientation": AXES, "fallback": True},
             {"name": "2d_legacy", "families": ["FLAIR_2D"], "max_in_plane_mm": 1.3, "max_slice_mm": 6.0,
              "max_gap_mm": 1.5, "orientation": AXES, "fallback": True},
-            {"name": "any", "families": ["FLAIR_3D", "FLAIR_2D"], "orientation": AXES, "fallback": True}]),
+            {"name": "any", "families": ["FLAIR_3D", "FLAIR_2D", "FLAIR_3D_LOWTI"], "orientation": AXES,
+             "fallback": True}]),
         "T2": dict(_STRUCTURAL, contrast="prefer_pre", tiers=[
             {"name": "3d", "families": ["T2_3D_TSE"], "max_in_plane_mm": 1.2, "max_slice_mm": 1.5},
             {"name": "2d_consensus", "families": ["T2_2D_TSE"], "max_in_plane_mm": 1.2, "max_slice_mm": 3.0,
@@ -386,6 +391,9 @@ def gate(acq, role, rp, profile, excluded):
     tier = None
     if family not in UNTIERED and not family.endswith("_UNKNOWN") and not acq.phase_only:
         tier, tier_reasons = assign_tier(family, rp["tiers"], sampling)
+        if tier_reasons == ["family_not_enabled"] and family in LABEL_FAMILIES:
+            # A profile whose tiers don't list a label-scoped family keeps it in review, as before revision 5.
+            tier_reasons = ["metadata_unavailable"]
         reasons += tier_reasons
         if require.get("no_fallback") and tier is not None and tier[1].get("fallback"):
             reasons.append("fallback_only")
@@ -840,7 +848,7 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
             w = d["winner"]
             if w.evidence == "presumed":
                 d["warnings"].append("contrast_presumed_pre")
-            if w.evidence == "timing":
+            if w.evidence in ("timing", "time_order"):
                 d["warnings"].append("contrast_by_timing")
             d["warnings"] += w.warnings
             for m in w.members:

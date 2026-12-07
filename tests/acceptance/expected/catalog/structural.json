@@ -3405,14 +3405,10 @@
         4
        ]
       },
-      "warnings": {
-       "7": [
-        "label_parameter_conflict"
-       ]
-      }
+      "warnings": {}
      },
      "oracle": "P",
-     "source": "scan-selection.md 5.4 rule 4 (T1 family with post phase is T1_POST; the classifier labels the T1-FLAIR FLAIR, a different structural role); linked groups take the parent's role"
+     "source": "scan-selection.md 5.4 rule 4 (T1 family with post phase is T1_POST); linked groups take the parent's role. The classifier labels the T1-FLAIR FLAIR; from rules revision 5 that label agrees with its T1_2D_IR family, so series 7 has no label_parameter_conflict"
     },
     "R-IDN-2": {
      "outcome": {
