@@ -483,7 +483,8 @@ Selected/Subjects/S001/20260725/
   minIP, processed SWI, QSM) that cannot be tied to a unique source among the
   scans present, and missing evidence that could
   change the choice give `review_required`. The folder then stays empty until
-  a reviewer decides in `selection_overrides.csv` (see the runbook).
+  a reviewer decides in `selection_overrides.csv`, with the review sheet
+  ("Deciding the open choices") or by hand (see the runbook).
   Duplicate copies (one acquisition saved under two series numbers, usually
   by an archive export) need no review when they hold the same image:
   `select` reads both NIfTI files and, when their voxels and header geometry
@@ -555,6 +556,84 @@ nothing needs attention and 2 when a role needs review, a session could not
 be evaluated (other than not yet converted), or a publication was refused.
 It never writes to `DicomExtracted/`, `Niftis/` or the pipeline state, and
 it runs only while no `prepare` or `convert` holds those folders.
+
+### Deciding the open choices
+
+`review` turns each choice that `select` left to a person into a page, and
+records the answers without retyping IDs:
+
+```bash
+mri-dicom-pipeline review                 # a sheet in Reports/review/<date_time>/
+mri-dicom-pipeline review --roles T1 --warnings contrast_timing_unconfirmed,family_by_label
+mri-dicom-pipeline review --apply Reports/review/20261206_101500/decisions.csv
+```
+
+It reads the selection reports, the header cache, the candidates' NIfTI
+files and a few DICOM headers (for the series descriptions), and writes one
+new folder:
+
+```text
+Reports/review/20261206_101500/
+  index.html       every row, by role and reason, with links
+  rows/R001.html   one page per row
+  img/             the middle slice of each candidate in each plane (PNG)
+  decisions.csv    the to-do: one line per row, to fill in
+  sheet.json       what --apply checks the filled-in file against
+  review.log       counts and timings
+```
+
+* **Rows:** every `review_required` role of an analyzed visit and, with
+  `--warnings`, every selected role that carries one of those warnings, to
+  spot-check (rows an override decided are left out). A row's page shows the
+  reason in the runbook's words, the rule's recommendation and runner-up, the
+  override rows the choice already has, and every candidate the role can
+  choose: series number and description, family, tier, eligibility and the
+  reasons it was ruled out, 2D/3D, TR, TE, TI, flip angle, orientation, voxel
+  size, number of slices, contrast phase and evidence, image type, and the
+  middle slice in each plane, with the subject's left on the left. Rows about
+  contrast add the exam's series in acquisition order, in minutes from the
+  first series (never clock times), with each series' own post-contrast
+  evidence.
+* **Letters, not IDs.** Each candidate gets a letter (A, B, ...) in
+  acquisition order. In `decisions.csv` the reviewer writes `choose`,
+  `exclude` or `none` in `action`; `candidate_id` holds the recommendation's
+  letter (on a spot-check, the selected scan's), and another letter names
+  another candidate. A spreadsheet can change an ID, but not a letter.
+* **`--apply` checks before it writes.** It reads the file as Excel saves it
+  (UTF-8, or plain CSV in Windows-1252) and checks every decided line against
+  the sheet and the current reports. When a line is wrong, or contradicts a
+  row already in the overrides file (a second `choose` or `none` for a
+  choice, or a `choose` of a candidate it excludes), it refuses the whole
+  file and lists every problem. Otherwise it copies the overrides file to
+  `selection_overrides.backup-<date-time>.csv` beside it and appends the new
+  rows. It never changes, reorders or removes a row; lines without an action
+  are skipped, and a rerun skips the lines already recorded. Run `select`
+  again to use the new rows.
+* **Read-only, with no lock.** `review` never writes the selection reports,
+  `Niftis/`, `DicomExtracted/`, the header cache or the pipeline state, and it
+  runs beside `select`, `prepare` or `convert` without waiting for them. It
+  refuses to read reports that `select` is rewriting, and a row whose files
+  changed since `select` ran is marked and gets no line.
+* **Portable and private.** The folder holds no scripts and no outside links,
+  so a copy opens offline or through a web portal. Its pages show subject
+  IDs, dates, series descriptions and images: keep it private. It is never
+  written into the output folder that collaborators read, and a review root
+  inside it is refused.
+* **No new dependency:** the images are drawn with the standard library.
+
+| Option | Effect |
+|---|---|
+| `--selection-root DIR` | the `select` output folder to read (default `PROJECT_ROOT/Selected`) |
+| `--review-root DIR` | where sheets go (default `Reports/review`); each run writes a new `<date_time>` folder |
+| `--roles T1,FLAIR` | only these roles |
+| `--warnings LIST` | also selected roles that carry any of these warnings, as spot-checks |
+| `--session SUBJECT/SESSION` | only that visit; repeatable |
+| `--overrides FILE` | the overrides file the pages show (default `PROJECT_ROOT/selection_overrides.csv`, as for `select`); the sheet records it for `--apply`, which takes `--overrides` to append to another |
+| `--report-root`, `--nifti-root`, `--dicom-root` | as for `select` |
+| `--dry-run` | count the rows, candidates and images, or with `--apply` check and show what would be appended; write nothing |
+
+`review` exits 0 when it wrote a sheet or found nothing to review, and
+`--apply` when it appended its rows or found nothing new; 2 when it refused.
 
 ### BIDS output
 
@@ -658,16 +737,25 @@ pipeline does not de-identify any of them:
   the converter's own output;
 * the `Name` in a BIDS export's `dataset_description.json`, which is taken
   from the project folder's name. Edit it before sharing the dataset if the
-  name identifies anyone; later runs keep the edited file.
+  name identifies anyone; later runs keep the edited file;
+* review sheets (`Reports/review/`, or the `--review-root` folder), whose
+  pages show subject IDs, dates, series descriptions and images to the
+  reviewer by design; their `decisions.csv` and `sheet.json` hold subject IDs
+  and dates, and the backups `--apply` makes of the overrides file hold what
+  it held.
 
 File and folder names inside the ZIPs, which can contain patient names, are
 not written to reports, logs or state. `select` copies NIfTI files
 unchanged, so its output carries the same channels; its reports and cache
-keep series descriptions only as words from a fixed MRI vocabulary.
+keep series descriptions only as words from a fixed MRI vocabulary. The
+review sheet's pages show the descriptions in full, read from the DICOM
+headers; its `decisions.csv`, `sheet.json` and `review.log` hold none, and
+`review` prints counts only.
 
 ## Where to look
 
-No timestamped report folder is created. Both commands print these paths:
+No timestamped report folder is created, apart from the review sheets that
+`review` writes. Both commands print these paths:
 
 | File | Purpose |
 |---|---|
@@ -683,6 +771,7 @@ No timestamped report folder is created. Both commands print these paths:
 | Selected/selection.csv | One row per session and modality: the selection outcome and why (in the `--output-root` folder) |
 | Selected/selection_volumes.csv | One row per converted volume: its role, acquisition, fate and folder |
 | Reports/.selection_cache | Normalized header facts per session for `select`; safe to delete |
+| Reports/review/<date_time>/ | A review sheet (`review`): a page per open choice, `decisions.csv` to fill in, `sheet.json` for `--apply`, `review.log`; private |
 
 `session_status.csv` columns: `subject_id`, `session`, `prepare_status`
 (`awaiting_upload`, `ready`, `held`, `failed`, `interrupted`; a session

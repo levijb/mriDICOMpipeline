@@ -316,6 +316,15 @@ Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
     `duplicate_copy`.
   * `duplicate_series`: only with `"duplicate_policy": "review"` in the
     profile, which sends every duplicate copy to review; choose either.
+  * `unresolved_tie`: the best candidates are equal on every ranking
+    component, and are neither copies of one acquisition nor repeats of one
+    protocol (their family, orientation, sequence parameters or voxel size
+    differ). Open them and `choose` one.
+  * `undecidable_missing_field`: the best candidates tie on every ranking
+    component the headers give for all eligible candidates; a component
+    unknown for any of them (for example the native voxel size without an
+    acquisition matrix) was left out, and they are neither copies nor
+    repeats of one protocol. Open them and `choose` one.
   * `derived_unlinked`, `parent_review`, `multiple_derived_for_source`: a
     scanner map (ADC, EADC, minIP, processed SWI, QSM) could not be tied to
     one source, or two or more maps of one kind exist and the export holds
@@ -368,8 +377,62 @@ Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
   reason names the session that is not ready, for example
   `20260725_2: not_converted`; the visit waits for it.
 
-To decide, add a row to `selection_overrides.csv` in the project folder
-(`--overrides FILE` names another), then run `select` again:
+To decide, make a review sheet, fill in its `decisions.csv`, apply it, and
+run `select` again:
+
+```bash
+mri-dicom-pipeline review                     # writes Reports/review/<date_time>/
+mri-dicom-pipeline review --warnings contrast_timing_unconfirmed,family_by_label   # adds spot-checks
+mri-dicom-pipeline review --apply Reports/review/<date_time>/decisions.csv
+mri-dicom-pipeline select
+```
+
+1. Open `index.html` in the sheet folder. It lists every row by role and
+   reason; each row's page shows the reason in the words above, the rule's
+   recommendation and runner-up, the override rows the choice already has,
+   and every candidate side by side: its facts and the middle slice in each
+   plane. Rows about contrast also show the exam's series in acquisition
+   order, in minutes from the first series, with each series' own
+   post-contrast evidence. The first acquired post series (the earliest with
+   its own post evidence, acquired on the scanner, with a usable series
+   number) is highlighted for orientation; it is not the rule's own state.
+2. Fill in the row's line in `decisions.csv`: `choose`, `exclude` or `none`
+   in `action`. `candidate_id` holds a letter from the page: the
+   recommendation's, or on a spot-check the selected scan's. Type another
+   letter to name another candidate, and clear it for `none`. To exclude two
+   candidates, copy the line. Lines left without an action are skipped.
+   Excel may save the file as plain CSV; type letters, which it cannot
+   change as it can change an ID.
+3. Keep `decisions.csv` in its sheet folder, beside `sheet.json`; copy it
+   back there if you filled it in on another computer.
+4. Run `review --apply` where the project is. It checks every decided line
+   against the sheet and the current reports, and refuses the whole file,
+   listing each problem by line, when a line is wrong or contradicts a row
+   already in the overrides file (a second `choose` or `none` for a choice,
+   or a `choose` of a candidate it excludes). Fix the line and run it again:
+   lines already recorded are skipped. Otherwise it copies
+   `selection_overrides.csv` to `selection_overrides.backup-<date-time>.csv`
+   beside it and appends the new rows; it never changes or removes a row.
+   `--dry-run` shows what it would append.
+
+`review` takes no lock and writes nothing but its new sheet folder, so it can
+run while `select` runs. A row gets no line in `decisions.csv` when a
+candidate's file changed since `select` ran (run `select`, then make a new
+sheet) or when it is `override_stale` (edit the row by hand). Sessions with
+`field_strength_unknown` or `manufacturer_unknown` are listed on the index
+only. On a cluster, run it as a light one-CPU job and open the folder through
+the web portal's file browser, or download it. `sbatch --wrap` runs its
+command under `/bin/sh`, which has no `source`, so call the environment's
+Python by its path:
+
+```bash
+sbatch --job-name=review_sheet --cpus-per-task=1 \
+    --wrap '"/path/to/venv/bin/python" -m mri_dicom_pipeline review --project-root /path/to/study'
+```
+
+`--apply` writes, and a reviewer can write by hand, rows of this format in
+`selection_overrides.csv` in the project folder (`--overrides FILE` names
+another):
 
 ```text
 subject_id,session,role,action,candidate_id,note
@@ -384,7 +447,9 @@ selects that candidate, `exclude` rules it out (record QC failures this way),
 and `none` leaves the folder empty. Extra columns such as `note` are ignored
 and never copied. An invalid row stops the run with its row number. For
 sessions on one date (`20260725` and `20260725_2`), which are selected as one
-visit, `session` is the date.
+visit, `session` is the date. `--apply` fills `note` with the reviewer's note,
+or `review sheet <date_time> R017` when it is empty, and only adds rows: to
+change or remove one, edit the file by hand.
 
 ### The Selected folder
 
@@ -488,6 +553,14 @@ If the state folder is lost entirely, or a run points at the wrong
 published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
+
+## Upgrading to 0.7.0
+
+0.7.0 adds the `review` command (see "Reviewing selection.csv"); prepare,
+convert and select are unchanged. Install it and run the usual commands:
+`select --publish` reports every visit `unchanged`, because each visit's
+`selection.json` still names `selector_version` `0.6.0+rules5`, and the header
+cache is kept. `review` is optional: overrides written by hand keep working.
 
 ## Upgrading to 0.6.0
 
