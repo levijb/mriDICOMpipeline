@@ -68,6 +68,10 @@ def main(phase, argv=None):
             previous_handlers[signum] = signal.signal(signum, stopper)
     try:
         cfg = config.configure(args, phase)
+        if phase == "review":
+            # Read-only toward the project: no roster, no lock and no shared log (review/__init__.py).
+            from . import review
+            return review.run(cfg, stopper)
         ids, pairs, roster_warnings = roster.load_roster(cfg.reference, cfg.subject_column, cfg.date_column)
         # A lock on every root the command touches, so commands that share any
         # root exclude each other whatever their project roots (Q13). Dry runs

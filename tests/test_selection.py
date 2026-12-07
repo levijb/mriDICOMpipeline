@@ -14,7 +14,7 @@ import tarfile
 from pydicom.uid import generate_uid
 import pytest
 
-from mri_dicom_pipeline import convert, fsutil, locks, runner
+from mri_dicom_pipeline import __version__, convert, fsutil, locks, runner
 from mri_dicom_pipeline.selection import command as selection, metadata as selection_metadata
 from support import archive_objects, call, mr_series, run_with_crash
 
@@ -726,7 +726,9 @@ RELEASE_0_3_0 = '827f23c'
 def test_selector_version_does_not_follow_the_package_version():
     """SELECTOR_VERSION comes from SELECTION_RELEASE, not the package version: 0.4.0 changed prepare only and kept
     0.3.0+rules4; 0.5.0 changed what select copies (one image per structural folder), 0.5.0+rules4; 0.6.0 brings
-    rules revision 5 (fewer review choices), so it is 0.6.0+rules5."""
+    rules revision 5 (fewer review choices), so it is 0.6.0+rules5. 0.7.0 adds the review command, which only reads
+    what select wrote, and keeps 0.6.0+rules5, so nothing republishes."""
+    assert __version__ == '0.7.0'
     assert selection.SELECTION_RELEASE == '0.6.0'
     assert selection.SELECTOR_VERSION == '0.6.0+rules5'
 
