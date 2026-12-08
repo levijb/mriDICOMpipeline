@@ -43,6 +43,10 @@ def run_sentinel_project(base, converter):
     selected, bids_root = os.path.join(str(base), "Selected"), os.path.join(str(base), "BIDS")
     steps["select"] = project.run("select", "--output-root", selected, "--publish", "--extras").code
     steps["bids"] = project.run("select", "--output-root", bids_root, "--bids", "--publish").code
+    # cohort (0.9.0) with every path option absolute: none may reach its files (criteria.json records only that they
+    # were given).
+    result = project.run("cohort", "--output-root", selected, "--report-root", os.path.join(project.root, "Reports"))
+    steps["cohort"], steps["cohort_out"] = result.code, result.stdout
     return project, selected, bids_root, steps
 
 
@@ -89,6 +93,38 @@ def test_r4_prv_01_no_sentinel_in_new_outputs(sentinel_run):
             hits[rel] = found
     e2e.record("sentinel_scan", {"test": "R4-PRV-01", "files": len(files), "hits": hits})
     assert not hits, hits
+
+
+def test_cohort_summary_holds_no_identifier_and_no_cohort_file_a_path(sentinel_run):
+    """cohort's summary (stdout and summary.txt) holds counts only: none of the subject IDs or visit dates in
+    selection.csv, and neither the project nor the base folder. No file in the cohort folder, and not
+    selection_run.json, holds the base folder's path in any spelling."""
+    project, selected, _bids_root, steps = sentinel_run
+    assert steps["cohort"] == 0, steps["cohort_out"][-2000:]
+    with open(os.path.join(selected, "selection.csv"), newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert rows
+    needles = set()
+    for r in rows:
+        needles |= {r["subject_id"], r["session"], f"{r['session'][:4]}-{r['session'][4:6]}-{r['session'][6:]}"}
+        needles |= {s for s in r["sessions"].split(";") if s}
+    base = os.path.dirname(project.root)
+    paths = set()
+    for root in (project.root, base):
+        paths |= {root, root.replace(os.sep, "/"), root.replace("\\", "\\\\")}
+    folders = os.listdir(os.path.join(selected, "cohort"))
+    assert len(folders) == 1, folders
+    folder = os.path.join(selected, "cohort", folders[0])
+    with open(os.path.join(folder, "summary.txt"), encoding="utf-8") as f:
+        summary = f.read()
+    for text in (steps["cohort_out"], summary):
+        found = sorted(n for n in needles | paths if n in text)
+        assert not found, found
+    for path in [os.path.join(folder, name) for name in os.listdir(folder)] + [os.path.join(selected,
+                                                                                             "selection_run.json")]:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        assert not [p for p in paths if p in text], os.path.basename(path)
 
 
 # Reports/.naming_cache.json joined the listed channels by the owner's decision on R4-F-008 (2026-11-25): the guide's

@@ -208,7 +208,8 @@ def test_old_state_rejected_without_writes(tmp_path, version):
 
 
 @pytest.mark.parametrize('args', [['--help'], ['--version'], ['prepare', '--help'], ['convert', '--help'],
-                                  ['select', '--help'], ['review', '--help'], ['review', '--version']])
+                                  ['select', '--help'], ['review', '--help'], ['review', '--version'],
+                                  ['cohort', '--help'], ['cohort', '--version']])
 def test_public_cli_help(args, capsys):
     with pytest.raises(SystemExit) as exit:
         main(args)

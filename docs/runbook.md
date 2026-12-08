@@ -540,6 +540,42 @@ mri-dicom-pipeline select --bids --publish --bids-contrast-agent gadolinium
 * Write app outputs outside the root or under `BIDS/derivatives/`, which
   `select` never touches.
 
+### Exploring a cohort
+
+To find out how many subjects meet criteria across time before publishing or
+moving data (for example two 3D T1 visits 9 to 15 months apart), run `select`
+without `--publish` into a folder of its own, then `cohort` on it. Both are
+light one-CPU jobs. `sbatch --wrap` runs under `/bin/sh`, which has no
+`source`, so call the program by its path in the environment; `select` exits
+2 while choices wait for review, so `cohort` waits with `afterany`:
+
+```bash
+jid=$(sbatch --parsable --job-name=explore_select --constraint=cpu2mem8a --cpus-per-task=1 \
+    --output=%x_%j.out \
+    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" select --project-root /path/to/study --output-root /path/to/explore_t1_3d --modalities T1 --3d-only --max-voxel-mm 1.2')
+sbatch --job-name=explore_cohort --constraint=cpu2mem8a --cpus-per-task=1 --output=%x_%j.out \
+    --dependency=afterany:${jid%%;*} \
+    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" cohort --project-root /path/to/study --output-root /path/to/explore_t1_3d --min-visits 2 --min-interval 9m --max-interval 15m'
+```
+
+The summary is in `explore_cohort_<job id>.out`, and in
+`/path/to/explore_t1_3d/cohort/<date_time>/summary.txt`. It holds counts
+only, so it can be shared. Change the `cohort` options and run it again as
+often as needed (it takes seconds); change the `select` options in a new
+output folder. To publish the cohort, run the command on the summary's last
+line, with its placeholders filled in, as a third job:
+
+```bash
+sbatch --job-name=publish_cohort --constraint=cpu2mem8a --cpus-per-task=1 --output=%x_%j.out \
+    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" select --publish --project-root /path/to/study --output-root /path/to/final --modalities T1 --3d-only --max-voxel-mm 1.2 --complete-only --subjects /path/to/explore_t1_3d/cohort/<date_time>/cohort_subjects.csv'
+```
+
+This publishes every qualifying visit of the listed subjects, not only the
+visits of each subject's chain. If the summary warns that `selection.csv` may
+be out of date (after `prepare`, `convert` or `review --apply`), run the
+`select` job again first. `cohort/` folders hold subject IDs and dates in
+their CSVs; delete the ones you no longer need.
+
 ## Explicit reconversion
 
 A complete session is never reconverted automatically. To reconvert one, for
@@ -585,6 +621,17 @@ If the state folder is lost entirely, or a run points at the wrong
 published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
+
+## Upgrading to 0.9.0
+
+0.9.0 adds the `cohort` command (see "Exploring a cohort"). Install it and
+run the usual commands: nothing is extracted, converted or published again,
+and `select --publish` reports every visit `unchanged` (`selector_version`
+stays `0.6.0+rules5`). Each `select` run now also writes
+`selection_run.json` beside `selection.csv`. `cohort` on a `selection.csv`
+written by 0.8.0 or older works, with a warning that the run record is
+missing. A BIDS root's `.bidsignore` gains two lines, `selection_run.json`
+and `cohort/`, at the next `--publish`.
 
 ## Upgrading to 0.8.0
 

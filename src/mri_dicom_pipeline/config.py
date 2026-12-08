@@ -18,6 +18,8 @@ SCHEMA_VERSION = 3
 def config_parser(phase):
     if phase == "review":
         return review_parser()
+    if phase == "cohort":
+        return cohort_parser()
     p = argparse.ArgumentParser(description={"prepare": "Sort, extract and cache DICOM ZIPs",
                                              "convert": "Convert prepared sessions with parallel subjects on one node",
                                              "select": "Choose one acquisition per modality folder for each converted "
@@ -134,6 +136,84 @@ def review_parser():
     return p
 
 
+def cohort_parser():
+    p = argparse.ArgumentParser(
+        description="Count the subjects and visits that meet criteria across time, from the selection.csv of a select "
+                    "run (for example two 3D T1 visits about a year apart), and write the subject list that "
+                    "select --publish --subjects takes. Reads no image; writes only a new folder "
+                    "OUTPUT_ROOT/cohort/<date_time>/")
+    p.add_argument("--project-root", type=Path, help="Study data directory; default: current working directory")
+    p.add_argument("--version", action="version", version=__version__)
+    p.add_argument("--output-root", type=Path,
+                   help="The select output folder holding selection.csv and selection_run.json; "
+                        "default: PROJECT_ROOT/Selected")
+    p.add_argument("--report-root", type=Path,
+                   help="Reports folder, read only for run_history.csv; default: PROJECT_ROOT/Reports")
+    p.add_argument("--require", metavar="LIST",
+                   help="Modalities a visit needs, for example T1,FLAIR; default: the modalities select listed")
+    p.add_argument("--min-visits", type=int, default=1, metavar="N",
+                   help="Qualifying visits a subject needs in one chain (default 1)")
+    p.add_argument("--min-interval", metavar="DURATION",
+                   help="Shortest gap between consecutive visits of the chain, for example 9m (d, w, m or y)")
+    p.add_argument("--max-interval", metavar="DURATION",
+                   help="Longest gap between consecutive visits of the chain, for example 15m")
+    p.add_argument("--min-span", metavar="DURATION", help="Shortest time from the chain's first to last visit, "
+                                                          "for example 5y")
+    p.add_argument("--visits-from", metavar="DATE", help="Count only visits on or after this date (YYYYMMDD)")
+    p.add_argument("--visits-to", metavar="DATE", help="Count only visits on or before this date (YYYYMMDD)")
+    p.add_argument("--dry-run", action="store_true", help="Print the summary; write nothing")
+    return p
+
+
+def _date_option(text, option):
+    for pattern in ("%Y%m%d", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, pattern).date()
+        except ValueError:
+            pass
+    raise ValueError(f"--{option} must be a date, YYYYMMDD or YYYY-MM-DD")
+
+
+def configure_cohort(args):
+    """Roots and criteria of cohort. Read-only toward the project: no lock, no log; it writes only a new folder in
+    OUTPUT_ROOT/cohort/."""
+    from .cohort import chain
+    from .selection import rules
+    args.run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
+    args.lock_roots = []
+    args.given_roots = sorted(name for name in ("project_root", "output_root", "report_root") if getattr(args, name))
+    args.project_root = (args.project_root or Path.cwd()).resolve()
+    args.output = (args.output_root or args.project_root / "Selected").resolve()
+    args.reports = (args.report_root or args.project_root / "Reports").resolve()
+    if args.min_visits < 1:
+        raise ValueError("--min-visits must be 1 or more")
+    bounds = {}
+    for name, lower in (("min_interval", True), ("max_interval", False), ("min_span", True)):
+        text = getattr(args, name)
+        bounds[name] = chain.bound_days(chain.parse_duration(text, "--" + name.replace("_", "-")), lower) \
+            if text is not None else None
+    args.bounds = bounds
+    if bounds["min_interval"] is not None and bounds["max_interval"] is not None \
+            and bounds["min_interval"] > bounds["max_interval"]:
+        raise ValueError("--min-interval is longer than --max-interval")
+    args.date_from = _date_option(args.visits_from, "visits-from") if args.visits_from else None
+    args.date_to = _date_option(args.visits_to, "visits-to") if args.visits_to else None
+    if args.date_from and args.date_to and args.date_from > args.date_to:
+        raise ValueError("--visits-from is after --visits-to")
+    if args.require is not None:
+        names = [x.strip().upper() for x in args.require.split(",") if x.strip()]
+        if not names:
+            raise ValueError("--require needs at least one modality")
+        unknown = sorted(set(names) - set(rules.REPORT_ROLES))
+        if unknown:
+            raise ValueError(f"--require: unknown modality {', '.join(unknown)}; modalities are "
+                             f"{', '.join(rules.REPORT_ROLES)}")
+        args.required = sorted(set(names), key=rules.REPORT_ROLES.index)
+    else:
+        args.required = None
+    return args
+
+
 def _names(text, option, pattern):
     items = [x.strip() for x in str(text).split(",") if x.strip()]
     if not items:
@@ -189,6 +269,8 @@ def configure_review(args):
 def configure(args, phase):
     if phase == "review":
         return configure_review(args)
+    if phase == "cohort":
+        return configure_cohort(args)
     args.project_root = args.project_root.resolve()
     args.reports = (args.report_root or args.project_root / "Reports").resolve()
     args.reference = (args.reference_csv or args.project_root / "sessions.csv").resolve()

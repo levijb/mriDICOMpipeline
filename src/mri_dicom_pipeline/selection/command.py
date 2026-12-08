@@ -17,6 +17,7 @@ sub-<id>/ses-<date>/ under PROJECT_ROOT/BIDS (bids.py; design: BIDS output).
 from __future__ import annotations
 
 import csv
+from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -38,7 +39,8 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # of the reports). A release that changes none of these, such as 0.4.0 (prepare only), keeps it. 0.5.0: a
 # structural role folder holds one image (rules.withheld). 0.6.0: rules revision 5 (fewer review choices).
 # 0.7.0 (the review command, which only reads what select wrote) keeps it, and so does 0.8.0 (the review pages and
-# prepare's duplicates).
+# prepare's duplicates), and 0.9.0 (selection_run.json beside the reports, and the cohort command, which only reads
+# them: the run record is no input to any decision, manifest, receipt or "unchanged" check).
 SELECTION_RELEASE = "0.6.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
@@ -58,6 +60,10 @@ VOLUME_FIELDS = [
     "contrast_evidence", "desc_tokens", "manufacturer", "model", "field_t", "software", "variant",
     "has_acq_matrix", "has_phase_dir", "has_image_type_text", "warnings"]
 CHANGE_FIELDS = ("manufacturer", "model", "field_t", "family", "mr_acq")
+# How the run that wrote selection.csv ran, for the cohort command (0.9.0). Written after selection.csv, never read
+# back by select.
+RUN_RECORD = "selection_run.json"
+RUN_RECORD_FORMAT = 1
 # Header times are seconds after each session's first scan. In a visit, each later session's times and
 # series numbers are moved past the earlier ones', so timing rules (contrast phase, repeat order) see the
 # _2 session as the later one, as preparation names it, without storing times of day.
@@ -664,6 +670,46 @@ def _protocol_changes(rows):
             last[key] = current
 
 
+def project_file(path, project_root):
+    """A file named for the run record: relative to the project root when it is inside it, else by its base name
+    only, so the record holds no absolute path."""
+    path = Path(path).resolve()
+    if path.is_relative_to(project_root):
+        return {"file": path.relative_to(project_root).as_posix(), "in_project": True}
+    return {"file": path.name, "in_project": False}
+
+
+def _file_sha256(path):
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def _run_record(cfg, profile, digest_profile, subjects, overrides, counts, review, stopper, csv_sha256, n_rows):
+    """selection_run.json (0.9.0): how this run ran, and the SHA-256 of the selection.csv it wrote."""
+    overrides_file = dict(project_file(cfg.overrides, cfg.project_root),
+                          default=cfg.overrides == (cfg.project_root / "selection_overrides.csv").resolve(),
+                          sha256=_file_sha256(cfg.overrides), visits=len(overrides))
+    return {
+        "format": RUN_RECORD_FORMAT, "kind": "select_run", "package_version": __version__,
+        "selector_version": SELECTOR_VERSION, "run_id": cfg.run_id,
+        "written": datetime.now().astimezone().isoformat(timespec="seconds"), "complete": stopper.signum is None,
+        "layout": "bids" if cfg.bids else "selected", "publish": bool(cfg.publish), "options": options_from(cfg),
+        "profile_file": project_file(cfg.profile, cfg.project_root) if cfg.profile else None,
+        "profile": profile, "profile_sha256": digest_profile,
+        "scope": {"modalities": profile["modalities"],
+                  "subjects": dict(project_file(cfg.subjects, cfg.project_root), ids=len(subjects))
+                  if subjects is not None else None,
+                  "sessions": {"count": len(cfg.sessions)} if cfg.sessions is not None else None},
+        "subject_column": cfg.subject_column, "overrides": overrides_file,
+        "counts": {"evaluated": counts["evaluated"], "cached": counts["cached"], "not_evaluated": counts["not_ready"],
+                   "scanner_excluded": counts["excluded"], "incomplete": counts["incomplete"],
+                   "review_required": review, "published": counts["published"], "unchanged": counts["unchanged"],
+                   "skipped": counts["skipped"], "refused": counts["refused"]},
+        "selection_csv": {"file": "selection.csv", "sha256": csv_sha256, "rows": n_rows}}
+
+
 def run(cfg, ids, pairs, roster_warnings, stopper):
     logger = reports.setup_log(cfg.reports, "select", cfg.dry_run)
     started = time.monotonic()
@@ -853,14 +899,26 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
         row.pop("_change", None)
     if not cfg.dry_run:
         cfg.output.mkdir(parents=True, exist_ok=True)
+        written = {}
         for name, rows, fields in (("selection.csv", role_rows, SELECTION_FIELDS),
                                    ("selection_volumes.csv", volume_rows, VOLUME_FIELDS)):
             ordered = sorted(rows, key=lambda r: tuple(str(r.get(k, "")) for k in
                                                        ("subject_id", "session", "role", "source")))
             try:
-                reports.write_csv(cfg.output / name, [{k: fmt(r.get(k)) for k in fields} for r in ordered], fields)
+                written[name] = reports.write_csv(cfg.output / name,
+                                                  [{k: fmt(r.get(k)) for k in fields} for r in ordered], fields)
             except OSError as e:
                 logger.error("Could not write %s (is it open in another program?): %s", cfg.output / name, e)
+                counts["refused"] += 1
+        # The record only follows a selection.csv this run wrote; otherwise the old pair stays as it was.
+        if "selection.csv" in written:
+            record = _run_record(cfg, profile, digest_profile, subjects, overrides, counts, review, stopper,
+                                 written["selection.csv"], len(role_rows))
+            try:
+                fsutil.atomic_json(cfg.output / RUN_RECORD, record, indent=1)
+            except OSError as e:
+                logger.error("Could not write %s: %s; cohort will warn that it does not match selection.csv",
+                             cfg.output / RUN_RECORD, e)
                 counts["refused"] += 1
     terminated, interrupted = stopper.signum == signal.SIGTERM, stopper.signum is not None
     issues = review or blocking_not_ready or counts["refused"]
