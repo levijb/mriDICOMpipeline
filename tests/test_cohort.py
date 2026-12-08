@@ -449,7 +449,7 @@ def test_bad_selection_csv_is_refused(project, capsys, case):
 @pytest.mark.parametrize('args,message', [
     (('--min-visits', 0), '--min-visits must be 1 or more'),
     (('--min-interval', '9'), '--min-interval must be a number and a unit'),
-    (('--max-interval', '-1y'), '--max-interval must be a number and a unit'),
+    (('--max-interval=-1y',), '--max-interval must be a number and a unit'),
     (('--min-span', '1yr'), '--min-span must be a number and a unit'),
     (('--min-interval', '2y', '--max-interval', '1y'), '--min-interval is longer than --max-interval'),
     (('--visits-from', '2020-02-30'), '--visits-from must be a date'),
