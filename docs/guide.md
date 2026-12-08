@@ -6,7 +6,8 @@ reports. For an overview and a quick start, see the [README](../README.md).
 Four commands, designed for repeated batches on one allocated compute node:
 `prepare` and `convert` turn DICOM ZIPs into NIfTI, and `select` chooses one
 acquisition per modality for analysis; `review` turns each choice that `select`
-leaves to a person into a page.
+leaves to a person into a page. `cohort`, an optional read-only companion of
+`select`, counts the subjects and visits that meet criteria across time.
 Python 3.11+ and `pydicom` are required. Conversion also requires `dcm2niix`
 on PATH, or an explicit `--dcm2niix-bin /path/to/dcm2niix`. Linux and Windows
 are supported; macOS is not tested. Detailed operating procedures (first production run,
@@ -26,6 +27,7 @@ resolving holds, crash recovery, Slurm settings) are in
 - [Scan selection](#scan-selection)
   - [Deciding the open choices](#deciding-the-open-choices)
   - [BIDS output](#bids-output)
+  - [Cohorts across visits](#cohorts-across-visits)
 - [Privacy](#privacy)
 - [Where to look](#where-to-look)
 - [Development and validation](#development-and-validation)
@@ -734,7 +736,8 @@ BIDS/
 * **Not standard BIDS:** the scanner's processed SWI (`_acq-swi_swi`), minIP
   (`_acq-swi_minIP`) and QSM maps (`_acq-qsm_QSM`; BIDS's `Chimap` means ppm,
   which the vendor scaling has not been checked for). They are published and
-  listed in `.bidsignore`.
+  listed in `.bidsignore`, as are the reports, `selection_run.json` and
+  `cohort/` (see below).
 * **Not exported:** localizers, perfusion, unclassified scans, a structural
   scan's other echoes (of a dual-echo PD/T2 chosen as T2, the T2 echo is
   exported and the PD echo is not) and its reslices, projections and
@@ -757,6 +760,123 @@ BIDS/
   `.bidsignore` are kept.
 * **Validation:** CI runs `bids-validator-deno` on a published synthetic
   dataset and requires zero errors. Images are not defaced.
+
+### Cohorts across visits
+
+`select` decides each visit on its own. `cohort` looks across a subject's
+visits: how many subjects have two 3D T1 visits about a year apart, how many
+have scans five years apart, how many visits have SWI. It reads the
+`selection.csv` of a `select` run, so explore without publishing, then
+publish the subjects you settle on:
+
+```bash
+mri-dicom-pipeline select --output-root /data/explore_t1_3d --modalities T1 --3d-only --max-voxel-mm 1.2
+mri-dicom-pipeline cohort --output-root /data/explore_t1_3d --min-visits 2 --min-interval 9m --max-interval 15m
+# satisfied? publish those subjects:
+mri-dicom-pipeline select --publish --output-root /data/final --modalities T1 --3d-only --max-voxel-mm 1.2 \
+    --complete-only --subjects /data/explore_t1_3d/cohort/<date_time>/cohort_subjects.csv
+```
+
+1. `select` without `--publish` writes only its reports. They describe every
+   visit, and `selection_run.json` beside them records how `select` ran.
+2. `cohort` counts. It prints a summary and writes it, with the lists, to a new
+   folder `cohort/<date_time>/` in the same output folder.
+3. The summary's last line is the `select --publish` command for the cohort:
+   it repeats every option of the recorded run that affects a decision
+   (`--modalities`, the requirements, the scanner filters, `--profile`,
+   `--overrides`, `--subject-column`, `--bids`), with `NEW_ROOT` and
+   `OUTPUT_ROOT` standing for the folders.
+
+What makes a *scan* good enough stays in `select`'s options (`--modalities`,
+`--3d-only`, `--isotropic`, `--max-voxel-mm`, `--no-fallback`,
+`--field-strength`, `--manufacturer` and a profile's `require` blocks).
+`cohort` never ranks a scan again: it adds the visit and time logic on top of
+what `select` chose.
+
+| Option | Meaning |
+|---|---|
+| `--output-root DIR` | The `select` output folder; default `PROJECT_ROOT/Selected`, as for `select` |
+| `--project-root DIR`, `--report-root DIR` | Where the project and its `Reports/` are, for the checks below; default: the current folder and `PROJECT_ROOT/Reports` |
+| `--require LIST` | The modalities a visit needs, by folder name in any letter case, for example `T1,FLAIR`; default: the modalities `select` listed |
+| `--min-visits N` | Qualifying visits a subject needs in one chain; default 1 |
+| `--min-interval D`, `--max-interval D` | The shortest and longest gap between consecutive visits of the chain; both optional and inclusive |
+| `--min-span D` | The shortest time from the chain's first visit to its last |
+| `--visits-from DATE`, `--visits-to DATE` | Count only the visits in this range, inclusive (`YYYYMMDD` or `YYYY-MM-DD`) |
+| `--dry-run` | Print the summary; write nothing |
+
+**Durations** are a number and a unit: `400d`, `6w`, `9m`, `1y`, `1.5y`. A
+month is 30.4375 days and a year 365.25 days. Gaps are whole days between the
+visit dates, and a duration becomes whole days by rounding down for
+`--min-interval` and `--min-span` and up for `--max-interval`: `9m` to `15m`
+allows 273 to 457 days, and the same date a year later is exactly `1y` away
+(365 or 366 days) whether or not a 29 February falls between.
+
+**Definitions.**
+
+* **A qualifying visit** has every required modality `selected`,
+  `selected_fallback` or `kept_all`. With nothing required (`select` listed
+  every modality, or there is no run record), every evaluated visit qualifies
+  unless it is pending.
+* **A pending visit** could qualify once reviewed: each required modality is
+  present or `review_required`, at least one is `review_required`. A visit
+  whose scanner `select` could not check (`field_strength_unknown`,
+  `manufacturer_unknown`) is pending too.
+* `source_not_ready` visits (`not_ready`) and `session_excluded` visits
+  (`excluded`) never qualify, and are counted on their own. Visits outside
+  `--visits-from`/`--visits-to` (`outside_dates`) are left out of every count,
+  and so is a subject with no visit inside the dates.
+* **A chain** is a subject's qualifying visits in date order, skipping any:
+  each gap between consecutive visits of the chain is within the interval
+  options, and it has at least `--min-visits` visits and spans at least
+  `--min-span`. The search is exact. Of the chains that qualify, the one
+  reported has the most visits, then the longest span, then the earliest
+  first visit (then the earliest second visit, and so on).
+* **Could qualify after review** runs the same test with the pending visits
+  counted. It is an upper bound: a reviewer can answer `none`, and a scanner
+  check can end in exclusion. The summary says "up to N", and the
+  `qualifies_after_review` column means "at most".
+
+**The files** in `cohort/<date_time>/`:
+
+| File | Content |
+|---|---|
+| `summary.txt` | The printed summary |
+| `subjects.csv` | One row per subject: `visits_evaluated`, `visits_qualifying`, `visits_pending`, `visits_not_ready`, `visits_excluded`, `qualifies`, `qualifies_after_review`, `chain` (its sessions), `chain_visits`, `chain_span_days`, `chain_span_years`, `chain_after_review`, and `reason` when it does not qualify: `no_qualifying_visit`, `too_few_visits`, `intervals` (no chain of enough visits keeps every gap in range) or `span` |
+| `visits.csv` | One row per visit: `status` (`qualifying`, `pending`, `not_qualifying`, `not_ready`, `excluded`, `outside_dates`), `outcomes` of the required modalities, `missing` (required and `missing` or `no_eligible_candidate`), `review` (required and `review_required`), `in_chain`, `in_chain_after_review` |
+| `cohort_subjects.csv` | The subjects that qualify now, in the column `select --subjects` reads (`subject_id`, or the `--subject-column` the run used) |
+| `criteria.json` | The options as given (path options only as given or not) and as resolved, the SHA-256 of `selection.csv`, the run record's scope and profile hash, the warnings |
+
+**Publishing with `--subjects` publishes every qualifying visit of those
+subjects, not only the visits of the chain.** Add `--complete-only` (the
+printed command does when the required modalities are `select`'s list) to
+leave out their visits that lack a listed modality.
+
+**Warnings.** The summary says when `selection.csv` was written, and warns
+when it may not describe the project as it is now; rerun `select` for each:
+
+* there is no run record (a `selection.csv` from 0.8.0 or older), or it cannot
+  be read: `select`'s options are unknown and nothing is required by default;
+* the record does not match `selection.csv` (another `select` run wrote one
+  of them): the record is ignored;
+* `select` was limited by `--session`, or was stopped before it finished;
+* `prepare` or `convert` did work after that `select`, by `run_history.csv`;
+* the overrides file changed after that `select`, for example after a
+  `review --apply`: pending visits may now qualify.
+
+The last two are "not checked" when `cohort` runs outside the project folder
+(give `--project-root`), and the overrides check when the overrides file is
+outside the project.
+
+`cohort` is read-only toward the project. It reads `selection.csv` and
+`selection_run.json`, and for the warnings only `run_history.csv` and the
+overrides file; it opens no image and no pipeline state, takes no lock, writes
+no log and writes nothing outside its new folder. It exits 0 when it ran, however few subjects qualify, and 2 when
+it refused: a missing or malformed `selection.csv`, a session that is not a
+`YYYYMMDD` date, a bad option value, or a required modality that `select` did
+not list (rerun `select` with it in `--modalities`). The printed summary holds
+counts and criteria only, never a subject ID, a visit date or a path inside
+the project, so it can be pasted into a message. It finishes in seconds on
+thousands of visits.
 
 ## Privacy
 
@@ -792,7 +912,13 @@ pipeline does not de-identify any of them:
   pages show subject IDs, dates, series descriptions and images to the
   reviewer by design; their `decisions.csv` and `sheet.json` hold subject IDs
   and dates, and the backups `--apply` makes of the overrides file hold what
-  it held.
+  it held;
+* cohort folders (`cohort/<date_time>/` in a `select` output folder), whose
+  `subjects.csv`, `visits.csv` and `cohort_subjects.csv` hold subject IDs and
+  visit dates by design. Their `summary.txt` and `criteria.json`, and the
+  summary `cohort` prints, hold counts and criteria only.
+  `selection_run.json` holds `select`'s options and the names of the files it
+  read (relative to the project, or by base name), and no subject ID.
 
 File and folder names inside the ZIPs, which can contain patient names, are
 not written to reports, logs or state. `select` copies NIfTI files
@@ -805,7 +931,7 @@ headers; its `decisions.csv`, `sheet.json` and `review.log` hold none, and
 ## Where to look
 
 No timestamped report folder is created, apart from the review sheets that
-`review` writes. Both commands print these paths:
+`review` writes and the folders `cohort` writes. Both commands print these paths:
 
 | File | Purpose |
 |---|---|
@@ -820,6 +946,8 @@ No timestamped report folder is created, apart from the review sheets that
 | Reports/latest_select.log | Latest selection details |
 | Selected/selection.csv | One row per session and modality: the selection outcome and why (in the `--output-root` folder) |
 | Selected/selection_volumes.csv | One row per converted volume: its role, acquisition, fate and folder |
+| Selected/selection_run.json | How the `select` run that wrote `selection.csv` ran: its options, scope and counts, and the SHA-256 of that `selection.csv` (read by `cohort`) |
+| Selected/cohort/<date_time>/ | A `cohort` run: `summary.txt`, `subjects.csv`, `visits.csv`, `cohort_subjects.csv`, `criteria.json`; the CSVs hold subject IDs and dates |
 | Reports/.selection_cache | Normalized header facts per session for `select`; safe to delete |
 | Reports/review/<date_time>/ | A review sheet (`review`): a page per open choice, `decisions.csv` to fill in, `sheet.json` for `--apply`, `review.log`; private |
 
