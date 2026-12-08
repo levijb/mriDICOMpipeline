@@ -1,4 +1,4 @@
-"""Rebuild the README's review-page screenshot, docs/images/review-row.png, from synthetic data (a 3-D head phantom).
+"""Rebuild the README's review-page screenshot, docs/images/review-row.png, from synthetic data (a computed head).
 
 Run it again when the review pages change, from the repository root with the test environment's Python (it needs
 numpy, pydicom and the package itself, and Microsoft Edge):
@@ -7,9 +7,9 @@ numpy, pydicom and the package itself, and Microsoft Edge):
 
 OUT_DIR must be new or empty. The script builds a synthetic project in OUT_DIR with the test suite's helpers
 (tests/support.py): one subject, S001, whose 20260725 exam holds three repeats of one 3D T1 protocol and a few
-small series. A stand-in for dcm2niix runs the test suite's fake converter and then writes a head phantom (3-D
-ellipsoids, after the Shepp-Logan phantom) as each large volume's voxels, so `select` leaves the T1 to review
-and `review` draws the phantom on the row page. Headless Edge then photographs that page, and the PNG is
+small series. A stand-in for dcm2niix runs the test suite's fake converter and then writes a synthetic T1-weighted
+head (drawn from simple shapes and seeded noise; no scan data) as each large volume's voxels, so `select` leaves
+the T1 to review and `review` draws that head on the row page. Headless Edge then photographs that page, and the PNG is
 rewritten with no ancillary chunks (no text, time or EXIF chunk can carry a path or a machine name).
 With --images the finished PNG is also copied into docs/images/. Nothing else is written outside OUT_DIR,
 no network is used, and no project data is read.
@@ -47,45 +47,190 @@ T2 = {"MRAcquisitionType": "2D", "ScanningSequence": ["SE"], "RepetitionTime": 7
 # The small series are 10 x 10 x 10 mm, so the coverage screen is switched off, as in the tests.
 PROFILE = {"roles": {role: {"min_extent_mm": None} for role in ("T1", "T1_POST", "T2", "FLAIR")}}
 SIZE = 128  # the T1 grid: 128 x 128 x 128 voxels of 1 mm
-# Each T1 repeat (series number): how its phantom differs, so the three columns are told apart.
+# Each T1 repeat (series number): how its head differs, so the three columns are told apart.
 VARIANTS = {"3": {"turn": 0.0, "shift": 0.0, "noise": 0.0},
             "11": {"turn": 7.0, "shift": 0.04, "noise": 0.0},
             "12": {"turn": 0.0, "shift": 0.0, "noise": 0.05}}
 
 PHANTOM_CONVERTER = r'''
-"""dcm2niix stand-in for the screenshots: the test suite's fake converter, then a head phantom as the voxels of
-every volume at least 64 voxels on each side. The phantom is 3-D ellipsoids after the Shepp-Logan phantom,
-in RAS voxel order (1 mm voxels, no rotation), so the review pages show it as a head."""
+"""dcm2niix stand-in for the screenshots: the test suite's fake converter, then a synthetic T1-weighted head as the
+voxels of every volume at least 64 voxels on each side. The head is drawn from simple shapes and seeded noise (scalp,
+skull, folded cortex, white matter, ventricles, deep grey matter, brainstem, cerebellum, orbits and neck), in RAS
+voxel order (1 mm voxels, no rotation), so the review pages show it like a T1 scan. No scan data is used."""
 import json, os, pathlib, struct, subprocess, sys
 import numpy as np
 
-# intensity, semi-axes (x, y, z), centre (x, y, z), turn about the z axis in degrees; on a -1..1 cube
-ELLIPSOIDS = [(1.00, (.69, .92, .81), (0, 0, 0), 0),
-              (-.55, (.6624, .874, .78), (0, -.0184, 0), 0),
-              (-.30, (.11, .31, .22), (.22, 0, 0), -18),
-              (-.30, (.16, .41, .28), (-.22, 0, 0), 18),
-              (.15, (.21, .25, .41), (0, .35, -.15), 0),
-              (.25, (.046, .046, .05), (0, .1, .25), 0),
-              (.25, (.046, .046, .05), (0, -.1, .25), 0),
-              (.25, (.046, .023, .05), (-.08, -.605, 0), 0),
-              (.25, (.023, .023, .02), (0, -.606, 0), 0),
-              (.25, (.023, .046, .02), (.06, -.605, 0), 0)]
+
+def _blur(volume, sigma):
+    """Gaussian blur (sigma in voxels) through the FFT; edges wrap, which only touches the empty border."""
+    freqs = [np.fft.fftfreq(n) for n in volume.shape]
+    kx, ky, kz = np.meshgrid(*freqs, indexing="ij", sparse=True)
+    kernel = np.exp(-2 * np.pi ** 2 * sigma ** 2 * (kx ** 2 + ky ** 2 + kz ** 2))
+    return np.real(np.fft.ifftn(np.fft.fftn(volume) * kernel))
+
+
+def _field(shape, rng, fine, coarse):
+    """Band-limited noise with unit spread: structures between `fine` and `coarse` voxels across."""
+    white = rng.standard_normal(shape)
+    band = _blur(white, fine) - _blur(white, coarse)
+    return band / band.std()
+
+
+def _sample(volume, x, y, z):
+    """Nearest value of a volume laid out on -1..1 at the points (x, y, z)."""
+    n = np.array(volume.shape) - 1
+    i = np.clip(np.rint((x + 1) / 2 * n[0]), 0, n[0]).astype(int)
+    j = np.clip(np.rint((y + 1) / 2 * n[1]), 0, n[1]).astype(int)
+    k = np.clip(np.rint((z + 1) / 2 * n[2]), 0, n[2]).astype(int)
+    return volume[i, j, k]
+
+
+def _radius(x, y, z, centre, axes):
+    return np.sqrt(((x - centre[0]) / axes[0]) ** 2 + ((y - centre[1]) / axes[1]) ** 2
+                   + ((z - centre[2]) / axes[2]) ** 2)
+
+
+# T1-weighted intensities, 0..1
+FAT, SKIN, BONE, MARROW, CSF, GREY, WHITE, DEEP, STEM, MUSCLE, VITREOUS, LENS = (
+    .95, .62, .04, .38, .10, .50, .80, .60, .68, .42, .08, .70)
 
 
 def phantom(shape, turn=0.0, shift=0.0, noise=0.0, seed=1):
+    rng = np.random.default_rng(7)  # the anatomy is the same for every repeat; only `seed` changes the noise
     axes = [np.linspace(-1, 1, n) for n in shape]
     x, y, z = np.meshgrid(*axes, indexing="ij")
     t = np.radians(turn)
     x, y = x * np.cos(t) + y * np.sin(t) - shift, -x * np.sin(t) + y * np.cos(t)
+
+    lumpy = _field(shape, rng, 6, 14)                    # gentle irregularity of the outlines
+    gyri = _field(shape, rng, 2.4, 6)                    # the folding pattern, read on the brain's surface
+    warp = _field(shape, rng, 4, 10)
     image = np.zeros(shape)
-    for value, (a, b, c), (x0, y0, z0), phi in ELLIPSOIDS:
-        p = np.radians(phi)
-        u, v = (x - x0) * np.cos(p) + (y - y0) * np.sin(p), -(x - x0) * np.sin(p) + (y - y0) * np.cos(p)
-        image[(u / a) ** 2 + (v / b) ** 2 + ((z - z0) / c) ** 2 <= 1] += value
-    head = image > 0
-    if noise:
-        image[head] += np.random.default_rng(seed).normal(0, noise, int(head.sum()))
-    image[head] = np.clip(image[head], 0.01, None)  # the background stays exactly 0
+
+    # head: an ellipsoid with a neck; scalp (skin over fat), skull with marrow, then the CSF space
+    head = _radius(x, y, z, (0, 0, .06), (.74, .93, .88)) + .012 * lumpy
+    neck = _radius(x, y, np.minimum(z, -.35), (0, -.1, -.35), (.52, .6, 9)) + .012 * lumpy
+    low = z < -.35
+    head = np.where(low, np.minimum(head, neck), head)
+    image[head <= 1] = SKIN
+    image[head <= .985] = FAT
+    image[head <= .955] = MUSCLE
+    skull = (head <= .945) & (z > -.42 + .35 * np.clip(-y, 0, 1) - .25 * np.clip(y, 0, 1))
+    image[skull] = BONE
+    image[skull & (head <= .925) & (head > .905)] = MARROW
+    image[skull & (head <= .89)] = CSF * 1.3
+
+    # neck and face below the skull: muscle with fat planes, the spine, the airway
+    soft = (head <= .955) & ~skull
+    image[soft] = np.where(lumpy[soft] > .9, FAT * .85, MUSCLE)
+    for v in range(6):                                     # vertebral bodies and discs
+        zc = -.5 - v * .13
+        body = (np.abs(x) < .1) & (np.abs(z - zc) < .05) & (np.abs(y + .02 + .1 * (zc + .5)) < .07)
+        image[body & soft] = MARROW * 1.4
+    airway = ((x / .06) ** 2 + ((y - .17) / .05) ** 2 <= 1) & (z < -.35) & (z > -1)
+    image[airway & soft] = 0.0
+
+    # orbits: fat, globe, lens
+    for side in (-1, 1):
+        orbit = _radius(x, y, z, (side * .27, .66, -.17), (.17, .22, .15))
+        image[(orbit <= 1) & (head <= .97)] = FAT
+        image[_radius(x, y, z, (side * .27, .75, -.17), (.11, .11, .11)) <= 1] = VITREOUS
+        image[_radius(x, y, z, (side * .27, .855, -.17), (.05, .015, .05)) <= 1] = LENS
+
+    # cerebrum and temporal lobes: depth below a folded surface sets cortex, sulci and white matter
+    centre, size = (0, -.02, .12), (.635, .82, .69)
+    r = _radius(x, y, z, centre, size)
+    r = np.where(z < centre[2], _radius(x, y, z, centre, (size[0], size[1], .5)), r) + .015 * lumpy
+    depth = (1 - r) * .62
+    px, py, pz = [(v - c) / np.maximum(r, .2) * .97 + c + .06 * warp for v, c in zip((x, y, z), centre)]
+    folds = _sample(gyri, px, py, pz)
+    for side in (-1, 1):
+        tc = (side * .4, .06, -.16)
+        rt = _radius(x, y, z, tc, (.2, .36, .17)) + .02 * lumpy
+        dt = (1 - rt) * .2
+        tf = _sample(gyri, (x - tc[0]) / np.maximum(rt, .2) + tc[0] + .06 * warp,
+                     (y - tc[1]) / np.maximum(rt, .2) + tc[1], (z - tc[2]) / np.maximum(rt, .2) + tc[2])
+        folds = np.where(dt > depth, tf, folds)
+        depth = np.maximum(depth, dt)
+
+    # the midline: above the corpus callosum the hemispheres meet at a thin fissure lined with cortex
+    cc = _radius(np.zeros_like(x), y, z, (0, -.03, .08), (1, .36, .17))
+    mid_x = -.008
+    above = (cc > 1.2) & ((z > -.08) | (np.abs(y + .03) > .4))
+    medial = np.where(above, np.abs(x - mid_x), 9.0)
+    medial_folds = _sample(gyri, np.full_like(x, .5) + .1 * warp, y + .04 * warp, z)
+    folds = np.where(medial < depth, medial_folds, folds)
+    depth = np.minimum(depth, medial)
+
+    brain = depth > 0
+    taper = np.clip(1 - depth / .15, 0, 1)               # sulci narrow with depth and stop at about 10 mm
+    sulcus = brain & (np.abs(folds) < .24 * taper)
+    cortex = brain & ((depth < .055) | ((np.abs(folds) < 1.1 * taper + .2) & (depth < .15)))
+    image[brain] = WHITE
+    image[cortex] = GREY
+    image[sulcus] = CSF
+    # the medial surface: the cingulate sulcus follows the corpus callosum, the others run out from it
+    on_mid = brain & above & (medial < .035)
+    spoke = np.arctan2(z - .08, (y + .03) * .5)
+    medial_sulcus = (np.abs(np.sin(spoke * 7 + 1.2 * warp)) < .14) & (cc > 1.9)
+    medial_sulcus |= np.abs(cc - 1.62 - .05 * warp) < .05
+    image[on_mid] = GREY
+    image[on_mid & medial_sulcus & (cc < (1 - depth / .62) * 9)] = CSF
+    image[on_mid & ~medial_sulcus & (np.abs(np.sin(spoke * 7 + 1.2 * warp)) > .75) & (cc > 2.1)
+          & (depth > .045)] = WHITE * .9
+    image[brain & (np.abs(x - mid_x) < .008) & above] = CSF
+
+    # lateral (Sylvian) fissures, a little wavy
+    for side in (-1, 1):
+        line = .0 + .3 * (y - .05) + .03 * warp
+        sylvian = brain & (side * x > .4) & (np.abs(z - line) < .02) & (y > -.3) & (y < .4)
+        image[sylvian] = CSF
+
+    # corpus callosum, ventricles and deep grey matter
+    callosum = (cc > 1.0) & (cc <= 1.2) & (z > .05) & (np.abs(x) < .3)
+    image[callosum] = WHITE
+    for side in (-1, 1):
+        zc = .14 + .35 * (y + .05) ** 2
+        horn = (((x - side * .07) / .06) ** 2 + ((y + .05) / .33) ** 2 + ((z - zc) / .06) ** 2) <= 1
+        image[horn & brain] = CSF
+        image[_radius(x, y, z, (side * .15, .17, .11), (.05, .09, .08)) <= 1] = DEEP     # caudate
+        image[_radius(x, y, z, (side * .25, .05, .03), (.05, .15, .1)) <= 1] = DEEP * .97  # putamen
+        image[_radius(x, y, z, (side * .09, -.13, .0), (.08, .13, .09)) <= 1] = DEEP     # thalamus
+        image[_radius(x, y, z, (side * .4, .05, -.17), (.025, .12, .022)) <= 1] = CSF    # temporal horn
+    image[(np.abs(x) < .01) & (cc < 1) & (z > .09) & ~callosum] = CSF * 1.6                 # septum
+    image[(np.abs(x) < .012) & (_radius(0 * x, y, z, (0, -.06, -.01), (1, .1, .07)) <= 1)] = CSF  # third ventricle
+
+    # brainstem, spinal cord and cerebellum
+    yc = -.17 + .3 * (z + .05)
+    stem = (((x / .1) ** 2 + ((y - yc) / .11) ** 2) <= 1) & (z < .02) & (z > -1)
+    pons = _radius(x, y, z, (0, yc * 0 - .14, -.3), (.13, .12, .12)) <= 1
+    cord = (((x / .055) ** 2 + ((y - yc) / .055) ** 2) <= 1) & (z < -.62)
+    canal = (((x / .08) ** 2 + ((y - yc) / .08) ** 2) <= 1) & (z < -.62)
+    image[(stem & (z > -.62)) | pons] = STEM
+    image[canal] = CSF
+    image[cord] = STEM
+    cb_c, cb_a = (0, -.5, -.32), (.46, .29, .22)
+    cb = _radius(x, y, z, cb_c, cb_a) + .015 * lumpy
+    inside = (cb <= 1) & ~pons & ~stem
+    image[inside] = CSF
+    angle = np.arctan2(z - cb_c[2], y - cb_c[1])
+    folia = np.sin(cb * 110 + 1.5 * gyri + 2 * np.cos(3 * angle)) > .35
+    arbor = (cb < .42) | ((np.cos(angle * 6 + 4 * cb) > .55) & (cb < .82))
+    cereb = np.where(arbor, WHITE * .95, GREY * 1.04)
+    cereb = np.where(folia & ~arbor & (cb > .45), CSF * 2.5, cereb)
+    core = inside & (cb <= .94)
+    image[core] = cereb[core]
+    image[_radius(x, y, z, (0, -.34, -.24), (.035, .05, .08)) <= 1] = CSF                   # fourth ventricle
+
+    # acquisition: soft edges, a coil shading, then noise inside the head
+    image = _blur(image, .6)
+    shade = 1 + .1 * np.clip(_blur(rng.standard_normal(shape), 18) * 25, -1, 1) + .06 * (y + z)
+    image *= shade
+    inside_head = head <= 1
+    texture = np.random.default_rng(seed)
+    image[inside_head] += texture.normal(0, .018 + noise, int(inside_head.sum()))
+    image[~inside_head] = 0
+    image[inside_head] = np.clip(image[inside_head], .01, None)  # the background stays exactly 0
     return np.round(image * 1000).astype("<i2")
 
 
