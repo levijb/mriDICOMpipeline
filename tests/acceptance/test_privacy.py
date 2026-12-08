@@ -3,7 +3,7 @@
 The sentinel exam (HC-10, every identifying field set to an R4SENT_ value, plan 3.2) is uploaded
 unnamed below Uploads/R4SENT_FOLDER_b1/S210/R4SENT_ZIP_x.zip, then processed by prepare and convert,
 followed by `select --publish` and then `select --bids --publish`, with the tier 2 converter and (real_converter) the real
-dcm2niix. Expected values: README "Privacy" and plan 3.2's exceptions (P); the scan itself is the
+dcm2niix. Expected values: guide "Privacy" and plan 3.2's exceptions (P); the scan itself is the
 testing agent's (C).
 """
 
@@ -21,7 +21,8 @@ from helpers.project import TempProject
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 UPLOAD = "Uploads/R4SENT_FOLDER_b1/S210/R4SENT_ZIP_x.zip"
-README = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "README.md")
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+GUIDE = os.path.join(REPO, "docs", "guide.md")
 
 
 def _sentinel_exam():
@@ -54,7 +55,7 @@ def sentinel_run(request, tmp_path_factory):
 
 
 def _new_feature_files(project, selected, bids_root):
-    """Every file the new features write (R-PRV-1), except NIfTI images (README: NIfTI header text)."""
+    """Every file the new features write (R-PRV-1), except NIfTI images (guide: NIfTI header text)."""
     out = {}
     for root, tag in ((selected, "Selected"), (bids_root, "BIDS")):
         for dirpath, _d, files in os.walk(root):
@@ -67,7 +68,7 @@ def _new_feature_files(project, selected, bids_root):
         for f in files:
             out["Reports/.selection_cache/" + f] = os.path.join(dirpath, f)
     for name in os.listdir(reports):
-        # latest_convert.log belongs to convert (rounds 1-3), a README-listed channel; its content is
+        # latest_convert.log belongs to convert (rounds 1-3), a guide-listed channel; its content is
         # reported by finding R4-F-017, not counted here.
         if name == "latest_convert.log":
             continue
@@ -90,7 +91,7 @@ def test_r4_prv_01_no_sentinel_in_new_outputs(sentinel_run):
     assert not hits, hits
 
 
-# Reports/.naming_cache.json joined the listed channels by the owner's decision on R4-F-008 (2026-11-25): the README
+# Reports/.naming_cache.json joined the listed channels by the owner's decision on R4-F-008 (2026-11-25): the guide's
 # privacy section lists it as holding upload folder names, with no code change.
 ALLOWED_PATH_CHANNELS = ("Reports/renamed_uploads.csv", "Reports/issues.csv", "Reports/.state/", "Reports/.naming_cache.json")
 
@@ -109,7 +110,7 @@ def test_r4_prv_02a_upload_names_only_in_listed_channels(sentinel_run):
     e2e.record("sentinel_scan", {"test": "R4-PRV-02a", "hits": hits, "unlisted": unlisted})
     assert "Reports/renamed_uploads.csv" in hits, hits
     assert not unlisted, unlisted
-    text = open(README, encoding="utf-8").read()
+    text = open(GUIDE, encoding="utf-8").read()
     privacy = text[text.index("## Privacy"):text.index("## Where to look")]
     for channel in ("renamed_uploads.csv", "issues.csv", "state files", "logs", ".naming_cache.json"):
         assert channel in privacy, channel
@@ -117,16 +118,16 @@ def test_r4_prv_02a_upload_names_only_in_listed_channels(sentinel_run):
 
 def test_r4_prv_02b_dataset_name_is_listed_or_reported(sentinel_run):
     """dataset_description.json Name carries the project folder's name, which the user did not give
-    to the export: listed in the README privacy section, or a finding."""
+    to the export: listed in the guide's privacy section, or a finding."""
     _project, _selected, bids_root, _steps = sentinel_run
     desc = json.load(open(os.path.join(bids_root, "dataset_description.json"), encoding="utf-8"))
     name = desc.get("Name", "")
-    text = open(README, encoding="utf-8").read()
+    text = open(GUIDE, encoding="utf-8").read()
     privacy = text[text.index("## Privacy"):text.index("## Where to look")]
     e2e.record("sentinel_scan", {"test": "R4-PRV-02b", "name_is_project_folder": name == "project"})
     if name == "project":
         assert "dataset_description" in privacy or "project folder" in privacy.lower(), \
-            "dataset_description.json Name holds the project folder name; the README privacy section does not list it"
+            "dataset_description.json Name holds the project folder name; the guide's privacy section does not list it"
 
 
 # ---------------------------------------------------------------------------- R4-PRV-03
@@ -170,7 +171,7 @@ def test_r4_prv_03_malformed_session_is_never_used(tmp_path, damage):
 
 # ---------------------------------------------------------------------------- R4-PRV-04
 
-CI = os.path.join(os.path.dirname(README), ".github", "workflows", "ci.yml")
+CI = os.path.join(REPO, ".github", "workflows", "ci.yml")
 
 
 def test_r4_prv_04_ci_downloads_are_checksum_verified():

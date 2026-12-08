@@ -1,5 +1,5 @@
 {
- "description": "Tier 1 decision tables (R4-RNK-02, R4-RNK-03, R4-RNK-04). Candidates are given by the facts the rules use (family, native row/col/slice in mm, gap in mm, orientation, contrast phase, gradients, echoes, phase, Siemens variant tokens); phase 2 builds the pipeline's records from them. Expected values were derived by hand from scan-selection.md 6.2, 6.3, 6.4 and the default profile in 6.7 (2026-11-18), and the README requirement table. P only.",
+ "description": "Tier 1 decision tables (R4-RNK-02, R4-RNK-03, R4-RNK-04). Candidates are given by the facts the rules use (family, native row/col/slice in mm, gap in mm, orientation, contrast phase, gradients, echoes, phase, Siemens variant tokens); phase 2 builds the pipeline's records from them. Expected values were derived by hand from scan-selection.md 6.2, 6.3, 6.4 and the default profile in 6.7 (2026-11-18), and the guide requirement table. P only.",
  "oracle": "P",
  "tiers": {
   "requirement": "R-RNK-2 / R4-RNK-02",
@@ -906,7 +906,7 @@
  },
  "options": {
   "requirement": "R-RNK-4 / R4-RNK-04",
-  "source": "README Scan selection requirement table and the paragraph after it (a requirement the headers cannot answer goes to review: native_unknown, field_strength_unknown); scan-selection.md 7.1",
+  "source": "guide Scan selection requirement table and the paragraph after it (a requirement the headers cannot answer goes to review: native_unknown, field_strength_unknown); scan-selection.md 7.1",
   "cases": [
    {
     "id": "O01",

@@ -163,7 +163,7 @@ def output_names(output):
 
 
 def test_real_converter_two_overlay_planes(project, tmp_path, real_dcm2niix, capsys):
-    """README: an overlay plane's mask is published as _ROI1, and _ROI2 and so on for further planes."""
+    """Guide: an overlay plane's mask is published as _ROI1, and _ROI2 and so on for further planes."""
     _, image = mr_series(tmp_path, description='AX FLAIR', series_number=6, overlay=2)
     result, output = run_converter(real_dcm2niix, image, tmp_path)
     record(capsys, real_dcm2niix, f'series with two overlay planes {output_names(output)}', result.returncode)
@@ -293,7 +293,7 @@ def sentinels_in(data):
 
 
 def test_real_converter_identifying_fields_stay_out_of_outputs(project, tmp_path, real_dcm2niix, capsys):
-    """README "Privacy", measured with the real converter (plan K-01).
+    """Guide "Privacy", measured with the real converter (plan K-01).
 
     No identifying element reaches a sidecar, receipt, inventory, report, log
     or state file. The NIfTI header text is the documented exception: with the

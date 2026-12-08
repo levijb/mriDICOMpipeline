@@ -593,7 +593,7 @@ def ctrl_c_after_first_gzip(monkeypatch):
 
 
 def test_interrupted_conversion_is_retried_by_the_next_plain_run(project, tmp_path, converter, monkeypatch):
-    """README: interrupted, unfinished work is retried automatically on the next invocation (plan H-08)."""
+    """Guide: interrupted, unfinished work is retried automatically on the next invocation (plan H-08)."""
     project_at(project, tmp_path, converter, 'prepared')
     options = ('--dcm2niix-bin', converter)
     with monkeypatch.context() as patch:
@@ -606,7 +606,7 @@ def test_interrupted_conversion_is_retried_by_the_next_plain_run(project, tmp_pa
 
 
 def test_interrupted_explicit_reconversion_is_not_retried(project, tmp_path, converter, monkeypatch):
-    """README: ...except an interrupted explicit reconversion; the complete folder stays as it was (plan H-08)."""
+    """Guide: ...except an interrupted explicit reconversion; the complete folder stays as it was (plan H-08)."""
     project_at(project, tmp_path, converter, 'converted')
     folder, options = published(project, 'convert'), ('--dcm2niix-bin', converter)
     before = receipt_id(folder)

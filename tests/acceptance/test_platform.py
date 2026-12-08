@@ -2,7 +2,7 @@
 TG-XPL; R-XPL-2 to R-XPL-5). R4-XPL-01 (the whole suite on both pydicom ends) is a suite run recorded
 in R4_GATES.md; R4-XPL-06 to 08 are manual (tests/acceptance/manual/WINDOWS_CHECKS.md).
 
-Tier 2 projects. Expected values: README (locks, exit codes, crash recovery), production-hardening
+Tier 2 projects. Expected values: guide (locks, exit codes, crash recovery), production-hardening
 Q2 and invariant 5 (P).
 """
 

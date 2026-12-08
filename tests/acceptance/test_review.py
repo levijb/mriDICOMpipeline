@@ -2,7 +2,7 @@
 
 Tier 2: catalog exams converted with the tier 2 converter (helpers/fake_dcm2niix.py); only review,
 override and exit-code behavior is checked, none of which depends on what real converter output
-looks like. Expected values: README "Scan selection" and the runbook's overrides section (P).
+looks like. Expected values: guide "Scan selection" and the runbook's overrides section (P).
 """
 
 from __future__ import annotations
@@ -160,8 +160,8 @@ def test_r4_rev_03_exit_code_not_converted_only(tmp_path):
 
 @pytest.mark.parametrize("change", ["renamed", "edited_in_place_with_audit"])
 def test_r4_rev_03_exit_code_output_modified(tmp_path, change):
-    """README "Fast repeated runs": a renamed output invalidates the conversion receipt; an in-place
-    edit is caught by --audit (the fast check does not see it, as the README states)."""
+    """Guide "Fast repeated runs": a renamed output invalidates the conversion receipt; an in-place
+    edit is caught by --audit (the fast check does not see it, as the guide states)."""
     conv = e2e.build(tmp_path / "b", "structural", "STR-03-SIEMENS-ESPREE-2D", "fake")
     nifti = next(os.path.join(d, f) for d, _s, fs in os.walk(os.path.join(conv.root, "Niftis", "Subjects"))
                  for f in fs if f.endswith(".nii.gz"))

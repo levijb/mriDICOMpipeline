@@ -98,7 +98,7 @@ def roster_text(tmp_path, text):
 
 
 def test_roster_date_formats_and_row_shapes(tmp_path):
-    """README "Input and identity": the accepted date formats, and what each kind of unusable row does."""
+    """Guide "Input and identity": the accepted date formats, and what each kind of unusable row does."""
     roster = roster_text(tmp_path, '\n'.join([
         'subject_id,scan_date,notes',
         'S001,5/7/2026,month first: 7 May',     # row 2

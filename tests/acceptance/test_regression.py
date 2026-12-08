@@ -1,7 +1,7 @@
 """TG-REG: regression of `prepare` and `convert` (plan section 5, TG-REG; R-REG-1 to R-REG-5).
 
-Expected values: independent SHA-256 of the catalog UIDs (C), the README checklist (P), and the
-record keys README and scan-selection.md 5.2 and 7.2 rely on (P).
+Expected values: independent SHA-256 of the catalog UIDs (C), the README and guide checklist (P), and the
+record keys the guide and scan-selection.md 5.2 and 7.2 rely on (P).
 """
 
 from __future__ import annotations

@@ -1,0 +1,910 @@
+# mriDICOMpipeline user guide
+
+The full reference for the `mri-dicom-pipeline` commands: what each one reads, writes, checks and
+reports. For an overview and a quick start, see the [README](../README.md).
+
+Four commands, designed for repeated batches on one allocated compute node:
+`prepare` and `convert` turn DICOM ZIPs into NIfTI, and `select` chooses one
+acquisition per modality for analysis; `review` turns each choice that `select`
+leaves to a person into a page.
+Python 3.11+ and `pydicom` are required. Conversion also requires `dcm2niix`
+on PATH, or an explicit `--dcm2niix-bin /path/to/dcm2niix`. Linux and Windows
+are supported; macOS is not tested. Detailed operating procedures (first production run,
+resolving holds, crash recovery, Slurm settings) are in
+[`docs/runbook.md`](runbook.md).
+
+## Contents
+
+- [Installation and first pilot](#installation-and-first-pilot)
+- [Input and identity](#input-and-identity)
+  - [Unnamed ZIPs in subject folders](#unnamed-zips-in-subject-folders)
+  - [Uploads and canonical ZIPs](#uploads-and-canonical-zips)
+  - [Held ZIPs](#held-zips)
+- [Fast repeated runs](#fast-repeated-runs)
+- [What "converted" means](#what-converted-means)
+- [Parallel work and recovery](#parallel-work-and-recovery)
+- [Scan selection](#scan-selection)
+  - [Deciding the open choices](#deciding-the-open-choices)
+  - [BIDS output](#bids-output)
+- [Privacy](#privacy)
+- [Where to look](#where-to-look)
+- [Development and validation](#development-and-validation)
+- [Repository and data separation](#repository-and-data-separation)
+- [License](#license)
+
+## Installation and first pilot
+
+Install from a source checkout into an activated Python environment:
+
+```bash
+python -m pip install .
+```
+
+Keep study data separate from the code checkout when starting a new project.
+Create `sessions.csv` in your study directory using the synthetic example in
+`examples/sessions.csv`. Place incoming archives in `DicomUploads/Uploads`;
+ZIPs that already have their final name (`S001_20260725.zip`) can also go
+directly into `DicomUploads/SubjectsSorted/S001/`, where they are prepared in
+place.
+Keep a copy of every ZIP outside the project before the first run.
+Run from that study directory, optionally inside one Slurm compute allocation:
+
+```bash
+mri-dicom-pipeline prepare --dry-run
+mri-dicom-pipeline prepare --limit 1
+mri-dicom-pipeline convert --limit 1
+```
+
+Use `--project-root /path/to/study` on each command to select another study.
+The default is the current working directory, including after installation;
+data is never implicitly written into the installed package. Relative path
+arguments are resolved against the current working directory.
+`python -m mri_dicom_pipeline` provides the same command interface.
+
+After inspecting Reports/pipeline.log and the pilot NIfTI files:
+
+```bash
+mri-dicom-pipeline prepare
+mri-dicom-pipeline convert
+```
+
+No account, partition, constraint, or memory requirement is hardcoded. These
+commands do not submit job arrays. One optional single-node sbatch launcher
+can run the same commands, using your cluster's normal resource settings.
+
+`--session SUBJECT/SESSION` (repeatable, both commands) limits a run to the
+named sessions, for example `--session S001/20260725`.
+
+## Input and identity
+
+```text
+study/
+  sessions.csv
+  DicomUploads/
+    Uploads/                         # incoming ZIPs at any nesting depth
+      11_133_upload/S001/x7f3k.zip   # an unnamed ZIP in its subject's folder
+    HELD_FOR_REVIEW/                 # held ZIPs that need a person (made when needed)
+    CORRUPTED_FILE/                  # ZIPs that are cut short or damaged (made when needed)
+    DUPLICATES/                      # copies of prepared sessions, to delete (made when needed; never read)
+    SubjectsSorted/S001/
+      S001_20260725.zip
+      S001_20260725_2.zip
+  DicomExtracted/Subjects/S001/
+    20260725/dicom/00000001.dcm
+    20260725_2/dicom/00000001.dcm
+  Niftis/Subjects/S001/
+    20260725/ADC/S001_20260725_ADC_<stable-token>.nii.gz
+    20260725_2/ADC/S001_20260725_2_ADC_<stable-token>.nii.gz
+```
+
+ZIP names determine identity. Dates are eight digits, YYYYMMDD. An explicit
+`_2` suffix means a distinct second session on that date and is carried through
+all outputs/checkpoints. Higher integer suffixes are also accepted. Wrapper
+directory names do not determine subject identity, except for unnamed ZIPs
+(below).
+
+### Unnamed ZIPs in subject folders
+
+A ZIP whose name is not `ID_YYYYMMDD.zip` can be put in a folder named after
+its subject anywhere below `Uploads/`, for example
+`Uploads/11_133_upload/S001/x7f3k.zip`. At the start of each run, `prepare`
+names it from the folder and the StudyDate in its DICOM headers, then
+processes it as usual in the same run:
+
+* the folder must be a subject ID in the reference CSV (the headers cannot
+  name the subject);
+* the StudyDate must be one of that subject's dates in the reference CSV, or
+  within `--date-tolerance` days (default 2) of exactly one of them, in which
+  case the listed date is used and the usual `date:` warning follows;
+  `--allow-unlisted-dates` uses an unlisted StudyDate as it is;
+* a different study on a date that already has a session (prepared, or named
+  in the same run) gets the next suffix, `_2`, `_3`, numbered in order of
+  StudyTime; the log says so in a warning;
+* a re-export of a study that already has a session gets that session's name,
+  and preparation then finds it a duplicate and sets it aside in
+  `DUPLICATES/` (or holds a conflict) as usual.
+
+The ZIP is renamed in place (`S001_20260725.zip` in the same folder) and then
+moved into SubjectsSorted like any accepted ZIP. A ZIP that cannot be named
+(no StudyDate, several StudyDates, no matching listed date, two listed dates
+in range, a folder that is not a subject ID, a name already used in that
+folder, a damaged or encrypted ZIP) stays unnamed with an issue, and is set
+aside in `HELD_FOR_REVIEW/` or `CORRUPTED_FILE/` with its subject folder (see
+"Held ZIPs"). Unnamed ZIPs there are read again at each run like those in
+`Uploads/`, and named where they wait once they can be. Every rename
+is appended to `Reports/renamed_uploads.csv` (old and new path, StudyDate,
+listed date, note), which is also the record for undoing one; if a run is
+killed right after a rename, the next run writes its row. `prepare --dry-run`
+prints each proposed name as `WOULD RENAME` and renames nothing. It ends with
+a summary: how many ZIPs would be named, prepared or skipped, then every held
+ZIP with its reason and where it would go (`-> HELD_FOR_REVIEW`,
+`-> CORRUPTED_FILE`, or `stays (still copying?)`), every copy of a prepared
+session it finds in the cache and where it would go (`-> DUPLICATES`), and every proposed name
+worth checking (a near date, an extra `_N` session, a re-export). Date reasons give the StudyDate, the listed
+or ZIP-name date and the subject. The headers of a
+ZIP are read once (a sample of its DICOM objects) and cached in
+`Reports/.naming_cache.json` until the ZIP changes; preparation still checks
+every object, including every StudyDate, afterwards.
+
+The reference CSV defaults to `sessions.csv` and requires `subject_id` and
+`scan_date`. Dates may be YYYYMMDD, YYYY-MM-DD, or M/D/YYYY. IDs may contain
+letters, digits, hyphens, and underscores; leading zeros are preserved.
+To use a different file or column names on either stage:
+
+```bash
+mri-dicom-pipeline prepare --reference-csv /data/visits.csv --subject-column participant --date-column acquired
+mri-dicom-pipeline convert --reference-csv /data/visits.csv --subject-column participant --date-column acquired
+```
+
+Blank rows are ignored; repeated pairs are
+collapsed. Invalid reference rows are logged and ignored without editing the
+CSV; a row with a valid ID and an invalid date still registers the ID, like a
+row without a date. IDs that differ only by letter case (`S001` and `s001`) would share
+folders on Windows, so every spelling of such an ID is ignored, with a warning
+naming the rows. IDs equal to a Windows device name (`CON`, `PRN`, `AUX`,
+`NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, in any case) are rejected. IDs without
+dates still register the subject, but do not authorize an unlisted date.
+ZIPs with unknown IDs or dates are held for review in `HELD_FOR_REVIEW/`. The reason puts the
+ZIP-name date beside the DICOM StudyDate (and whether that date is listed for the subject) and the
+subject's nearest listed date, so it shows whether to correct the reference or the ZIP name; the
+headers are read once per ZIP. For an intentionally
+unlisted date belonging to a known ID, pass `--allow-unlisted-dates` to both
+commands or update the reference. `prepare` checks the reference only for ZIPs
+it is about to work on; `convert` checks every session again before converting
+it.
+
+### Uploads and canonical ZIPs
+
+Do not run `prepare` while copies into `Uploads/` are in progress, or copy each
+ZIP under a temporary name (not ending in `.zip`) and rename it when the copy
+is done. A partly copied ZIP cannot be opened: it is held where it is while it
+may still be copying, and read again once its size or modification time
+changes (see "Held ZIPs").
+
+Preparation moves accepted ZIPs into SubjectsSorted. It never modifies or
+deletes a ZIP. A ZIP held for a person is set aside with an issue (see "Held
+ZIPs"); a ZIP whose preparation failed (for example for lack of space, or an
+unreadable DICOM object inside a readable ZIP) stays where it is, with an
+issue, and is tried again with `--retry-failed` or once it changes.
+At the end of the run it deletes the folders the moves left empty: in each
+top-level folder below `Uploads/`, `HELD_FOR_REVIEW/` or `CORRUPTED_FILE/`
+that a ZIP was moved out of, every empty folder goes (including ones that
+were already empty), then that top-level folder itself if nothing is left in
+it. A folder holding any file (a ZIP still waiting, `desktop.ini`, notes)
+stays, as do hidden folders, links, top-level folders no ZIP was moved out
+of, and `Uploads/`, `HELD_FOR_REVIEW/` and `CORRUPTED_FILE/` themselves.
+`DUPLICATES/` is never cleaned up or read: delete its ZIPs and folders by hand.
+**An accepted ZIP in SubjectsSorted is immutable:** if different bytes appear
+at that path (for example a re-export copied over it), the session is held
+and its extraction and NIfTI outputs stay unchanged. A corrected export
+becomes a new `_N` session. The same bytes with a new file time (a restore
+from backup) are accepted without extracting again. While such a hold is open,
+each run hashes that ZIP again, and the hold clears once the original bytes
+are back. `--force-reextract` never accepts changed bytes. A prepared session whose canonical ZIP disappears gets
+a nonblocking `missing:` issue; conversion continues from the extracted copy.
+
+### Held ZIPs
+
+A ZIP that waits for a person is moved out of `Uploads/`, so that `Uploads/`
+empties completely and everything that needs attention is in one place. It
+keeps its path relative to `Uploads/` (`Uploads/a/S001/x.zip` becomes
+`HELD_FOR_REVIEW/a/S001/x.zip`, keeping the subject folder an unnamed ZIP
+needs), and its issue in `issues.csv` and the log name the new path:
+
+* `HELD_FOR_REVIEW/`: a ZIP held for review: an unknown ID or an unlisted
+  date, a name that is not `ID_YYYYMMDD.zip` directly in `Uploads/`, an
+  unnamed ZIP that cannot be named, a StudyDate too far from the ZIP-name
+  date, more than one study, two objects sharing a SOP Instance UID,
+  different contents for an existing session, an extraction on disk that
+  does not match, or an encrypted ZIP (upload an unencrypted export).
+* `CORRUPTED_FILE/`: a ZIP that cannot be read (cut short by a download or
+  upload, or damaged), once it has been unchanged for an hour (on Linux the
+  newer of its modification and change times counts). A younger one stays in
+  `Uploads/` with an issue, since it may still be copying, and is checked
+  again at the next run.
+
+Every run checks the ZIPs in both folders again, exactly as it would in
+`Uploads/`, and never reads a ZIP again just because it moved. A held ZIP is
+released without moving it by hand: correct the reference CSV, or rerun with
+`--allow-unlisted-dates`, `--accept-date-mismatch SUBJECT/SESSION` or
+`--accept-multi-study SUBJECT/SESSION`; it is then prepared and moved into
+SubjectsSorted. A ZIP renamed or completed where it waits is read again, and
+a ZIP moves between the two folders when its reason changes. For a ZIP in
+`CORRUPTED_FILE/`, put a fresh copy in `Uploads/`, and delete the broken copy
+once the fresh one is prepared; a broken copy with a session name keeps that
+session from being converted until it is deleted. Nothing is overwritten: if
+a ZIP with the same name already waits there, the ZIP stays where it is,
+with an issue that says so. Never moved: ZIPs in SubjectsSorted, symbolic
+links, ZIPs whose preparation failed, and ZIPs waiting for a crash-recovery
+decision. `prepare --dry-run` moves nothing.
+
+**Duplicates (0.8.0).** A copy of a session that is already prepared, either
+the same archive or the same DICOM objects in another archive, is moved the
+same way to `DUPLICATES/` (`Uploads/a/S001_20260725.zip` becomes
+`DUPLICATES/a/S001_20260725.zip`). It is a leftover to delete, not a problem:
+it gets no row in `issues.csv` and does not change the exit code. The log
+names each move, and a line before the run's `END` line counts them
+(`Set aside 3 duplicates in .../DUPLICATES (copies of prepared sessions;
+delete them)`). Copies found by an earlier version, which waited in `Uploads/`
+or `HELD_FOR_REVIEW/`, are set aside from the cache without being read again.
+Nothing reads `DUPLICATES/`, so deleting a ZIP there changes nothing; a copy
+put back into `Uploads/` is read like any new upload. A name clash in
+`DUPLICATES/` keeps the copy where it is, cached, with a log line at each run
+until one of the two is deleted. The state forgets a copy before it moves, so
+a run killed in between reads that one ZIP once more at the next run. A
+different archive with different contents is not a duplicate: it is held in
+`HELD_FOR_REVIEW/`. `prepare --dry-run` lists the copies it finds in the
+cache; a new copy is found only by reading it, in the real run.
+
+Viewer software, previews, DICOMDIR indices and non-DICOM files are omitted
+from extracted output; **extensionless DICOM objects are supported**. Archive
+member paths are not used as extraction paths. The original ZIP retains all
+ancillary files. ZIP members are streamed to completion to check their CRCs;
+obviously short uncompressed image objects are also rejected, and so is an
+object that looks cut off: a member with the `DICM` mark or a `.dcm` name that
+cannot be read, a `DICM` file without a complete file meta group, or an MR
+image object without its SOP Class UID, Rows or Columns. Other `DICM` files
+without a SOP class (vendor files) are left out. Such a reason names the
+member by its position and size in the ZIP, never by its name. Objects that
+repeat byte for byte are stored once. A ZIP is held when two objects share a
+SOP Instance UID but differ, or when it holds more than one study; accept a
+genuine multi-study session with `--accept-multi-study SUBJECT/SESSION`.
+This cannot establish whether the original export included every acquired
+image. Nested ZIP containers and loose, already-unzipped exports are not
+accepted in this version: supply the original session ZIPs.
+
+Archives are assumed to come from your own scanner exports; they are parsed
+in-process. Before extracting, `prepare` checks that the ZIP's contents fit on
+disk with a reserve to spare: 5% of the filesystem or 50 GiB, whichever is
+smaller. A ZIP that does not fit is left in place with an issue. On
+quota-managed storage, check your quota as well; the check sees only free
+space.
+
+Header dates are cross-checks only. A StudyDate that differs from the
+ZIP-name date by up to `--date-tolerance` days (default 2) is recorded as a
+warning. A StudyDate further away holds the ZIP until its name is corrected,
+or until the date is accepted with `--accept-date-mismatch SUBJECT/SESSION`;
+the reason says whether the StudyDate is listed for the subject.
+`prepare --date-tolerance 0` holds any difference; a larger value widens the
+window for both this check and the naming of unnamed ZIPs.
+Subject identity never comes from patient identification fields or a matching
+spreadsheet. Generated sidecars include selected technical fields and the
+validated filename identity. Two date fields sit side by side so they can be
+compared: `session_date` is the date in the ZIP name, and `dicom_study_date`
+is the StudyDate read from the session's DICOM headers (normally one date;
+several are comma-separated; `null` when the headers carry none). Free-text
+source descriptions are used for the heuristic scan classifier but are not
+copied into published metadata.
+
+## Fast repeated runs
+
+The first run hashes each new ZIP and inventories its DICOMs. Later preparation
+runs scan **ZIP paths under Uploads, HELD_FOR_REVIEW, CORRUPTED_FILE and
+SubjectsSorted only** (never DUPLICATES), compare size/mtime
+with cached state, and check small completion records/directory timestamps.
+They do not enumerate or read old DICOM files. Conversion selects sessions
+from the cache; it does not perform another Python DICOM header pre-scan.
+
+Unchanged successful sessions are skipped. Missing output directories and
+file deletions/renames in managed output directories invalidate their receipts.
+In-place edits to existing files that preserve directory timestamps are not
+detected by this fast check. Use `--audit` for an explicit, slower per-file
+content check; with `prepare`, it also re-hashes canonical ZIPs, so an edit
+that kept a ZIP's size and time is caught. Keep `Reports/.state` and the hidden
+receipt/inventory files in each session; deleting these removes the
+fast-resume information.
+
+State keeps absolute paths. **Moving a project is not supported yet:** when no
+recorded ZIP lies under the configured uploads folder, `prepare`, `convert` and
+`select` refuse to run and say the project appears moved.
+
+Unchanged failures/partial conversions are recorded and **not retried by
+default**, so repeated batches do not continually reprocess a known bad scan.
+After addressing the cause, pass `--retry-failed`. When the cause is in the
+data itself (for example an aborted diffusion run whose last volume is
+incomplete, which makes dcm2niix exit with an error), review the issue and
+accept the session with `convert --accept-partial SUBJECT/SESSION`: it is
+converted again and published with every valid volume, the accepted errors
+are recorded in its receipt and in `session_status.csv`, and later runs treat
+it as done. A timeout, or a session in which no MR image series converted
+(an excused series such as a screen capture does not count), is never
+accepted. The option accepts the errors of the run it is given to, so use it
+only after reviewing them.
+New/changed inputs are
+considered automatically. Interrupted, unfinished work is retried automatically
+on the next invocation, except an interrupted explicit reconversion.
+`--force-reextract` and `--force-reconvert` explicitly bypass the relevant
+successful caches. `--limit N` selects work after cache checks, so a pilot can
+reach new scans beyond already completed ones.
+
+An exact repeat ZIP is skipped. A differently packaged ZIP containing the
+same set of DICOM file contents is also skipped. Its incoming copy is set
+aside in `DUPLICATES/` with no row in `issues.csv` (see "Duplicates"), and
+can be deleted; a copy that a name clash keeps where it is stays cached, and
+later runs do not repeatedly hash it.
+Different DICOM contents with the same session name are held, preserving both
+archives. Resolve the naming explicitly, for example `_2` for a second
+session. Different anonymized headers can make the same acquisition appear
+different; the pipeline never guesses that such inputs should be merged.
+
+## What "converted" means
+
+A session is `converted` only when dcm2niix exited 0, **every required series
+has at least one valid volume**, nothing failed to organize, and no unexpected
+files remain. Required series are those holding MR image objects; other
+series (for example Siemens CSA Non-Image objects or reports) stay in
+`DicomExtracted/` and are listed as excused. A session that misses a required
+series is `partial`, even when dcm2niix exits 0 (it does so for some series it
+cannot decode).
+
+The pipeline checks its own handling: published NIfTI files decompress to
+exactly the bytes dcm2niix wrote, companions are copied intact, and required
+series are accounted for. **Whether dcm2niix converts correctly (orientation,
+slice order, spacing, scaling, voxel values) is dcm2niix's responsibility.**
+
+**A complete session is never reconverted automatically.** If its folder is
+changed or disappears, the session gets an `output modified` issue and is left
+as it is. Restore the folder and run `convert --audit --session KEY` to
+revalidate it, or reconvert it explicitly with
+`--force-reconvert --session KEY`. An explicit reconversion refuses a folder
+holding files that are not in its inventory, so files people add are never
+deleted. If a reconversion fails, the complete folder and its record stay in
+place; the failed attempt is reported next to it.
+
+Each conversion records its provenance in its receipt and state: package
+version, run ID, converter path and options, and converter versions. Nothing
+compares provenance with the current environment, so outputs made with an
+older dcm2niix stay `converted`; reconvert explicitly after an upgrade if you
+need new outputs.
+
+## Parallel work and recovery
+
+Each worker handles one subject at a time; dates within that subject run
+serially. Conversion workers launch independent dcm2niix processes, so they
+use multiple CPUs despite Python's thread-based orchestration. The default
+is min(4, SLURM_CPUS_PER_TASK), or one worker outside Slurm. Set `--workers N`
+to choose explicitly; it cannot exceed SLURM_CPUS_PER_TASK when that variable
+is present. Converter math threads are capped at one; staging is uncompressed
+and the pipeline performs gzip compression once per volume. More workers
+require more memory and temporary disk space. Benchmark your node before
+increasing concurrency. The same settings apply to preparation workers.
+
+One coordinator writes state, CSVs and permanent logs. Every result has a
+numbered journal; the index is saved periodically and on exit, with the
+previous index kept as `index.json.bak`. After a crash, journals newer than
+the saved index are replayed, so no session rolls back. Each command locks
+every storage folder it touches (uploads, DICOM, NIfTI, reports, staging), so
+two commands that share any folder cannot run at once. The lock depends on
+the filesystem's advisory locks; if runs start from more than one machine on
+shared storage, perform the two-node check in the runbook first.
+
+Outputs are staged in an isolated directory, validated, then published through
+a sibling directory swap. Each publication is recorded first; after a crash,
+the next run rolls back an interrupted swap, redoes unfinished work, or keeps
+a published folder only after checking every listed file. JSON uses an
+explicit technical field list. Matching .bval/.bvec companions are renamed
+with their image. A DICOM overlay plane (graphics stored with the images,
+group 6000) comes out of dcm2niix as a 0/1 mask without a sidecar; it is
+published next to its image as `<image name>_ROI1.nii.gz` (`_ROI2` and so on
+for further planes). In the same way, a series with uneven slice spacing also
+yields `<image name>_Eq_1.nii.gz`, a copy resampled to even spacing (the same
+rule covers dcm2niix's `_Tilt_1` gantry-tilt copies, not reproduced with MR
+test data). Such a session converts, with a nonblocking `spacing:` issue
+saying a slice may be missing. A GE diffusion series that holds the combined
+image next to the direction images yields `<image name>_ADC.nii.gz`, published
+the same way. A Siemens physiological log (`…_PhysioLog`) becomes two
+`_physio` files and no image; they are not published (the DICOM object stays
+in DicomExtracted). All converted series/components are retained in `Niftis/`;
+the separate `select` command chooses among them (see "Scan selection"). Classification is a heuristic that matches
+whole words in the series description (revision 2: for example `AX T2* GRE`
+is GRE, `SWI mIP` is SWI_MINIP, `HEADCOIL T1` is T1); review before analysis.
+
+SIGTERM (for example a Slurm time limit) and Ctrl+C stop the run in order:
+converters are stopped (on Linux with every process they started), sessions
+still running are recorded as interrupted with their working files kept, and
+nothing more is published. The exit code is 143 after SIGTERM and 130 after
+Ctrl+C. On Windows, processes started by the converter are not stopped.
+`prepare` also stops between ZIPs while it reads ZIP headers to name them or
+plans its work, before any work starts: the header cache keeps what was
+read, ZIPs already set aside stay where they are, and no work starts. A
+stopped `--dry-run` ends without its summary. While naming and planning,
+`prepare` logs its progress every 30 seconds.
+
+A nonzero converter exit, timeout, no valid volumes or unresolved artifacts
+cannot become a successful cache entry. Valid partial output goes under
+`Niftis/.pending/<id>/<session>/...`; original converter working files are kept
+and their path is written to issues.csv. These exceptional directories need
+manual review/cleanup once resolved (see the runbook); nothing deletes them
+automatically. Successful temporary work is cleaned up. The default working
+root is project/.work. `--staging-root` on conversion can select node-local
+scratch; failed scratch files may be removed by the cluster after the job,
+while published partial volumes remain in Niftis/.pending.
+
+## Scan selection
+
+`select` chooses one acquisition per modality folder for each converted
+session and explains every choice. With `--publish` it copies the result into
+a separate folder. `Niftis/` stays the complete conversion and is never
+changed.
+
+```bash
+mri-dicom-pipeline select              # reports only, in Selected/
+mri-dicom-pipeline select --publish    # also build Selected/Subjects/<id>/<session>/
+mri-dicom-pipeline select --publish --subjects project_ids.csv --output-root /data/ProjectX \
+    --modalities T1,FLAIR --isotropic --max-voxel-mm 1.2 --field-strength 3 --complete-only
+```
+
+With `--publish` every evaluated visit is published, also one whose
+modalities all wait for review (its folder then holds only `selection.json`).
+Each published session looks like this:
+
+```text
+Selected/Subjects/S001/20260725/
+  T1/  T1_POST/  T2/  FLAIR/  one image each: the selected scan and its .json
+  GRE/        one acquisition
+  DWI/        the diffusion source with .bval/.bvec (and any _ADC companion
+              or reverse phase-encode b0 scan that belongs to it)
+  ADC/  EADC/ scanner maps computed from that DWI source
+  SWI/  SWI_PHASE/  SWI_MINIP/  QSM/  the selected susceptibility acquisition,
+              its phase images and the products made from it
+  LOCALIZER/  MRA/  MRV/  PERFUSION/  every volume (no selection rules yet)
+  OTHER/<modality>/     with --extras: reformats, alternatives, excluded volumes and
+                        what a structural folder leaves out
+  OTHER/UNCLASSIFIED/   with --extras: volumes no rule could place
+  selection.json
+```
+
+* **A structural folder holds one image.** `T1/`, `T1_POST/`, `T2/` and
+  `FLAIR/` each hold the selected scan and its sidecar, so a script that
+  takes `T1/*.nii.gz` gets one file. Scanner reslices, projections and
+  secondary images of the scan stay in `Niftis/`, and so do its other echoes
+  and its phase image (of a dual-echo PD/T2 the T2 echo is copied, of a
+  multi-echo T1 the first echo; its combined image is a scanner product and
+  stays too) and dcm2niix's `_ROI`, `_Eq` and `_Tilt` companions. The
+  decisions are the same: `selection_volumes.csv` lists each volume left out
+  with its fate, `export_status` `omitted` and `export_reason`
+  (`derived_not_exported` or `secondary_echo`), and `selection.json` lists
+  them and the companions under `omitted`. `--extras` copies the volumes to
+  `OTHER/<modality>/`.
+* **Elsewhere one acquisition can be several files:** its echoes, its
+  magnitude and phase images, its gradient files. Scanner products (ADC,
+  minIP, the processed SWI image) join their own folder only when the
+  acquisition they were made from is the one selected. When the export holds no scan of the
+  kind a product is made from (an ADC without any diffusion series), the
+  product is selected on its own if it is the only one of its kind:
+  `selected_fallback` with `decided_by` `no_parent`. Two or more go to
+  review.
+* **Identity comes from the DICOM headers,** not only from the description:
+  sequence parameters decide T1, T1_POST, T2 and FLAIR; gradient files decide
+  DWI. Headers are read once per session and cached in
+  `Reports/.selection_cache/`, so reruns open no DICOM file (a release that
+  changes the cached facts reads them once more).
+* **The description's label is a hint.** A "T1 FLAIR" (a T1-weighted
+  inversion recovery that the classifier files under `FLAIR/`) is selected as
+  the T1, and a dark-fluid SPACE labelled T2 as the FLAIR, when their
+  parameters say so. A T1 SPACE or CUBE, a 2D T1 gradient echo and a GE CUBE
+  FLAIR with a short inversion time, which no parameter family names, are
+  taken by their label when their parameters lie within stated ranges, as
+  `selected_fallback` only and with the warning `family_by_label`.
+* **Contrast phase** comes from a bolus time, the contrast agent tag, or a
+  post or pre word in the description. Without them, a scan is timed against
+  the series that have such post evidence: before them all it is
+  precontrast, after one it is postcontrast. Only series acquired on the
+  scanner count (not screen saves or scanned documents), and series number 0
+  or a number reused within a session is ignored. A scan placed before them
+  by acquisition time alone must lie 5 minutes or more before the first one,
+  in an exam whose post-contrast series all say so in their description while
+  the scan does not (`contrast_evidence` `time_order`). When nothing decides,
+  a T1 goes to review (`contrast_unknown`); a session with no contrast
+  evidence at all is presumed precontrast. A pre-by-timing scan in an exam
+  that does not name its post series is marked `contrast_timing_unconfirmed`
+  for a spot check (see the runbook).
+* **"Best" means the best protocol fit,** not image quality: 3D before 2D,
+  native resolution (from the acquisition matrix, not the reconstructed
+  grid), diffusion directions and b-value, phase images and echo count.
+  Scans below the consensus tier (a 2D T1, a 5 mm FLAIR) are selected as
+  `selected_fallback` unless `--no-fallback` is given.
+* **Nothing is guessed.** Repeats of one protocol, scanner products (ADC,
+  minIP, processed SWI, QSM) that cannot be tied to a unique source among the
+  scans present, and missing evidence that could
+  change the choice give `review_required`. The folder then stays empty until
+  a reviewer decides in `selection_overrides.csv`, with the review sheet
+  ("Deciding the open choices") or by hand (see the runbook).
+  Duplicate copies (one acquisition saved under two series numbers, usually
+  by an archive export) need no review when they hold the same image:
+  `select` reads both NIfTI files and, when their voxels and header geometry
+  are equal and their scaling is equal to within 1 part in 100,000, selects
+  the lower series number (`decided_by` `duplicate_copy`). Copies that differ
+  give `review_required` (`duplicate_copies_differ`). A profile with
+  `"duplicate_policy": "review"` sends every duplicate to review, and one
+  with `"repeat_policy": "later"` (or `"earlier"`) takes that scan of a
+  repeat whose order the times and series numbers agree on.
+* **Sessions on one date are one visit.** Two studies of a subject on one day
+  (`20260725` and `20260725_2`) usually hold different modalities, so their
+  scans are ranked together and published to one folder,
+  `Selected/Subjects/S001/20260725/`. `Niftis/` keeps one folder per session.
+  The visit is evaluated once every session of that date is converted.
+  The same modality in both studies is a repeat, decided by the usual rules.
+  For contrast timing and repeat order, the `_2` session's scans count as
+  later. In the reports, `session` is the date and `sessions` lists the
+  visit's sessions; overrides also name the date as `session`.
+
+What to select and copy:
+
+| Option | Effect |
+|---|---|
+| `--output-root DIR` | reports and sessions go to DIR (default `PROJECT_ROOT/Selected`), for example a new analysis project |
+| `--subjects CSV` | only subjects in the CSV's `subject_id` column (or `--subject-column`) |
+| `--modalities T1,FLAIR` | only these folders are selected, reported and copied (folder names, any letter case). SWI brings its phase images; scanner maps such as ADC must be listed to be copied |
+| `--extras` | also copy the scans that were not selected, and the volumes a structural folder leaves out, into `OTHER/<modality>/` (and `OTHER/UNCLASSIFIED/` when no modalities are listed); off by default |
+| `--complete-only` | publish a session only when every modality in `--modalities` has a selection |
+
+Requirements (a scan that fails one cannot be selected; when none passes,
+the folder stays empty and `reasons` names the requirement):
+
+| Option | Scans allowed | Reason when failed |
+|---|---|---|
+| `--3d-only` | 3D T1, T1_POST, T2, FLAIR, SWI, QSM and GRE (DWI is exempt) | `not_3d` |
+| `--isotropic` | native voxel sides within 20% of each other | `not_isotropic` |
+| `--max-voxel-mm MM` | every native voxel side at most MM; "1 mm" scans are often 0.94-1.11 mm natively, so 1.2 means "about 1 mm" | `voxel_too_large` |
+| `--min-directions N` | diffusion scans with at least N directions in one shell | `too_few_directions` |
+| `--no-fallback` | scans in a preferred tier only (no 2D T1, no FLAIR or T2 thicker than 3 mm), and no scanner product selected without its source scan | `fallback_only` |
+| `--field-strength 3` or `1.5,3` | sessions from scanners of these field strengths (a header value of 2.89 counts as 3) | session `session_excluded` |
+| `--manufacturer GE` or `GE,SIEMENS` | sessions from these manufacturers | session `session_excluded` |
+
+Native resolution comes from the acquisition matrix and slice thickness,
+never from the reconstructed pixel size. When the headers do not give what a
+requirement needs (for example a missing acquisition matrix), the scan goes
+to review (`native_unknown`, `field_strength_unknown`), never to a guess.
+`--profile FILE` merges a JSON profile over the built-in rules, including a
+`require` block per modality when modalities need different requirements,
+for example `{"roles": {"T1": {"require": {"isotropic": true, "max_voxel_mm": 1.2}}}}`.
+`--session`, `--dry-run` and `--audit` work as for the other commands
+(`--session` naming any session of a visit evaluates the whole visit). Every
+option is recorded in each session's `selection.json` and in the profile
+hash in the reports; use one output folder per set of criteria.
+* **Files are copies.** Each NIfTI and companion is a byte copy of its source;
+  each JSON sidecar is the source sidecar plus `selection_role`,
+  `selection_fate`, `selection_candidate_id`, `selection_profile` and
+  `source_nifti`. A published session is replaced when a decision changes,
+  but never when it holds files that are not in its inventory.
+
+`selection.csv` has one row per session and modality (`outcome`:
+`selected`, `selected_fallback`, `review_required`,
+`no_eligible_candidate`, `missing`, `kept_all`, `session_excluded`,
+`source_not_ready`), with
+the deciding rule, the runner-up, reasons, warnings and the winner's
+facts. `selection_volumes.csv` has one row per volume, with its role, its
+acquisition, its fate and the folder it went to; for a volume a structural
+folder leaves out, `export_status` and `export_reason` say why. `select` exits 0 when
+nothing needs attention and 2 when a role needs review, a session could not
+be evaluated (other than not yet converted), or a publication was refused.
+It never writes to `DicomExtracted/`, `Niftis/` or the pipeline state, and
+it runs only while no `prepare` or `convert` holds those folders.
+
+### Deciding the open choices
+
+`review` turns each choice that `select` left to a person into a page, and
+records the answers without retyping IDs:
+
+```bash
+mri-dicom-pipeline review                 # a sheet in Reports/review/<date_time>/
+mri-dicom-pipeline review --roles T1 --warnings contrast_timing_unconfirmed,family_by_label
+mri-dicom-pipeline review --apply Reports/review/20261206_101500/decisions.csv
+```
+
+It reads the selection reports, the header cache, the candidates' NIfTI
+files and a few DICOM headers (for the series descriptions), and writes one
+new folder:
+
+```text
+Reports/review/20261206_101500/
+  index.html       every row, by role and reason, with links
+  rows/R001.html   one page per row
+  img/             the middle slice of each candidate in each plane (PNG)
+  decisions.csv    the to-do: one line per row, to fill in
+  sheet.json       what --apply checks the filled-in file against
+  review.log       counts and timings
+```
+
+* **Rows:** every `review_required` role of an analyzed visit and, with
+  `--warnings`, every selected role that carries one of those warnings, to
+  spot-check (rows an override decided are left out). A row's page shows the
+  reason in the runbook's words, the rule's recommendation and runner-up, the
+  override rows the choice already has, and every candidate the role can
+  choose: series number and description, family, tier, eligibility and the
+  reasons it was ruled out, 2D/3D, TR, TE, TI, flip angle, orientation, voxel
+  size, number of slices, contrast phase and evidence, image type, and the
+  middle slice in each plane, with the subject's left on the left. Rows about
+  contrast add the exam's series in acquisition order, in minutes from the
+  first series (never clock times), with each series' own post-contrast
+  evidence.
+* **Letters, not IDs.** Each candidate gets a letter (A, B, ...) in
+  acquisition order. In `decisions.csv` the reviewer writes `choose`,
+  `exclude` or `none` in `action`; `candidate_id` holds the recommendation's
+  letter (on a spot-check, the selected scan's), and another letter names
+  another candidate. A spreadsheet can change an ID, but not a letter.
+* **`--apply` checks before it writes.** It reads the file as Excel or LibreOffice
+  Calc saves it (UTF-8, or plain CSV in Windows-1252) and checks every decided line against
+  the sheet and the current reports. When a line is wrong, or contradicts a
+  row already in the overrides file (a second `choose` or `none` for a
+  choice, or a `choose` of a candidate it excludes), it refuses the whole
+  file and lists every problem. Otherwise it copies the overrides file to
+  `selection_overrides.backup-<date-time>.csv` beside it and appends the new
+  rows. It never changes, reorders or removes a row; lines without an action
+  are skipped, and a rerun skips the lines already recorded. Run `select`
+  again to use the new rows.
+* **Read-only, with no lock.** `review` never writes the selection reports,
+  `Niftis/`, `DicomExtracted/`, the header cache or the pipeline state, and it
+  runs beside `select`, `prepare` or `convert` without waiting for them. It
+  refuses to read reports that `select` is rewriting, and a row whose files
+  changed since `select` ran is marked and gets no line.
+* **Portable and private.** The folder holds no scripts and no outside links,
+  so a copy opens offline or through a web portal. The pages read in a
+  browser and in LibreOffice Writer, which opens them as a document on a
+  portrait page: a row's candidates are the columns of a table (three to a
+  table), with the same fact on the same line and the slices side by side,
+  and `decisions.csv` can be filled in with LibreOffice Calc (save it with
+  Use Text CSV Format and a comma separator). Its pages show subject
+  IDs, dates, series descriptions and images: keep it private. It is never
+  written into the output folder that collaborators read, and a review root
+  inside it is refused.
+* **No new dependency:** the images are drawn with the standard library.
+
+| Option | Effect |
+|---|---|
+| `--selection-root DIR` | the `select` output folder to read (default `PROJECT_ROOT/Selected`) |
+| `--review-root DIR` | where sheets go (default `Reports/review`); each run writes a new `<date_time>` folder |
+| `--roles T1,FLAIR` | only these roles |
+| `--warnings LIST` | also selected roles that carry any of these warnings, as spot-checks |
+| `--session SUBJECT/SESSION` | only that visit; repeatable |
+| `--overrides FILE` | the overrides file the pages show (default `PROJECT_ROOT/selection_overrides.csv`, as for `select`); the sheet records it for `--apply`, which takes `--overrides` to append to another |
+| `--report-root`, `--nifti-root`, `--dicom-root` | as for `select` |
+| `--dry-run` | count the rows, candidates and images, or with `--apply` check and show what would be appended; write nothing |
+
+`review` exits 0 when it wrote a sheet or found nothing to review, and
+`--apply` when it appended its rows or found nothing new; 2 when it refused.
+
+### BIDS output
+
+`--bids` names and arranges the same selections as a
+[BIDS](https://bids-specification.readthedocs.io/) dataset instead of the
+`Selected/` layout, so that BIDS apps (sMRIPrep, `fMRIPrep --anat-only`,
+MRIQC, QSIPrep, the FreeSurfer BIDS app) can read it. The choices are the same
+as without `--bids`; only names and arrangement change.
+
+```bash
+mri-dicom-pipeline select --bids                 # reports with the planned BIDS paths, in BIDS/
+mri-dicom-pipeline select --bids --publish --bids-contrast-agent gadolinium
+```
+
+```text
+BIDS/
+  dataset_description.json  README.md  participants.tsv  .bidsignore
+  code/bids_filter_precontrast.json
+  sub-S001/sub-S001_sessions.tsv
+  sub-S001/ses-20260725/
+    anat/  sub-S001_ses-20260725_T1w.nii.gz (+ .json), _ce-gadolinium_T1w, _T2w, _FLAIR,
+           _acq-swi_part-mag_T2starw, _acq-swi_part-phase_T2starw, _echo-1_MEGRE, _angio ...
+    dwi/   sub-S001_ses-20260725_dwi.nii.gz (+ .json .bval .bvec), _ADC, _expADC
+    fmap/  sub-S001_ses-20260725_acq-dwi_dir-j_epi.nii.gz (+ .json with IntendedFor)
+    sub-S001_ses-20260725_scans.tsv
+```
+
+* **Sessions are visit dates** (`ses-20260725`); the sessions of one date are
+  one BIDS session, as in the default layout. Subject IDs must be letters and
+  digits only; a visit of any other ID is refused, never renamed.
+* **Sidecars** keep the converted sidecar's technical fields only; the
+  pipeline's keys (subject, session, dates, source hashes) are removed.
+* **Post-contrast T1w files** are `ce-<agent>_T1w`. The agent is a dataset
+  setting, `unknown` until `--bids-contrast-agent` sets it; the root records
+  it and later runs reuse it. NiPreps apps take post-contrast T1w images too
+  unless given `--bids-filter-file code/bids_filter_precontrast.json`.
+* **Reverse phase-encoding b0 scans** become `fmap/..._epi` field maps for the
+  DWI only when both scans have `PhaseEncodingDirection` and
+  `TotalReadoutTime` and share one voxel grid. They have not been tested with
+  QSIPrep yet.
+* **Scanner maps** (ADC, trace, MIPs, processed SWI, QSM maps) share their
+  source scan's name parts only when that scan is in the export. Any other
+  map, including one selected without a source (`no_parent`), gets
+  `unlinked` in its `acq-` label, for example `_acq-unlinked_ADC` or
+  `_acq-swiUnlinked_swi`.
+* **Phase images** always carry `part-phase` (and the magnitude of the same
+  scan `part-mag`), with `"Units": "arbitrary"` in the sidecar.
+* **Not standard BIDS:** the scanner's processed SWI (`_acq-swi_swi`), minIP
+  (`_acq-swi_minIP`) and QSM maps (`_acq-qsm_QSM`; BIDS's `Chimap` means ppm,
+  which the vendor scaling has not been checked for). They are published and
+  listed in `.bidsignore`.
+* **Not exported:** localizers, perfusion, unclassified scans, a structural
+  scan's other echoes (of a dual-echo PD/T2 chosen as T2, the T2 echo is
+  exported and the PD echo is not) and its reslices, projections and
+  secondary images (`derived_not_exported`, as in the default layout), and
+  dcm2niix's `_Eq`, `_ROI` and `_Tilt` companions.
+  `selection_volumes.csv` gives each file's `export_status` in the plan
+  (`standard`, `conventional` or `omitted`) and `export_reason`. Its
+  `published` column is `true` only when this run left the file in the root
+  (the visit was published or already up to date); a report-only run, a held
+  or refused visit, and `--complete-only` leave it `false`. `--extras` and
+  `--modalities` naming LOCALIZER or PERFUSION are refused.
+* **A visit with nothing to export** (every modality in review, or none
+  listed) still gets its `ses-` folder, holding only the hidden manifest and
+  receipt, and its rows in `participants.tsv` and the sessions table.
+* **The root** must be empty or made by `--bids`, and the default layout
+  refuses a BIDS root. The dataset files are rebuilt from every published
+  visit after each `--publish` run; rows and columns added to
+  `participants.tsv` and the sessions files, an edited `README` or
+  `dataset_description.json`, and lines outside the marked block of
+  `.bidsignore` are kept.
+* **Validation:** CI runs `bids-validator-deno` on a published synthetic
+  dataset and requires zero errors. Images are not defaced.
+
+## Privacy
+
+The outputs carry identifiers and dates through these channels, and the
+pipeline does not de-identify any of them:
+
+* file and folder names (subject ID and session date);
+* the paths of upload ZIPs below `Uploads/`, `HELD_FOR_REVIEW/`,
+  `CORRUPTED_FILE/` and `DUPLICATES/`, including the names of the folders they were uploaded in, in `Reports/renamed_uploads.csv`,
+  `Reports/.naming_cache.json`, `issues.csv`, the state files and the logs.
+  `Reports/.naming_cache.json` also holds the log rows of renames in
+  progress (subject ID, session, old and new path) until they are written
+  to `renamed_uploads.csv`;
+* JSON sidecar fields (a selected technical list; no patient names, IDs or
+  free text);
+* NIfTI header text, which dcm2niix fills with fields such as
+  `TE=…;Time=…` (the time of day), and NIfTI header extensions (the tested
+  dcm2niix versions write none);
+* the original DICOM bytes in `DicomExtracted/` and in the canonical ZIPs;
+* dcm2niix's own sidecars in the working files kept after a failed, partial
+  or interrupted conversion (`.work/convert_*/raw/*.json`), which carry the
+  fields dcm2niix extracts, such as institution, station, device serial
+  number, protocol and descriptions, when the DICOM headers hold them;
+* hashes;
+* logs, where converter lines that look identifying are replaced before they
+  reach disk; this matches line patterns and can miss identifiers.
+  `Reports/latest_convert.log` can hold series descriptions and UIDs from
+  the converter's own output;
+* the `Name` in a BIDS export's `dataset_description.json`, which is taken
+  from the project folder's name. Edit it before sharing the dataset if the
+  name identifies anyone; later runs keep the edited file;
+* review sheets (`Reports/review/`, or the `--review-root` folder), whose
+  pages show subject IDs, dates, series descriptions and images to the
+  reviewer by design; their `decisions.csv` and `sheet.json` hold subject IDs
+  and dates, and the backups `--apply` makes of the overrides file hold what
+  it held.
+
+File and folder names inside the ZIPs, which can contain patient names, are
+not written to reports, logs or state. `select` copies NIfTI files
+unchanged, so its output carries the same channels; its reports and cache
+keep series descriptions only as words from a fixed MRI vocabulary. The
+review sheet's pages show the descriptions in full, read from the DICOM
+headers; its `decisions.csv`, `sheet.json` and `review.log` hold none, and
+`review` prints counts only.
+
+## Where to look
+
+No timestamped report folder is created, apart from the review sheets that
+`review` writes. Both commands print these paths:
+
+| File | Purpose |
+|---|---|
+| Reports/pipeline.log | Main run summaries, important events and errors; rotates at 10 MB with three backups |
+| Reports/latest_prepare.log | Latest preparation details; replaced each invocation |
+| Reports/latest_convert.log | Latest conversion details, including filtered converter diagnostics |
+| Reports/session_status.csv | All expected sessions plus explicit additional sessions; current prepare/conversion state |
+| Reports/issues.csv | Unresolved problems, with subject/session and relevant path |
+| Reports/run_history.csv | One row per locked invocation, including terminated and aborted runs |
+| Reports/renamed_uploads.csv | Every unnamed upload ZIP that `prepare` named: old and new path, StudyDate, listed date, note |
+| Reports/.state | Internal index (`index.json`, `index.json.bak`), result journals and open intents; preserve it |
+| Reports/latest_select.log | Latest selection details |
+| Selected/selection.csv | One row per session and modality: the selection outcome and why (in the `--output-root` folder) |
+| Selected/selection_volumes.csv | One row per converted volume: its role, acquisition, fate and folder |
+| Reports/.selection_cache | Normalized header facts per session for `select`; safe to delete |
+| Reports/review/<date_time>/ | A review sheet (`review`): a page per open choice, `decisions.csv` to fill in, `sheet.json` for `--apply`, `review.log`; private |
+
+`session_status.csv` columns: `subject_id`, `session`, `prepare_status`
+(`awaiting_upload`, `ready`, `held`, `failed`, `interrupted`; a session
+whose ZIP has an open `prepare:` issue shows `held`),
+`dicom_instances`, `series`, `conversion_status` (`not_converted`,
+`converted`, `accepted_partial`, `partial`, `failed`, `interrupted`,
+`needs_conversion`, `output_modified`), `converted_volumes`, `archive`,
+`nifti_folder`, `required_series`, `converted_series`, `excused_series`,
+`missing_series` (semicolon-separated series keys; `converted_series` also
+lists converted excused series), `accepted_errors` (what
+`--accept-partial` accepted), `last_attempt_status` and
+`last_attempt_folder`. A converted session with a non-empty
+`last_attempt_status` kept its complete folder after a failed reconversion.
+`needs_conversion` means the extraction changed after the session was
+converted (for example after `prepare --force-reextract`); a plain `convert`
+leaves it as it is, and `convert --force-reconvert --session SUBJECT/SESSION`
+converts it again.
+
+`run_history.csv` columns: `run_id`, `stage`, `outcome` (`ok`, `issues`,
+`interrupted`, `terminated`, `aborted`), `seconds`, `completed`, `cached`,
+`duplicate`, `failed`, `held`, `unresolved`, `reconciled` (operations left
+open by a crash and resolved at startup) and `notes`.
+
+Start with pipeline.log, then issues.csv. Header-date mismatches and missing
+canonical ZIPs do not block conversion. Other unresolved problems produce exit
+status 2, whichever stage they belong to: a held ZIP keeps every `convert`
+run's exit status at 2 until it is resolved. Right after its `END` line, each
+run that is not a dry run logs which stage the unresolved problems belong to,
+for example `Unresolved issues by stage: prepare 22, convert 3`, or `none`.
+Success is 0; SIGTERM returns 143 and Ctrl+C returns 130. A report
+file held open by another program (for example Excel on Windows) does not stop
+a run; it is rewritten at the next report write. `--dry-run` writes no project
+data or logs and performs no conversion; it hashes files only when combined
+with `--audit`. Normal report refreshes use cached metadata; they do not
+reopen all scans.
+
+## Development and validation
+
+```bash
+python -m pip install -e ".[test,acceptance]"
+python -m pip install build
+python -m pytest
+python -m build
+```
+
+Tests create synthetic DICOM archives and a simulated converter. They cover
+crash injection at every publication step, stop signals, locks, preparation
+holds, series coverage, configurable CSV schemas, command entry points,
+metadata, and a 1,000-session cache regression that forbids archive hashing,
+DICOM header reads, and converter calls on reruns. Smoke tests with the real
+dcm2niix run when `MRI_PIPELINE_DCM2NIIX` names its executable. CI runs the
+tests on Linux and Windows with Python 3.11 to 3.15, runs the real-converter
+tests against a pinned dcm2niix release (v1.0.20261029), and checks the built
+distribution contents.
+
+This is research workflow software. Review a small pilot on your target
+cluster before processing a full study: check advisory locking, real scanner
+coverage, conversion geometry, sequence classification, and resource use.
+Outputs are not certified de-identified data. DICOMs retain
+their original headers and pixel data; selected metadata filtering does not
+remove identifiers burned into image pixels.
+
+## Repository and data separation
+
+The package source lives in `src/mri_dicom_pipeline`; the tests are in
+`tests/` (see [`tests/README.md`](../tests/README.md)), and `tools/realdata/`
+holds scripts that check a real project's outputs. Commands never submit
+cluster jobs or hardcode an account, partition, institution, or study.
+
+The ignore rules exclude local reference CSVs, imaging archives, extracted
+images, NIfTIs, reports, state, temporary work, PDFs, and saved directory
+listings. Only the synthetic CSV under `examples` belongs in Git. Custom
+storage roots should live outside the source checkout or have their own
+ignore rules. Verify `git status --short --untracked-files=all` before each
+commit. Ignore rules do not remove files already tracked by Git.
+
+State schema version 3 uses `subject_id`, `.pipeline_complete.json` receipts,
+and a `.mri_dicom_pipeline.lock` file inside each storage folder. Any other
+state version is refused before processing, and neither state nor data is
+written (the run's lock files, log and `aborted` history row still are); start
+older projects with a new `--report-root`. The commands refuse to overwrite
+session directories that lack the current ownership receipt.
+
+## License
+
+Apache License 2.0; see [`LICENSE`](../LICENSE) and [`NOTICE`](../NOTICE).

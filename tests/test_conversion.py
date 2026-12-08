@@ -161,7 +161,7 @@ def test_restored_folder_revalidated_by_audit_session(project, tmp_path, convert
 
 
 def test_nifti_folder_without_a_receipt_is_never_replaced(project, tmp_path, converter):
-    """README: the commands refuse to overwrite session directories that lack the ownership receipt (plan F-08)."""
+    """Guide: the commands refuse to overwrite session directories that lack the ownership receipt (plan F-08)."""
     archive(project, 'S001_20260725.zip', dicom_bytes(tmp_path))
     assert call(project, 'prepare') == 0
     foreign = project / NIFTI / 'someone_elses_file.txt'
@@ -176,7 +176,7 @@ def test_nifti_folder_without_a_receipt_is_never_replaced(project, tmp_path, con
 # ---- Converter failures (plan D-08) ---------------------------------------------------
 
 def test_converter_timeout_is_not_success_and_is_not_retried(project, tmp_path, converter, monkeypatch):
-    """README: a timeout cannot become a successful cache entry; the working files are kept."""
+    """Guide: a timeout cannot become a successful cache entry; the working files are kept."""
     archive(project, 'S001_20260725.zip', dicom_bytes(tmp_path))
     assert call(project, 'prepare') == 0
     monkeypatch.setenv('FAKE_CONVERTER_SLEEP', '60')
@@ -254,7 +254,7 @@ def test_organizer_publishes_each_named_variant_under_its_series_key(tmp_path):
 
 
 def test_organizer_publishes_every_overlay_mask_with_its_volume(tmp_path):
-    """README: an overlay plane is published as <image name>_ROI1.nii.gz, _ROI2 and so on for further planes."""
+    """Guide: an overlay plane is published as <image name>_ROI1.nii.gz, _ROI2 and so on for further planes."""
     stems = [STEM, STEM + '_ROI1', STEM + '_ROI2', STEM + '_ph', STEM + '_ph_ROI1']
     volumes, names, errors, keys = organize(tmp_path, raw_output(tmp_path, stems))
     assert (volumes, errors, keys) == (2, [], {SERIES_KEY})
@@ -353,14 +353,14 @@ def sidecar_dates(folder):
 
 
 def test_sidecar_study_date_is_null_without_a_header_date(project, tmp_path, converter):
-    """README: dicom_study_date is null when the headers carry no StudyDate (plan C-02)."""
+    """Guide: dicom_study_date is null when the headers carry no StudyDate (plan C-02)."""
     folder = converted(project, tmp_path, converter, [dicom_bytes(tmp_path, fields={'StudyDate': None})])
     assert sidecar_dates(folder) == [('20260725', None)]
     assert f'date:{KEY}' not in state(project)['issues']
 
 
 def test_several_study_dates_are_listed_in_every_sidecar(project, tmp_path, converter):
-    """README: several StudyDates are comma-separated (plan C-02, and E-08: every sidecar carries both fields)."""
+    """Guide: several StudyDates are comma-separated (plan C-02, and E-08: every sidecar carries both fields)."""
     study = generate_uid()
     objects = [dicom_bytes(tmp_path, study=study, series_number=number, fields={'StudyDate': date})
                for number, date in ((2, '20260725'), (3, '20260726'))]
@@ -524,7 +524,7 @@ def test_converter_options_fix_16_bit_scaling():
 # ---- Round 2: accepting a reviewed partial session (SB-20) -----------------------------
 
 def test_accept_partial_publishes_a_reviewed_session(project, tmp_path, converter, monkeypatch):
-    """README: after review, --accept-partial publishes a partial session and records the accepted errors."""
+    """Guide: after review, --accept-partial publishes a partial session and records the accepted errors."""
     archive(project, 'S001_20260725.zip', dicom_bytes(tmp_path))
     assert call(project, 'prepare') == 0
     monkeypatch.setenv('FAKE_CONVERTER_EXIT', '1')

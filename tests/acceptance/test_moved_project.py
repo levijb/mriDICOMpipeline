@@ -2,8 +2,8 @@
 
 A tier 2 project goes through prepare, convert and select, and the whole folder is then duplicated
 elsewhere. Each command is started against the duplicate and has to stop with exit 2 and a message
-that mentions the move. In the duplicate only lock files, run logs and the run history (README
-"Where to look") may change. Expected values: README "Fast repeated runs" (moving a project is not
+that mentions the move. In the duplicate only lock files, run logs and the run history (guide
+"Where to look") may change. Expected values: guide "Fast repeated runs" (moving a project is not
 supported) and owner decision D-11 (P).
 """
 
@@ -17,7 +17,7 @@ import pytest
 from helpers import e2e, listing
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
-# README "Where to look": the run logs and history; plus the lock files of every locked root.
+# Guide "Where to look": the run logs and history; plus the lock files of every locked root.
 ALLOWED = ["*.mri_dicom_pipeline.lock", "Reports/pipeline.log", "Reports/pipeline.log.*",
            "Reports/latest_prepare.log", "Reports/latest_convert.log", "Reports/latest_select.log",
            "Reports/run_history.csv"]

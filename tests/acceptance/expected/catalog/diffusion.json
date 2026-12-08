@@ -14,7 +14,7 @@
   "DCM2NIIX-SIEMENS-PE": "converter fact, checked on 2026-11-24 with dcm2niix v1.0.20261029 on synthetic series: (0019,1028) set to 20 yields TotalReadoutTime 0.0484375 s; a CSA image header item PhaseEncodingDirectionPositive of 0 yields 'j' and of 1 yields 'j-'; without that item only PhaseEncodingAxis appears",
   "BIDS-4.3": "bids-output-research.md 4.3 (when a partner becomes a field map, and the omission reasons), 2.3 (dir labels), 2.4 (IntendedFor URIs)",
   "BIDS-4.4": "bids-output-research.md 4.4 (companions) and 11 (maps without an exported source)",
-  "README-GE-COMBINED": "README, Parallel work and recovery (GE combined diffusion image becomes an _ADC companion); scan-selection.md 5.2",
+  "README-GE-COMBINED": "guide, Parallel work and recovery (GE combined diffusion image becomes an _ADC companion); scan-selection.md 5.2",
   "SS-6.5-UNLINKED": "scan-selection.md 5.6 (unlinked), 6.5 step 6, 6.6 (fates)",
   "DCM2NIIX-GE-ADC": "dcm2niix v1.0.20261029: a GE diffusion volume with b > 0 and a zero gradient vector is moved out of the DWI into the _ADC file when GE's number of diffusion directions is 0 for it (nii_dicom_batch.cpp, nii_saveDTI); the converter reads that number from private element (0021,105A), block GEMS_RELA_01, as IS. Confirmed by running the converter on this series on 2026-11-25 (with SS it is not read)"
  },
@@ -747,7 +747,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   },
@@ -1052,7 +1052,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection (no_eligible_candidate is not review)"
+     "source": "guide Scan selection (no_eligible_candidate is not review)"
     }
    }
   },
@@ -1281,7 +1281,7 @@
       "exit_code": 2
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   },
@@ -1625,7 +1625,7 @@
       "intended_for_anywhere": false
      },
      "oracle": "P",
-     "source": "BIDS-4.3 (target_not_exported); bids-output-research.md 4.4 rules 2-3 (IntendedFor never points at an omitted file); README --modalities"
+     "source": "BIDS-4.3 (target_not_exported); bids-output-research.md 4.4 rules 2-3 (IntendedFor never points at an omitted file); guide --modalities"
     }
    }
   },
@@ -2171,7 +2171,7 @@
       "exit_code": 2
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   },

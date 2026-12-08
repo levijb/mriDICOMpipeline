@@ -3,7 +3,7 @@ R-NAM-1 to R-NAM-9).
 
 Integration tests run `prepare` on the catalog's naming.json exams in temporary projects and
 read renamed_uploads.csv, issues.csv, session_status.csv and the upload tree. The unit tests call
-naming.resolve_date only. Expected values: upload-naming rules 1-5 and the README (P), as the
+naming.resolve_date only. Expected values: upload-naming rules 1-5 and the guide (P), as the
 catalog and the literal rows below state them.
 """
 
@@ -268,7 +268,7 @@ def test_r4_nam_13_unchanged_held_zip_is_read_once(tmp_path):
 # ---------------------------------------------------------------------------- R4-NAM-14
 
 def test_r4_nam_14_rename_survives_a_crash_in_the_log(tmp_path):
-    """README: renamed_uploads.csv must list each rename, also when the process dies right after renaming."""
+    """Guide: renamed_uploads.csv must list each rename, also when the process dies right after renaming."""
     n = Naming(tmp_path, EXAMS["NAM-02-LISTED-DATE"])
     n.place()
     markers = tmp_path / "markers"
@@ -311,7 +311,7 @@ def test_r4_nam_15_date_tolerance(tmp_path, tol, gap):
     assert result.code == (2 if held else 0)
 
 
-# Where each damaged ZIP waits after one run (README, Held ZIPs, 0.4.0): the truncated and bad-CRC ZIPs are new,
+# Where each damaged ZIP waits after one run (guide, Held ZIPs, 0.4.0): the truncated and bad-CRC ZIPs are new,
 # so they may still be copying and stay in Uploads/; an encrypted ZIP is not damaged and is held for review.
 HELD_AT = {"truncated": "Uploads/batch1/S715/a1.zip", "bad_crc": "Uploads/batch1/S716/a1.zip",
            "encrypted": "HELD_FOR_REVIEW/batch1/S717/a1.zip"}

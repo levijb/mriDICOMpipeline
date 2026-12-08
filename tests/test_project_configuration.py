@@ -101,7 +101,7 @@ def test_overlap_check_follows_symbolic_links(tmp_path):
 @pytest.mark.parametrize('slurm, option, workers', [
     (None, None, 1), (None, 3, 3), ('8', None, 4), ('2', None, 2), ('4', 4, 4), ('16', 6, 6)])
 def test_worker_count_defaults_and_slurm_cap(tmp_path, monkeypatch, slurm, option, workers):
-    """README: the default is min(4, SLURM_CPUS_PER_TASK), or one worker outside Slurm."""
+    """Guide: the default is min(4, SLURM_CPUS_PER_TASK), or one worker outside Slurm."""
     monkeypatch.delenv('SLURM_CPUS_PER_TASK', raising=False)
     if slurm is not None:
         monkeypatch.setenv('SLURM_CPUS_PER_TASK', slurm)
@@ -122,7 +122,7 @@ def test_worker_count_defaults_and_slurm_cap(tmp_path, monkeypatch, slurm, optio
     (['--session', 'S001-20260725'], None, 'Invalid session key'),
 ])
 def test_invalid_settings_exit_2_before_anything_is_written(project, monkeypatch, capsys, options, slurm, message):
-    """README: --workers cannot exceed SLURM_CPUS_PER_TASK; every refused setting stops the run at once."""
+    """Guide: --workers cannot exceed SLURM_CPUS_PER_TASK; every refused setting stops the run at once."""
     monkeypatch.delenv('SLURM_CPUS_PER_TASK', raising=False)
     if slurm is not None:
         monkeypatch.setenv('SLURM_CPUS_PER_TASK', slurm)
@@ -135,7 +135,7 @@ def test_invalid_settings_exit_2_before_anything_is_written(project, monkeypatch
 
 
 def test_limit_selects_new_work_after_cache_checks(tmp_path, converter):
-    """README: --limit N selects work after cache checks, so a pilot can reach new scans beyond completed ones."""
+    """Guide: --limit N selects work after cache checks, so a pilot can reach new scans beyond completed ones."""
     root = tmp_path / 'study'
     root.mkdir()
     sessions = [('S001', '20260725'), ('S001', '20260801'), ('S002', '20260725'), ('S002', '20260801'),

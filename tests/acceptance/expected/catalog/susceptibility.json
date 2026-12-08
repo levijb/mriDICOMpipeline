@@ -696,7 +696,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   },
@@ -1123,7 +1123,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   },
@@ -1308,7 +1308,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   }

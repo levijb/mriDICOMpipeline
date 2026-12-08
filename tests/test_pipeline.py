@@ -255,7 +255,7 @@ def test_1000_cached_sessions_do_not_read_scan_contents(project, monkeypatch, ca
 
 
 def test_dry_run_names_the_work_it_would_do(project, tmp_path, converter, caplog):
-    """README: --dry-run plans only; it lists each session it would prepare or convert."""
+    """Guide: --dry-run plans only; it lists each session it would prepare or convert."""
     archive(project, 'S001_20260725.zip', dicom_bytes(tmp_path))
     assert call(project, 'prepare', '--dry-run') == 0
     assert 'WOULD prepare S001/20260725' in caplog.text
