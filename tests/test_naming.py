@@ -110,8 +110,8 @@ def test_re_export_of_a_prepared_study_is_named_alike_and_found_duplicate(projec
     assert call(project, 'prepare') == 0
     again = upload(project, 'batch2/S001/b.zip', objects)
     assert call(project, 'prepare') == 0
-    named = again.with_name('S001_20260725.zip')
-    assert named.exists() and 'S001/20260725_2' not in state(project)['sessions']
+    named = again.with_name('S001_20260725.zip')  # then set aside as a duplicate (0.8.0)
+    assert set_aside_path(project, named, 'DUPLICATES').exists() and 'S001/20260725_2' not in state(project)['sessions']
     assert 'same study as session 20260725' in renames(project)[-1]['note']
 
 

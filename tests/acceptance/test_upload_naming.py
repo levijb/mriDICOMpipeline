@@ -202,8 +202,8 @@ def test_r4_nam_catalog(tmp_path, exam_id):
                     if os.path.exists(os.path.join(n.project.root, "DicomExtracted", "Subjects", "S719")):
                         found.append("two-study ZIP extracted")
                 if exam_id == "NAM-08-REEXPORT-OF-PREPARED-STUDY" and i == 2:
-                    if not os.path.exists(n.path("Uploads/batch2/S707/S707_20261101.zip")):
-                        found.append("the renamed copy did not stay in Uploads")
+                    if not os.path.exists(n.path("DUPLICATES/batch2/S707/S707_20261101.zip")):
+                        found.append("the renamed copy was not set aside in DUPLICATES")
                     log = open(os.path.join(n.project.root, "Reports", "latest_prepare.log"), encoding="utf-8").read()
                     if "DUPLICATE" not in log.upper():
                         found.append("no duplicate reported")

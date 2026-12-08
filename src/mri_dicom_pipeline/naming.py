@@ -13,8 +13,8 @@ is renamed in place before preparation plans its work:
 
 Anything else is held with an issue and left unnamed, and set aside in HELD_FOR_REVIEW or
 CORRUPTED_FILE (prepare.set_aside). Unnamed ZIPs there are read again like those in Uploads, and are
-named in place once they can be. Each rename is appended to Reports/renamed_uploads.csv.
-Preparation then checks every DICOM object as usual.
+named in place once they can be; ZIPs in DUPLICATES are never read. Each rename is appended to
+Reports/renamed_uploads.csv. Preparation then checks every DICOM object as usual.
 """
 
 from __future__ import annotations
@@ -193,12 +193,15 @@ class Facts:
 def follow_moves(cfg, moves):
     """Move the cached facts of ZIPs that planning or a worker set aside after the naming step saved its cache.
 
-    moves: (old path, new path) pairs. A rename keeps the file signature, so the entry still matches.
+    moves: (old path, new path) pairs. A rename keeps the file signature, so the entry still matches. A ZIP set
+    aside in DUPLICATES is never read again, so its facts are dropped.
     """
     facts = Facts(cfg)
     found = [(str(old), str(new)) for old, new in moves if str(old) in facts.data]
     for old, new in found:
-        facts.data[new] = facts.data.pop(old)
+        entry = facts.data.pop(old)
+        if prepare.upload_root(new, cfg) is not None:
+            facts.data[new] = entry
     if found:
         facts.save(prune=False)
 

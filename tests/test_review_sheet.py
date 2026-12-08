@@ -1,6 +1,7 @@
 """The review command end to end with the fake converter: the sheet, and --apply (0.7.0)."""
 import csv
 import hashlib
+from html.parser import HTMLParser
 import io
 import json
 from pathlib import Path
@@ -13,7 +14,7 @@ from pydicom.uid import generate_uid
 import pytest
 
 from mri_dicom_pipeline import __version__, locks, runner
-from mri_dicom_pipeline.review import apply as review_apply, pages, sheet as review_sheet, wording
+from mri_dicom_pipeline.review import apply as review_apply, images, pages, sheet as review_sheet, wording
 from mri_dicom_pipeline.selection import command as selection
 from support import archive_objects, call, child_env
 from test_selection import (FLAIR, T1, convert_sessions, digest, exam, first_study, roles, rows, second_study, select,
@@ -101,6 +102,49 @@ def tree_digest(root, skip=()):
             for p in sorted(Path(root).rglob('*')) if p.is_file() and not any(s in p.parts for s in skip)}
 
 
+class Tables(HTMLParser):
+    """The tables of a page: {'attrs', 'rows'}, each row a list of cells {'tag', 'attrs', 'text', 'imgs'}."""
+    def __init__(self, page):
+        super().__init__(convert_charrefs=True)
+        self.tables, self.cell = [], None
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == 'table':
+            self.tables.append({'attrs': attrs, 'rows': []})
+        elif tag == 'tr':
+            self.tables[-1]['rows'].append([])
+        elif tag in ('td', 'th'):
+            self.cell = {'tag': tag, 'attrs': attrs, 'text': '', 'imgs': []}
+            self.tables[-1]['rows'][-1].append(self.cell)
+        elif tag == 'img':
+            self.imgs = getattr(self, 'imgs', []) + [attrs]
+            if self.cell is not None:
+                self.cell['imgs'].append(attrs)
+
+    def handle_endtag(self, tag):
+        if tag in ('td', 'th'):
+            self.cell = None
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell['text'] += data.replace('\u200b', '')  # the zero-width spaces pages.soft adds
+
+
+def compare_tables(page):
+    return [table for table in Tables(page).tables if 'compare' in table['attrs'].get('class', '')]
+
+
+def candidates_sheet(project, tmp_path, converter, n):
+    """A sheet whose one row has n T1 candidates: series 3 and n - 1 later repeats."""
+    extra = REPEAT + [(11 + i, DESCRIPTION, f'1{i + 3:02d}000', T1) for i in range(1, n - 1)]
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': exam(tmp_path, extra=extra)})
+    assert select(project, tmp_path) == 2
+    assert review(project) == 0
+    return only_sheet(project)
+
+
 # ---- the sheet ----------------------------------------------------------------------------------------------------
 
 def test_sheet_for_a_repeat_review(project, tmp_path, converter, capsys):
@@ -167,6 +211,12 @@ def test_contrast_row_shows_the_timeline_in_minutes(project, tmp_path, converter
     assert sum('first acquired post series' in line for line in lines) == 1
     assert len(re.findall(r'<tr class="marker">', page)) == 1
     assert pages.MARKED in page and pages.UNMARKED not in page
+    # LibreOffice ignores the CSS that tints the row: each of its cells carries the colour itself.
+    [timeline] = [x for x in Tables(page).tables if 'compare' not in x['attrs']['class']]
+    assert timeline['attrs']['border'] == '1'
+    for row in timeline['rows'][1:]:
+        marked = 'first acquired post series' in row[-1]['text']
+        assert all(cell['attrs'].get('bgcolor') == (pages.MARKER_COLOUR if marked else None) for cell in row)
     t1_line = next(line for line in lines if DESCRIPTION in line)
     assert 'T1 A' in t1_line and 'post' not in t1_line
     assert '100500' not in page and not re.search(r'\b\d{1,2}:\d{2}\b', page)  # minutes, never clock times
@@ -290,6 +340,11 @@ def test_changed_files_mark_the_row_out_of_date(project, tmp_path, converter):
     assert decisions(folder) == []
     page = (folder / 'rows/R001.html').read_text(encoding='utf-8')
     assert 'changed since select ran' in page and 'file changed' in page
+    [table] = compare_tables(page)
+    missing = [row[1] for row in table['rows'] if 'file changed' in row[1]['text']]
+    assert len(missing) == len(images.PLANES)  # one grey cell per plane, in place of the image
+    assert all(c['attrs']['class'] == 'missing' and c['attrs']['bgcolor'] == pages.MISSING_COLOUR
+               and int(c['attrs']['height']) > 0 and not c['imgs'] for c in missing)
     assert json.loads((folder / 'sheet.json').read_text())['rows']['R001']['flags'] == ['out_of_date']
 
 
@@ -375,6 +430,81 @@ def test_page_wording_is_the_runbooks():
     given |= set(re.findall(r'^\s*"([a-z_]+)"\)\)', source, re.M))
     assert {'unresolved_tie', 'not_isotropic', 'contrast_unknown', 'too_coarse'} <= given
     assert given - set(wording.REASONS) - wording.CODE_ONLY == set()
+
+
+def test_candidates_stand_side_by_side_in_columns(project, tmp_path, converter):
+    """One comparison table: a label column, then the candidates in letter order; the same fact on one row and
+    the same plane side by side. Only the recommended candidate's column is tinted."""
+    folder = candidates_sheet(project, tmp_path, converter, 3)
+    [line] = decisions(folder)
+    page = (folder / 'rows/R001.html').read_text(encoding='utf-8')
+    [table] = compare_tables(page)
+    head = table['rows'][0]
+    assert [c['text'].split()[0] for c in head[1:]] == ['A', 'B', 'C'] and line['recommended'] == 'C'
+    for row in table['rows']:
+        assert len(row) == 4
+        assert [c['attrs'].get('bgcolor') for c in row[1:]] == [None, None, pages.REC_COLOUR]
+    labels = [row[0]['text'] for row in table['rows'][1:]]
+    assert labels[:3] == ['Series', 'ID', 'Members'] and 'Image type' in labels
+    assert all(x.startswith(images.PLANE_NAMES[p]) for x, p in zip(labels[-3:], images.PLANES))
+    assert 'recommended' in head[3]['text'] and 'recommended' not in head[1]['text'] + head[2]['text']
+
+
+def test_candidate_groups_split_many_candidates_evenly():
+    assert [pages.candidate_groups(n) for n in range(8)] == [[], [1], [2], [3], [2, 2], [3, 2], [3, 3], [3, 2, 2]]
+
+
+@pytest.mark.parametrize('n', [4, 5])
+def test_more_candidates_take_more_tables_with_aligned_columns(project, tmp_path, converter, n):
+    folder = candidates_sheet(project, tmp_path, converter, n)
+    page = (folder / 'rows/R001.html').read_text(encoding='utf-8')
+    tables = compare_tables(page)
+    letters = [[c['text'].split()[0] for c in table['rows'][0][1:]] for table in tables]
+    assert letters == ([['A', 'B'], ['C', 'D']] if n == 4 else [['A', 'B', 'C'], ['D', 'E']])
+    assert 'Candidates A–B' in page or 'Candidates A–C' in page
+    for table in tables:  # equal candidate column widths in every table keep the tables aligned
+        widths = [c['attrs']['width'] for c in table['rows'][0]]
+        assert widths == [f'{pages.LABEL_PERCENT}%'] + [f'{pages.COLUMN_PERCENT}%'] * (len(widths) - 1)
+        assert int(table['attrs']['width'][:-1]) <= 100
+
+
+def test_pages_lay_out_without_css(project, tmp_path, converter):
+    """LibreOffice Writer ignores flex, grid and CSS cell borders: tables and attributes do the layout."""
+    assert not re.search(r'display:\s*(flex|grid)', pages.STYLE)
+    folder = candidates_sheet(project, tmp_path, converter, 3)
+    for text, _ in page_links(folder).values():
+        found = Tables(text)
+        for img in getattr(found, 'imgs', []):
+            assert int(img['width']) > 0 and int(img['height']) > 0, img
+        for table in found.tables:
+            assert table['attrs'].get('border') == '1' and table['attrs']['width'].endswith('%'), table['attrs']
+    [table] = compare_tables((folder / 'rows/R001.html').read_text(encoding='utf-8'))
+    planes = table['rows'][-len(images.PLANES):]
+    for plane, row in zip(images.PLANES, planes):
+        top, bottom, left, right = images.PLANE_LABELS[plane]
+        # images.py draws a plane in one orientation for every candidate: its letters are in the label cell.
+        assert row[0]['text'] == (f'{images.PLANE_NAMES[plane]}{top} top, {bottom} bottom{left} left, {right} '
+                                  'right')
+        assert all(len(cell['imgs']) == 1 for cell in row[1:])
+    for row in table['rows'][1:-len(images.PLANES)]:
+        assert not any(cell['imgs'] for cell in row)  # facts: one label cell and one text cell per candidate
+
+
+def test_row_pages_link_to_their_neighbours_and_the_index(project, tmp_path, converter):
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': exam(tmp_path, extra=REPEAT)})
+    assert select(project, tmp_path) == 2
+    assert review(project, '--warnings', 'contrast_presumed_pre') == 0
+    folder = only_sheet(project)
+    tokens = [d['review_row'] for d in decisions(folder)]
+    assert len(tokens) > 2
+    for i, token in enumerate(tokens):
+        page = (folder / 'rows' / f'{token}.html').read_text(encoding='utf-8')
+        nav = re.search(r'<p class="nav">(.*?)</p>', page).group(1)
+        expected = ([f'{tokens[i - 1]}.html'] if i else []) + ['../index.html'] + \
+            ([f'{tokens[i + 1]}.html'] if i + 1 < len(tokens) else [])
+        assert re.findall(r'href="([^"]+)"', nav) == expected
+        assert all((folder / 'rows' / link).resolve().exists() for link in expected)
+        assert ('← first' in nav) == (i == 0) and ('last →' in nav) == (i + 1 == len(tokens))
 
 
 # ---- --apply --------------------------------------------------------------------------------------------------
@@ -584,6 +714,25 @@ def test_apply_reads_what_excel_saves(project, tmp_path, converter, capsys):
     capsys.readouterr()
     assert apply(first / 'decisions.csv') == 0
     assert '1 already recorded' in capsys.readouterr().out
+
+
+def test_apply_reads_what_calc_saves(project, tmp_path, converter, capsys):
+    """A file as Calc 26 wrote it after keeping the CSV format, comma separated: UTF-8 with no byte order mark,
+    quotes around every text cell, numbers such as the session bare, CRLF."""
+    folder = repeat_sheet(project, tmp_path, converter)
+    [line] = decisions(folder)
+    line = dict(line, action='choose', candidate_id='A', note='vérifié, motion')
+    cells = [value if name == 'session' or value == '' and name not in ('note',) else
+             '"' + value.replace('"', '""') + '"' for name, value in line.items()]
+    header = ','.join(f'"{name}"' for name in line)
+    (folder / 'decisions.csv').write_bytes(f'{header}\r\n{",".join(cells)}\r\n'.encode('utf-8'))
+    assert not (folder / 'decisions.csv').read_bytes().startswith(b'\xef\xbb\xbf')
+    capsys.readouterr()
+    assert apply(folder / 'decisions.csv') == 0
+    assert 'Appended 1 row (choose 1, exclude 0, none 0)' in capsys.readouterr().out
+    [row] = overrides_rows(project / 'selection_overrides.csv')
+    assert (row['session'], row['action'], row['candidate_id'], row['note']) == \
+        ('20260725', 'choose', t1_ids(project)['3'], 'vérifié, motion')
 
 
 def test_review_leaves_every_published_visit_unchanged(project, tmp_path, converter, capsys):

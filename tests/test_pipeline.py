@@ -33,19 +33,21 @@ def test_prepare_incremental_and_suffix(project, tmp_path, monkeypatch):
     assert call(project, 'prepare') == 0
 
 
-def test_duplicates_and_conflicts_are_cached(project, tmp_path, monkeypatch):
+def test_duplicates_are_set_aside_and_conflicts_cached(project, tmp_path, monkeypatch):
+    """A copy of a prepared session (the same archive, or the same objects repacked) is set aside in DUPLICATES
+    (0.8.0); different contents are held, and the hold is cached."""
     data = dicom_bytes(tmp_path)
     archive(project, 'S001_20260725.zip', data)
     assert call(project, 'prepare') == 0
     duplicate = archive(project, 'new_batch/S001_20260725.zip', data)
     assert call(project, 'prepare') == 0
-    assert duplicate.exists()
+    assert not duplicate.exists() and set_aside_path(project, duplicate, 'DUPLICATES').exists()
     repack = project/'DicomUploads/Uploads/repack/S001_20260725.zip'
     repack.parent.mkdir()
     with zipfile.ZipFile(repack, 'w') as z:
         z.writestr('different_wrapper/new_filename', data)
     assert call(project, 'prepare') == 0
-    assert repack.exists()
+    assert not repack.exists() and set_aside_path(project, repack, 'DUPLICATES').exists()
     changed = archive(project, 'conflict/S001_20260725.zip', dicom_bytes(tmp_path, 7))
     assert call(project, 'prepare') == 2
     assert set_aside_path(project, changed).exists()  # held for review, and cached there

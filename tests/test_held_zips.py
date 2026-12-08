@@ -730,3 +730,205 @@ def test_date_mismatch_reason_says_whether_the_dicom_date_is_listed(project, tmp
     assert unlisted_issue(project, old)['reason'] == (
         f'DICOM StudyDate {study_date} is {gap} days from the ZIP-name date 20260725 for S001 (more than the 2-day '
         f'tolerance); correct the ZIP name, or accept it with --accept-date-mismatch SUBJECT/SESSION; {note}')
+
+
+# ---- Duplicates (0.8.0) -----------------------------------------------------------------------------------
+
+def duplicates_path(project, upload_path):
+    """Where prepare sets a copy of a prepared session from Uploads/ aside."""
+    return set_aside_path(project, upload_path, 'DUPLICATES')
+
+
+def prepared(project, tmp_path):
+    """Prepare one session, S001/20260725; returns its objects and its canonical ZIP."""
+    data = objects(tmp_path)
+    upload(project, 'first/S001_20260725.zip', data)
+    assert call(project, 'prepare') == 0
+    return data, project / 'DicomUploads/SubjectsSorted/S001/S001_20260725.zip'
+
+
+def copy_of(canonical, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(canonical, path)
+    return path
+
+
+def prepare_log(project):
+    return (project / 'Reports/latest_prepare.log').read_text(encoding='utf-8')
+
+
+def current_state(project):
+    """The state as the next run loads it: the index plus the journals a killed run left."""
+    return State(project / 'Reports').data
+
+
+def reading(path_parts, monkeypatch):
+    """Make every read of a ZIP below a folder named in path_parts fail."""
+    for module, name in ((fsutil, 'sha256'), (naming, 'zip_facts'), (prepare, 'extract_archive')):
+        original = getattr(module, name)
+
+        def guarded(path, *args, _original=original, **kwargs):
+            if set(path_parts) & set(Path(path).parts):
+                pytest.fail(f'read {path}')
+            return _original(path, *args, **kwargs)
+        monkeypatch.setattr(module, name, guarded)
+
+
+@pytest.mark.parametrize('kind', ['archive', 'content'])
+def test_copy_of_a_prepared_session_is_set_aside_in_duplicates(project, tmp_path, kind):
+    """Byte for byte, or repacked around identical objects: moved to DUPLICATES/, no issue, exit 0."""
+    data, canonical = prepared(project, tmp_path)
+    session = state(project)['sessions'][KEY]
+    copy = project / 'DicomUploads/Uploads/again/sub/S001_20260725.zip'
+    if kind == 'archive':
+        copy_of(canonical, copy)
+    else:
+        zip_at(copy, list(reversed(data)))  # other member order and names: another archive, the same objects
+    assert call(project, 'prepare') == 0
+    moved = duplicates_path(project, copy)
+    assert moved.exists() and not copy.exists()
+    assert not (project / 'DicomUploads/Uploads/again').exists() and (project / 'DicomUploads/Uploads').is_dir()
+    s = state(project)
+    assert s['sessions'][KEY] == session and s['issues'] == {}
+    assert str(copy) not in s['sources'] and str(moved) not in s['sources']
+    log = prepare_log(project)
+    words = 'same archive' if kind == 'archive' else 'same DICOM objects, in another archive,'
+    assert (f'DUPLICATE {KEY}: {words} as the prepared session; moved to DUPLICATES/again/sub/S001_20260725.zip '
+            '(delete it)') in log
+    assert (f"Set aside 1 duplicate in {project / 'DicomUploads/DUPLICATES'} (copies of prepared sessions; delete "
+            "them)\n") in log
+    assert 'Unresolved issues by stage: none' in log
+
+
+def test_two_copies_in_one_run_prepare_one_and_set_the_other_aside(project, tmp_path):
+    data = objects(tmp_path)
+    first, second = (upload(project, f'{name}/S001_20260725.zip', data) for name in ('a', 'b'))
+    assert call(project, 'prepare') == 0
+    assert (project / 'DicomUploads/SubjectsSorted/S001/S001_20260725.zip').exists() and not first.exists()
+    assert duplicates_path(project, second).exists() and not second.exists()
+    assert 'Set aside 1 duplicate in ' in prepare_log(project) and prepare_issues(project) == []
+
+
+def test_cached_duplicate_is_set_aside_without_reading_it(project, tmp_path, monkeypatch):
+    """A name clash keeps a copy where it is, cached and with no issue; once the clash is gone, the copy is set
+    aside from the cache without being read."""
+    _, canonical = prepared(project, tmp_path)
+    copy = copy_of(canonical, project / 'DicomUploads/Uploads/again/S001_20260725.zip')
+    assert call(project, 'prepare') == 0
+    first = duplicates_path(project, copy)
+    assert first.exists()
+    copy_of(canonical, copy)  # a second copy where the first was
+    assert call(project, 'prepare') == 0
+    assert copy.exists() and first.exists()
+    assert prepare_issues(project) == [] and state(project)['sources'][str(copy)]['outcome'] == 'duplicate'
+    log = prepare_log(project)
+    assert 'stays (a ZIP with this name already waits in DUPLICATES): both are copies of the session; delete one' in log
+    assert 'Set aside 0 duplicates in ' in log and '; 1 stays where it is (see the lines above)' in log
+    first.unlink()
+    monkeypatch.setattr(fsutil, 'sha256', fail)
+    monkeypatch.setattr(prepare, 'extract_archive', fail)
+    monkeypatch.setattr(zipfile, 'ZipFile', fail)
+    assert call(project, 'prepare') == 0
+    assert first.exists() and not copy.exists() and not copy.parent.exists()
+    log = prepare_log(project)
+    assert (f'MOVED Uploads/again/S001_20260725.zip -> DUPLICATES/again/S001_20260725.zip (a copy of prepared '
+            f'session {KEY}; delete it)') in log
+    assert 'Set aside 1 duplicate in ' in log
+    s = state(project)
+    assert str(copy) not in s['sources'] and str(first) not in s['sources'] and s['issues'] == {}
+
+
+def test_copy_released_from_held_for_review_is_set_aside(project, tmp_path):
+    """A copy held for an unlisted date turns out to be a duplicate once the date is listed: it moves on from
+    HELD_FOR_REVIEW to DUPLICATES and its issue clears."""
+    data = objects(tmp_path, date='20260810')
+    held = upload(project, 'x/S001_20260810.zip', data)
+    assert call(project, 'prepare') == 2
+    waiting = set_aside_path(project, held)
+    assert waiting.exists() and prepare_issues(project) == [f'prepare:{waiting}']
+    add_roster_row(project, 'S001', '8/10/2026')
+    upload(project, 'y/S001_20260810.zip', data)  # prepared first: Uploads is planned before HELD_FOR_REVIEW
+    assert call(project, 'prepare') == 0
+    assert duplicates_path(project, held).exists() and not waiting.exists()
+    assert prepare_issues(project) == [] and str(waiting) not in state(project)['sources']
+
+
+def test_dry_run_moves_no_duplicate_and_says_where_it_would_go(project, tmp_path, capsys):
+    _, canonical = prepared(project, tmp_path)
+    copies = [copy_of(canonical, project / f'DicomUploads/Uploads/{name}/S001_20260725.zip') for name in 'ab']
+    for copy in copies:
+        copy_of(canonical, duplicates_path(project, copy))  # name clashes keep both where they are, cached
+    assert call(project, 'prepare') == 0
+    assert all(copy.exists() for copy in copies)
+    duplicates_path(project, copies[1]).unlink()
+    before = listing(project / 'DicomUploads')
+    capsys.readouterr()
+    assert call(project, 'prepare', '--dry-run') == 0
+    summary = capsys.readouterr().out.split('DRY RUN SUMMARY', 1)[1]
+    assert listing(project / 'DicomUploads') == before
+    assert '2 of them are copies of prepared sessions: 1 -> DUPLICATES, 1 stay where they are' in summary
+    assert 'DUPLICATES (2: copies of prepared sessions; delete them once set aside)' in summary
+    assert f'\n  S001  {copies[1]}\n        -> DUPLICATES\n' in summary
+    assert f'\n  S001  {copies[0]}\n        stays (a ZIP with this name already waits in DUPLICATES)\n' in summary
+
+
+def test_zip_in_duplicates_is_never_read_and_deleting_it_changes_nothing(project, tmp_path, monkeypatch):
+    """Nothing reads DUPLICATES/, nothing in the state names it, and a copy dropped back into Uploads/ is read
+    like any new upload."""
+    _, canonical = prepared(project, tmp_path)
+    copy = copy_of(canonical, project / 'DicomUploads/Uploads/again/S001_20260725.zip')
+    assert call(project, 'prepare') == 0
+    moved = duplicates_path(project, copy)
+    assert moved.exists()
+    zip_at(folder(project, 'DUPLICATES') / 'y/S002_20260725.zip', objects(tmp_path))  # placed by hand: named
+    zip_at(folder(project, 'DUPLICATES') / 'z/S001/unnamed.zip', objects(tmp_path))  # and unnamed
+    before = state(project)
+    assert not any('DUPLICATES' in key for part in ('sources', 'issues') for key in before[part])
+    with monkeypatch.context() as patch:
+        reading({'DUPLICATES'}, patch)
+        assert call(project, 'prepare') == 0
+        assert {k: state(project)[k] for k in ('sessions', 'issues', 'sources')} == \
+            {k: before[k] for k in ('sessions', 'issues', 'sources')}
+        moved.unlink()
+        assert call(project, 'prepare') == 0
+        assert {k: state(project)[k] for k in ('sessions', 'issues', 'sources')} == \
+            {k: before[k] for k in ('sessions', 'issues', 'sources')}
+    hashed, original = [], fsutil.sha256
+    monkeypatch.setattr(fsutil, 'sha256', lambda path, *a, **k: hashed.append(Path(path)) or original(path, *a, **k))
+    copy_of(canonical, copy)  # dropped back
+    assert call(project, 'prepare') == 0
+    assert hashed == [copy] and moved.exists() and not copy.exists()
+
+
+@pytest.mark.parametrize('found', ['worker', 'cache'])
+def test_kill_right_after_setting_a_duplicate_aside_converges(project, tmp_path, monkeypatch, found):
+    """The state forgets a duplicate before it moves, so a run killed right after the move leaves nothing that
+    names either path, and the next run reads nothing."""
+    _, canonical = prepared(project, tmp_path)
+    copy = copy_of(canonical, project / 'DicomUploads/Uploads/again/S001_20260725.zip')
+    if found == 'cache':
+        clash = copy_of(canonical, duplicates_path(project, copy))
+        assert call(project, 'prepare') == 0  # the clash keeps it in Uploads, cached
+        assert str(copy) in state(project)['sources']
+        clash.unlink()
+    assert run_with_crash(project, 'prepare', 'duplicate-aside') == 137
+    moved = duplicates_path(project, copy)
+    assert moved.exists() and not copy.exists()
+    s = current_state(project)
+    assert str(copy) not in s['sources'] and str(moved) not in s['sources'] and not s['issues']
+    monkeypatch.setattr(fsutil, 'sha256', fail)
+    monkeypatch.setattr(prepare, 'extract_archive', fail)
+    assert call(project, 'prepare') == 0
+    assert moved.exists() and not copy.exists() and prepare_issues(project) == []
+
+
+def test_kill_after_forgetting_a_duplicate_reads_it_once_more(project, tmp_path, monkeypatch):
+    _, canonical = prepared(project, tmp_path)
+    copy = copy_of(canonical, project / 'DicomUploads/Uploads/again/S001_20260725.zip')
+    assert run_with_crash(project, 'prepare', 'duplicate-forgotten') == 137
+    assert copy.exists() and str(copy) not in current_state(project)['sources']
+    hashed, original = [], fsutil.sha256
+    monkeypatch.setattr(fsutil, 'sha256', lambda path, *a, **k: hashed.append(Path(path)) or original(path, *a, **k))
+    assert call(project, 'prepare') == 0
+    assert hashed == [copy] and duplicates_path(project, copy).exists() and not copy.exists()
+    assert prepare_issues(project) == []

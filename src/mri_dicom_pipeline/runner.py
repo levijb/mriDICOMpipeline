@@ -131,7 +131,8 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
     summary["reconciled"] = recovery.reconcile(cfg, phase, state, logger, cfg.dry_run)
     if summary["reconciled"] and not cfg.dry_run:
         logger.info("Resolved %s open operations (interrupted runs or pending cleanups)", summary["reconciled"])
-    moves = []  # (old, new) for each held ZIP set aside in HELD_FOR_REVIEW or CORRUPTED_FILE
+    moves = []  # (old, new) for each ZIP set aside in HELD_FOR_REVIEW, CORRUPTED_FILE or DUPLICATES
+    duplicates = []  # (subject, old, new, where) for each copy of a prepared session in an upload folder
     if phase == "prepare":
         # Unnamed ZIPs in subject folders get their ID_YYYYMMDD name first (owner request, 2026-11-18).
         # Both steps stop between ZIPs at a stop signal (both can read many ZIPs before any work starts).
@@ -140,7 +141,7 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         skip, held, names = naming.name_uploads(cfg, state, ids, pairs, logger, stopper.event, moves, facts)
         named_held = len(held)
         tasks, counts = prepare.plan_prepare(cfg, state, ids, pairs, logger, skip, held, stopper.event, moves,
-                                             facts)
+                                             facts, duplicates)
         counts["held"] += named_held
         if not cfg.dry_run:
             facts.save(prune=not stopper.event.is_set())  # after a stop, the ZIPs not reached keep their entries
@@ -165,7 +166,7 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
             for item in items:
                 logger.info("WOULD %s %s/%s", phase, sid, item[3] if phase == "prepare" else item["label"])
         if phase == "prepare":
-            print(prepare.dry_run_summary(tasks, counts, held, names), flush=True)
+            print(prepare.dry_run_summary(tasks, counts, held, names, duplicates), flush=True)
         return 2 if counts["held"] else 0
     if phase == "convert" and pending and not (Path(cfg.dcm2niix_bin).is_file() or shutil.which(cfg.dcm2niix_bin)):
         raise ValueError("dcm2niix not found; load its module/environment or pass --dcm2niix-bin")
@@ -185,7 +186,21 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         tasks = {}
 
     def accept(event):
-        state.checkpoint(event)
+        stays = False
+        if event["outcome"] == "duplicate":
+            # Set aside in DUPLICATES; record_duplicate saves the event (without the ZIP's cache entry if it moves).
+            source = Path(event["source"]["path"])
+            path, where = prepare.record_duplicate(cfg, state, source, event["source"], moves, event)
+            if path != source:
+                moved.append(str(source))
+            if where != "stays":
+                duplicates.append((event["key"].split("/")[0], source, path, where))
+            kind = {"archive": "same archive", "content": "same DICOM objects, in another archive,"}.get(
+                event.get("duplicate_of"), "same contents")
+            event["note"] = f"{kind} as the prepared session; {prepare.duplicate_note(cfg, source, path, where)}"
+            stays = where.startswith("stays (")  # a person has a copy to delete
+        else:
+            state.checkpoint(event)
         recovery.clear_intents(cfg.reports, event.get("intents", []))
         if event.get("moved_from"):
             moved.append(event["moved_from"])
@@ -195,7 +210,8 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
             moved.append(old)
         outcome = event["outcome"]
         counts[OUTCOME_COUNTERS.get(outcome, "completed")] += 1
-        level = logging.ERROR if outcome in ("failed", "interrupted") else logging.WARNING if outcome == "held" else logging.INFO
+        level = (logging.ERROR if outcome in ("failed", "interrupted")
+                 else logging.WARNING if outcome == "held" or stays else logging.INFO)
         logger.log(level, "%s %s: %s", outcome.upper(), event["key"], event.get("note", "identical archive/content; skipped"))
         if event.get("detail"):
             # Converter verbosity belongs only in the latest detailed log.
@@ -245,6 +261,13 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         except (OSError, ValueError) as e:
             logger.warning("Could not update %s for the ZIPs set aside: %s; their headers are read again when "
                            "needed", cfg.reports / naming.CACHE, e)
+    aside = sum(d[3] == f"-> {prepare.DUPLICATES}" for d in duplicates)
+    if duplicates:
+        stays = len(duplicates) - aside
+        logger.info("Set aside %s duplicate%s in %s (copies of prepared sessions; delete them)%s", aside,
+                    "" if aside == 1 else "s", cfg.uploads / prepare.DUPLICATES,
+                    f"; {stays} stay{'s' if stays == 1 else ''} where {'it is' if stays == 1 else 'they are'} "
+                    "(see the lines above)" if stays else "")
     terminated, interrupted = stopper.signum == signal.SIGTERM, stopper.signum is not None
     unresolved = reports.unresolved(state)
     outcome = ("terminated" if terminated else "interrupted" if interrupted

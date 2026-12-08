@@ -37,7 +37,8 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # whenever a change can alter what select writes (decisions, manifests, exported files, the decision columns
 # of the reports). A release that changes none of these, such as 0.4.0 (prepare only), keeps it. 0.5.0: a
 # structural role folder holds one image (rules.withheld). 0.6.0: rules revision 5 (fewer review choices).
-# 0.7.0 (the review command, which only reads what select wrote) keeps it.
+# 0.7.0 (the review command, which only reads what select wrote) keeps it, and so does 0.8.0 (the review pages and
+# prepare's duplicates).
 SELECTION_RELEASE = "0.6.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
