@@ -5,7 +5,7 @@ Three commands, designed for repeated batches on one allocated compute node:
 acquisition per modality for analysis.
 Python 3.11+ and `pydicom` are required. Conversion also requires `dcm2niix`
 on PATH, or an explicit `--dcm2niix-bin /path/to/dcm2niix`. Linux and Windows
-are supported; macOS is not tested. Operator procedures (first production run,
+are supported; macOS is not tested. Detailed operating procedures (first production run,
 resolving holds, crash recovery, Slurm settings) are in
 [`docs/runbook.md`](docs/runbook.md).
 
