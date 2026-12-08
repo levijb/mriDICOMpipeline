@@ -72,6 +72,10 @@ def main(phase, argv=None):
             # Read-only toward the project: no roster, no lock and no shared log (review/__init__.py).
             from . import review
             return review.run(cfg, stopper)
+        if phase == "cohort":
+            # Read-only too: it reads selection.csv and writes only a new folder in OUTPUT_ROOT/cohort/.
+            from . import cohort
+            return cohort.run(cfg, stopper)
         ids, pairs, roster_warnings = roster.load_roster(cfg.reference, cfg.subject_column, cfg.date_column)
         # A lock on every root the command touches, so commands that share any
         # root exclude each other whatever their project roots (Q13). Dry runs

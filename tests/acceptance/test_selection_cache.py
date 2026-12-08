@@ -239,6 +239,12 @@ def tree(root, extra=(), derived=False):
                                if _sha(os.path.join(dirpath, *i["name"].split("/"))) != i["sha256"]]
                         doc = {"files": [{"name": i["name"], "size": i["size"]} for i in doc["files"]],
                                "self_check_failures": bad}
+                    if name == "selection_run.json" and isinstance(doc, dict):
+                        # select's run record (0.9.0) says when and how its run ran: its time and its END-line counts
+                        # (cache hits, published or unchanged) differ between runs by design (run_id goes with
+                        # RANDOM_KEYS); its options, profile, scope and selection.csv hash must be equal.
+                        doc.pop("written", None)
+                        doc.pop("counts", None)
                     if derived and name == ".pipeline_complete.json" and "selection_sha256" in doc:
                         manifest = next((os.path.join(dirpath, m) for m in ("selection.json", ".selection.json")
                                          if os.path.exists(os.path.join(dirpath, m))), None)

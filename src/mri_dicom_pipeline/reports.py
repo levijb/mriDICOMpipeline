@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 import csv
+import hashlib
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -49,13 +50,16 @@ class Progress:
 
 
 def write_csv(path, rows, fields):
+    """Replace path with a CSV of rows; returns the SHA-256 of the bytes written (select's run record keeps it)."""
     temp = path.with_name(".tmp_" + uuid.uuid4().hex[:12])
     try:
         with temp.open("w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(rows)
+        digest = hashlib.sha256(temp.read_bytes()).hexdigest()
         os.replace(temp, path)
+        return digest
     finally:
         temp.unlink(missing_ok=True)
 

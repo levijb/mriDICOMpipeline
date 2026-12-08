@@ -82,8 +82,10 @@ def test_publish_builds_a_bids_dataset(project, tmp_path, converter):
     assert {'.selection.json', '.pipeline_complete.json', '.inventory.json'} <= set(session)
     files = set(tree(root))
     assert {'participants.tsv', 'dataset_description.json', 'README.md', '.bidsignore', '.bids_export.json',
-            'code/bids_filter_precontrast.json', 'selection.csv', 'selection_volumes.csv',
+            'code/bids_filter_precontrast.json', 'selection.csv', 'selection_volumes.csv', 'selection_run.json',
             'sub-S001/sub-S001_sessions.tsv', 'sub-S001/sub-S001_sessions.json'} <= files
+    # The run record and cohort folders (0.9.0) are not BIDS: listed in .bidsignore's marked block.
+    assert {'selection_run.json', 'cohort/'} <= set((root / '.bidsignore').read_text(encoding='utf-8').splitlines())
     out = root / 'sub-S001/ses-20260725'
     fmap = sidecar(out / f'fmap/{P}_acq-dwi_dir-j_epi.json')
     assert fmap['IntendedFor'] == [f'bids::sub-S001/ses-20260725/dwi/{P}_dwi.nii.gz']

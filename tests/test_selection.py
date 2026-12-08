@@ -16,7 +16,7 @@ import zipfile
 from pydicom.uid import generate_uid
 import pytest
 
-from mri_dicom_pipeline import __version__, convert, fsutil, locks, prepare, runner
+from mri_dicom_pipeline import __version__, convert, fsutil, locks, prepare, reports, runner
 from mri_dicom_pipeline.selection import command as selection, metadata as selection_metadata
 from support import archive_objects, call, mr_series, run_with_crash
 
@@ -103,8 +103,14 @@ def tree(root):
     return sorted(p.relative_to(root).as_posix() for p in Path(root).rglob('*') if p.is_file())
 
 
-def digest(root):
-    return {p: hashlib.sha256((root / p).read_bytes()).hexdigest() for p in tree(root)}
+def digest(root, skip=()):
+    """{path: SHA-256} of every file in root; skip names files to leave out by base name, such as the run record
+    (selection_run.json), which changes at every select run by design."""
+    return {p: hashlib.sha256((root / p).read_bytes()).hexdigest() for p in tree(root)
+            if p.rsplit('/', 1)[-1] not in skip}
+
+
+RECORD = (selection.RUN_RECORD,)
 
 
 def test_select_reports_and_publishes_one_acquisition_per_folder(project, tmp_path, converter):
@@ -718,12 +724,114 @@ def test_an_override_of_a_structural_scan_copies_one_image(project, tmp_path, co
     assert volumes['2']['selected_path'][:-7] + '_Eq_1.nii.gz' in tree(out)
 
 
+# ---- The run record (0.9.0) ----------------------------------------------------------------------------------
+
+def test_select_writes_a_run_record_that_nothing_reads(project, tmp_path, converter, capsys):
+    """selection_run.json follows each selection.csv a run writes: its options, scope, counts and the CSV's SHA-256,
+    with no absolute path. It is no input: with a garbage record or none, every visit stays unchanged, and a dry run
+    writes none."""
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': exam(tmp_path)})
+    ids = project / 'lists/ids.csv'
+    ids.parent.mkdir()
+    ids.write_text('subject_id\nS001\n')
+    args = ('--publish', '--modalities', 'T1,FLAIR', '--subjects', ids)
+    assert select(project, tmp_path, *args) == 0
+    out = project / 'Selected'
+    path = out / selection.RUN_RECORD
+    record = json.loads(path.read_text())
+    assert record['selection_csv'] == {'file': 'selection.csv', 'rows': 2,
+                                       'sha256': hashlib.sha256((out / 'selection.csv').read_bytes()).hexdigest()}
+    assert (record['format'], record['kind'], record['package_version'], record['selector_version']) == \
+        (1, 'select_run', __version__, '0.6.0+rules5')
+    assert (record['complete'], record['publish'], record['layout']) == (True, True, 'selected')
+    assert record['scope'] == {'modalities': ['FLAIR', 'T1'], 'sessions': None,
+                               'subjects': {'file': 'lists/ids.csv', 'in_project': True, 'ids': 1}}
+    assert record['options']['modalities'] == ['T1', 'FLAIR'] and record['subject_column'] == 'subject_id'
+    assert record['profile_file'] == {'file': 'profile.json', 'in_project': False}
+    assert record['profile_sha256'] == rows(out / 'selection.csv')[0]['profile_sha256']
+    assert record['overrides'] == {'file': 'selection_overrides.csv', 'in_project': True, 'default': True,
+                                   'sha256': None, 'visits': 0}
+    assert (record['counts']['evaluated'], record['counts']['published']) == (1, 1)
+    assert record['run_id'] in (project / 'Reports/run_history.csv').read_text()
+    text = path.read_text()
+    for root in (tmp_path, project):
+        assert str(root) not in text and root.as_posix() not in text
+    first, published = (out / 'selection.csv').read_bytes(), digest(out, RECORD)
+    for damage in ('garbage', 'deleted'):
+        if damage == 'garbage':
+            path.write_text('{not json')
+        else:
+            path.unlink()
+        capsys.readouterr()
+        assert select(project, tmp_path, *args) == 0
+        assert 'published=0 unchanged=1 ' in capsys.readouterr().out
+        assert (out / 'selection.csv').read_bytes() == first and digest(out, RECORD) == published
+    path.unlink()
+    assert select(project, tmp_path, *args, '--dry-run') == 0
+    assert not path.exists()
+
+
+def test_run_record_names_files_outside_the_project_by_base_name(project, tmp_path, converter):
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': exam(tmp_path)})
+    ids = tmp_path / 'elsewhere/ids.csv'
+    ids.parent.mkdir()
+    ids.write_text('subject_id\nS001\nS002\n')
+    overrides = tmp_path / 'elsewhere/decisions.csv'
+    overrides.write_text('subject_id,session,role,action,candidate_id\n')
+    assert select(project, tmp_path, '--bids', '--modalities', 'T1', '--subjects', ids, '--session', KEY,
+                  '--overrides', overrides) == 0
+    record = json.loads((project / 'BIDS' / selection.RUN_RECORD).read_text())
+    assert record['scope']['subjects'] == {'file': 'ids.csv', 'in_project': False, 'ids': 2}
+    assert record['scope']['sessions'] == {'count': 1}
+    assert record['overrides'] == {'file': 'decisions.csv', 'in_project': False, 'default': False,
+                                   'sha256': hashlib.sha256(overrides.read_bytes()).hexdigest(), 'visits': 0}
+    assert (record['layout'], record['publish']) == ('bids', False)
+    assert str(tmp_path) not in (project / 'BIDS' / selection.RUN_RECORD).read_text()
+
+
+def test_a_report_that_cannot_be_written_keeps_the_old_record(project, tmp_path, converter, monkeypatch, capsys):
+    """A selection.csv that cannot be replaced leaves the old pair as it was; a record that cannot be written is
+    counted as refused (exit 2), and cohort then finds that the old record does not match."""
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': exam(tmp_path)})
+    assert select(project, tmp_path) == 0
+    out = project / 'Selected'
+    pair = {name: (out / name).read_bytes() for name in ('selection.csv', selection.RUN_RECORD)}
+    write_csv = reports.write_csv
+
+    def held_open(path, data, fields):
+        if path.name == 'selection.csv':
+            raise PermissionError('held open by another program')
+        return write_csv(path, data, fields)
+
+    monkeypatch.setattr(reports, 'write_csv', held_open)
+    assert select(project, tmp_path) == 2
+    assert {name: (out / name).read_bytes() for name in pair} == pair
+    monkeypatch.setattr(reports, 'write_csv', write_csv)
+    (out / 'selection.csv').write_bytes(pair['selection.csv'] + b'\r\n')  # a selection.csv another run wrote
+    atomic_json = fsutil.atomic_json
+
+    def refused(path, data, indent=None):
+        if Path(path).name == selection.RUN_RECORD:
+            raise PermissionError('read-only')
+        return atomic_json(path, data, indent)
+
+    monkeypatch.setattr(fsutil, 'atomic_json', refused)
+    capsys.readouterr()
+    assert select(project, tmp_path) == 2
+    assert 'Could not write' in capsys.readouterr().out
+    assert (out / selection.RUN_RECORD).read_bytes() == pair[selection.RUN_RECORD]
+    (out / 'selection.csv').write_bytes(pair['selection.csv'] + b'\r\n')
+    assert runner.main('cohort', ['--project-root', str(project)]) == 0
+    assert 'WARNING: the run record does not match selection.csv' in capsys.readouterr().out
+
+
 # ---- Upgrading from 0.3.0 (held-ZIP round; 0.4.0 select writes what 0.3.0 wrote) ----------------------
 
 # main at the 0.3.0 release, before the held-ZIP round. CI checks out the full history (fetch-depth 0), as the
 # R4-DST tests need, so there these tests fail instead of skipping when the commit is missing.
 RELEASE_0_3_0 = '827f23c'
 RELEASE_0_7_0 = '508d7de'  # main after PR #7, merged with a merge commit
+RELEASE_0_8_0 = '4cf57d7'  # main after PR #8; the next merge (PR #9) changed only the README
 
 
 def test_selector_version_does_not_follow_the_package_version():
@@ -731,8 +839,9 @@ def test_selector_version_does_not_follow_the_package_version():
     0.3.0+rules4; 0.5.0 changed what select copies (one image per structural folder), 0.5.0+rules4; 0.6.0 brings
     rules revision 5 (fewer review choices), so it is 0.6.0+rules5. 0.7.0 adds the review command, which only reads
     what select wrote, and keeps 0.6.0+rules5, so nothing republishes. 0.8.0 changes the review pages and sets
-    prepare's duplicates aside, and keeps it too."""
-    assert __version__ == '0.8.0'
+    prepare's duplicates aside, and keeps it too. 0.9.0 adds the run record beside the reports and the cohort command,
+    which only reads them, and keeps it too."""
+    assert __version__ == '0.9.0'
     assert selection.SELECTION_RELEASE == '0.6.0'
     assert selection.SELECTOR_VERSION == '0.6.0+rules5'
 
@@ -774,8 +883,9 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
                                                                           monkeypatch, capsys):
     """After the 0.3.0 release prepared, converted and published (both layouts), 0.6.0 hashes no ZIP and converts
     no session. Its manifests name 0.6.0+rules5, so each visit is republished once: every image, sidecar, gradient
-    file and BIDS dataset file keeps its bytes, and the T1 reslice that 0.3.0 copied into T1/ is gone. The next
-    run reports every visit unchanged."""
+    file and BIDS dataset file keeps its bytes (apart from .bidsignore, which gains two lines in 0.9.0), and the T1
+    reslice that 0.3.0 copied into T1/ is gone. The next run reports every visit unchanged; only the run record
+    (0.9.0) is rewritten."""
     env = release_0_3_0(tmp_path)
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path, extra=DERIVED_SERIES[:1]))
@@ -807,7 +917,7 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
     republished = {root: digest(project / root) for root in ('Selected', 'BIDS')}
     # Only the reports, the manifests and the receipts change, and the reslices leave T1/.
     rewritten = ('selection.csv', 'selection_volumes.csv', 'selection.json', '.selection.json',
-                 '.pipeline_complete.json', '.inventory.json')
+                 '.pipeline_complete.json', '.inventory.json', '.bidsignore', selection.RUN_RECORD)
     for root in ('Selected', 'BIDS'):
         kept = {p: h for p, h in published[root].items() if p.rsplit('/', 1)[-1] not in rewritten and p not in reslices}
         now = {p: h for p, h in republished[root].items() if p.rsplit('/', 1)[-1] not in rewritten}
@@ -818,7 +928,8 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
     for layout in ((), ('--bids',)):
         assert select(project, tmp_path, *layout, '--publish') == 0
     assert log_path.read_text(encoding='utf-8')[seen:].count('published=0 unchanged=2 ') == 2
-    assert {root: digest(project / root) for root in ('Selected', 'BIDS')} == republished
+    assert {root: digest(project / root, RECORD) for root in ('Selected', 'BIDS')} == \
+        {root: {p: h for p, h in found.items() if p != selection.RUN_RECORD} for root, found in republished.items()}
 
 
 def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(project, tmp_path, converter,
@@ -862,4 +973,47 @@ def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(pro
     seen = len(log_path.read_text(encoding='utf-8'))
     assert select(project, tmp_path, '--publish') == 0
     assert 'published=0 unchanged=2 ' in log_path.read_text(encoding='utf-8')[seen:]
-    assert digest(project / 'Selected') == published
+    assert digest(project / 'Selected', RECORD) == published
+
+
+def test_upgrade_from_0_8_0_redoes_nothing_and_cohort_reads_its_report(project, tmp_path, converter, monkeypatch,
+                                                                     capsys):
+    """After 0.8.0 prepared, converted and published (both layouts), 0.9.0's cohort reads the selection.csv that
+    0.8.0 wrote, warning that it has no run record and requiring nothing. 0.9.0 then hashes and extracts no ZIP,
+    converts nothing and republishes nothing: each root keeps every file, apart from the new run record and the two
+    lines .bidsignore gains (selection_run.json and cohort/)."""
+    env = old_release(tmp_path, RELEASE_0_8_0, '0.8.0')
+    for name in ('S001_20260725.zip', 'S002_20260725.zip'):
+        archive_objects(project, name, exam(tmp_path))
+    profile = write_profile(tmp_path)
+    run_release(env, tmp_path, 'prepare', project)
+    run_release(env, tmp_path, 'convert', project, '--dcm2niix-bin', converter)
+    run_release(env, tmp_path, 'select', project, '--profile', profile, '--publish')
+    run_release(env, tmp_path, 'select', project, '--profile', profile, '--bids', '--publish')
+    published = {root: digest(project / root) for root in ('Selected', 'BIDS')}
+    assert not (project / 'Selected' / selection.RUN_RECORD).exists()
+    capsys.readouterr()
+    assert runner.main('cohort', ['--project-root', str(project)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith('WARNING: no run record (selection_run.json)')
+    assert 'no modality required (no run record)' in out and '2 qualify now' in out
+    assert 'no prepare or convert work (by the file time)' in out
+    monkeypatch.setattr(fsutil, 'sha256', lambda *args, **kwargs: pytest.fail('0.9.0 hashed a ZIP'))
+    monkeypatch.setattr(prepare, 'extract_archive', lambda *args, **kwargs: pytest.fail('0.9.0 read a ZIP'))
+    assert call(project, 'prepare') == 0
+    monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.9.0 converted a session'))
+    assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
+    log_path = project / 'Reports/pipeline.log'
+    seen = len(log_path.read_text(encoding='utf-8'))
+    for layout in ((), ('--bids',)):
+        assert select(project, tmp_path, *layout, '--publish') == 0
+    assert log_path.read_text(encoding='utf-8')[seen:].count('published=0 unchanged=2 ') == 2
+    now = {root: {p: h for p, h in digest(project / root, RECORD + ('.bidsignore',)).items()
+                  if not p.startswith('cohort/')} for root in ('Selected', 'BIDS')}
+    assert now == {root: {p: h for p, h in found.items() if p != '.bidsignore'} for root, found in published.items()}
+    assert all((project / root / selection.RUN_RECORD).is_file() for root in ('Selected', 'BIDS'))
+    lines = set((project / 'BIDS/.bidsignore').read_text(encoding='utf-8').splitlines())
+    assert {'selection_run.json', 'cohort/'} <= lines
+    capsys.readouterr()
+    assert runner.main('cohort', ['--project-root', str(project)]) == 0
+    assert 'WARNING' not in capsys.readouterr().out

@@ -33,13 +33,15 @@ def retry_locked(action):
             delay = min(delay * 2, 1.0)
 
 
-def atomic_json(path, data):
+def atomic_json(path, data, indent=None):
+    """Write JSON through a temporary file, fsync and replace; compact unless indent is given (files people read)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(".tmp_" + uuid.uuid4().hex[:12])
     try:
         with temp.open("w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+            json.dump(data, f, ensure_ascii=True, separators=(",", ": ") if indent else (",", ":"), indent=indent,
+                      allow_nan=False)
             f.flush()
             os.fsync(f.fileno())
         retry_locked(lambda: os.replace(temp, path))
