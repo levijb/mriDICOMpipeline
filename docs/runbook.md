@@ -1,7 +1,7 @@
 # Operator runbook
 
-Procedures for running `mri-dicom-pipeline` on study data. The README
-describes the commands and reports.
+Procedures for running `mri-dicom-pipeline` on study data. The user guide,
+[`docs/guide.md`](guide.md), describes the commands and reports.
 
 Every command prints where its logs and reports are. Start with
 `Reports/pipeline.log`, then `Reports/issues.csv`. Exit code 0 means nothing
@@ -27,7 +27,8 @@ line says whose they are, for example
     where they are prepared in place. Unnamed ZIPs (any file name) go in a
     folder named after their subject below `Uploads/`, for example
     `Uploads/11_133_upload/S001/`; `prepare` names them from that folder and
-    their DICOM StudyDate (README, "Unnamed ZIPs in subject folders").
+    their DICOM StudyDate (guide,
+    ["Unnamed ZIPs in subject folders"](guide.md#unnamed-zips-in-subject-folders)).
 4.  Preview: `mri-dicom-pipeline prepare --dry-run`. The dry run lists what
     it would do, including each `WOULD RENAME` for an unnamed ZIP, and writes
     nothing. It ends with a `DRY RUN SUMMARY`: read its `HELD` list (each
@@ -272,7 +273,8 @@ mri-dicom-pipeline select --publish --subjects project_ids.csv --output-root /da
 another subject list are left as they are. Only the selected scans are
 copied; `--extras` also copies the others into `OTHER/<modality>/`.
 
-Narrow the selection with the options in the README ("Scan selection"), for
+Narrow the selection with the options in the guide
+(["Scan selection"](guide.md#scan-selection)), for
 example a project that needs 1 mm isotropic 3D T1 and FLAIR from 3 T
 scanners, in sessions that have both:
 

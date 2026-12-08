@@ -1,6 +1,6 @@
 """TG-PUB: publication and recovery (plan section 5, TG-PUB; R-PUB-1 to R-PUB-5).
 
-Tier 2 projects (the tier 2 converter). Expected values: README "Scan selection", the runbook,
+Tier 2 projects (the tier 2 converter). Expected values: guide "Scan selection", the runbook,
 scan-selection.md 7.5 and the BIDS design 5.3 (P); SHA-256 values are computed here (C).
 Crash points: helpers/crash.py (plan 3.3); a crash test whose marker is missing is an error, not a
 result.

@@ -1,6 +1,6 @@
 {
  "catalog": "naming",
- "description": "Naming of unnamed upload ZIPs and the header date check (TG-NAM, R-NAM-1 to R-NAM-9). Each session is one ZIP holding one small 2D series (16 x 16 x 10). 'upload_path' and every path in an expected outcome is relative to DicomUploads/. A session label 'held' means the ZIP is expected to stay unnamed. 'steps' lists the prepare runs a test makes, in order; 'zip' fields name sessions by label or by their 'key'. 'corrupt' asks the test to damage the ZIP after building it. All expectations are policy (P only, oracle rule 2). From 0.4.0 a held ZIP is set aside with its path relative to Uploads/ kept: in HELD_FOR_REVIEW/ (held for a person), in CORRUPTED_FILE/ (damaged and unchanged for an hour), or still in Uploads/ (damaged and new, so possibly still copying; a symbolic link). 'held' lists where each held ZIP is then (README, Held ZIPs).",
+ "description": "Naming of unnamed upload ZIPs and the header date check (TG-NAM, R-NAM-1 to R-NAM-9). Each session is one ZIP holding one small 2D series (16 x 16 x 10). 'upload_path' and every path in an expected outcome is relative to DicomUploads/. A session label 'held' means the ZIP is expected to stay unnamed. 'steps' lists the prepare runs a test makes, in order; 'zip' fields name sessions by label or by their 'key'. 'corrupt' asks the test to damage the ZIP after building it. All expectations are policy (P only, oracle rule 2). From 0.4.0 a held ZIP is set aside with its path relative to Uploads/ kept: in HELD_FOR_REVIEW/ (held for a person), in CORRUPTED_FILE/ (damaged and unchanged for an hour), or still in Uploads/ (damaged and new, so possibly still copying; a symbolic link). 'held' lists where each held ZIP is then (guide, Held ZIPs).",
  "protocols_from": [
   "structural"
  ],
@@ -10,9 +10,9 @@
   "UN-3": "upload-naming.md rule 3 (suffix)",
   "UN-4": "upload-naming.md rule 4 (rename and log)",
   "UN-5": "upload-naming.md rule 5 (holds and cache)",
-  "README-UNNAMED": "README, Unnamed ZIPs in subject folders",
-  "README-DATES": "README, Uploads and canonical ZIPs (header date check)",
-  "README-MULTI": "README, Uploads and canonical ZIPs (multi-study ZIPs)"
+  "README-UNNAMED": "guide, Unnamed ZIPs in subject folders",
+  "README-DATES": "guide, Uploads and canonical ZIPs (header date check)",
+  "README-MULTI": "guide, Uploads and canonical ZIPs (multi-study ZIPs)"
  },
  "protocols": {
   "NAM_SMALL": {
@@ -91,7 +91,7 @@
       "held": []
      },
      "oracle": "P",
-     "source": "upload-naming.md rules 1-2, 4; README Unnamed ZIPs"
+     "source": "upload-naming.md rules 1-2, 4; guide Unnamed ZIPs"
     },
     "R-NAM-4": {
      "outcome": {
@@ -509,7 +509,7 @@
       }
      },
      "oracle": "P",
-     "source": "upload-naming.md rule 3 (a shared study takes that name); README Fast repeated runs (a differently packaged ZIP with the same contents is skipped)"
+     "source": "upload-naming.md rule 3 (a shared study takes that name); guide Fast repeated runs (a differently packaged ZIP with the same contents is skipped)"
     }
    }
   },
@@ -774,7 +774,7 @@
       "zip_sha256_unchanged": true
      },
      "oracle": "P",
-     "source": "upload-naming.md rule 1 (never directly in Uploads/); README (an unparseable name is held)"
+     "source": "upload-naming.md rule 1 (never directly in Uploads/); guide (an unparseable name is held)"
     }
    }
   },
@@ -1002,7 +1002,7 @@
       }
      },
      "oracle": "P",
-     "source": "upload-naming.md rule 5 (a damaged or encrypted ZIP is held); README (a partly copied ZIP is retried once its size or time changes)"
+     "source": "upload-naming.md rule 5 (a damaged or encrypted ZIP is held); guide (a partly copied ZIP is retried once its size or time changes)"
     }
    }
   },
@@ -1057,7 +1057,7 @@
       "not_in_SubjectsSorted_extracted": true
      },
      "oracle": "P",
-     "source": "upload-naming.md rule 2 (preparation's multi-study check still applies); README (a ZIP holding more than one study is held)"
+     "source": "upload-naming.md rule 2 (preparation's multi-study check still applies); guide (a ZIP holding more than one study is held)"
     }
    }
   },
@@ -1103,7 +1103,7 @@
       "rule": "held exactly when |gap| > tolerance; a nonblocking date: warning exactly when 0 < |gap| <= tolerance; nothing when gap = 0"
      },
      "oracle": "P",
-     "source": "README, header date check (symmetric in sign; with tolerance 0 every difference is held)"
+     "source": "guide, header date check (symmetric in sign; with tolerance 0 every difference is held)"
     }
    }
   }

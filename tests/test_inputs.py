@@ -159,7 +159,7 @@ def write_unusable_zip(path, kind, tmp_path):
 @pytest.mark.parametrize('kind', ['zero-bytes', 'empty-archive', 'only-folders', 'only-viewer-files',
                                   'only-a-nested-zip'])
 def test_zip_without_dicom_objects_fails_and_is_retried_when_replaced(project, tmp_path, kind):
-    """README: a ZIP that cannot be accepted stays where it is, with an issue; nested ZIPs are not opened."""
+    """Guide: a ZIP that cannot be accepted stays where it is, with an issue; nested ZIPs are not opened."""
     upload = project / 'DicomUploads/Uploads/S001_20260725.zip'
     upload.parent.mkdir(parents=True)
     write_unusable_zip(upload, kind, tmp_path)
@@ -181,7 +181,7 @@ def test_zip_without_dicom_objects_fails_and_is_retried_when_replaced(project, t
 @pytest.mark.parametrize('compression', [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED], ids=['stored', 'deflated'])
 @pytest.mark.parametrize('rows', [2, 64], ids=['small-object', 'object-larger-than-the-read-buffer'])
 def test_member_with_bad_crc_fails_the_zip(project, tmp_path, compression, rows):
-    """README: ZIP members are streamed to completion to check their CRCs (plan B-02, gap G-04).
+    """Guide: ZIP members are streamed to completion to check their CRCs (plan B-02, gap G-04).
 
     The damage is in the pixel data, past everything the header reader looks
     at. The member path carries a name, which must stay out of the reports
@@ -200,7 +200,7 @@ def test_member_with_bad_crc_fails_the_zip(project, tmp_path, compression, rows)
 
 
 def test_image_shorter_than_its_declared_size_fails_the_zip(project, tmp_path):
-    """README: obviously short uncompressed image objects are rejected."""
+    """Guide: obviously short uncompressed image objects are rejected."""
     upload = archive(project, 'S001_20260725.zip', dicom_bytes(tmp_path, rows=64, columns=64, pixel_count=16))
     assert call(project, 'prepare') == 2
     assert upload.exists() and not (project / EXTRACTED).exists()
@@ -209,7 +209,7 @@ def test_image_shorter_than_its_declared_size_fails_the_zip(project, tmp_path):
 
 
 def test_extraction_folder_without_a_receipt_is_never_replaced(project, tmp_path):
-    """README: the commands refuse to overwrite session directories that lack the ownership receipt (plan F-08)."""
+    """Guide: the commands refuse to overwrite session directories that lack the ownership receipt (plan F-08)."""
     foreign = project / EXTRACTED / 'someone_elses_file.txt'
     foreign.parent.mkdir(parents=True)
     foreign.write_text('not made by the pipeline')
@@ -253,7 +253,7 @@ def test_sorted_zip_differing_from_its_canonical_path_by_case_is_cached(project,
 
 
 def test_unlisted_date_needs_the_option_on_both_commands(project, tmp_path, converter, monkeypatch):
-    """README: for an unlisted date of a known ID, pass --allow-unlisted-dates to both commands."""
+    """Guide: for an unlisted date of a known ID, pass --allow-unlisted-dates to both commands."""
     upload = archive(project, 'S001_20260802.zip', dicom_bytes(tmp_path, fields={'StudyDate': '20260802'}))
     assert call(project, 'prepare') == 2
     assert set_aside_path(project, upload).exists() and not state(project)['sessions']
@@ -268,7 +268,7 @@ def test_unlisted_date_needs_the_option_on_both_commands(project, tmp_path, conv
 
 
 def test_removed_roster_row_is_flagged_by_convert_not_by_prepare(project, tmp_path, converter, monkeypatch):
-    """README: prepare checks the reference only for ZIPs it works on; convert checks every session again."""
+    """Guide: prepare checks the reference only for ZIPs it works on; convert checks every session again."""
     archive(project, 'S002_20260725.zip', dicom_bytes(tmp_path))
     assert call(project, 'prepare') == 0
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
@@ -462,7 +462,7 @@ def test_days_apart_table(header_dates, name_date, gap):
     ids=['2-before', '3-before', '4-before', '2-after', '3-after', '4-after', 'tolerance-4-ok', 'tolerance-4-held',
          'tolerance-0'])
 def test_date_hold_starts_past_the_tolerance_in_either_direction(project, tmp_path, study_date, tolerance, held):
-    """README: a StudyDate more than --date-tolerance days (default 2) from the ZIP-name date holds the ZIP."""
+    """Guide: a StudyDate more than --date-tolerance days (default 2) from the ZIP-name date holds the ZIP."""
     upload = archive(project, 'S001_20260725.zip', dicom_bytes(tmp_path, fields={'StudyDate': study_date}))
     option = [] if tolerance is None else ['--date-tolerance', tolerance]
     assert call(project, 'prepare', *option) == (2 if held else 0)
@@ -734,7 +734,7 @@ def test_canonical_zip_renamed_in_letter_case_stays_cached(project, tmp_path, mo
 # ---- Round 2: member names, DICOMDIR, changing uploads, missing UIDs (plan B-08, B-10, B-13, C-01) ----
 
 def test_member_names_never_become_paths(project, tmp_path):
-    """README: member paths are never used as destination paths; every object gets a numbered name (B-08)."""
+    """Guide: member paths are never used as destination paths; every object gets a numbered name (B-08)."""
     study = generate_uid()
     names = ['/abs/IM1', 'C:/drive/IM2', '//server/share/IM3', '../../escape/IM4', 'back\\slash\\IM5', 'dup/IM6',
              'dup/IM6', 'L' * 300, 'IMe_7xx']
@@ -757,7 +757,7 @@ def test_member_names_never_become_paths(project, tmp_path):
 
 
 def test_dicomdir_and_viewer_copies_are_omitted(project, tmp_path):
-    """README: DICOMDIR and viewer folders are omitted; extensions in the skip list are omitted (B-10)."""
+    """Guide: DICOMDIR and viewer folders are omitted; extensions in the skip list are omitted (B-10)."""
     import pydicom
     from pydicom.fileset import FileSet
     study = generate_uid()
@@ -777,7 +777,7 @@ def test_dicomdir_and_viewer_copies_are_omitted(project, tmp_path):
 
 @pytest.mark.parametrize('when', ['hashing', 'extraction', 'move'])
 def test_zip_changing_while_processed_fails_then_retries(project, tmp_path, monkeypatch, when):
-    """README: a partly copied ZIP fails and is retried when complete; here its time changes mid-run (B-13)."""
+    """Guide: a partly copied ZIP fails and is retried when complete; here its time changes mid-run (B-13)."""
     upload = archive(project, 'S001_20260725.zip', dicom_bytes(tmp_path))
 
     def bump():
@@ -865,7 +865,7 @@ def test_extraction_that_does_not_match_the_zip_is_held(project, tmp_path):
 
 
 def test_audit_finds_an_object_edited_in_place(project, tmp_path, converter):
-    """README: --audit hashes cached outputs; an extracted object edited in place is found and extracted again."""
+    """Guide: --audit hashes cached outputs; an extracted object edited in place is found and extracted again."""
     prepared(project, tmp_path)
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
     edited = next((project / EXTRACTED / 'dicom').iterdir())

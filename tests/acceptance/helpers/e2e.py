@@ -2,7 +2,7 @@
 expected outcomes (phase 2 helper for TG-IDN, TG-LNK, TG-CON, TG-RNK, TG-REV, TG-VIS, TG-HDR).
 
 Commands run in child processes (helpers.project). `select`'s reports are read as its documented
-interface (README "Scan selection"; scan-selection.md 7.3 and 7.4): `selection.csv`,
+interface (guide "Scan selection"; scan-selection.md 7.3 and 7.4): `selection.csv`,
 `selection_volumes.csv`, the header cache and the published folders.
 
 A report row is tied to its catalog series through the published sidecar's `source_series_key`,

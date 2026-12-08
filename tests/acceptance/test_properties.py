@@ -23,7 +23,7 @@ from helpers import e2e  # noqa: E402
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{n}" for p in ("COM", "LPT") for n in range(10)}
 
-# README: IDs are letters, digits, hyphens and underscores; read here as runs of letters and digits
+# Guide: IDs are letters, digits, hyphens and underscores; read here as runs of letters and digits
 # joined by single hyphens or underscores (no leading, trailing or doubled separator).
 ids = st.from_regex(r"[A-Za-z0-9]{1,8}([-_][A-Za-z0-9]{1,6}){0,2}", fullmatch=True).filter(
     lambda s: s.upper() not in RESERVED)

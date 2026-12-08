@@ -7,7 +7,7 @@
  ],
  "sources": {
   "SS-7.2-VIS": "scan-selection.md 7.2, Visits",
-  "README-VIS": "README, Scan selection (visits)"
+  "README-VIS": "guide, Scan selection (visits)"
  },
  "exams": [
   {
@@ -242,7 +242,7 @@
       "rows_per_role": 1
      },
      "oracle": "P",
-     "source": "README Scan selection; scan-selection.md 7.2"
+     "source": "guide Scan selection; scan-selection.md 7.2"
     },
     "R-RNK-3": {
      "outcome": {
@@ -298,7 +298,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   },
@@ -562,7 +562,7 @@
       "exit_code": 2
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    },
    "owner_decisions": [
@@ -703,7 +703,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection (not yet converted is not attention)"
+     "source": "guide Scan selection (not yet converted is not attention)"
     }
    }
   },
@@ -940,7 +940,7 @@
       "exit_code": 2
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   }

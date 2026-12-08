@@ -1,6 +1,6 @@
 """TG-VIS: visits (plan section 5, TG-VIS; R-VIS-1 to R-VIS-4).
 
-Tier 2 (the tier 2 converter): catalog visits.json. Expected values: README "Scan selection"
+Tier 2 (the tier 2 converter): catalog visits.json. Expected values: guide "Scan selection"
 (sessions on one date are one visit) and scan-selection.md 7.2 (P); the timeline offsets are
 computed independently here (C): each later session's times move by k x 86,400 s and its series
 numbers by k x 1,000,000, k being its position within the date.

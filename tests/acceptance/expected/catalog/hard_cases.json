@@ -9,7 +9,7 @@
   "SS-2.2-2": "scan-selection.md 2.2, finding 2 (Siemens XA classic exports)",
   "SS-5.5": "scan-selection.md 5.5 (acquisition identity, echoes, duplicates)",
   "SS-5.7": "scan-selection.md 5.7 (contrast rules)",
-  "README-FS": "README, Scan selection requirement table (field-strength option)",
+  "README-FS": "guide, Scan selection requirement table (field-strength option)",
   "PLAN-3.2": "round 4 plan 3.2 (sentinels and planted values)"
  },
  "protocols": {
@@ -670,7 +670,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   },
@@ -832,7 +832,7 @@
       ]
      },
      "oracle": "P",
-     "source": "README Scan selection (review leaves the folder empty)"
+     "source": "guide Scan selection (review leaves the folder empty)"
     },
     "R-RNK-6": {
      "outcome": {
@@ -855,7 +855,7 @@
       "exit_code": 2
      },
      "oracle": "P",
-     "source": "README Scan selection (exit 2 when a role needs review)"
+     "source": "guide Scan selection (exit 2 when a role needs review)"
     }
    }
   },
@@ -1020,7 +1020,7 @@
       "exit_code": 2
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   },
@@ -1135,7 +1135,7 @@
       "exit_code": 2
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   },
@@ -1350,7 +1350,7 @@
       "exit_code": 2
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   },
@@ -1515,7 +1515,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   },
@@ -1677,7 +1677,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection; owner decision 2026-11-24 (HC-07)"
+     "source": "guide Scan selection; owner decision 2026-11-24 (HC-07)"
     },
     "R-RNK-4": {
      "outcome": {
@@ -1705,7 +1705,7 @@
       }
      },
      "oracle": "P",
-     "source": "README Scan selection (a missing acquisition matrix gives native_unknown review; 2.89 counts as 3); scan-selection.md 7.1"
+     "source": "guide Scan selection (a missing acquisition matrix gives native_unknown review; 2.89 counts as 3); scan-selection.md 7.1"
     }
    },
    "owner_decisions": [
@@ -1882,7 +1882,7 @@
       "exit_code": 2
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    },
    "owner_decisions": [
@@ -2045,7 +2045,7 @@
       "exit_code": 2
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   },
@@ -2154,7 +2154,7 @@
       "desc_tokens_within_vocabulary": true
      },
      "oracle": "P",
-     "source": "scan-selection.md D6; README Privacy; plan 3.2"
+     "source": "scan-selection.md D6; guide Privacy; plan 3.2"
     },
     "R-PRV-6": {
      "outcome": {
@@ -2362,7 +2362,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection (exit 0 when no role needs review)"
+     "source": "guide Scan selection (exit 0 when no role needs review)"
     }
    }
   }

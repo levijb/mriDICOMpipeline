@@ -1,9 +1,10 @@
-# README checklist (Goal 7)
+# README and guide checklist (Goal 7)
 
-Each guarantee the README makes, and the test or deployment check that
-establishes it. Review this list whenever the README changes.
+Each guarantee the README and the user guide ([`guide.md`](guide.md)) make,
+and the test or deployment check that establishes it. Review this list
+whenever either of them changes.
 
-| README guarantee | Evidence |
+| Guarantee | Evidence |
 |---|---|
 | Python 3.11+, Linux and Windows | CI `test` job (Python 3.11-3.15, ubuntu-latest and windows-latest) |
 | Case-only duplicate roster IDs are ignored with a warning | `test_roster.py::test_case_only_id_collision_ignored_with_warning` |

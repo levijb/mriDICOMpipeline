@@ -2105,7 +2105,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection (exit 0 when nothing needs attention)"
+     "source": "guide Scan selection (exit 0 when nothing needs attention)"
     }
    }
   },
@@ -2464,7 +2464,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    },
    "owner_decisions": [
@@ -2918,7 +2918,7 @@
       }
      },
      "oracle": "P",
-     "source": "README Scan selection requirement table; scan-selection.md 7.1 (--3d-only), 10.1 case 16"
+     "source": "guide Scan selection requirement table; scan-selection.md 7.1 (--3d-only), 10.1 case 16"
     },
     "R-RNK-6": {
      "outcome": {
@@ -2957,7 +2957,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   },
@@ -3618,7 +3618,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection"
+     "source": "guide Scan selection"
     }
    }
   }

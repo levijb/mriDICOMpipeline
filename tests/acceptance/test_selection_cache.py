@@ -1,6 +1,6 @@
 """TG-CAC: the selection cache and determinism (plan section 5, TG-CAC; R-CAC-1 to R-CAC-5).
 
-Tier 2 projects (the tier 2 converter), and tier 3 for R4-CAC-04. Expected values: README
+Tier 2 projects (the tier 2 converter), and tier 3 for R4-CAC-04. Expected values: guide
 "Scan selection" and scan-selection.md 7.3, 7.4 and 10.1 case 40 (P). R4-CAC-01 counts file
 opens in a child process that runs `mri_dicom_pipeline.cli.main(argv)` with open() wrapped
 (plan section 1, "Instrumented in-process runs").
@@ -158,7 +158,7 @@ def test_r4_cac_02_extraction_content_key_rebuilds(cac_project, tmp_path):
 
     Deviation from the plan's procedure, recorded in R4_GATES.md: a supported command cannot change an
     accepted session's extraction content (prepare holds a changed canonical ZIP: "Accepted canonical
-    ZIP changed ... upload the new export as a new _N session", README), so the key is made to differ
+    ZIP changed ... upload the new export as a new _N session", guide), so the key is made to differ
     in the cache file instead, as for cache_version."""
     conv = cac_project
     path = _cache_path(conv)
@@ -178,7 +178,7 @@ def test_r4_cac_02_extraction_content_key_rebuilds(cac_project, tmp_path):
 
 def test_r4_cac_02_changed_canonical_zip_is_held(tmp_path):
     """The supported path for new content: a changed accepted ZIP is held by prepare (exit 2) and the
-    session, its outputs and the selection cache stay as they were (README "Fast repeated runs")."""
+    session, its outputs and the selection cache stay as they were (guide "Fast repeated runs")."""
     conv = e2e.build(tmp_path / "b", "structural", "STR-03-SIEMENS-ESPREE-2D", "fake")
     conv.select(tmp_path / "o0")
     path = _cache_path(conv)

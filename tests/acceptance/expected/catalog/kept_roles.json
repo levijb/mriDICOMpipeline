@@ -371,7 +371,7 @@
       "exit_code": 0
      },
      "oracle": "P",
-     "source": "README Scan selection; 10.1 case 34 (exit unaffected)"
+     "source": "guide Scan selection; 10.1 case 34 (exit unaffected)"
     }
    }
   }
