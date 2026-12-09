@@ -251,6 +251,48 @@ they are too.
   A plain `convert` leaves it; convert it again with
   `mri-dicom-pipeline convert --force-reconvert --session S001/20260725`.
 
+## Summarizing the study
+
+`summarize` describes every converted visit, with plots: which modalities
+the visits have, scan quality, protocols, years and scanners (guide,
+["Summarizing the study"](guide.md#summarizing-the-study)). It needs no
+`select`, so run it after each `convert`.
+
+The plots need matplotlib, the `plots` extra. Install it once in the
+environment, from the clone, while no job runs:
+
+```bash
+cd /path/to/clone && git pull --ff-only && "/path/to/venv/bin/python" -m pip install ".[plots]"
+```
+
+Without it, `summarize` writes its text and tables and says
+`plots skipped: install mri-dicom-pipeline[plots]`.
+
+Chain it after the `convert` job as a light one-CPU job. `sbatch --wrap`
+runs under `/bin/sh`, which has no `source`, so call the program by its path
+in the environment. `convert` exits 2 while any held ZIP waits, so
+`summarize` waits with `afterany`, not `afterok`:
+
+```bash
+jid=$(sbatch --parsable --job-name=convert --cpus-per-task=4 --output=%x_%j.out \
+    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" convert --project-root /path/to/study --dcm2niix-bin /path/to/dcm2niix')
+sbatch --job-name=summarize --constraint=cpu2mem8a --cpus-per-task=1 --output=%x_%j.out \
+    --dependency=afterany:${jid%%;*} \
+    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" summarize --project-root /path/to/study'
+```
+
+Give the `convert` job your usual settings. `summarize` waits for `select`'s
+lock, so it is refused while a `prepare`, `convert` or `select` runs: start
+it after them. The summary is in `summarize_<job id>.out` and in
+`/path/to/study/Reports/summary/<date_time>/`, with `summary.txt`, the plots
+in `plots/` and their numbers in `tables/`. The whole folder holds counts
+only, so it can be shared. `--modalities all` describes every modality
+present; the default is T1 and FLAIR.
+
+The first run reads every converted session's DICOM headers, about as long
+as a first `select` (about 2 hours for 700 sessions). It fills `select`'s
+header cache as it goes, so later runs, and the next `select`, take minutes.
+
 ## Choosing scans with select
 
 Run `select` on converted sessions, first without publishing:
@@ -570,6 +612,15 @@ sbatch --job-name=publish_cohort --constraint=cpu2mem8a --cpus-per-task=1 --outp
     --wrap '"/path/to/venv/bin/mri-dicom-pipeline" select --publish --project-root /path/to/study --output-root /path/to/final --modalities T1 --3d-only --max-voxel-mm 1.2 --complete-only --subjects /path/to/explore_t1_3d/cohort/<date_time>/cohort_subjects.csv'
 ```
 
+With the `plots` extra installed (see "Summarizing the study"), each
+`cohort` run also writes its plots to `cohort/<date_time>/plots/`: the
+subject timelines (`timelines.pdf`, 30 subjects a page, each labelled by its
+row in `subjects.csv`), an overview of every subject, the funnel of the
+criteria, how many subjects qualify as the minimum span grows, the gaps
+between visits, and `summarize`'s plots over the chosen scans. Their numbers
+are in `tables/`; plots and tables hold counts only. `--plot-modalities`
+picks the timeline cells (at most 4), and `--no-plots` draws nothing.
+
 This publishes every qualifying visit of the listed subjects, not only the
 visits of each subject's chain. If the summary warns that `selection.csv` may
 be out of date (after `prepare`, `convert` or `review --apply`), run the
@@ -621,6 +672,16 @@ If the state folder is lost entirely, or a run points at the wrong
 published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
+
+## Upgrading to 0.10.0
+
+0.10.0 adds the `summarize` command and the plots of `summarize` and
+`cohort` (see "Summarizing the study"). Install it with the `plots` extra,
+as shown there, and run the usual commands: nothing is extracted, converted
+or published again, and `select --publish` reports every visit `unchanged`
+(`selector_version` stays `0.6.0+rules5`). The header cache `select` filled
+is `summarize`'s too, so the first `summarize` reads only the sessions
+converted since. `cohort` reads a `selection.csv` written by 0.8.0 or 0.9.0.
 
 ## Upgrading to 0.9.0
 
