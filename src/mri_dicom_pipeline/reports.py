@@ -64,6 +64,20 @@ def write_csv(path, rows, fields):
         temp.unlink(missing_ok=True)
 
 
+def conversion_status(key, entry, issues):
+    """The conversion_status word of session_status.csv for one session's state entry (the summarize command counts
+    the same words)."""
+    conv = entry.get("conversion", {})
+    status = conv.get("status", "not_converted")
+    if conv.get("accepted_errors"):
+        status = "accepted_partial"
+    if conv and conv.get("source_sha256") != entry.get("content_sha256"):
+        status = "needs_conversion"
+    if "output:" + key in issues:
+        status = "output_modified"
+    return status
+
+
 def reports(state, cfg, pairs, logger):
     """Rewrite session_status.csv and issues.csv.
 
@@ -80,17 +94,10 @@ def reports(state, cfg, pairs, logger):
         entry = sessions.get(key, {})
         conv = entry.get("conversion", {})
         coverage, attempt = conv.get("coverage", {}), entry.get("last_attempt", {})
-        conversion_status = conv.get("status", "not_converted")
-        if conv.get("accepted_errors"):
-            conversion_status = "accepted_partial"
-        if conv and conv.get("source_sha256") != entry.get("content_sha256"):
-            conversion_status = "needs_conversion"
-        if "output:" + key in issues:
-            conversion_status = "output_modified"
         rows.append({"subject_id": sid, "session": label,
             "prepare_status": "held" if key in held else entry.get("status", "awaiting_upload"),
             "dicom_instances": entry.get("n_dicom", ""),
-            "series": entry.get("n_series", ""), "conversion_status": conversion_status,
+            "series": entry.get("n_series", ""), "conversion_status": conversion_status(key, entry, issues),
             "converted_volumes": conv.get("n_volumes", ""), "archive": entry.get("archive", ""),
             "nifti_folder": conv.get("output", ""),
             "required_series": ";".join(coverage.get("required", [])),

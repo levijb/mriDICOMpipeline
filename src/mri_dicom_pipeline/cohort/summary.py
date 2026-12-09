@@ -5,6 +5,7 @@ redirected Windows console and a Slurm log.
 
 from __future__ import annotations
 
+from ..describe import SPAN_LABELS, VISIT_BINS, bins_text, counts_text, join_words, line, number, ranked_text
 from ..selection import rules
 
 STATUS_WORDS = (("qualifying", "qualifying"), ("pending", "pending review"), ("not_qualifying", "not qualifying"),
@@ -14,19 +15,6 @@ REASON_WORDS = (("too_few_visits", "too few visits"), ("intervals", "intervals")
 OUTCOME_ORDER = ("selected", "selected_fallback", "kept_all", "review_required", "no_eligible_candidate", "missing",
                  "session_excluded")
 NATIVE_BINS = ("<=1.0 mm", "<=1.3 mm", "<=2.0 mm", ">2.0 mm")
-SPAN_LABELS = ("<1 y", "1-2 y", "2-5 y", "5+ y")
-VISIT_BINS = ("1", "2", "3", "4", "5+")
-LABEL = 16  # width of the labels inside a block
-
-
-def number(value):
-    """3.0 -> 3, 1.5 -> 1.5, 1.2 -> 1.2."""
-    return ("%g" % value) if isinstance(value, float) else str(value)
-
-
-def join_words(items, last="and"):
-    items = list(items)
-    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + f" {last} " + items[-1]
 
 
 def require_words(require):
@@ -158,30 +146,6 @@ def publish_command(record, required, subjects_file):
         words.append("--complete-only")
     words += ["--subjects", subjects_file]
     return "To publish: " + " ".join(words)
-
-
-def counts_text(counter, labels, unknown=True):
-    """'a 1, b 0, unknown 2': every label, then any other key (unknown last), each with its count."""
-    keys = list(labels) + sorted((k for k in counter if k not in labels and k != "unknown"),
-                                 key=lambda k: (-counter[k], k))
-    if unknown and counter.get("unknown"):
-        keys.append("unknown")
-    return ", ".join(f"{k} {counter.get(k, 0)}" for k in keys)
-
-
-def ranked_text(counter):
-    """'3 T 11, 1.5 T 2, unknown 1': by count, then name; unknown last."""
-    keys = sorted((k for k in counter if k != "unknown"), key=lambda k: (-counter[k], k))
-    keys += ["unknown"] if counter.get("unknown") else []
-    return ", ".join(f"{k} {counter[k]}" for k in keys) or "none"
-
-
-def bins_text(counter, labels):
-    return ", ".join(f"{k}: {counter.get(k, 0)}" for k in labels)
-
-
-def line(label, text):
-    return f"  {label:<{LABEL}}{text}"
 
 
 def render(f):

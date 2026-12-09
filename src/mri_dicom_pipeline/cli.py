@@ -5,8 +5,9 @@ import sys
 from . import __version__
 from .runner import main as run_phase
 
-# cohort (0.9.0) is an optional, read-only companion of select.
-COMMANDS = ("prepare", "convert", "select", "review", "cohort")
+# cohort (0.9.0) is an optional, read-only companion of select; summarize (0.10.0) an optional companion that
+# describes the whole study after convert.
+COMMANDS = ("prepare", "convert", "select", "review", "cohort", "summarize")
 
 
 def main(argv=None):

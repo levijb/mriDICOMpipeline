@@ -6,7 +6,8 @@ no image, DICOM file or pipeline state, takes no lock and writes no log. It writ
 OUTPUT_ROOT/cohort/<date_time>/, built as .building_<name> and renamed when complete.
 
 It never re-ranks a scan: per-scan quality is select's options, and a qualifying visit is one whose required
-modalities select chose. The console summary, also summary.txt, holds counts and criteria only (summary.py).
+modalities select chose. The console summary, also summary.txt, holds counts and criteria only (summary.py). Since
+0.10.0 the folder also holds plots/ and tables/ (plotting.py), which hold counts and subjects.csv row numbers only.
 """
 
 from __future__ import annotations
@@ -17,14 +18,14 @@ from datetime import datetime
 import hashlib
 import io
 import json
-import math
 import re
 import signal
 
-from .. import __version__, fsutil, reports, roster
+from .. import __version__, fsutil, plots, reports, roster
+from ..describe import field_label, largest_side, span_bin
 from ..selection import rules
 from ..selection.command import RUN_RECORD
-from . import chain, summary
+from . import chain, plotting, summary
 
 SELECTION = "selection.csv"
 HISTORY = "run_history.csv"
@@ -42,8 +43,6 @@ SUBJECT_FIELDS = ["subject_id", "visits_evaluated", "visits_qualifying", "visits
 VISIT_FIELDS = ["subject_id", "session", "sessions", "status", "outcomes", "missing", "review", "in_chain",
                 "in_chain_after_review"]
 STAMP = re.compile(r"[0-9]{8}_[0-9]{6}")
-# The span bins use the options' whole-day lower bounds: 1, 2 and 5 years are 365, 730 and 1826 days.
-SPAN_LIMITS = tuple(chain.bound_days(years * chain.UNIT_DAYS["y"], True) for years in (1, 2, 5))
 
 NO_RECORD = ("WARNING: no run record (selection_run.json): select 0.8.0 or older wrote selection.csv, or it was "
              "copied alone; select's options are unknown, and no modality is required unless --require names one")
@@ -87,7 +86,8 @@ def valid_date(text):
 
 
 def read_selection(output):
-    """(bytes, rows, mtime) of selection.csv, checked. Errors name a row and a column, never a value."""
+    """(bytes, rows, mtime, has_family) of selection.csv, checked. Errors name a row and a column, never a value.
+    The family column (0.8.0 and later) is read when present, for the protocols plot only."""
     path = output / SELECTION
     if not path.is_file():
         raise ValueError("selection.csv not found in the output root: run select first, or name its output folder "
@@ -103,9 +103,10 @@ def read_selection(output):
     if missing:
         raise ValueError(f"selection.csv lacks the column{'s' if len(missing) > 1 else ''} {', '.join(missing)}: "
                          "run select again, then cohort")
+    has_family = "family" in reader.fieldnames
     rows, seen = [], set()
     for number, row in enumerate(reader, 2):
-        values = {k: (row.get(k) or "").strip() for k in COLUMNS}
+        values = {k: (row.get(k) or "").strip() for k in COLUMNS + (("family",) if has_family else ())}
 
         def fail(problem):
             raise ValueError(f"selection.csv row {number}: {problem}")
@@ -123,7 +124,7 @@ def read_selection(output):
             fail("a second row for this visit and modality")
         seen.add(key)
         rows.append(values)
-    return raw, rows, mtime
+    return raw, rows, mtime, has_family
 
 
 def _history_runs(path, stamp):
@@ -231,35 +232,13 @@ def classify(rows, required, day, cfg):
 
 def native_bin(text):
     """The largest side of native_mm (row x column x slice, mm) in a summary bin."""
-    m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)x([0-9]+(?:\.[0-9]+)?)x([0-9]+(?:\.[0-9]+)?)", text)
-    if not m:
+    largest = largest_side(text)
+    if largest is None:
         return "unknown"
-    largest = max(float(x) for x in m.groups())
     for limit, label in zip((1.0, 1.3, 2.0), summary.NATIVE_BINS):
         if largest <= limit + 1e-9:
             return label
     return summary.NATIVE_BINS[-1]
-
-
-def field_label(text):
-    """Field strength in tesla, snapped to 1, 1.5, 3 or 7 T within the selection rules' tolerance."""
-    try:
-        value = rules.normalized_field(float(text))
-    except ValueError:
-        value = None
-    if value is None or not math.isfinite(value):
-        return "unknown"
-    for standard in (1.0, 1.5, 3.0, 7.0):
-        if abs(value - standard) <= rules.FIELD_TOLERANCE_T:
-            return f"{summary.number(standard)} T"
-    return f"{value:.1f} T"
-
-
-def span_bin(days):
-    for limit, label in zip(SPAN_LIMITS, summary.SPAN_LABELS):
-        if days < limit:
-            return label
-    return summary.SPAN_LABELS[-1]
 
 
 def _when(record, mtime):
@@ -347,16 +326,12 @@ def count_facts(subjects, rows):
             "chain_span": Counter(span_bin(s["chain_span_days"]) for s in subjects if s["qualifies"])}
 
 
-def _folder_name(cohort_root, stem):
-    name, k = stem, 1
-    while (cohort_root / name).exists() or (cohort_root / f".building_{name}").exists():
-        k += 1
-        name = f"{stem}_{k}"
-    return name
+def _stopped(stopper):
+    return 143 if stopper.signum == signal.SIGTERM else 130
 
 
 def run(cfg, stopper):
-    raw, rows, mtime = read_selection(cfg.output)
+    raw, rows, mtime, has_family = read_selection(cfg.output)
     digest = hashlib.sha256(raw).hexdigest()
     record, problem = read_record(cfg.output)
     warnings = []
@@ -388,15 +363,7 @@ def run(cfg, stopper):
                 "visits_from": cfg.date_from.isoformat() if cfg.date_from else None,
                 "visits_to": cfg.date_to.isoformat() if cfg.date_to else None}
     cohort_root = cfg.output / "cohort"
-    name = _folder_name(cohort_root, cfg.run_id[:15])
     qualifying = sorted(s["subject_id"] for s in subjects if s["qualifies"])
-    if cfg.dry_run:
-        ending = ["Dry run: nothing was written; run without --dry-run to write the subject list."]
-    elif not qualifying:
-        ending = [f"Wrote cohort/{name}/ in the output root.", "Nothing to publish: no subject qualifies now."]
-    else:
-        ending = [f"Wrote cohort/{name}/ in the output root.",
-                  summary.publish_command(record, required, f"OUTPUT_ROOT/cohort/{name}/cohort_subjects.csv")]
     outside = None
     if cfg.date_from or cfg.date_to:
         outside = (sum(v["status"] == "outside_dates" for visits in by_subject.values() for v in visits),
@@ -406,16 +373,25 @@ def run(cfg, stopper):
         written = f"written {when} by select {record.get('package_version')}"
     else:
         written = f"file time {when}"
-    text = summary.render(dict(
-        facts, warnings=warnings, version=__version__, written=written,
-        n_subjects_file=len(by_subject), n_visits_file=sum(len(v) for v in by_subject.values()), since=since,
-        select=summary.select_line(record), criteria=summary.criteria_line(given, resolved, required, source),
-        outside=outside, ending=ending))
+    select, criteria_words = summary.select_line(record), summary.criteria_line(given, resolved, required, source)
+
+    def render(ending):
+        return summary.render(dict(
+            facts, warnings=warnings, version=__version__, written=written,
+            n_subjects_file=len(by_subject), n_visits_file=sum(len(v) for v in by_subject.values()), since=since,
+            select=select, criteria=criteria_words, outside=outside, ending=ending))
+
+    how = plots.mode(cfg.dry_run, cfg.no_plots)
+    plotted, notes = plotting.plot_modalities(cfg, required, rows)
+    found = [] if cfg.dry_run else plotting.build(cfg, [f"select: {select}", f"cohort: {criteria_words}"], subjects,
+                                                  facts, plotted, has_family)
+    plots_line = plots.summary_line(found, how, notes, plots.timeline_pages(found) if how == "draw" else 0)
     if stopper.event.is_set():
         print("Stopped; nothing was written.", flush=True)
-        return 143 if stopper.signum == signal.SIGTERM else 130
+        return _stopped(stopper)
     if cfg.dry_run:
-        print(text, flush=True)
+        print(render([plots_line, "Dry run: nothing was written; run without --dry-run to write the subject list."]),
+              flush=True)
         return 0
     criteria = {"package_version": __version__, "run_id": cfg.run_id, "given": given, "resolved": resolved,
                 "selection_csv": {"file": SELECTION, "sha256": digest, "rows": len(rows),
@@ -426,29 +402,32 @@ def run(cfg, stopper):
                                   if record else {})},
                 "warnings": warnings}
     column = (record or {}).get("subject_column") or "subject_id"
-    cohort_root.mkdir(parents=True, exist_ok=True)
-    building = cohort_root / f".building_{name}"
-    building.mkdir()
     try:
-        (building / "summary.txt").write_bytes((text + "\n").encode("utf-8"))
-        reports.write_csv(building / "subjects.csv",
-                          [{k: _flag(s[k]) if isinstance(s[k], bool) else s[k] for k in SUBJECT_FIELDS}
-                           for s in subjects], SUBJECT_FIELDS)
-        reports.write_csv(building / "visits.csv",
-                          [{k: _flag(v[k]) if isinstance(v[k], bool) else v[k] for k in VISIT_FIELDS}
-                           for visits in by_subject.values() for v in visits], VISIT_FIELDS)
-        reports.write_csv(building / "cohort_subjects.csv", [{column: s} for s in qualifying], [column])
-        (building / "criteria.json").write_bytes(
-            (json.dumps(criteria, indent=1, ensure_ascii=True, allow_nan=False) + "\n").encode("utf-8"))
-        if stopper.event.is_set():
-            raise InterruptedError
-        fsutil.retry_locked(lambda: building.rename(cohort_root / name))
+        with fsutil.new_folder(cohort_root, cfg.run_id[:15]) as (building, name):
+            ending = [plots_line, f"Wrote cohort/{name}/ in the output root."]
+            ending.append(summary.publish_command(record, required, f"OUTPUT_ROOT/cohort/{name}/cohort_subjects.csv")
+                          if qualifying else "Nothing to publish: no subject qualifies now.")
+            text = render(ending)
+            _write(building, text, subjects, by_subject, column, qualifying, criteria)
+            plots.write(building, found, how)
+            if stopper.event.is_set():
+                raise InterruptedError
     except InterruptedError:
-        fsutil.remove_tree(building, cohort_root)
         print("Stopped; the unfinished cohort folder was removed. Nothing else was written.", flush=True)
-        return 143 if stopper.signum == signal.SIGTERM else 130
-    except BaseException:
-        fsutil.remove_tree(building, cohort_root)
-        raise
+        return _stopped(stopper)
     print(text, flush=True)
     return 0
+
+
+def _write(building, text, subjects, by_subject, column, qualifying, criteria):
+    """The cohort folder's files, as in 0.9.0."""
+    (building / "summary.txt").write_bytes((text + "\n").encode("utf-8"))
+    reports.write_csv(building / "subjects.csv",
+                      [{k: _flag(s[k]) if isinstance(s[k], bool) else s[k] for k in SUBJECT_FIELDS}
+                       for s in subjects], SUBJECT_FIELDS)
+    reports.write_csv(building / "visits.csv",
+                      [{k: _flag(v[k]) if isinstance(v[k], bool) else v[k] for k in VISIT_FIELDS}
+                       for visits in by_subject.values() for v in visits], VISIT_FIELDS)
+    reports.write_csv(building / "cohort_subjects.csv", [{column: s} for s in qualifying], [column])
+    (building / "criteria.json").write_bytes(
+        (json.dumps(criteria, indent=1, ensure_ascii=True, allow_nan=False) + "\n").encode("utf-8"))

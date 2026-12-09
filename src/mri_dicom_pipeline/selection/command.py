@@ -40,7 +40,10 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # structural role folder holds one image (rules.withheld). 0.6.0: rules revision 5 (fewer review choices).
 # 0.7.0 (the review command, which only reads what select wrote) keeps it, and so does 0.8.0 (the review pages and
 # prepare's duplicates), and 0.9.0 (selection_run.json beside the reports, and the cohort command, which only reads
-# them: the run record is no input to any decision, manifest, receipt or "unchanged" check).
+# them: the run record is no input to any decision, manifest, receipt or "unchanged" check). 0.10.0 keeps it too: the
+# summarize command reads what select reads and fills its header cache through select's own function, and the plots
+# read select's reports; the steps moved out of _run (visits_in_state, read_visit, merge_visit, analyze_visit) are
+# unchanged.
 SELECTION_RELEASE = "0.6.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
@@ -217,6 +220,64 @@ def readiness(entry, cfg, blocked, intent_keys, profile):
     if conversion.get("accepted_errors") and not profile["allow_accepted_partial"]:
         return "accepted_partial", None
     return "", conversion
+
+
+# The steps of reading one visit, shared by select and summarize (0.10.0), so both see the same visits, readiness,
+# header facts (through the one header cache, metadata.session_metadata) and identity.
+
+def visits_in_state(state):
+    """{(subject, date): [(key, entry), ...]}: the sessions of one subject on one date are one visit, its members in
+    session order (owner request, 2026-11-19)."""
+    visits = {}
+    for key, entry in sorted(state.data["sessions"].items()):
+        subject, label = entry.get("subject_id"), entry.get("label")
+        if subject and label:
+            visits.setdefault((subject, entry.get("date") or label.split("_", 1)[0]), []).append((key, entry))
+    for members in visits.values():
+        members.sort(key=lambda m: session_order(m[1]["label"]))
+    return visits
+
+
+def read_visit(cfg, members, blocked, intent_keys, profile, stop, on_error):
+    """(problems, parts) of one visit. Every session must be ready; the visit waits for the last one (7.2).
+
+    parts: (conversion, series, volumes, cache_hit) per ready session, from metadata.session_metadata. problems:
+    (label, reason) per session that is not ready or whose headers cannot be read; on_error(member_key, exception)
+    is called for each of the latter. InterruptedError (a stop) propagates.
+    """
+    problems, parts = [], []
+    for member_key, entry in members:
+        reason, conversion = readiness(entry, cfg, blocked, intent_keys, profile)
+        if not reason:
+            try:
+                parts.append((conversion, *meta.session_metadata(entry, conversion, cfg, stop)))
+            except InterruptedError:
+                raise
+            except Exception as e:  # one unreadable session never stops the run (7.6)
+                reason = f"metadata_read_failed:{type(e).__name__}"
+                on_error(member_key, e)
+        if reason:
+            problems.append((entry["label"], reason))
+    return problems, parts
+
+
+def merge_visit(parts):
+    """(conversions, series, volume records, all from the cache) of a visit whose sessions are all ready."""
+    conversions = [conversion for conversion, _, _, _ in parts]
+    series = visit_series([s for _, s, _, _ in parts])
+    records = [r for _, _, volume_records, _ in parts for r in volume_records]
+    return conversions, series, records, all(hit for _, _, _, hit in parts)
+
+
+def analyze_visit(series, records, profile):
+    """The visit's identity.Session: its volumes, acquisitions, groups, roles and contrast phases (section 5)."""
+    volumes = [identity.Volume(relpath=r["relpath"], sha256=r["sha256"], folder=r["folder"], token=r["token"],
+                               companions=r["companions"], sidecar=r["sidecar"], dims=r["dims"],
+                               gradients=r["gradients"], series=series.get(r["sidecar"].get("source_series_key")),
+                               json_sha256=r["json_sha256"])
+               for r in records]
+    return identity.analyze(series, volumes, profile["roles"]["DWI"].get("min_tensor_directions", 6),
+                            profile["contrast_unknown"])
 
 
 def bids_root(cfg, profile, logger):
@@ -755,37 +816,23 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
     blocking_not_ready, review = 0, 0
     cost = {"pairs": 0, "files": 0, "seconds": 0.0}  # duplicate copies compared (image_comparer)
     seen = set()
-    visits = {}
-    for key, entry in sorted(state.data["sessions"].items()):
-        subject, label = entry.get("subject_id"), entry.get("label")
-        if subject and label:
-            visits.setdefault((subject, entry.get("date") or label.split("_", 1)[0]), []).append((key, entry))
+    visits = visits_in_state(state)
+
+    def unreadable(member_key, e):
+        logger.error("Could not read %s for selection: %s: %s", member_key, type(e).__name__, e)
+
     for (subject, label), members in sorted(visits.items()):
         if stop.is_set():
             break
         if subjects is not None and subject not in subjects:
             continue
-        members.sort(key=lambda m: session_order(m[1]["label"]))
         if cfg.sessions is not None and not any(k in cfg.sessions for k, _ in members):
             continue
         seen.add(subject)
         sessions = [entry["label"] for _, entry in members]
         key = f"{subject}/{label}" + (f" (sessions {', '.join(sessions)})" if len(sessions) > 1 else "")
-        # Every session of the visit must be ready; the visit waits for the last one (7.2).
-        problems, parts = [], []
         try:
-            for member_key, entry in members:
-                reason, conversion = readiness(entry, cfg, blocked, intent_keys, profile)
-                if not reason:
-                    try:
-                        parts.append((conversion, *meta.session_metadata(entry, conversion, cfg, stop)))
-                    except InterruptedError:
-                        raise
-                    except Exception as e:  # one unreadable session never stops the run (7.6)
-                        reason = f"metadata_read_failed:{type(e).__name__}"
-                        logger.error("Could not read %s for selection: %s: %s", member_key, type(e).__name__, e)
-                if reason:
-                    problems.append((entry["label"], reason))
+            problems, parts = read_visit(cfg, members, blocked, intent_keys, profile, stop, unreadable)
         except InterruptedError:
             break
         if problems:
@@ -795,11 +842,9 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
             logger.warning("Not evaluated %s: %s", key, reason)
             role_rows += _session_rows(subject, label, sessions, "source_not_ready", reason, prov, profile)
             continue
-        conversions = [conversion for conversion, _, _, _ in parts]
-        series = visit_series([s for _, s, _, _ in parts])
-        records = [r for _, _, volume_records, _ in parts for r in volume_records]
+        conversions, series, records, cached = merge_visit(parts)
         counts["evaluated"] += 1
-        counts["cached"] += all(hit for _, _, _, hit in parts)
+        counts["cached"] += cached
         scanner = rules.session_requirement(list(series.values()), profile)
         if scanner:
             outcome, reason = scanner
@@ -808,13 +853,7 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
             logger.warning("%s %s: %s", "Excluded" if outcome == "session_excluded" else "Review", key, reason)
             role_rows += _session_rows(subject, label, sessions, outcome, reason, prov, profile)
             continue
-        volumes = [identity.Volume(relpath=r["relpath"], sha256=r["sha256"], folder=r["folder"], token=r["token"],
-                               companions=r["companions"], sidecar=r["sidecar"], dims=r["dims"],
-                               gradients=r["gradients"], series=series.get(r["sidecar"].get("source_series_key")),
-                               json_sha256=r["json_sha256"])
-                   for r in records]
-        session = identity.analyze(series, volumes, profile["roles"]["DWI"].get("min_tensor_directions", 6),
-                               profile["contrast_unknown"])
+        session = analyze_visit(series, records, profile)
         decisions, fates, info = rules.decide_session(
             session, profile, overrides.get((subject, label)),
             accepted_partial=any(conversion.get("accepted_errors") for conversion in conversions),

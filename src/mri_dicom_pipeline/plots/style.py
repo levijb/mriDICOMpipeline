@@ -1,0 +1,150 @@
+"""The look of every plot (0.10.0): the dataviz reference palette in light mode, one font, and the files.
+
+matplotlib is imported inside the functions only, never at module level, so the package imports without it. Figures
+are matplotlib.figure.Figure objects on an Agg canvas: no pyplot, no matplotlib.use, so the process-wide backend is
+untouched, and every plot is drawn inside matplotlib.rc_context(rc()).
+
+The palette was checked with the dataviz skill's validator: slots 1-4 pass as adjacent pairs (stacked scanners,
+timeline cells), slots 1-3 pass as all pairs (the sensitivity lines, which cross), and the 650/450/250 ramp passes as
+an ordered scale (quality bins). Orange, aqua and yellow sit below 3:1 on white, so every plot that uses them has a
+legend or direct labels, and its table in tables/ is the table view.
+"""
+
+from __future__ import annotations
+
+import textwrap
+
+from .. import describe
+
+INK, INK2, GRID, AXIS, SURFACE = "#191919", "#666666", "#e7e7e7", "#c2c2c2", "#ffffff"
+SLOTS = ("#257de0", "#f47230", "#00b894", "#f2a600")  # categorical slots 1-4: blue, orange, aqua, yellow
+BLUE, ORANGE = SLOTS[0], SLOTS[1]
+RAMP_650, RAMP_450, RAMP_250 = "#0f4a96", "#257de0", "#84b9f3"
+TWO_D, UNKNOWN_FILL = "#c9c9c9", "#ececec"
+OTHER, MISSING = "#b3b3b3", "#f1f1f1"
+QUALITY_COLORS = dict(zip(describe.QUALITY_BINS, (RAMP_650, RAMP_450, RAMP_250, TWO_D, UNKNOWN_FILL)))
+# Text on each quality fill: white on the two dark ramp steps, ink elsewhere.
+QUALITY_TEXT = dict(zip(describe.QUALITY_BINS, (SURFACE, SURFACE, INK, INK, INK)))
+FONT = "DejaVu Sans"  # ships with matplotlib, so every machine draws the same glyphs
+WIDTH_IN, DPI = 10.0, 150  # PNG files are 1,500 px wide
+BAR_PX = 24  # the thickest bar, in pixels
+SUBTITLE_WIDTH = 150  # characters per subtitle line
+
+
+def rc():
+    return {"font.family": [FONT], "font.sans-serif": [FONT], "font.size": 9, "text.parse_math": False,
+            "axes.edgecolor": AXIS, "axes.linewidth": 0.8, "axes.labelcolor": INK2, "axes.labelsize": 9,
+            "xtick.color": INK2, "ytick.color": INK2, "xtick.labelsize": 8.5, "ytick.labelsize": 8.5,
+            "axes.spines.top": False, "axes.spines.right": False, "figure.facecolor": SURFACE,
+            "axes.facecolor": SURFACE, "savefig.facecolor": SURFACE, "axes.grid": False, "legend.frameon": False,
+            "pdf.fonttype": 42}
+
+
+def context():
+    import matplotlib
+    return matplotlib.rc_context(rc())
+
+
+def figure(height_in):
+    """A Figure on an Agg canvas, WIDTH_IN wide."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    fig = Figure(figsize=(WIDTH_IN, height_in), dpi=DPI)
+    FigureCanvasAgg(fig)
+    return fig
+
+
+def y_at(fig, inches):
+    """The figure fraction at this many inches below the top."""
+    return 1 - inches / fig.get_figheight()
+
+
+def subtitle_lines(subtitle):
+    return [part for text in subtitle.split("\n") for part in (textwrap.wrap(text, SUBTITLE_WIDTH) or [""])]
+
+
+def header(fig, title, subtitle):
+    """The title (13 pt bold ink) and subtitle (8.5 pt secondary ink) at the top left. Returns the inches they
+    take from the top."""
+    fig.text(0.012, y_at(fig, 0.12), title, ha="left", va="top", fontsize=13, color=INK, weight="bold")
+    lines = subtitle_lines(subtitle)
+    fig.text(0.012, y_at(fig, 0.42), "\n".join(lines), ha="left", va="top", fontsize=8.5, color=INK2,
+             linespacing=1.35)
+    return 0.42 + 0.165 * len(lines)
+
+
+def header_inches(subtitle, legend=False):
+    """The inches header() and a legend band take, so a figure's height can be set before it is drawn."""
+    return 0.42 + 0.165 * len(subtitle_lines(subtitle)) + (0.32 if legend else 0) + 0.18
+
+
+def hgrid(ax, axis="y"):
+    ax.grid(True, axis=axis, color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+
+
+def counts(ax, axis="y"):
+    """Whole-number ticks on an axis of counts."""
+    from matplotlib.ticker import MaxNLocator
+    (ax.yaxis if axis == "y" else ax.xaxis).set_major_locator(MaxNLocator(integer=True))
+
+
+def text_width(fig, artist):
+    """An artist's width as a figure fraction."""
+    return artist.get_window_extent(fig.canvas.get_renderer()).width / fig.bbox.width
+
+
+def legend_band(fig, top_in, items, start=0.012, lead=None):
+    """A row of keys in one band, top_in inches from the top. items: (color, label, kind), kind 'box', 'line',
+    'dotted' or 'outline'. lead: bold words before the keys. Returns the band's bottom in inches."""
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Rectangle
+    y = y_at(fig, top_in + 0.12)
+    x = start
+    box_w = 0.11 / WIDTH_IN
+    box_h = 0.11 / fig.get_figheight()
+    if lead:
+        t = fig.text(x, y, lead, fontsize=8.5, color=INK, va="center", weight="bold")
+        x += text_width(fig, t) + 0.012
+    for color, label, kind in items:
+        if kind in ("box", "outline"):
+            fig.patches.append(Rectangle((x, y - box_h / 2), box_w, box_h, transform=fig.transFigure,
+                                         fc=color if kind == "box" else SURFACE, ec=color if kind == "outline"
+                                         else color, lw=1.2 if kind == "outline" else 0, figure=fig))
+            x += box_w + 0.006
+        else:
+            style = (0, (1.2, 1.2)) if kind == "dotted" else "-"
+            width = 2.6 if kind in ("line", "dotted") and color == INK else 2.5
+            fig.lines.append(Line2D([x, x + 0.03], [y, y], transform=fig.transFigure, color=color, lw=width,
+                                    ls=style, figure=fig))
+            x += 0.036
+        t = fig.text(x, y, label, fontsize=8.5, color=INK, va="center")
+        x += text_width(fig, t) + 0.022
+    return top_in + 0.32
+
+
+def bar_size(ax, fig, data_span, px=BAR_PX, horizontal=False, most=0.6):
+    """A bar's thickness in data units: px pixels, at most `most` of a category step."""
+    position = ax.get_position()
+    pixels = (position.height * fig.get_figheight() if horizontal else position.width * WIDTH_IN) * DPI
+    return min(most, px * data_span / pixels) if pixels > 0 else most
+
+
+def figure_text(fig):
+    """The text of every text artist of a figure (titles, tick labels, legends, annotations), after a draw."""
+    from matplotlib.text import Text
+    fig.canvas.draw()
+    return [t.get_text() for t in fig.findobj(Text) if t.get_text()]
+
+
+def save_png(fig, path):
+    """A PNG with no text chunk (no Software or other metadata)."""
+    fig.savefig(path, dpi=DPI, metadata={"Software": None})
+
+
+def save_pdf(figures, path):
+    """One PDF, a page per figure, with no creation date, so the same data gives the same bytes."""
+    from matplotlib.backends.backend_pdf import PdfPages
+    with PdfPages(path, metadata={"CreationDate": None}) as pdf:
+        for fig in figures:
+            pdf.savefig(fig)

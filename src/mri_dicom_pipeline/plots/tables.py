@@ -1,0 +1,353 @@
+"""Every plot's table, title, subtitle and skip reason (0.10.0). Pure functions: no matplotlib, no I/O.
+
+The drawing code (draw.py) reads only a plot's table rows, so each tables/<name>.csv holds exactly the numbers its
+plot draws. Nothing here holds a subject ID, a visit date or a path: calendar time is the year, time across a
+subject's visits is years since the first or a gap in months, and a subject in cohort's plots is its row number in
+subjects.csv.
+
+The study plots (summarize's, and cohort's plots of the chosen scans) take visit records:
+    {"subject": an internal key, "day": a day number, "year": int, "scanner": a describe.scanner_label,
+     "modalities": {modality: [unit, ...]}}, unit = {"quality": a describe.QUALITY_BINS bin, "family": str}.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass, field
+import math
+
+from ..describe import QUALITY_BINS, SPAN_LABELS, VISIT_BINS, best_quality, join_words, plural, span_bin, visits_bin
+from ..selection import identity
+
+MONTH_DAYS = 30.4375
+YEAR_DAYS = 365.25
+TOP_COMBINATIONS = 8
+TOP_FAMILIES = 5
+TOP_SCANNERS = 4
+GAP_FOLD_MONTHS = 120
+SPAN_STEP_YEARS = 0.25
+GROUPS = ("qualifies", "after review", "span", "intervals", "too few visits", "no qualifying visit")
+REASON_GROUP = {"span": "span", "intervals": "intervals", "too_few_visits": "too few visits",
+                "no_qualifying_visit": "no qualifying visit"}
+GAP_COLUMNS = ["kind", "from_months", "to_months", "gaps", "from_days", "to_days", "inside", "total"]
+
+
+@dataclass
+class Plot:
+    name: str  # plots/<name>.png and tables/<name>.csv
+    kind: str  # the draw function (draw.DRAW, or timelines)
+    label: str  # its name in the summary's Plots line
+    title: str
+    subtitle: str
+    columns: list | None  # None: no table (the timelines, whose table is cohort's visits.csv)
+    rows: list
+    skip: str = ""  # why it is not drawn; "" when it is
+    data: dict = field(default_factory=dict)  # the timelines' lanes: they have no table
+
+
+def percent(part, whole):
+    return round(100 * part / whole, 1) if whole else 0.0
+
+
+def years(days):
+    return round(days / YEAR_DAYS, 2)
+
+
+def subtitle(head, text):
+    return "\n".join(list(head) + [text])
+
+
+def unit_word(modality, cohort=False):
+    """What a modality's units are: select's candidates (acquisitions) for the ranked roles, volumes for the maps and
+    kept roles; chosen scans in cohort's plots."""
+    if cohort:
+        return "chosen scans"
+    return "volumes" if modality in identity.DERIVED_ROLES | identity.KEPT_ROLES else "acquisitions"
+
+
+def units_text(n, modality, cohort=False):
+    """'812 acquisitions', '1 volume', '3 chosen scans'."""
+    word = unit_word(modality, cohort)
+    return f"{n} {word[:-1] if n == 1 else word}"
+
+
+def _totals(counts, cohort):
+    """'812 T1 and 701 FLAIR acquisitions', or each with its word when the words differ."""
+    words = {unit_word(m, cohort) for m, _ in counts}
+    if len(words) == 1 and sum(n for _, n in counts) > 1:
+        return join_words([f"{n} {m}" for m, n in counts]) + f" {words.pop()}"
+    return join_words([f"{n} {m} {units_text(n, m, cohort).split(' ', 1)[1]}" for m, n in counts])
+
+
+# ---- the study plots ----------------------------------------------------------------------------------------------
+
+def year_range(visits):
+    found = [v["year"] for v in visits]
+    return list(range(min(found), max(found) + 1)) if found else []
+
+
+def modalities_by_year(visits, listed, head, scope, name="modalities_by_year",
+                       title="Which modalities the visits have, by year",
+                       lead="share of visits each year with at least one acquisition of the modality"):
+    per_year = Counter(v["year"] for v in visits)
+    rows = []
+    for m in listed:
+        having = Counter(v["year"] for v in visits if v["modalities"].get(m))
+        for y in year_range(visits):
+            n = per_year[y]
+            rows.append({"modality": m, "year": y, "visits": n, "with_modality": having[y],
+                         "percent": percent(having[y], n) if n else ""})
+    return Plot(name, "years", "modalities by year", title, subtitle(head, f"{lead} · {scope}"),
+                ["modality", "year", "visits", "with_modality", "percent"], rows, "" if visits else "no visit")
+
+
+def combinations(visits, listed, head, scope, every=False, name="combinations",
+                 title="Modality combinations per visit"):
+    counts = Counter("+".join(m for m in listed if v["modalities"].get(m)) or "none" for v in visits)
+    ordered = sorted(counts, key=lambda c: (-counts[c], c))
+    rows = [{"combination": c, "visits": counts[c], "combinations": ""} for c in ordered[:TOP_COMBINATIONS]]
+    rows.append({"combination": "total", "visits": len(visits), "combinations": len(counts)})
+    what = (f"the {len(listed)} modalities present" if every else
+            join_words(listed) if len(listed) <= 4 else f"the {len(listed)} modalities listed")
+    if len(counts) > TOP_COMBINATIONS:
+        lead = f"the {TOP_COMBINATIONS} most common of {len(counts)} combinations of {what}"
+    elif len(counts) == 1:
+        lead = f"the one combination of {what} in these visits"
+    else:
+        lead = f"the {len(counts)} combinations of {what} in these visits"
+    return Plot(name, "combinations", "modality combinations", title, subtitle(head, f"{lead} · {scope}"),
+                ["combination", "visits", "combinations"], rows, "" if visits else "no visit")
+
+
+def quality(visits, listed, head, scope, name="scan_quality",
+            title="Scan quality: 3D or 2D, and native resolution (largest voxel side)",
+            lead="each visit's best acquisition of the modality"):
+    rows, totals = [], []
+    for m in listed:
+        bins = Counter(best_quality(u["quality"] for u in v["modalities"][m]) for v in visits
+                       if v["modalities"].get(m))
+        n = sum(bins.values())
+        if n:
+            totals.append(f"{n} {m}")
+            rows += [{"modality": m, "bin": b, "visits": bins[b], "percent": percent(bins[b], n)}
+                     for b in QUALITY_BINS]
+    text = f"{lead} · {join_words(totals)} visits of {scope}" if totals else f"{lead} · {scope}"
+    return Plot(name, "quality", "scan quality", title, subtitle(head, text),
+                ["modality", "bin", "visits", "percent"], rows, "" if rows else "no visit has a listed modality")
+
+
+def protocols(visits, listed, head, scope, cohort=False, name="protocols",
+              title="Protocols: the sequence families of each modality"):
+    rows, totals = [], []
+    for m in listed:
+        families = Counter(u["family"] or "unknown" for v in visits for u in v["modalities"].get(m, ()))
+        n = sum(families.values())
+        if not n:
+            continue
+        totals.append((m, n))
+        ordered = sorted(families, key=lambda f: (-families[f], f))
+        rows += [{"modality": m, "family": f, "units": families[f], "percent": percent(families[f], n)}
+                 for f in ordered[:TOP_FAMILIES]]
+        rest = sum(families[f] for f in ordered[TOP_FAMILIES:])
+        if rest:
+            rows.append({"modality": m, "family": "other", "units": rest, "percent": percent(rest, n)})
+    share = "share of chosen scans" if cohort else "share of acquisitions (of volumes for maps and kept roles)"
+    lead = f"{share}; past {TOP_FAMILIES} families, the rest are other"
+    text = f"{lead} · {_totals(totals, cohort)} in {scope}" if totals else f"{lead} · {scope}"
+    return Plot(name, "protocols", "protocols", title, subtitle(head, text), ["modality", "family", "units", "percent"],
+                rows, "" if rows else "no acquisition of a listed modality")
+
+
+def scanners_by_year(visits, head, scope, name="scanners_by_year", title="Visits per year, by scanner",
+                     lead="scanner: manufacturer and field strength, the most common among the visit's series"):
+    totals = Counter(v["scanner"] for v in visits)
+    ordered = sorted(totals, key=lambda s: (-totals[s], s))
+    shown = ordered[:TOP_SCANNERS]
+    keys = shown + (["other"] if len(ordered) > TOP_SCANNERS else [])
+    rows = []
+    for y in year_range(visits):
+        here = Counter(v["scanner"] if v["scanner"] in shown else "other" for v in visits if v["year"] == y)
+        rows += [{"year": y, "scanner": k, "visits": here[k]} for k in keys]
+    if len(ordered) > TOP_SCANNERS:
+        lead += f"; past {TOP_SCANNERS} scanners, the rest are other"
+    return Plot(name, "stacked_years", "scanners by year", title, subtitle(head, f"{lead} · {scope}"),
+                ["year", "scanner", "visits"], rows, "" if visits else "no visit")
+
+
+def _subject_days(visits):
+    found = {}
+    for v in visits:
+        found.setdefault(v["subject"], []).append(v["day"])
+    return {s: sorted(days) for s, days in found.items()}
+
+
+def visits_follow_up(visits, head, scope, name="visits_follow_up", title="Visits and follow-up per subject"):
+    days = _subject_days(visits)
+    each = Counter(visits_bin(len(d)) for d in days.values())
+    span = Counter(span_bin(d[-1] - d[0]) for d in days.values())
+    rows = [{"panel": "visits each", "bin": b, "subjects": each[b]} for b in VISIT_BINS]
+    rows += [{"panel": "first to last", "bin": b, "subjects": span[b]} for b in SPAN_LABELS]
+    lead = "visits each subject has, and the time from each subject's first visit to the last"
+    return Plot(name, "two_panels", "visits and follow-up", title, subtitle(head, f"{lead} · {scope}"),
+                ["panel", "bin", "subjects"], rows, "" if days else "no subject")
+
+
+def gap_rows(gaps_days):
+    """1-month bins from 0 to the longest gap rounded up to 6 months; past GAP_FOLD_MONTHS one open bin."""
+    months = [d / MONTH_DAYS for d in gaps_days]
+    if not months:
+        return []
+    top = max(months)
+    end = GAP_FOLD_MONTHS if top >= GAP_FOLD_MONTHS else 6 * (math.floor(top / 6) + 1)
+    counts = Counter(min(math.floor(m), end) for m in months)
+    rows = [{"kind": "bin", "from_months": k, "to_months": k + 1, "gaps": counts[k]} for k in range(end)]
+    if top >= GAP_FOLD_MONTHS:
+        rows.append({"kind": "bin", "from_months": GAP_FOLD_MONTHS, "to_months": "", "gaps": counts[end]})
+    return rows
+
+
+def visit_gaps(visits, head, scope, name="gaps", title="Gaps between a subject's consecutive visits"):
+    days = _subject_days(visits)
+    gaps = [b - a for d in days.values() for a, b in zip(d, d[1:])]
+    several = sum(len(d) > 1 for d in days.values())
+    lead = f"{plural(len(gaps), 'gap')} in {plural(several, 'subject')} with two or more visits"
+    return Plot(name, "gaps", "gaps", title, subtitle(head, f"{lead} · {scope}"), GAP_COLUMNS, gap_rows(gaps),
+                "" if gaps else "no subject has two visits")
+
+
+def study_plots(visits, listed, head, scope, every=False):
+    """summarize's seven plots."""
+    return [modalities_by_year(visits, listed, head, scope), combinations(visits, listed, head, scope, every),
+            quality(visits, listed, head, scope), protocols(visits, listed, head, scope),
+            scanners_by_year(visits, head, scope), visits_follow_up(visits, head, scope),
+            visit_gaps(visits, head, scope)]
+
+
+def scans_plots(visits, listed, head, scope, skip, has_family):
+    """cohort's plots of the chosen scans of the chain visits: summarize's builders, other names and words."""
+    prefix = "The cohort's chosen scans: "
+    found = [modalities_by_year(visits, listed, head, scope, "scans_modalities_by_year", prefix + "modalities by year",
+                                "share of chain visits each year with a chosen scan of the modality"),
+             combinations(visits, listed, head, scope, name="scans_combinations",
+                          title=prefix + "modality combinations per visit"),
+             quality(visits, listed, head, scope, "scans_quality", prefix + "3D or 2D, and native resolution",
+                     "the chosen scan of each chain visit"),
+             protocols(visits, listed, head, scope, True, "scans_protocols", prefix + "sequence families"),
+             scanners_by_year(visits, head, scope, "scans_scanners_by_year", prefix + "visits per year, by scanner",
+                              "scanner: manufacturer and field strength, the most common among the chosen scans")]
+    for plot in found:
+        plot.label = "the cohort's scans"
+        plot.skip = skip or plot.skip
+    if not has_family and not skip:
+        found[3].skip = "selection.csv has no family column"
+        found[3].label = "the cohort's protocols"
+    return found
+
+
+# ---- cohort's plots -----------------------------------------------------------------------------------------------
+# A lane is one subject in scope: {"row": its subjects.csv row, "group": a GROUPS name, "follow": years from the first
+# to the last visit in scope, "chain": (from, to) years of the qualifying chain or None, "after": the same for the
+# chain after review, "visits": [{"x": years, "not_ready": bool, "cells": [filled|outline|empty per modality]}]}.
+
+def _span(lane):
+    for key in ("chain", "after"):
+        if lane[key]:
+            return lane[key][1] - lane[key][0]
+    return lane["follow"]
+
+
+def overview(lanes, head):
+    ordered = sorted(lanes, key=lambda lane: (GROUPS.index(lane["group"]), -_span(lane), lane["row"]))
+    rows = []
+    for lane in ordered:
+        chain, after = lane["chain"] or ("", ""), lane["after"] or ("", "")
+        rows.append({"row": lane["row"], "group": lane["group"], "follow_up_years": lane["follow"],
+                     "chain_from_years": chain[0], "chain_to_years": chain[1], "after_from_years": after[0],
+                     "after_to_years": after[1]})
+    text = f"{plural(len(lanes), 'subject')} in scope, one thin row each, grouped by result, then by span; x is " \
+           "years since the subject's first visit"
+    return Plot("overview", "overview", "overview", "Every subject at a glance", subtitle(head, text),
+                ["row", "group", "follow_up_years", "chain_from_years", "chain_to_years", "after_from_years",
+                 "after_to_years"], rows, "" if lanes else "no subject in scope")
+
+
+def funnel(n_scope, fail, now, after, min_visits, interval_words, span_words, head):
+    """In scope, then minus each failure reason in the chain search's order, a step only for a criterion that was
+    set. The last criterion's bar is the subjects who qualify now."""
+    steps = [("subjects in scope", n_scope)]
+    left = n_scope - fail.get("no_qualifying_visit", 0)
+    steps.append(("with a qualifying visit", left))
+    if min_visits > 1:
+        left -= fail.get("too_few_visits", 0)
+        steps.append((f"with {min_visits}+ qualifying visits", left))
+    if interval_words:
+        left -= fail.get("intervals", 0)
+        steps.append((f"with each gap {interval_words}", left))
+    if span_words:
+        left -= fail.get("span", 0)
+        steps.append((f"spanning at least {span_words}", left))
+    rows = [{"step": name, "subjects": n} for name, n in steps]
+    rows += [{"step": "qualify now", "subjects": now}, {"step": "up to, after review", "subjects": after}]
+    words = [f"{n_scope} subjects in scope"] + [f"{n} {name}" for name, n in steps[1:-1]]
+    text = ", ".join(words + [f"{now} qualify now", f"up to {after} after review"])
+    return Plot("funnel", "funnel", "funnel", "How the criteria narrow the cohort", subtitle(head, text),
+                ["step", "subjects"], rows, "" if n_scope else "no subject in scope")
+
+
+def sensitivity(day_lists, min_visits, lo, hi, given_span, span_words, now, head, interval_words):
+    """Subjects qualifying now against the minimum span, in steps of SPAN_STEP_YEARS, for --min-visits N, N+1 and
+    N+2, with the intervals as given; the N+1 and N+2 lines only when someone qualifies on them at span 0.
+    day_lists: each subject's qualifying day numbers, sorted."""
+    from ..cohort import chain
+    longest = max((d[-1] - d[0] for d in day_lists if d), default=0)
+    two = any(len(d) > 1 for d in day_lists)
+    steps = math.ceil(longest / YEAR_DAYS / SPAN_STEP_YEARS - 1e-9)
+    grid = [(k * SPAN_STEP_YEARS, chain.bound_days(k * SPAN_STEP_YEARS * YEAR_DAYS, True)) for k in range(steps + 1)]
+    counts = {}
+    for n in (min_visits, min_visits + 1, min_visits + 2):
+        line = [sum(chain.best_chain(d, n, lo, hi, days)[0] is not None for d in day_lists) for _, days in grid]
+        if line[0] or n == min_visits:
+            counts[n] = line
+    shown = list(counts)
+    columns = ["kind", "min_span_years", "min_span_days"] + [f"visits_{n}" for n in (min_visits, min_visits + 1,
+                                                                                     min_visits + 2)]
+    rows = [dict({"kind": "line", "min_span_years": y, "min_span_days": days},
+                 **{f"visits_{n}": counts[n][k] for n in shown}) for k, (y, days) in enumerate(grid)]
+    marker = given_span or 0
+    rows.append({"kind": "marker", "min_span_years": years(marker), "min_span_days": marker,
+                 f"visits_{min_visits}": now})
+    gaps = f"each gap {interval_words} as given" if interval_words else "no interval limits"
+    span = f"--min-span {span_words}" if given_span else "no --min-span"
+    text = f"{gaps}; one line per minimum number of qualifying visits; marker: {span}, {plural(now, 'subject')}"
+    return Plot("sensitivity", "sensitivity", "sensitivity", "How many subjects qualify as the minimum span grows",
+                subtitle(head, text), columns, rows,
+                "" if two else "no subject has two qualifying visits")
+
+
+def qualifying_gaps(day_lists, lo, hi, window_words, head):
+    gaps = [b - a for d in day_lists for a, b in zip(d, d[1:])]
+    rows = gap_rows(gaps)
+    if gaps and (lo is not None or hi is not None):
+        inside = sum((lo or 0) <= g <= (hi if hi is not None else math.inf) for g in gaps)
+        rows.append({"kind": "window", "from_days": lo if lo is not None else 0,
+                     "to_days": hi if hi is not None else "", "inside": inside, "total": len(gaps)})
+        text = f"{plural(len(gaps), 'gap')}; shaded: the {window_words} window, holding " \
+               f"{round(100 * inside / len(gaps))}% of the gaps"
+    else:
+        text = f"{plural(len(gaps), 'gap')}; no interval window set"
+    return Plot("gaps", "gaps", "gaps", "Gaps between a subject's consecutive qualifying visits",
+                subtitle(head, text), GAP_COLUMNS, rows, "" if gaps else "no subject has two qualifying visits")
+
+
+def timelines(lanes, plotted, head, window_words):
+    """The subject timelines: the subjects who qualify now, then those who could after review, each group in
+    subjects.csv order. No table: cohort's visits.csv is its table."""
+    now = sorted((lane for lane in lanes if lane["group"] == "qualifies"), key=lambda lane: lane["row"])
+    after = sorted((lane for lane in lanes if lane["group"] == "after review"), key=lambda lane: lane["row"])
+    drawn = now + after
+    longest = max((lane["follow"] for lane in drawn), default=0)
+    x_max = max(1, math.ceil(longest - 1e-9))
+    data = {"lanes": drawn, "plotted": list(plotted), "x_max": x_max, "now": len(now), "after": len(after),
+            "head": list(head), "window": window_words}
+    return Plot("timelines", "timelines", "timelines", "Subject timelines", "", None, [],
+                "" if drawn else "no subject qualifies, now or after review", data)

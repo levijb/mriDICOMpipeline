@@ -6,8 +6,11 @@ reports. For an overview and a quick start, see the [README](../README.md).
 Four commands, designed for repeated batches on one allocated compute node:
 `prepare` and `convert` turn DICOM ZIPs into NIfTI, and `select` chooses one
 acquisition per modality for analysis; `review` turns each choice that `select`
-leaves to a person into a page. `cohort`, an optional read-only companion of
-`select`, counts the subjects and visits that meet criteria across time.
+leaves to a person into a page. Two optional companions change no pipeline
+data: `summarize` describes the whole study after `convert` (it writes its own
+report folder and fills `select`'s header cache), and `cohort`, read-only,
+counts the subjects and visits that meet criteria across time from a `select`
+run.
 Python 3.11+ and `pydicom` are required. Conversion also requires `dcm2niix`
 on PATH, or an explicit `--dcm2niix-bin /path/to/dcm2niix`. Linux and Windows
 are supported; macOS is not tested. Detailed operating procedures (first production run,
@@ -27,6 +30,7 @@ resolving holds, crash recovery, Slurm settings) are in
 - [Scan selection](#scan-selection)
   - [Deciding the open choices](#deciding-the-open-choices)
   - [BIDS output](#bids-output)
+  - [Summarizing the study](#summarizing-the-study)
   - [Cohorts across visits](#cohorts-across-visits)
 - [Privacy](#privacy)
 - [Where to look](#where-to-look)
@@ -41,6 +45,11 @@ Install from a source checkout into an activated Python environment:
 ```bash
 python -m pip install .
 ```
+
+The plots of `summarize` and `cohort` need matplotlib, as the `plots` extra:
+`python -m pip install ".[plots]"` from a checkout, or
+`pip install "mri-dicom-pipeline[plots]"`. Without it, both commands write
+their text and tables and draw nothing.
 
 Keep study data separate from the code checkout when starting a new project.
 Create `sessions.csv` in your study directory using the synthetic example in
@@ -761,6 +770,115 @@ BIDS/
 * **Validation:** CI runs `bids-validator-deno` on a published synthetic
   dataset and requires zero errors. Images are not defaced.
 
+### Summarizing the study
+
+`summarize` describes the whole study: every converted visit, before anything
+is chosen. Run it after `convert`. It needs no `select`, reads none of
+`select`'s reports, and chooses, ranks or excludes nothing.
+
+```bash
+mri-dicom-pipeline summarize
+mri-dicom-pipeline summarize --modalities all
+```
+
+It reads what `select` reads, with `select`'s own code: the pipeline state,
+each converted session's header facts through `select`'s header cache
+(`Reports/.selection_cache/`), and the identity of each scan: its modality,
+sequence family, 2D or 3D, native voxel size, field strength and
+manufacturer. The contrast phase (T1 against T1_POST) comes from the identity
+step `select` runs before it chooses anything, so the counts match what
+`select` sees. The cache entries it writes are `select`'s own, byte for byte:
+a later `select` reads those sessions from the cache and opens no DICOM file,
+and `summarize` reuses the entries `select` wrote.
+
+**The unit is the visit:** a subject on one date, with same-day sessions
+merged as `select` merges them. A visit is described once all its sessions
+are converted.
+
+* **A visit has a modality** when at least one of its acquisitions has it.
+  For the derived maps (`ADC`, `EADC`, `SWI_MINIP`) and the kept roles
+  (`LOCALIZER`, `MRA`, `MRV`, `PERFUSION`), which have no acquisitions, at
+  least one volume. As in `select`, a derived reslice is not an acquisition,
+  and an SWI phase-only acquisition is not an SWI.
+* **Its quality** is the best bin among those acquisitions, by the largest
+  native voxel side: `3D <=1.0 mm`, `3D <=1.3 mm`, `3D coarser`, `2D` or
+  `unknown`. This describes what the visit holds; it chooses no scan.
+* **Its scanner** is the most common manufacturer and field strength among
+  its series, read as `select`'s scanner filter reads them.
+
+| Option | Meaning |
+|---|---|
+| `--project-root DIR` | The study folder; default: the current folder |
+| `--report-root DIR`, `--dicom-root DIR`, `--nifti-root DIR` | As for `select` |
+| `--summary-root DIR` | Each run writes a new `<date_time>/` folder in it; default `REPORT_ROOT/summary` |
+| `--modalities LIST` | The modalities of the per-modality text and plots, by folder name in any letter case, for example `T1,FLAIR,DWI`; `all` is every modality present apart from `LOCALIZER` (`all,LOCALIZER` includes it); default `T1,FLAIR` |
+| `--visits-from DATE`, `--visits-to DATE` | Describe only the visits in this range, inclusive (`YYYYMMDD` or `YYYY-MM-DD`); the others are counted as outside the dates, and their headers are not read |
+| `--no-plots` | Write the text and the tables; draw nothing |
+| `--dry-run` | Print the summary; write nothing (no cache entry, no folder, no history row) and take no lock |
+
+**The summary** covers:
+
+* the pipeline status: the sessions prepared; those converted, partial,
+  failed, not yet converted and with modified output; the ZIPs waiting in
+  `HELD_FOR_REVIEW/`, `CORRUPTED_FILE/` and `DUPLICATES/`, counted by name and
+  never opened; the visits described, and why the others are not;
+* the visits: subjects, visits per subject, each subject's first-to-last
+  span, and visits per year;
+* per listed modality: the visits that have it, their quality bins, field
+  strength and manufacturer, and the sequence families of its acquisitions;
+* the scanners.
+
+Its last line names the new folder, relative to the project.
+
+**The files** in `summary/<date_time>/`:
+
+| File | Content |
+|---|---|
+| `summary.txt` | The printed summary |
+| `criteria.json` | The options as given (path options only as given or not) and as resolved, the identity settings, whether plots were drawn and with which matplotlib |
+| `tables/*.csv` | One table per plot, with exactly the numbers the plot draws; written also with `--no-plots` or without matplotlib |
+| `plots/*.png` | The plots |
+
+**The plots**, over every described visit:
+
+* `modalities_by_year`: one small panel per listed modality, the share of
+  visits each year that have it.
+* `combinations`: which listed modalities occur together in a visit, as bars
+  over a dot matrix; with more than 8 combinations, the 8 most common, with
+  the total stated.
+* `scan_quality`: per listed modality, its visits split by quality bin.
+* `protocols`: per listed modality, each sequence family's share of its
+  acquisitions; past 5 families, the rest are "other".
+* `scanners_by_year`: visits per year, stacked by scanner; past 4 scanners,
+  the rest are "other".
+* `visits_follow_up`: subjects by number of visits (1 to 5+), and by
+  first-to-last span (under 1, 1-2, 2-5 and 5+ years).
+* `gaps`: the gaps between each subject's consecutive visits, in months.
+
+A plot with no data is not drawn: the summary's `Plots:` line names it with
+the reason, and its table holds only its header. The plots need the `plots`
+extra (see Installation); without it, `summarize` writes its text and
+tables, prints `plots skipped: install mri-dicom-pipeline[plots]`, and exits
+0.
+
+**Lock and writes.** `summarize` takes `select`'s lock on `DicomExtracted/`,
+`Niftis/` and `Reports/`, so it is refused (exit 2, naming the holder) while
+`prepare`, `convert` or `select` runs. It writes header cache entries, one
+`run_history.csv` row (stage `summarize`) and its new folder, and nothing
+else: no log, no state, no `Selected/` file. It exits 0 when it wrote its
+folder, however many visits it could not describe (the summary counts them),
+2 when it refused (no pipeline state in the report root, the lock, a bad
+option), and 130 or 143 when stopped (the cache keeps what was read).
+
+**Cost.** The first run on a cold cache reads every converted session's DICOM
+headers, about as long as a first `select`: about 2 hours for 700 sessions on
+one CPU. With a warm cache, after `select` or an earlier `summarize`, it takes
+under a minute, and reads only the sessions converted since.
+
+The identity step uses the built-in profile. A project profile that changes
+`min_tensor_directions` can make `select` name a DWI family differently from
+`summarize`; the contrast phase never depends on a profile.
+
 ### Cohorts across visits
 
 `select` decides each visit on its own. `cohort` looks across a subject's
@@ -802,6 +920,8 @@ what `select` chose.
 | `--min-interval D`, `--max-interval D` | The shortest and longest gap between consecutive visits of the chain; both optional and inclusive |
 | `--min-span D` | The shortest time from the chain's first visit to its last |
 | `--visits-from DATE`, `--visits-to DATE` | Count only the visits in this range, inclusive (`YYYYMMDD` or `YYYY-MM-DD`) |
+| `--plot-modalities LIST` | The timeline cells and the plots of the chosen scans, at most 4, for example `T1,FLAIR,DWI,SWI`; default: the required modalities, else `T1,FLAIR` |
+| `--no-plots` | Write the plots' tables; draw nothing |
 | `--dry-run` | Print the summary; write nothing |
 
 **Durations** are a number and a unit: `400d`, `6w`, `9m`, `1y`, `1.5y`. A
@@ -845,6 +965,39 @@ allows 273 to 457 days, and the same date a year later is exactly `1y` away
 | `visits.csv` | One row per visit: `status` (`qualifying`, `pending`, `not_qualifying`, `not_ready`, `excluded`, `outside_dates`), `outcomes` of the required modalities, `missing` (required and `missing` or `no_eligible_candidate`), `review` (required and `review_required`), `in_chain`, `in_chain_after_review` |
 | `cohort_subjects.csv` | The subjects that qualify now, in the column `select --subjects` reads (`subject_id`, or the `--subject-column` the run used) |
 | `criteria.json` | The options as given (path options only as given or not) and as resolved, the SHA-256 of `selection.csv`, the run record's scope and profile hash, the warnings |
+| `plots/`, `tables/` | The plots (below), and one table per plot with exactly the numbers it draws; counts only |
+
+**Plots.** Each run also draws its plots into `cohort/<date_time>/plots/`,
+with each plot's numbers in `tables/`:
+
+* `timelines.pdf`, with page 1 also as `timelines_p1.png`: one lane per
+  subject who qualifies now, then per subject who could after review, each
+  group in `subjects.csv` order, 30 lanes a page. x is years since the
+  subject's first visit. At each visit a stack of cells, one per plotted
+  modality, is filled when `select` chose a scan, outlined when it waits for
+  review, and light gray otherwise; a circle marks a visit not converted yet.
+  A thick line marks the qualifying chain, a dotted line the chain after
+  review, a thin line the follow-up. Each lane is labelled `row N`, its row
+  in `subjects.csv`, never the ID. Its table is `visits.csv`.
+* `overview.png`: every subject in scope as a thin row, grouped by result.
+* `funnel.png`: the subjects left after each criterion that was set, ending
+  with those who qualify now, and up to how many could after review.
+* `sensitivity.png`: how many subjects qualify as the minimum span grows,
+  for `--min-visits` N, N+1 and N+2, with a marker at the given
+  `--min-span`.
+* `gaps.png`: the gaps between consecutive qualifying visits, in months,
+  with the interval window shaded and the share of gaps inside it.
+* `scans_*.png`: `summarize`'s modality, combination, quality, protocol and
+  scanner plots, over the chosen scans of the chain visits of the subjects
+  who qualify now.
+
+Every subtitle states `select`'s options, `cohort`'s criteria and the
+numbers drawn. `--plot-modalities` sets the timeline cells and the plots of
+the chosen scans: by default the required modalities, else T1 and FLAIR. A
+modality `select` did not list is left out, and the summary's `Plots:` line,
+the one line the plots add to the summary, says so. When nobody qualifies,
+the timelines and the plots of the chosen scans are skipped with the reason.
+The plots need the `plots` extra, as for `summarize`.
 
 **Publishing with `--subjects` publishes every qualifying visit of those
 subjects, not only the visits of the chain.** Add `--complete-only` (the
@@ -917,6 +1070,13 @@ pipeline does not de-identify any of them:
   `subjects.csv`, `visits.csv` and `cohort_subjects.csv` hold subject IDs and
   visit dates by design. Their `summary.txt` and `criteria.json`, and the
   summary `cohort` prints, hold counts and criteria only.
+* summary folders (`Reports/summary/<date_time>/`, or the `--summary-root`
+  folder) and every plot and table of `summarize` and `cohort` hold counts
+  only: no subject ID, no visit date and no path, apart from the
+  `--visits-from` and `--visits-to` dates as typed. Calendar time is the
+  year, time across visits is years since a subject's first visit or a gap in
+  months, and a timeline lane is a row number, which `subjects.csv` maps to a
+  subject ID.
   `selection_run.json` holds `select`'s options and the names of the files it
   read (relative to the project, or by base name), and no subject ID.
 
@@ -931,7 +1091,7 @@ headers; its `decisions.csv`, `sheet.json` and `review.log` hold none, and
 ## Where to look
 
 No timestamped report folder is created, apart from the review sheets that
-`review` writes and the folders `cohort` writes. Both commands print these paths:
+`review` writes and the folders `cohort` and `summarize` write. Both commands print these paths:
 
 | File | Purpose |
 |---|---|
@@ -947,8 +1107,9 @@ No timestamped report folder is created, apart from the review sheets that
 | Selected/selection.csv | One row per session and modality: the selection outcome and why (in the `--output-root` folder) |
 | Selected/selection_volumes.csv | One row per converted volume: its role, acquisition, fate and folder |
 | Selected/selection_run.json | How the `select` run that wrote `selection.csv` ran: its options, scope and counts, and the SHA-256 of that `selection.csv` (read by `cohort`) |
-| Selected/cohort/<date_time>/ | A `cohort` run: `summary.txt`, `subjects.csv`, `visits.csv`, `cohort_subjects.csv`, `criteria.json`; the CSVs hold subject IDs and dates |
-| Reports/.selection_cache | Normalized header facts per session for `select`; safe to delete |
+| Selected/cohort/<date_time>/ | A `cohort` run: `summary.txt`, `subjects.csv`, `visits.csv`, `cohort_subjects.csv`, `criteria.json`; the CSVs hold subject IDs and dates; `plots/` and `tables/` hold counts only |
+| Reports/summary/<date_time>/ | A `summarize` run: `summary.txt`, `criteria.json`, `tables/`, `plots/`; counts only |
+| Reports/.selection_cache | Normalized header facts per session for `select` and `summarize`; safe to delete |
 | Reports/review/<date_time>/ | A review sheet (`review`): a page per open choice, `decisions.csv` to fill in, `sheet.json` for `--apply`, `review.log`; private |
 
 `session_status.csv` columns: `subject_id`, `session`, `prepare_status`
@@ -968,7 +1129,8 @@ converted (for example after `prepare --force-reextract`); a plain `convert`
 leaves it as it is, and `convert --force-reconvert --session SUBJECT/SESSION`
 converts it again.
 
-`run_history.csv` columns: `run_id`, `stage`, `outcome` (`ok`, `issues`,
+`run_history.csv` columns: `run_id`, `stage` (`prepare`, `convert`, `select`
+or `summarize`), `outcome` (`ok`, `issues`,
 `interrupted`, `terminated`, `aborted`), `seconds`, `completed`, `cached`,
 `duplicate`, `failed`, `held`, `unresolved`, `reconciled` (operations left
 open by a crash and resolved at startup) and `notes`.

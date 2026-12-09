@@ -1,0 +1,391 @@
+"""One draw function per plot kind (0.10.0). Each reads only its plot's table rows (tables.py), so the table in
+tables/ is what is drawn. Called inside style.context(); matplotlib is imported through style only.
+"""
+
+from __future__ import annotations
+
+import math
+
+from ..describe import MODALITY_ORDER, QUALITY_BINS
+from . import style
+from .style import AXIS, BLUE, INK, INK2, ORANGE, OTHER, RAMP_250, SURFACE
+
+LEFT, RIGHT = 0.08, 0.97
+
+
+def _numbers(rows, key):
+    return [r[key] for r in rows]
+
+
+def _in_order(names):
+    """Distinct names in first-seen order."""
+    return list(dict.fromkeys(names))
+
+
+def _modality_key(name):
+    return MODALITY_ORDER.index(name) if name in MODALITY_ORDER else len(MODALITY_ORDER)
+
+
+def _start(plot, area_in, legend=False, bottom_in=0.5):
+    """(figure, inches below the top where the plot area starts): the header, then room for area_in inches."""
+    height = style.header_inches(plot.subtitle, legend) + area_in + bottom_in
+    fig = style.figure(height)
+    top = style.header(fig, plot.title, plot.subtitle)
+    return fig, top
+
+
+def _year_ticks(ax, years, every=None):
+    if not years:
+        return
+    if every is None:
+        first, last = years[0], years[-1]
+        ticks = sorted({first, last, (first + last) // 2}) if last - first >= 4 else years
+    else:
+        ticks = [y for y in years if (y - years[0]) % every == 0]
+    ax.set_xticks(ticks, [str(y) for y in ticks])
+
+
+def years(plot):
+    """Small multiples, one per modality: the share of visits each year that have it."""
+    modalities = _in_order(r["modality"] for r in plot.rows)
+    columns = min(len(modalities), 5)
+    lines = math.ceil(len(modalities) / columns)
+    fig, top = _start(plot, 2.1 * lines + 0.25 * (lines - 1) + 0.22, bottom_in=0.45)
+    height = fig.get_figheight()
+    grid = fig.add_gridspec(lines, columns, left=LEFT, right=0.98, top=style.y_at(fig, top + 0.42),
+                            bottom=0.45 / height, wspace=0.12, hspace=0.55)
+    first = None
+    for i, m in enumerate(modalities):
+        ax = fig.add_subplot(grid[i // columns, i % columns], sharey=first)
+        first = first or ax
+        rows = [r for r in plot.rows if r["modality"] == m]
+        all_years = _numbers(rows, "year")
+        drawn = [r for r in rows if r["percent"] != ""]
+        ax.set_xlim(all_years[0] - 0.7, all_years[-1] + 0.7)
+        width = style.bar_size(ax, fig, len(all_years) + 0.4)
+        ax.bar(_numbers(drawn, "year"), _numbers(drawn, "percent"), width=width, color=BLUE)
+        ax.set_title(m, fontsize=9.5, color=INK, loc="left")
+        _year_ticks(ax, all_years)
+        ax.set_ylim(0, 100)
+        ax.set_yticks([0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%"])
+        if i % columns:
+            ax.tick_params(axis="y", labelleft=False)
+        style.hgrid(ax)
+    return fig
+
+
+def combinations(plot):
+    """Bars of the most common combinations, over a dot matrix of the modalities in each."""
+    rows = [r for r in plot.rows if r["combination"] != "total"]
+    modalities = sorted({m for r in rows for m in r["combination"].split("+") if m != "none"}, key=_modality_key)
+    fig, top = _start(plot, 2.3 + 0.28 * max(len(modalities), 1) + 0.2, bottom_in=0.2)
+    height = fig.get_figheight()
+    matrix = 0.28 * max(len(modalities), 1) + 0.2
+    grid = fig.add_gridspec(2, 1, height_ratios=[2.3, matrix], hspace=0.05, left=0.12, right=RIGHT,
+                            top=style.y_at(fig, top + 0.2), bottom=0.2 / height)
+    ax = fig.add_subplot(grid[0])
+    xs = list(range(len(rows)))
+    ax.set_xlim(-0.6, max(len(rows), 4) - 0.4)
+    counts = _numbers(rows, "visits")
+    ax.bar(xs, counts, width=style.bar_size(ax, fig, max(len(rows), 4) + 0.2), color=BLUE)
+    for x, c in zip(xs, counts):
+        ax.annotate(str(c), (x, c), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
+                    fontsize=8.5, color=INK)
+    ax.set_xticks([])
+    ax.set_ylabel("visits")
+    ax.set_ylim(0, max(counts) * 1.15 if counts and max(counts) else 1)
+    style.hgrid(ax)
+    style.counts(ax)
+    ax.spines["bottom"].set_visible(False)
+    dots = fig.add_subplot(grid[1], sharex=ax)
+    for k, m in enumerate(modalities):
+        y = len(modalities) - 1 - k
+        for x, r in zip(xs, rows):
+            dots.plot([x], [y], "o", ms=8, color=INK if m in r["combination"].split("+") else "#e1e1e1", mec=SURFACE,
+                      mew=1.5, zorder=3)
+    for x, r in zip(xs, rows):
+        ks = [len(modalities) - 1 - modalities.index(m) for m in r["combination"].split("+") if m in modalities]
+        if len(ks) > 1:
+            dots.plot([x, x], [min(ks), max(ks)], color=INK, lw=2, zorder=2)
+    dots.set_yticks(range(len(modalities)), modalities[::-1], fontsize=9, color=INK)
+    dots.tick_params(axis="y", length=0)
+    dots.tick_params(axis="x", length=0, labelbottom=False)
+    for spine in dots.spines.values():
+        spine.set_visible(False)
+    dots.set_ylim(-0.6, max(len(modalities), 1) - 0.4)
+    return fig
+
+
+def quality(plot):
+    """A 100% bar per modality, split by quality bin, with the number of visits at the right."""
+    modalities = _in_order(r["modality"] for r in plot.rows)
+    fig, top = _start(plot, 0.5 * len(modalities) + 0.3, legend=True, bottom_in=0.45)
+    band = style.legend_band(fig, top, [(style.QUALITY_COLORS[b], b, "box") for b in QUALITY_BINS])
+    height = fig.get_figheight()
+    fig.subplots_adjust(left=LEFT, right=RIGHT - 0.03, top=style.y_at(fig, band + 0.05), bottom=0.45 / height)
+    ax = fig.add_subplot()
+    ax.set_xlim(0, 100)
+    ax.set_ylim(-0.6, len(modalities) - 0.4)
+    size = style.bar_size(ax, fig, len(modalities) + 0.2, horizontal=True)
+    for i, m in enumerate(modalities):
+        y = len(modalities) - 1 - i
+        left, total = 0.0, 0
+        for r in (r for r in plot.rows if r["modality"] == m):
+            total += r["visits"]
+            if r["percent"]:
+                ax.barh(y, r["percent"], left=left, height=size, color=style.QUALITY_COLORS[r["bin"]],
+                        edgecolor=SURFACE, linewidth=1)
+                if r["percent"] >= 7:
+                    ax.text(left + 1, y, f"{r['percent']:.0f}%", va="center", fontsize=8,
+                            color=style.QUALITY_TEXT[r["bin"]])
+            left += r["percent"]
+        ax.text(101.5, y, str(total), va="center", fontsize=8, color=INK2, clip_on=False)
+    ax.text(101.5, len(modalities) - 0.45, "visits", va="bottom", fontsize=8, color=INK2, clip_on=False)
+    ax.set_yticks(range(len(modalities)), modalities[::-1], fontsize=9, color=INK)
+    ax.tick_params(axis="y", length=0)
+    ax.set_xticks([0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%"])
+    ax.spines["left"].set_visible(False)
+    return fig
+
+
+def protocols(plot):
+    """One panel per modality: a horizontal bar per family, its share at the tip."""
+    modalities = _in_order(r["modality"] for r in plot.rows)
+    columns = min(len(modalities), 3)
+    lines = math.ceil(len(modalities) / columns)
+    most = max(sum(r["modality"] == m for r in plot.rows) for m in modalities)
+    panel = 0.3 * most + 0.35
+    fig, top = _start(plot, panel * lines + 0.35 * (lines - 1) + 0.22, bottom_in=0.3)
+    height = fig.get_figheight()
+    grid = fig.add_gridspec(lines, columns, left=0.13, right=0.96, top=style.y_at(fig, top + 0.42),
+                            bottom=0.3 / height, wspace=0.75, hspace=0.6)
+    for i, m in enumerate(modalities):
+        ax = fig.add_subplot(grid[i // columns, i % columns])
+        rows = [r for r in plot.rows if r["modality"] == m]
+        ys = list(range(len(rows)))[::-1]
+        ax.set_ylim(-0.6, most - 0.4)
+        ax.set_xlim(0, 100)
+        ax.barh([y + most - len(rows) for y in ys], _numbers(rows, "percent"),
+                height=style.bar_size(ax, fig, most + 0.2, horizontal=True), color=BLUE)
+        for y, r in zip(ys, rows):
+            ax.text(r["percent"] + 1.5, y + most - len(rows), f"{r['percent']:.0f}%", va="center", fontsize=8,
+                    color=INK)
+        ax.set_yticks([y + most - len(rows) for y in ys], _numbers(rows, "family"), fontsize=8, color=INK)
+        ax.tick_params(axis="y", length=0)
+        ax.set_xticks([])
+        ax.spines["bottom"].set_visible(False)
+        ax.spines["left"].set_color(AXIS)
+        ax.set_title(f"{m}, {sum(_numbers(rows, 'units'))}", fontsize=9.5, color=INK, loc="left")
+    return fig
+
+
+def stacked_years(plot):
+    """Stacked columns per year, one segment per scanner, with a legend band."""
+    names = _in_order(r["scanner"] for r in plot.rows)
+    colors = {name: OTHER if name == "other" else style.SLOTS[i] for i, name in enumerate(names)}
+    all_years = _in_order(r["year"] for r in plot.rows)
+    fig, top = _start(plot, 2.8, legend=True, bottom_in=0.45)
+    band = style.legend_band(fig, top, [(colors[n], n, "box") for n in names])
+    height = fig.get_figheight()
+    fig.subplots_adjust(left=LEFT, right=RIGHT, top=style.y_at(fig, band + 0.05), bottom=0.45 / height)
+    ax = fig.add_subplot()
+    ax.set_xlim(all_years[0] - 0.7, all_years[-1] + 0.7)
+    width = style.bar_size(ax, fig, len(all_years) + 0.4)
+    bottom = {y: 0 for y in all_years}
+    for name in names:
+        rows = [r for r in plot.rows if r["scanner"] == name]
+        ax.bar(_numbers(rows, "year"), _numbers(rows, "visits"), bottom=[bottom[r["year"]] for r in rows],
+               width=width, color=colors[name], edgecolor=SURFACE, linewidth=1)
+        for r in rows:
+            bottom[r["year"]] += r["visits"]
+    _year_ticks(ax, all_years, every=1 if len(all_years) <= 16 else 2)
+    ax.set_ylabel("visits")
+    style.hgrid(ax)
+    style.counts(ax)
+    return fig
+
+
+def two_panels(plot):
+    """Two column charts side by side, the count on each column."""
+    panels = _in_order(r["panel"] for r in plot.rows)
+    fig, top = _start(plot, 2.6, bottom_in=0.5)
+    height = fig.get_figheight()
+    grid = fig.add_gridspec(1, len(panels), left=LEFT, right=RIGHT, top=style.y_at(fig, top + 0.45),
+                            bottom=0.5 / height, wspace=0.25)
+    titles = {"visits each": "visits per subject", "first to last": "first to last visit"}
+    for i, name in enumerate(panels):
+        ax = fig.add_subplot(grid[0, i])
+        rows = [r for r in plot.rows if r["panel"] == name]
+        xs = list(range(len(rows)))
+        counts = _numbers(rows, "subjects")
+        ax.set_xlim(-0.6, len(rows) - 0.4)
+        ax.bar(xs, counts, width=style.bar_size(ax, fig, len(rows) + 0.2), color=BLUE)
+        for x, c in zip(xs, counts):
+            ax.annotate(str(c), (x, c), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
+                        fontsize=8.5, color=INK)
+        ax.set_xticks(xs, _numbers(rows, "bin"))
+        ax.set_ylim(0, max(counts) * 1.18 if max(counts) else 1)
+        ax.set_title(titles.get(name, name), fontsize=9.5, color=INK, loc="left")
+        if i == 0:
+            ax.set_ylabel("subjects")
+        style.hgrid(ax)
+        style.counts(ax)
+    return fig
+
+
+def gaps(plot):
+    """A histogram of gaps in months; with a window row, the window shaded and the share inside it."""
+    bins = [r for r in plot.rows if r["kind"] == "bin"]
+    window = next((r for r in plot.rows if r["kind"] == "window"), None)
+    fig, top = _start(plot, 2.6, bottom_in=0.5)
+    height = fig.get_figheight()
+    fig.subplots_adjust(left=LEFT, right=RIGHT, top=style.y_at(fig, top + 0.3), bottom=0.5 / height)
+    ax = fig.add_subplot()
+    end = bins[-1]["from_months"] + 1
+    ax.set_xlim(0, end)
+    if window:
+        lo = window["from_days"] / 30.4375
+        hi = window["to_days"] / 30.4375 if window["to_days"] != "" else end
+        ax.axvspan(lo, min(hi, end), color=BLUE, alpha=0.10, lw=0, gid="window")
+    ax.bar([r["from_months"] + 0.5 for r in bins], _numbers(bins, "gaps"), width=0.8, color=BLUE)
+    top_count = max(_numbers(bins, "gaps")) or 1
+    ax.set_ylim(0, top_count * 1.15)
+    if window:
+        share = round(100 * window["inside"] / window["total"]) if window["total"] else 0
+        ax.text(min(hi, end - 0.5), top_count * 1.1, f"  window: {share}% of the gaps", ha="left", va="top",
+                fontsize=8.5, color=INK, clip_on=False)
+    step = 6 if end <= 60 else 12
+    ticks = list(range(0, end, step))
+    labels = [str(t) for t in ticks]
+    if bins[-1]["to_months"] == "":
+        ticks.append(end - 0.5)
+        labels.append(f"{bins[-1]['from_months']}+")
+    ax.set_xticks(ticks, labels)
+    ax.set_xlabel("months")
+    ax.set_ylabel("gaps")
+    style.hgrid(ax)
+    style.counts(ax)
+    return fig
+
+
+GROUP_ORDER = ("qualifies", "after review", "span", "intervals", "too few visits", "no qualifying visit")
+
+
+def overview(plot):
+    """Every subject as a thin row: gray follow-up, orange chain after review, blue qualifying chain on top."""
+    from matplotlib.collections import LineCollection
+    n = len(plot.rows)
+    area = min(7.0, max(2.0, 0.6 + 0.12 * n))
+    fig, top = _start(plot, area, legend=True, bottom_in=0.5)
+    band = style.legend_band(fig, top, [(BLUE, "qualifying chain", "line"),
+                                        (ORANGE, "chain once reviews are done (up to)", "line"),
+                                        (AXIS, "follow-up", "line")])
+    height = fig.get_figheight()
+    fig.subplots_adjust(left=0.05, right=0.78, top=style.y_at(fig, band + 0.05), bottom=0.5 / height)
+    ax = fig.add_subplot()
+    x_max = max(1, math.ceil(max(_numbers(plot.rows, "follow_up_years")) - 1e-9))
+    ax.set_xlim(0, x_max)
+    ax.set_ylim(-0.5, n - 0.5)
+    points = ax.get_position().height * height * 72 / max(n, 1)
+    width = min(6.0, max(0.4, 0.55 * points))
+    follow, after, chain = [], [], []
+    for i, r in enumerate(plot.rows):
+        y = n - 1 - i
+        follow.append([(0, y), (max(r["follow_up_years"], x_max * 0.004), y)])
+        if r["after_from_years"] != "":
+            after.append([(r["after_from_years"], y), (r["after_to_years"], y)])
+        if r["chain_from_years"] != "":
+            chain.append([(r["chain_from_years"], y), (r["chain_to_years"], y)])
+    for segments, color in ((follow, AXIS), (after, ORANGE), (chain, BLUE)):
+        ax.add_collection(LineCollection(segments, colors=color, linewidths=width, capstyle="butt"))
+    top_row = n
+    trim = 2.5 / points  # 2.5 points between brackets, in rows
+    for name in GROUP_ORDER:
+        k = sum(r["group"] == name for r in plot.rows)
+        if not k:
+            continue
+        upper, lower = top_row - 0.5, top_row - k - 0.5
+        ax.plot([x_max * 1.015] * 2, [upper - trim, lower + trim], color=INK2, lw=0.8, clip_on=False)
+        ax.text(x_max * 1.03, (upper + lower) / 2, f"{name}  {k}", va="center", fontsize=8.5, color=INK,
+                clip_on=False)
+        top_row -= k
+    ax.set_yticks([])
+    ax.spines["left"].set_visible(False)
+    ax.set_xticks(range(0, x_max + 1, 1 if x_max <= 12 else 2))
+    ax.set_xlabel("years since the subject's first visit")
+    style.hgrid(ax, "x")
+    return fig
+
+
+def funnel(plot):
+    """Horizontal bars: the subjects left after each criterion; the last bar extends to 'up to N after review'."""
+    steps = [r for r in plot.rows if r["step"] not in ("qualify now", "up to, after review")]
+    now = next(r["subjects"] for r in plot.rows if r["step"] == "qualify now")
+    after = next(r["subjects"] for r in plot.rows if r["step"] == "up to, after review")
+    fig, top = _start(plot, 0.45 * len(steps) + 0.3, bottom_in=0.5)
+    height = fig.get_figheight()
+    fig.subplots_adjust(left=0.27, right=0.9, top=style.y_at(fig, top + 0.25), bottom=0.5 / height)
+    ax = fig.add_subplot()
+    most = max(_numbers(steps, "subjects") + [after]) or 1
+    ax.set_xlim(0, most * 1.12)
+    ax.set_ylim(-0.6, len(steps) - 0.4)
+    size = style.bar_size(ax, fig, len(steps) + 0.2, horizontal=True)
+    ys = list(range(len(steps)))[::-1]
+    ax.barh(ys, _numbers(steps, "subjects"), height=size, color=BLUE)
+    if after > now:
+        ax.barh(ys[-1], after - now, left=now, height=size, color=RAMP_250)
+    for y, r in zip(ys[:-1], steps[:-1]):
+        ax.annotate(str(r["subjects"]), (r["subjects"], y), xytext=(4, 0), textcoords="offset points",
+                    va="center", fontsize=9, color=INK)
+    label = ax.annotate(f"{now} qualify now" + (f", up to {after} once reviews are done" if after > now else ""),
+                        (max(after, now), ys[-1]), xytext=(4, 0), textcoords="offset points", va="center",
+                        fontsize=8.5, color=INK)
+    if label.get_window_extent(fig.canvas.get_renderer()).x1 > fig.bbox.x1 - 6:
+        # No room at the bar's end: under the bar, from its start.
+        label.xy, label.xyann = (0, ys[-1] - size / 2), (0, -3)
+        label.set_va("top")
+        ax.set_ylim(-1.0, len(steps) - 0.4)
+    ax.set_yticks(ys, _numbers(steps, "step"), fontsize=9, color=INK)
+    ax.tick_params(axis="y", length=0)
+    ax.set_xlabel("subjects")
+    style.hgrid(ax, "x")
+    style.counts(ax, "x")
+    return fig
+
+
+def sensitivity(plot):
+    """Subjects qualifying against the minimum span, a line per minimum number of visits, and a marker at the given
+    --min-span."""
+    lines = [r for r in plot.rows if r["kind"] == "line"]
+    marker = next(r for r in plot.rows if r["kind"] == "marker")
+    keys = [c for c in plot.columns if c.startswith("visits_") and lines[0].get(c, "") != ""]
+    fig, top = _start(plot, 3.0, legend=True, bottom_in=0.5)
+    band = style.legend_band(fig, top, [(color, f"{k.split('_')[1]}+ qualifying visits ({lines[0][k]} at 0 y)",
+                                         "line") for k, color in zip(keys, style.SLOTS)])
+    height = fig.get_figheight()
+    fig.subplots_adjust(left=LEFT, right=RIGHT, top=style.y_at(fig, band + 0.1), bottom=0.5 / height)
+    ax = fig.add_subplot()
+    xs = _numbers(lines, "min_span_years")
+    most = max(max(_numbers(lines, k)) for k in keys) or 1
+    for k, color in zip(keys, style.SLOTS):
+        ys = _numbers(lines, k)
+        ax.plot(xs, ys, color=color, lw=2, solid_capstyle="round", zorder=3)
+        ax.plot([xs[0]], [ys[0]], "o", ms=6, color=color, mec=SURFACE, mew=1.5, clip_on=False, zorder=4)
+    first = keys[0] if keys else None
+    if first and marker.get(first, "") != "":
+        ax.plot([marker["min_span_years"]], [marker[first]], "o", ms=9, mfc=SURFACE, mec=INK, mew=1.6, zorder=5,
+                clip_on=False)
+        ax.annotate(f"{marker[first]} qualify now", (marker["min_span_years"], marker[first]), xytext=(8, -12),
+                    textcoords="offset points", fontsize=8.5, color=INK)
+    ax.set_xlim(0, max(xs[-1], 0.25))
+    ax.set_ylim(0, most * 1.18)
+    ax.set_xlabel("minimum span, first to last visit of the chain (years)")
+    ax.set_ylabel("subjects")
+    style.hgrid(ax)
+    style.counts(ax)
+    return fig
+
+
+DRAW = {"years": years, "combinations": combinations, "quality": quality, "protocols": protocols,
+        "stacked_years": stacked_years, "two_panels": two_panels, "gaps": gaps, "overview": overview,
+        "funnel": funnel, "sensitivity": sensitivity}
