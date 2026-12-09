@@ -281,13 +281,16 @@ sbatch --job-name=summarize --constraint=cpu2mem8a --cpus-per-task=1 --output=%x
     --wrap '"/path/to/venv/bin/mri-dicom-pipeline" summarize --project-root /path/to/study'
 ```
 
-Give the `convert` job your usual settings. `summarize` waits for `select`'s
+Give the `convert` job your usual settings. `summarize` takes `select`'s
 lock, so it is refused while a `prepare`, `convert` or `select` runs: start
 it after them. The summary is in `summarize_<job id>.out` and in
 `/path/to/study/Reports/summary/<date_time>/`, with `summary.txt`, the plots
-in `plots/` and their numbers in `tables/`. The whole folder holds counts
-only, so it can be shared. `--modalities all` describes every modality
-present; the default is T1 and FLAIR.
+in `plots/`, their numbers in `tables/`, and in `data/` the rows behind them
+as CSV files (every session, visit, scan and subject), for analyses of your
+own. `summary.txt`, `plots/` and `tables/` hold counts only, so they can be
+shared. `data/` holds subject IDs and visit dates: keep it with the project,
+and don't share it. `--no-data` leaves it out. `--modalities all` describes
+every modality present; the default is T1 and FLAIR.
 
 The first run reads every converted session's DICOM headers, about as long
 as a first `select` (about 2 hours for 700 sessions). It fills `select`'s
