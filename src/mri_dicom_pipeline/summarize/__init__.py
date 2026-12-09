@@ -9,7 +9,8 @@ reviewed or overridden.
 It runs under select's lock (runner.main) and writes only the header cache entries select would write, byte for
 byte, one run_history.csv row, and one new folder REPORT_ROOT/summary/<date_time>/ (--summary-root), built as
 .building_<name> and renamed when complete. That folder, like the console summary, holds counts only: no subject ID,
-no visit date and no path.
+no visit date and no path; apart from its data/ subfolder (0.10.1, left out with --no-data), whose CSV files hold the
+rows behind the counts, with subject IDs, visit dates and NIfTI paths (summarize.data).
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from ..describe import MODALITY_ORDER
 from ..plots import tables
 from ..selection import command, rules
 from ..state import State, refuse_moved_project
-from . import study, summary
+from . import data, study, summary
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.summarize")
 DEFAULT_MODALITIES = ("T1", "FLAIR")
@@ -68,27 +69,37 @@ def run(cfg, stopper):
             reports.append_history(cfg, row, LOGGER)
 
 
+def elapsed_text(seconds):
+    """'under 1 min', '1 min', '12 min': whole minutes, for the progress line (0.10.1)."""
+    minutes = int(seconds // 60)
+    return f"{minutes} min" if minutes else "under 1 min"
+
+
 def read_visits(cfg, state, stop):
-    """Every visit's description, as select reads it: (described records, counts)."""
+    """Every visit's description, as select reads it: (described records, counts), and in found["seen"] each session's
+    outcome for data/pipeline_sessions.csv: (key, entry, visit date, described, reason, outside the dates)."""
     profile = rules.load_profile(None, {})  # identity's two settings: min_tensor_directions, contrast_unknown
     blocked, intent_keys = recovery.blocked_keys(state), command._open_intent_keys(cfg)
     visits = command.visits_in_state(state)
-    found = {"described": [], "not_described": Counter(), "outside": 0, "sessions": 0, "cached": 0, "read": 0}
+    found = {"described": [], "not_described": Counter(), "outside": 0, "sessions": 0, "cached": 0, "read": 0,
+             "seen": []}
     started = last = time.monotonic()
     for i, ((subject, date), members) in enumerate(sorted(visits.items())):
         if stop.is_set():
             break
         now = time.monotonic()
         if now - last >= PROGRESS_SECONDS:
-            print(f"Reading headers: {i} of {len(visits)} visits; {int((now - started) // 60)} min elapsed",
+            print(f"Reading headers: {i} of {len(visits)} visits; {elapsed_text(now - started)} elapsed",
                   file=sys.stderr, flush=True)
             last = now
         day = study.visit_day(date)
         if day is None:
             found["not_described"]["undated"] += 1
+            found["seen"] += [(key, entry, None, False, "undated", False) for key, entry in members]
             continue
         if (cfg.date_from and day < cfg.date_from) or (cfg.date_to and day > cfg.date_to):
             found["outside"] += 1
+            found["seen"] += [(key, entry, day, False, "", True) for key, entry in members]
             continue
         try:
             # An unreadable session is counted, never named: select (or select --dry-run) names it in its log.
@@ -98,10 +109,20 @@ def read_visits(cfg, state, stop):
             break
         if problems:
             found["not_described"][study.reason_key(problems[0][1])] += 1
+            own = {label: study.reason_key(reason) for label, reason in problems}
+            found["seen"] += [(key, entry, day, False, own.get(entry["label"], data.WAITING), False)
+                              for key, entry in members]
             continue
         _, series, records, cached = command.merge_visit(parts)
         session = command.analyze_visit(series, records, profile)
-        found["described"].append(study.visit_record(subject, day, session, series))
+        record = study.visit_record(subject, day, session, series)
+        labels = {r["relpath"]: entry["label"] for (_, entry), (_, _, volume_records, _) in zip(members, parts)
+                  for r in volume_records}
+        # The visit's session as select names it (the date: sessions on one date share it), and its sessions.
+        record.update(session=date, sessions=[entry["label"] for _, entry in members],
+                      scans=data.scan_rows(subject, date, day, session, labels))
+        found["described"].append(record)
+        found["seen"] += [(key, entry, day, True, "", False) for key, entry in members]
         found["sessions"] += len(members)
         found["cached" if cached else "read"] += 1
     return found, profile
@@ -121,6 +142,16 @@ def _window(cfg):
     if start:
         return f"; visits dated {start} or later only"
     return f"; visits dated {end} or earlier only" if end else ""
+
+
+def _data_line(cfg):
+    """The summary's Data line (0.10.1)."""
+    if cfg.dry_run:
+        return "Data: not written (dry run)"
+    if cfg.no_data:
+        return "Data: not written (--no-data)"
+    return f"Data: {len(data.FILES)} CSV files in data/ (subject IDs and visit dates; share summary.txt, plots/ and " \
+           "tables/ only)"
 
 
 def _written(cfg, name):
@@ -156,28 +187,34 @@ def _run(cfg, stopper, row):
              "not_described": found["not_described"],
              "outside": found["outside"] if cfg.date_from or cfg.date_to else None}
     plots_line = plots.summary_line(found_plots, how)
+    data_line = _data_line(cfg)
     if cfg.dry_run:
-        facts["ending"] = [plots_line, "Dry run: nothing was written; run without --dry-run to write the folder."]
+        facts["ending"] = [plots_line, data_line,
+                           "Dry run: nothing was written; run without --dry-run to write the folder."]
         print(summary.render(facts), flush=True)
         return 0
     criteria = {"package_version": __version__, "run_id": cfg.run_id,
                 "given": {"modalities": cfg.modalities, "visits_from": cfg.visits_from, "visits_to": cfg.visits_to,
-                          "no_plots": cfg.no_plots, "roots_given": cfg.given_roots},
+                          "no_plots": cfg.no_plots, "no_data": cfg.no_data, "roots_given": cfg.given_roots},
                 "resolved": {"modalities": listed, "modalities_from": source,
                              "visits_from": cfg.date_from.isoformat() if cfg.date_from else None,
                              "visits_to": cfg.date_to.isoformat() if cfg.date_to else None},
                 "identity": {"profile": profile["name"], "profile_version": profile["version"],
                              "min_tensor_directions": profile["roles"]["DWI"].get("min_tensor_directions", 6),
                              "contrast_unknown": profile["contrast_unknown"]},
-                "plots": {"how": how, "matplotlib": plots.matplotlib_version() if how == "draw" else None}}
+                "plots": {"how": how, "matplotlib": plots.matplotlib_version() if how == "draw" else None},
+                "data": {"written": not cfg.no_data,
+                         "files": [] if cfg.no_data else [f"{data.FOLDER}/{name}" for name, _ in data.FILES]}}
     try:
         with fsutil.new_folder(cfg.summary_root, cfg.run_id[:15]) as (building, name):
-            facts["ending"] = [plots_line, _written(cfg, name)]
+            facts["ending"] = [plots_line, data_line, _written(cfg, name)]
             text = summary.render(facts)
             (building / "summary.txt").write_bytes((text + "\n").encode("utf-8"))
             (building / "criteria.json").write_bytes(
                 (json.dumps(criteria, indent=1, ensure_ascii=True, allow_nan=False) + "\n").encode("utf-8"))
             plots.write(building, found_plots, how)
+            if not cfg.no_data:
+                data.write(building, state, found["seen"], described)
             if stopper.event.is_set():
                 raise InterruptedError
     except InterruptedError:

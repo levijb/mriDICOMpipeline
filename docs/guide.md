@@ -802,7 +802,10 @@ are converted.
   and an SWI phase-only acquisition is not an SWI.
 * **Its quality** is the best bin among those acquisitions, by the largest
   native voxel side: `3D <=1.0 mm`, `3D <=1.3 mm`, `3D coarser`, `2D` or
-  `unknown`. This describes what the visit holds; it chooses no scan.
+  `unknown`. This describes what the visit holds; it chooses no scan. The
+  side is read from the size `select` writes in `native_mm` (2 decimals), so
+  a scan falls in the same bin in `summarize` and in `cohort`, and a nominal
+  1.0 mm scan whose pixel spacing the scanner cut short is still `<=1.0 mm`.
 * **Its scanner** is the most common manufacturer and field strength among
   its series, read as `select`'s scanner filter reads them.
 
@@ -814,6 +817,7 @@ are converted.
 | `--modalities LIST` | The modalities of the per-modality text and plots, by folder name in any letter case, for example `T1,FLAIR,DWI`; `all` is every modality present apart from `LOCALIZER` (`all,LOCALIZER` includes it); default `T1,FLAIR` |
 | `--visits-from DATE`, `--visits-to DATE` | Describe only the visits in this range, inclusive (`YYYYMMDD` or `YYYY-MM-DD`); the others are counted as outside the dates, and their headers are not read |
 | `--no-plots` | Write the text and the tables; draw nothing |
+| `--no-data` | Leave out `data/`, the CSV files with subject IDs and visit dates (below); the folder then holds counts only |
 | `--dry-run` | Print the summary; write nothing (no cache entry, no folder, no history row) and take no lock |
 
 **The summary** covers:
@@ -826,18 +830,29 @@ are converted.
   span, and visits per year;
 * per listed modality: the visits that have it, their quality bins, field
   strength and manufacturer, and the sequence families of its acquisitions;
+* two scan sets, whatever `--modalities` lists: `3D T1 + FLAIR` and
+  `3D T1 + FLAIR + SWI`. A visit has a set when that one visit has every scan
+  of it: a 3D acquisition of the pre-contrast T1 (`T1_POST` does not count),
+  and an acquisition, 2D or 3D, of FLAIR and, for the second set, of SWI (an
+  SWI phase-only acquisition does not count). For each set: the subjects with
+  at least one such visit, and those visits; each subject's number of such
+  visits; and the span from its first such visit to its last;
 * the scanners.
 
-Its last line names the new folder, relative to the project.
+It ends with the `Plots:` line, the `Data:` line and a line that names the
+new folder, relative to the project. The `Data:` line reads
+`Data: 4 CSV files in data/ (subject IDs and visit dates; share summary.txt, plots/ and tables/ only)`,
+or `Data: not written (--no-data)`.
 
 **The files** in `summary/<date_time>/`:
 
 | File | Content |
 |---|---|
 | `summary.txt` | The printed summary |
-| `criteria.json` | The options as given (path options only as given or not) and as resolved, the identity settings, whether plots were drawn and with which matplotlib |
+| `criteria.json` | The options as given (path options only as given or not) and as resolved, the identity settings, whether plots were drawn and with which matplotlib, and whether `data/` was written |
 | `tables/*.csv` | One table per plot, with exactly the numbers the plot draws; written also with `--no-plots` or without matplotlib |
 | `plots/*.png` | The plots |
+| `data/*.csv` | The rows behind the counts, with subject IDs and visit dates (below); left out with `--no-data` |
 
 **The plots**, over every described visit:
 
@@ -853,6 +868,10 @@ Its last line names the new folder, relative to the project.
   the rest are "other".
 * `visits_follow_up`: subjects by number of visits (1 to 5+), and by
   first-to-last span (under 1, 1-2, 2-5 and 5+ years).
+* `scan_sets`: the two scan sets of the summary side by side, as
+  `visits_follow_up` draws all visits: each set's subjects by number of
+  visits with the set, and by the span from their first visit with the set
+  to their last.
 * `gaps`: the gaps between each subject's consecutive visits, in months.
 
 A plot with no data is not drawn: the summary's `Plots:` line names it with
@@ -860,6 +879,32 @@ the reason, and its table holds only its header. The plots need the `plots`
 extra (see Installation); without it, `summarize` writes its text and
 tables, prints `plots skipped: install mri-dicom-pipeline[plots]`, and exits
 0.
+
+**The data files** in `data/` hold the rows behind every count, so that
+further analyses and plots need no new run. Unlike the rest of the folder,
+they hold subject IDs, session labels, visit dates and NIfTI paths, as
+`select`'s reports do: share `summary.txt`, `plots/` and `tables/`, not
+`data/`. They come from what `summarize` has already read: no header is read
+for them, and nothing is chosen, so they hold no outcome, tier or rank.
+
+* **They join `select`'s reports.** A column that holds a fact `selection.csv`
+  or `selection_volumes.csv` also holds has the same name and format there:
+  join visits on `subject_id` and `session`, and scans on `source`.
+* **Every number of the summary follows from them:** the visits, subjects,
+  modalities, quality bins, scanners and scan sets from `visits.csv` and
+  `subjects.csv`, and the protocols from the counted rows of `scans.csv`.
+* **With `--visits-from` or `--visits-to`,** the visit, scan and subject files
+  hold the visits inside the dates; `pipeline_sessions.csv` keeps every
+  session and marks the others in `outside_dates`.
+* **Rows are in a fixed order** (subject, visit, then session and series
+  number), so the same project gives the same bytes.
+
+| File | One row per | Columns |
+|---|---|---|
+| `pipeline_sessions.csv` | Session in the pipeline state, described or not | `subject_id`; `session` (its label, such as `20160415_2`); `visit` (`YYYY-MM-DD`); `prepared` (its status in the state: `ready` once prepared); `conversion` (for a ready session: `converted`, `partial`, `failed`, `not converted` or `output modified`) and `accepted_partial`; `described`; `reason`, when it is not described, in the summary's terms (`not_converted`, `output_modified`, `needs_conversion`, `extraction_invalid`, `recovery_open`, `accepted_partial`, `metadata_read_failed`, `undated`), or `other_session_not_ready` when it is ready but another session of its visit is not; `outside_dates` |
+| `visits.csv` | Described visit | `subject_id`; `session` (as `select` names the visit: its date, which same-day sessions share); `visit`; `sessions`; `visit_number` (1 for the subject's first described visit) and `days_since_first`; `year`; `scanner`, `field_t` and `manufacturer` (the most common among its series); `modalities`; for each modality `n_<modality>` (its units, as the summary counts them: acquisitions, or volumes for the derived maps and kept roles) and `quality_<modality>` (their best bin; empty when the visit has none); `set_3d_t1_flair` and `set_3d_t1_flair_swi` |
+| `scans.csv` | NIfTI volume of a described visit | `subject_id`, `session`, `visit`; `volume_id`, `series_number`, `role`, `family`, `kind`, `part`, `acquisition_id`; `counted` (whether the summary counts it: the first-echo magnitude volume of an acquisition, or a volume of a derived map or kept role) and `quality` (its bin); `source` (the NIfTI file, relative to `Niftis/`); `select`'s header facts: `image_type`, `mr_acq`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `orientation`, `grid_mm`, `native_mm`, `gap_mm`, `n_slices`, `n_volumes`, `b_max`, `n_dirs`, `pe_dir`, `contrast_phase`, `contrast_evidence`, `manufacturer`, `model`, `field_t`, `software`. No series description |
+| `subjects.csv` | Subject with a described visit | `subject_id`, `visits`, `first_visit`, `last_visit`, `span_days`, `span_years`; per scan set `<set>_visits` and `<set>_span_days` (from its first visit with the set to its last; empty without one) |
 
 **Lock and writes.** `summarize` takes `select`'s lock on `DicomExtracted/`,
 `Niftis/` and `Reports/`, so it is refused (exit 2, naming the holder) while
@@ -978,13 +1023,15 @@ with each plot's numbers in `tables/`:
   review, and light gray otherwise; a circle marks a visit not converted yet.
   A thick line marks the qualifying chain, a dotted line the chain after
   review, a thin line the follow-up. Each lane is labelled `row N`, its row
-  in `subjects.csv`, never the ID. Its table is `visits.csv`.
+  in `subjects.csv`, never the ID. Its table is `visits.csv`. The last page,
+  or the only one, is only as tall as its lanes need.
 * `overview.png`: every subject in scope as a thin row, grouped by result.
 * `funnel.png`: the subjects left after each criterion that was set, ending
   with those who qualify now, and up to how many could after review.
 * `sensitivity.png`: how many subjects qualify as the minimum span grows,
   for `--min-visits` N, N+1 and N+2, with a marker at the given
-  `--min-span`.
+  `--min-span`. The span grows in steps of a quarter year and stops one
+  step after every line reaches 0, or at the marker if that is later.
 * `gaps.png`: the gaps between consecutive qualifying visits, in months,
   with the interval window shaded and the share of gaps inside it.
 * `scans_*.png`: `summarize`'s modality, combination, quality, protocol and
@@ -1070,10 +1117,14 @@ pipeline does not de-identify any of them:
   `subjects.csv`, `visits.csv` and `cohort_subjects.csv` hold subject IDs and
   visit dates by design. Their `summary.txt` and `criteria.json`, and the
   summary `cohort` prints, hold counts and criteria only.
+* the `data/` folder of a summary folder (`Reports/summary/<date_time>/data/`),
+  whose CSV files hold subject IDs, session labels, visit dates and NIfTI
+  paths relative to `Niftis/` by design, as `select`'s reports do.
+  `summarize --no-data` leaves it out.
 * summary folders (`Reports/summary/<date_time>/`, or the `--summary-root`
-  folder) and every plot and table of `summarize` and `cohort` hold counts
-  only: no subject ID, no visit date and no path, apart from the
-  `--visits-from` and `--visits-to` dates as typed. Calendar time is the
+  folder) apart from their `data/`, and every plot and table of `summarize`
+  and `cohort`, hold counts only: no subject ID, no visit date and no path,
+  apart from the `--visits-from` and `--visits-to` dates as typed. Calendar time is the
   year, time across visits is years since a subject's first visit or a gap in
   months, and a timeline lane is a row number, which `subjects.csv` maps to a
   subject ID.
@@ -1108,7 +1159,7 @@ No timestamped report folder is created, apart from the review sheets that
 | Selected/selection_volumes.csv | One row per converted volume: its role, acquisition, fate and folder |
 | Selected/selection_run.json | How the `select` run that wrote `selection.csv` ran: its options, scope and counts, and the SHA-256 of that `selection.csv` (read by `cohort`) |
 | Selected/cohort/<date_time>/ | A `cohort` run: `summary.txt`, `subjects.csv`, `visits.csv`, `cohort_subjects.csv`, `criteria.json`; the CSVs hold subject IDs and dates; `plots/` and `tables/` hold counts only |
-| Reports/summary/<date_time>/ | A `summarize` run: `summary.txt`, `criteria.json`, `tables/`, `plots/`; counts only |
+| Reports/summary/<date_time>/ | A `summarize` run: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds subject IDs and visit dates; the rest holds counts only |
 | Reports/.selection_cache | Normalized header facts per session for `select` and `summarize`; safe to delete |
 | Reports/review/<date_time>/ | A review sheet (`review`): a page per open choice, `decisions.csv` to fill in, `sheet.json` for `--apply`, `review.log`; private |
 

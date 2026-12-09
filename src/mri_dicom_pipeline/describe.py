@@ -24,7 +24,9 @@ SPAN_LIMITS = tuple(math.floor(years * 365.25 + 1e-9) for years in (1, 2, 5))
 # A visit's modality falls into the best of these bins among its acquisitions, in this order (unknown last).
 QUALITY_BINS = ("3D <=1.0 mm", "3D <=1.3 mm", "3D coarser", "2D", "unknown")
 QUALITY_LIMITS_MM = (1.0, 1.3)
-LIMIT_TOLERANCE_MM = 1e-6  # as the selection rules compare native sizes with their limits
+# The sizes binned are select's 2-decimal native_mm texts (identity.native_text) in both summarize and cohort, so
+# the tolerance only absorbs float noise in the comparison.
+LIMIT_TOLERANCE_MM = 1e-6
 NATIVE_MM = re.compile(r"([0-9]+(?:\.[0-9]+)?)x([0-9]+(?:\.[0-9]+)?)x([0-9]+(?:\.[0-9]+)?)")
 
 
@@ -42,6 +44,35 @@ def join_words(items, last="and"):
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + f" {last} " + items[-1]
 
 
+def share_text(part, whole, percent=None):
+    """A share in whole percent: '25%'; '<1%' when it rounds to 0 but part is not 0, '>99%' when it rounds to 100 but
+    part is not whole (0.10.1). percent: the value to round, such as a table's percent, else 100 * part / whole."""
+    if not whole:
+        return "0%"
+    shown = round(100 * part / whole if percent is None else percent)
+    if part and shown == 0:
+        return "<1%"
+    if part != whole and shown == 100:
+        return ">99%"
+    return f"{shown}%"
+
+
+def wrap_items(items, width):
+    """Items joined by ', ' in lines of at most width characters, broken only between items, each line but the last
+    ending with its comma; an item longer than a line has a line of its own (0.10.1)."""
+    items = list(items)
+    lines = []
+    for i, item in enumerate(items):
+        comma = 1 if i < len(items) - 1 else 0
+        if lines and len(lines[-1]) + 2 + len(item) + comma <= width:
+            lines[-1] += ", " + item
+        else:
+            if lines:
+                lines[-1] += ","
+            lines.append(item)
+    return lines or [""]
+
+
 def counts_text(counter, labels, unknown=True):
     """'a 1, b 0, unknown 2': every label, then any other key (unknown last), each with its count."""
     keys = list(labels) + sorted((k for k in counter if k not in labels and k != "unknown"),
@@ -51,15 +82,25 @@ def counts_text(counter, labels, unknown=True):
     return ", ".join(f"{k} {counter.get(k, 0)}" for k in keys)
 
 
-def ranked_text(counter):
-    """'3 T 11, 1.5 T 2, unknown 1': by count, then name; unknown last."""
+def ranked_items(counter):
+    """['3 T 11', '1.5 T 2', 'unknown 1']: by count, then name; unknown last; ['none'] for none."""
     keys = sorted((k for k in counter if k != "unknown"), key=lambda k: (-counter[k], k))
     keys += ["unknown"] if counter.get("unknown") else []
-    return ", ".join(f"{k} {counter[k]}" for k in keys) or "none"
+    return [f"{k} {counter[k]}" for k in keys] or ["none"]
+
+
+def ranked_text(counter):
+    """'3 T 11, 1.5 T 2, unknown 1': ranked_items in one line."""
+    return ", ".join(ranked_items(counter))
+
+
+def bins_items(counter, labels):
+    """['1: 3', '2: 0', ...]: every label with its count."""
+    return [f"{k}: {counter.get(k, 0)}" for k in labels]
 
 
 def bins_text(counter, labels):
-    return ", ".join(f"{k}: {counter.get(k, 0)}" for k in labels)
+    return ", ".join(bins_items(counter, labels))
 
 
 def line(label, text):
@@ -111,10 +152,11 @@ def maker_label(manufacturer):
 
 
 def scanner_label(field, manufacturer):
-    """'SIEMENS 3 T', 'GE 1.5 T', 'unknown 3 T', 'GE, field unknown' or 'unknown'."""
+    """'SIEMENS 3 T', 'GE 1.5 T', 'unknown 3 T', 'GE (field unknown)' or 'unknown'. No comma, so a label reads as
+    one item in a comma-separated list (0.10.1)."""
     tesla, maker = field_label(field), maker_label(manufacturer)
     if tesla == "unknown":
-        return "unknown" if maker == "unknown" else f"{maker}, field unknown"
+        return "unknown" if maker == "unknown" else f"{maker} (field unknown)"
     return f"{maker} {tesla}"
 
 

@@ -1,6 +1,9 @@
 """cohort's subject timelines (0.10.0): one lane per subject, 30 lanes per page, in one multi-page PDF, with page 1
 also as a PNG. A lane is labelled "row N", the subject's row in subjects.csv, never its ID; x is years since the
 subject's first visit in scope. Called inside style.context().
+
+A full page is PAGE_IN tall. The last page, or the only one, is only as tall as its lanes need (0.10.1): its header,
+legends, lane height and x axis are those of a full page, and every page has the same width.
 """
 
 from __future__ import annotations
@@ -10,6 +13,10 @@ from .style import AXIS, INK, INK2, MISSING, SURFACE
 
 LANES = 30
 PAGE_IN = 11.0
+LEGEND_IN = 0.84  # the legends under the header
+GAP_IN = 0.1  # between the legends and the lanes
+BOTTOM_IN = 0.77  # under the lanes: the x axis and its label
+NOTE_IN = 0.22  # the note's baseline, above the bottom of the page
 CELL_HEIGHT = 0.17  # of a lane
 CELL_GAP = 0.02
 CELL_WIDTH = 0.013  # of the x range
@@ -37,7 +44,17 @@ def _legend(fig, top, plotted):
                                 figure=fig))
         label = fig.text(x + 0.036, y, text, fontsize=8, color=INK2, va="center")
         x += 0.036 + style.text_width(fig, label) + 0.025
-    return top + 0.84
+    return top + LEGEND_IN
+
+
+def page_height(subtitle, lanes):
+    """A page's height in inches: PAGE_IN for a full page, else the header and legends, the lanes at a full page's
+    lane height, and the x axis."""
+    if lanes == LANES:
+        return PAGE_IN
+    above = style.header_height(subtitle) + LEGEND_IN + GAP_IN
+    lane = (PAGE_IN - above - BOTTOM_IN) / (LANES + 0.2)
+    return above + lane * (lanes + 0.2) + BOTTOM_IN
 
 
 def page(plot, k):
@@ -55,19 +72,22 @@ def page(plot, k):
     numbers = f"lanes {first}-{last} of {total}: {who}; x is years since the subject's first visit"
     if data["window"]:
         numbers += f"; {data['window']}"
-    fig = style.figure(PAGE_IN)
-    top = style.header(fig, f"Subject timelines: page {k + 1} of {pages}", "\n".join(data["head"] + [numbers]))
+    subtitle = "\n".join(data["head"] + [numbers])
+    rows = len(lanes)
+    fig = style.figure(page_height(subtitle, rows))
+    height = fig.get_figheight()
+    top = style.header(fig, f"Subject timelines: page {k + 1} of {pages}", subtitle)
     bottom = _legend(fig, top, plotted)
-    fig.subplots_adjust(left=0.085, right=0.84, top=style.y_at(fig, bottom + 0.1), bottom=0.07)
+    fig.subplots_adjust(left=0.085, right=0.84, top=style.y_at(fig, bottom + GAP_IN), bottom=BOTTOM_IN / height)
     ax = fig.add_subplot()
     ax.set_xlim(-0.03 * x_max, x_max * 1.02)
-    ax.set_ylim(0.4, LANES + 0.6)
+    ax.set_ylim(0.4, rows + 0.6)
     width = CELL_WIDTH * x_max
     stack = len(plotted) * CELL_HEIGHT + (len(plotted) - 1) * CELL_GAP
     follow, after, chain, filled, outlined, empty = [], [], [], [], [], []
     circles = []
     for i, lane in enumerate(lanes):
-        y = LANES - i
+        y = rows - i
         follow.append([(0, y), (max(lane["follow"], 0.004 * x_max), y)])
         if lane["after"]:
             after.append([(lane["after"][0], y), (lane["after"][1], y)])
@@ -107,7 +127,8 @@ def page(plot, k):
     ax.set_xticks(range(0, x_max + 1, 1 if x_max <= 12 else 2))
     ax.set_xlabel("years since the subject's first visit")
     style.hgrid(ax, "x")
-    fig.text(0.988, 0.02, "\"row N\" is the subject's row in subjects.csv", fontsize=8, color=INK2, ha="right")
+    fig.text(0.988, NOTE_IN / height, "\"row N\" is the subject's row in subjects.csv", fontsize=8, color=INK2,
+             ha="right")
     return fig
 
 

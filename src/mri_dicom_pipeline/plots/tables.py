@@ -7,7 +7,9 @@ subjects.csv.
 
 The study plots (summarize's, and cohort's plots of the chosen scans) take visit records:
     {"subject": an internal key, "day": a day number, "year": int, "scanner": a describe.scanner_label,
-     "modalities": {modality: [unit, ...]}}, unit = {"quality": a describe.QUALITY_BINS bin, "family": str}.
+     "modalities": {modality: [unit, ...]}}, unit = {"quality": a describe.QUALITY_BINS bin, "family": str}, and in
+    summarize's records also "acq": the acquisition type (2D, 3D or ""), which the scan sets read. summarize's records
+    carry more keys for its data/ files (summarize.data); no plot reads them.
 """
 
 from __future__ import annotations
@@ -16,7 +18,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 import math
 
-from ..describe import QUALITY_BINS, SPAN_LABELS, VISIT_BINS, best_quality, join_words, plural, span_bin, visits_bin
+from ..describe import (QUALITY_BINS, SPAN_LABELS, VISIT_BINS, best_quality, join_words, plural, share_text,
+                        span_bin, visits_bin)
 from ..selection import identity
 
 MONTH_DAYS = 30.4375
@@ -192,6 +195,58 @@ def visits_follow_up(visits, head, scope, name="visits_follow_up", title="Visits
                 ["panel", "bin", "subjects"], rows, "" if days else "no subject")
 
 
+# The scan sets (0.10.1): (name, the modalities besides a 3D T1, what the scans may be). A visit has a set when that
+# one visit has a 3D acquisition of T1 (pre-contrast: identity splits off T1_POST) and an acquisition, 2D or 3D, of
+# every other modality of the set (an SWI phase-only acquisition is no SWI unit). Set B is a subset of set A.
+SCAN_SETS = (("3D T1 + FLAIR", ("FLAIR",), "T1 3D; FLAIR 2D or 3D"),
+             ("3D T1 + FLAIR + SWI", ("FLAIR", "SWI"), "T1 3D; FLAIR and SWI 2D or 3D"))
+
+
+def visit_sets(v):
+    """The names of the scan sets one visit has: a 3D T1 acquisition, and an acquisition of each other modality."""
+    if not any(u.get("acq") == "3D" for u in v["modalities"].get("T1", ())):
+        return []
+    return [name for name, others, _ in SCAN_SETS if all(v["modalities"].get(m) for m in others)]
+
+
+def scan_set_days(visits):
+    """{set name: {subject: the sorted day numbers of its visits with the set}}, whatever modalities are listed."""
+    found = {name: {} for name, _, _ in SCAN_SETS}
+    for v in visits:
+        for name in visit_sets(v):
+            found[name].setdefault(v["subject"], []).append(v["day"])
+    return {name: {s: sorted(days) for s, days in subjects.items()} for name, subjects in found.items()}
+
+
+def scan_set_counts(visits):
+    """Each set's subjects, visits, visits each and first-to-last bins: the summary block and the plot's table."""
+    found = []
+    for name, days in scan_set_days(visits).items():
+        found.append((name, {"subjects": len(days), "visits": sum(len(d) for d in days.values()),
+                             "visits_each": Counter(visits_bin(len(d)) for d in days.values()),
+                             "first_to_last": Counter(span_bin(d[-1] - d[0]) for d in days.values())}))
+    return found
+
+
+def scan_sets(visits, head, scope, name="scan_sets",
+              title="Subjects with 3D T1 and FLAIR at one visit, with and without SWI"):
+    """Two panels as visits_follow_up, the two sets side by side in every bin, over each set's subjects."""
+    counts = scan_set_counts(visits)
+    rows = []
+    for set_name, c in counts:
+        rows += [{"set": set_name, "panel": "visits each", "bin": b, "subjects": c["visits_each"][b]}
+                 for b in VISIT_BINS]
+        rows += [{"set": set_name, "panel": "first to last", "bin": b, "subjects": c["first_to_last"][b]}
+                 for b in SPAN_LABELS]
+    a, b = (c["subjects"] for _, c in counts)
+    subjects = len({v["subject"] for v in visits})
+    lead = f"{a} of {plural(subjects, 'subject')} {'has' if a == 1 else 'have'} a visit with 3D T1 and FLAIR; " \
+           f"{b} of them also {'has' if b == 1 else 'have'} SWI at such a visit. T1 must be 3D; FLAIR and SWI can be " \
+           "2D or 3D"
+    return Plot(name, "grouped_panels", "scan sets", title, subtitle(head, f"{lead} · {scope}"),
+                ["set", "panel", "bin", "subjects"], rows, "" if a else "no visit has 3D T1 and FLAIR")
+
+
 def gap_rows(gaps_days):
     """1-month bins from 0 to the longest gap rounded up to 6 months; past GAP_FOLD_MONTHS one open bin."""
     months = [d / MONTH_DAYS for d in gaps_days]
@@ -216,11 +271,11 @@ def visit_gaps(visits, head, scope, name="gaps", title="Gaps between a subject's
 
 
 def study_plots(visits, listed, head, scope, every=False):
-    """summarize's seven plots."""
+    """summarize's eight plots."""
     return [modalities_by_year(visits, listed, head, scope), combinations(visits, listed, head, scope, every),
             quality(visits, listed, head, scope), protocols(visits, listed, head, scope),
             scanners_by_year(visits, head, scope), visits_follow_up(visits, head, scope),
-            visit_gaps(visits, head, scope)]
+            scan_sets(visits, head, scope), visit_gaps(visits, head, scope)]
 
 
 def scans_plots(visits, listed, head, scope, skip, has_family):
@@ -294,14 +349,22 @@ def funnel(n_scope, fail, now, after, min_visits, interval_words, span_words, he
                 ["step", "subjects"], rows, "" if n_scope else "no subject in scope")
 
 
+def _span_step(days):
+    """The first step of SPAN_STEP_YEARS at or past this many days."""
+    return math.ceil(days / YEAR_DAYS / SPAN_STEP_YEARS - 1e-9)
+
+
 def sensitivity(day_lists, min_visits, lo, hi, given_span, span_words, now, head, interval_words):
     """Subjects qualifying now against the minimum span, in steps of SPAN_STEP_YEARS, for --min-visits N, N+1 and
     N+2, with the intervals as given; the N+1 and N+2 lines only when someone qualifies on them at span 0.
-    day_lists: each subject's qualifying day numbers, sorted."""
+    day_lists: each subject's qualifying day numbers, sorted.
+
+    The steps run from 0 to one step past the first where every drawn line is 0, or to the step of the --min-span
+    marker when that is later, and never past the longest span (0.10.1): the table keeps the rows the plot draws."""
     from ..cohort import chain
     longest = max((d[-1] - d[0] for d in day_lists if d), default=0)
     two = any(len(d) > 1 for d in day_lists)
-    steps = math.ceil(longest / YEAR_DAYS / SPAN_STEP_YEARS - 1e-9)
+    steps = _span_step(longest)
     grid = [(k * SPAN_STEP_YEARS, chain.bound_days(k * SPAN_STEP_YEARS * YEAR_DAYS, True)) for k in range(steps + 1)]
     counts = {}
     for n in (min_visits, min_visits + 1, min_visits + 2):
@@ -309,11 +372,13 @@ def sensitivity(day_lists, min_visits, lo, hi, given_span, span_words, now, head
         if line[0] or n == min_visits:
             counts[n] = line
     shown = list(counts)
+    marker = given_span or 0
+    zero = next((k for k in range(len(grid)) if not any(counts[n][k] for n in shown)), steps)
+    grid = grid[:min(steps, max(zero + 1, _span_step(marker))) + 1]
     columns = ["kind", "min_span_years", "min_span_days"] + [f"visits_{n}" for n in (min_visits, min_visits + 1,
                                                                                      min_visits + 2)]
     rows = [dict({"kind": "line", "min_span_years": y, "min_span_days": days},
                  **{f"visits_{n}": counts[n][k] for n in shown}) for k, (y, days) in enumerate(grid)]
-    marker = given_span or 0
     rows.append({"kind": "marker", "min_span_years": years(marker), "min_span_days": marker,
                  f"visits_{min_visits}": now})
     gaps = f"each gap {interval_words} as given" if interval_words else "no interval limits"
@@ -332,7 +397,7 @@ def qualifying_gaps(day_lists, lo, hi, window_words, head):
         rows.append({"kind": "window", "from_days": lo if lo is not None else 0,
                      "to_days": hi if hi is not None else "", "inside": inside, "total": len(gaps)})
         text = f"{plural(len(gaps), 'gap')}; shaded: the {window_words} window, holding " \
-               f"{round(100 * inside / len(gaps))}% of the gaps"
+               f"{share_text(inside, len(gaps))} of the gaps"
     else:
         text = f"{plural(len(gaps), 'gap')}; no interval window set"
     return Plot("gaps", "gaps", "gaps", "Gaps between a subject's consecutive qualifying visits",

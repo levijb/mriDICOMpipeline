@@ -4,11 +4,9 @@ so the owner can share it. ASCII only, as cohort's summary.
 
 from __future__ import annotations
 
-import textwrap
-
-from ..describe import (LABEL, QUALITY_BINS, SPAN_LABELS, VISIT_BINS, bins_text, join_words, line, plural,
-                        ranked_text)
-from ..plots.tables import units_text
+from ..describe import (LABEL, QUALITY_BINS, SPAN_LABELS, VISIT_BINS, bins_items, bins_text, join_words, line,
+                        plural, ranked_items, share_text, wrap_items)
+from ..plots.tables import SCAN_SETS, units_text
 
 REASON_WORDS = {"not_converted": "waiting for a conversion", "output_modified": "output modified",
                 "needs_conversion": "needing a new conversion", "extraction_invalid": "extraction changed",
@@ -19,9 +17,9 @@ FAMILIES = 5  # past this many, the protocols line folds families into other
 WIDTH = 118
 
 
-def _wrapped(label, text):
-    """A block line, wrapped under its text."""
-    lines = textwrap.wrap(text, WIDTH - LABEL - 2) or [""]
+def _wrapped(label, items):
+    """A block line of items, wrapped under its text between items only, so a label keeps its count."""
+    lines = wrap_items(items, WIDTH - LABEL - 2)
     return [line(label, lines[0])] + [" " * (LABEL + 2) + rest for rest in lines[1:]]
 
 
@@ -60,21 +58,34 @@ def _status(f):
 
 def _modality(m, facts, n_visits):
     n = facts["visits"]
-    share = f" ({round(100 * n / n_visits)}%)" if n_visits else ""
+    share = f" ({share_text(n, n_visits)})" if n_visits else ""
     if not n:
         return ["", f"{m}, 0 visits"]
     families = facts["families"]
     total = sum(families.values())
     ordered = sorted(families, key=lambda k: (-families[k], k))
-    shown = [f"{k} {round(100 * families[k] / total)}%" for k in ordered[:FAMILIES]]
+    shown = [f"{k} {share_text(families[k], total)}" for k in ordered[:FAMILIES]]
     rest = sum(families[k] for k in ordered[FAMILIES:])
     if rest:
-        shown.append(f"other {round(100 * rest / total)}%")
+        shown.append(f"other {share_text(rest, total)}")
+    shown[0] = f"{units_text(total, m)}: {shown[0]}"  # the total stays with the first family
     return ["", f"{m}, {plural(n, 'visit')}{share}",
             line("quality", bins_text(facts["quality"], QUALITY_BINS)),
-            line("field strength", ranked_text(facts["field"])),
-            line("manufacturer", ranked_text(facts["maker"])),
-            *_wrapped("protocols", f"{units_text(total, m)}: " + ", ".join(shown))]
+            *_wrapped("field strength", ranked_items(facts["field"])),
+            *_wrapped("manufacturer", ranked_items(facts["maker"])),
+            *_wrapped("protocols", shown)]
+
+
+def _scan_set(name, facts, n_subjects):
+    """A scan set's block (0.10.1): its subjects and visits, then the bins over its subjects."""
+    share = f" ({share_text(facts['subjects'], n_subjects)})" if n_subjects else ""
+    out = ["", f"{name} at one visit, {facts['subjects']} of {plural(n_subjects, 'subject')}{share}, "
+               f"{plural(facts['visits'], 'visit')}",
+           line("scans", next(words for set_name, _, words in SCAN_SETS if set_name == name))]
+    if facts["subjects"]:
+        out += [*_wrapped("visits each", bins_items(facts["visits_each"], VISIT_BINS)),
+                *_wrapped("first to last", bins_items(facts["first_to_last"], SPAN_LABELS))]
+    return out
 
 
 def render(f):
@@ -86,9 +97,11 @@ def render(f):
     if c["visits"]:
         out += [line("visits each", bins_text(c["visits_each"], VISIT_BINS)),
                 line("first to last", bins_text(c["first_to_last"], SPAN_LABELS)),
-                *_wrapped("by year", ", ".join(f"{y} {c['by_year'][y]}" for y in sorted(c["by_year"])))]
+                *_wrapped("by year", [f"{y} {c['by_year'][y]}" for y in sorted(c["by_year"])])]
     for m, facts in c["modalities"]:
         out += _modality(m, facts, c["visits"])
-    out += ["", "Scanners", line("visits", ranked_text(c["scanners"]))]
+    for name, facts in c["scan_sets"]:
+        out += _scan_set(name, facts, c["subjects"])
+    out += ["", "Scanners", *_wrapped("visits", ranked_items(c["scanners"]))]
     out += [""] + f["ending"]
     return "\n".join(out)
