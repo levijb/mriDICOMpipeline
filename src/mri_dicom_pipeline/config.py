@@ -175,7 +175,8 @@ def summarize_parser():
     p = argparse.ArgumentParser(
         description="Describe every converted session of the study, after convert: the modalities, scan quality, "
                     "protocols, years and scanners, with plots. Needs no select and chooses nothing. Writes select's "
-                    "header cache and one new folder REPORT_ROOT/summary/<date_time>/, which holds counts only")
+                    "header cache and one new folder REPORT_ROOT/summary/<date_time>/: counts, plots and their "
+                    "tables, and in data/ the rows behind them as CSV files, with subject IDs and visit dates")
     p.add_argument("--project-root", type=Path, help="Study data directory; default: current working directory")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--report-root", type=Path,
@@ -192,6 +193,9 @@ def summarize_parser():
     p.add_argument("--visits-from", metavar="DATE", help="Describe only visits on or after this date (YYYYMMDD)")
     p.add_argument("--visits-to", metavar="DATE", help="Describe only visits on or before this date (YYYYMMDD)")
     p.add_argument("--no-plots", action="store_true", help="Write the text and the plots' tables, but draw no plot")
+    p.add_argument("--no-data", action="store_true",
+                   help="Leave out data/, the CSV files with subject IDs and visit dates; the folder then holds "
+                        "counts only")
     p.add_argument("--dry-run", action="store_true",
                    help="Print the summary; write nothing (no cache entry, no folder, no history row) and take no lock")
     return p

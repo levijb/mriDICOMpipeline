@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import math
 
-from ..describe import MODALITY_ORDER, QUALITY_BINS
+from ..describe import MODALITY_ORDER, QUALITY_BINS, plural, share_text
 from . import style
 from .style import AXIS, BLUE, INK, INK2, ORANGE, OTHER, RAMP_250, SURFACE
 
@@ -129,14 +129,14 @@ def quality(plot):
     size = style.bar_size(ax, fig, len(modalities) + 0.2, horizontal=True)
     for i, m in enumerate(modalities):
         y = len(modalities) - 1 - i
-        left, total = 0.0, 0
-        for r in (r for r in plot.rows if r["modality"] == m):
-            total += r["visits"]
+        rows = [r for r in plot.rows if r["modality"] == m]
+        left, total = 0.0, sum(_numbers(rows, "visits"))
+        for r in rows:
             if r["percent"]:
                 ax.barh(y, r["percent"], left=left, height=size, color=style.QUALITY_COLORS[r["bin"]],
                         edgecolor=SURFACE, linewidth=1)
                 if r["percent"] >= 7:
-                    ax.text(left + 1, y, f"{r['percent']:.0f}%", va="center", fontsize=8,
+                    ax.text(left + 1, y, share_text(r["visits"], total, r["percent"]), va="center", fontsize=8,
                             color=style.QUALITY_TEXT[r["bin"]])
             left += r["percent"]
         ax.text(101.5, y, str(total), va="center", fontsize=8, color=INK2, clip_on=False)
@@ -167,9 +167,10 @@ def protocols(plot):
         ax.set_xlim(0, 100)
         ax.barh([y + most - len(rows) for y in ys], _numbers(rows, "percent"),
                 height=style.bar_size(ax, fig, most + 0.2, horizontal=True), color=BLUE)
+        units = sum(_numbers(rows, "units"))  # the top families and other: every unit of the modality
         for y, r in zip(ys, rows):
-            ax.text(r["percent"] + 1.5, y + most - len(rows), f"{r['percent']:.0f}%", va="center", fontsize=8,
-                    color=INK)
+            ax.text(r["percent"] + 1.5, y + most - len(rows), share_text(r["units"], units, r["percent"]),
+                    va="center", fontsize=8, color=INK)
         ax.set_yticks([y + most - len(rows) for y in ys], _numbers(rows, "family"), fontsize=8, color=INK)
         ax.tick_params(axis="y", length=0)
         ax.set_xticks([])
@@ -233,6 +234,45 @@ def two_panels(plot):
     return fig
 
 
+def grouped_panels(plot):
+    """Two column charts side by side as two_panels, with one column per group (the table's set) in every bin, the
+    count on each column, and a legend band giving each group's subjects (the sum of its first panel)."""
+    groups = _in_order(r["set"] for r in plot.rows)
+    panels = _in_order(r["panel"] for r in plot.rows)
+    colors = dict(zip(groups, style.SLOTS))
+    totals = {g: sum(r["subjects"] for r in plot.rows if r["set"] == g and r["panel"] == panels[0]) for g in groups}
+    fig, top = _start(plot, 2.6, legend=True, bottom_in=0.5)
+    band = style.legend_band(fig, top, [(colors[g], f"{g}: {plural(totals[g], 'subject')}", "box") for g in groups])
+    height = fig.get_figheight()
+    grid = fig.add_gridspec(1, len(panels), left=LEFT, right=RIGHT, top=style.y_at(fig, band + 0.35),
+                            bottom=0.5 / height, wspace=0.25)
+    titles = {"visits each": "visits with the set, per subject", "first to last": "first to last visit with the set"}
+    for i, name in enumerate(panels):
+        ax = fig.add_subplot(grid[0, i])
+        here = [r for r in plot.rows if r["panel"] == name]
+        bins = _in_order(r["bin"] for r in here)
+        ax.set_xlim(-0.6, len(bins) - 0.4)
+        width = style.bar_size(ax, fig, len(bins) + 0.2, most=0.8 / len(groups))
+        step = width * 4 / 3  # a third of a bar between the columns of a bin, so 3-digit counts keep apart
+        for k, g in enumerate(groups):
+            rows = [r for r in here if r["set"] == g]
+            xs = [bins.index(r["bin"]) + (k - (len(groups) - 1) / 2) * step for r in rows]
+            counts = _numbers(rows, "subjects")
+            ax.bar(xs, counts, width=width, color=colors[g])
+            for x, c in zip(xs, counts):
+                ax.annotate(str(c), (x, c), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
+                            fontsize=7.5, color=INK)
+        ax.set_xticks(range(len(bins)), bins)
+        most = max(_numbers(here, "subjects"))
+        ax.set_ylim(0, most * 1.18 if most else 1)
+        ax.set_title(titles.get(name, name), fontsize=9.5, color=INK, loc="left")
+        if i == 0:
+            ax.set_ylabel("subjects")
+        style.hgrid(ax)
+        style.counts(ax)
+    return fig
+
+
 def gaps(plot):
     """A histogram of gaps in months; with a window row, the window shaded and the share inside it."""
     bins = [r for r in plot.rows if r["kind"] == "bin"]
@@ -251,8 +291,8 @@ def gaps(plot):
     top_count = max(_numbers(bins, "gaps")) or 1
     ax.set_ylim(0, top_count * 1.15)
     if window:
-        share = round(100 * window["inside"] / window["total"]) if window["total"] else 0
-        ax.text(min(hi, end - 0.5), top_count * 1.1, f"  window: {share}% of the gaps", ha="left", va="top",
+        share = share_text(window["inside"], window["total"])
+        ax.text(min(hi, end - 0.5), top_count * 1.1, f"  window: {share} of the gaps", ha="left", va="top",
                 fontsize=8.5, color=INK, clip_on=False)
     step = 6 if end <= 60 else 12
     ticks = list(range(0, end, step))
@@ -371,14 +411,22 @@ def sensitivity(plot):
         ys = _numbers(lines, k)
         ax.plot(xs, ys, color=color, lw=2, solid_capstyle="round", zorder=3)
         ax.plot([xs[0]], [ys[0]], "o", ms=6, color=color, mec=SURFACE, mew=1.5, clip_on=False, zorder=4)
+    ax.set_xlim(0, max(xs[-1], 0.25))
+    ax.set_ylim(0, most * 1.18)
     first = keys[0] if keys else None
     if first and marker.get(first, "") != "":
         ax.plot([marker["min_span_years"]], [marker[first]], "o", ms=9, mfc=SURFACE, mec=INK, mew=1.6, zorder=5,
                 clip_on=False)
-        ax.annotate(f"{marker[first]} qualify now", (marker["min_span_years"], marker[first]), xytext=(8, -12),
-                    textcoords="offset points", fontsize=8.5, color=INK)
-    ax.set_xlim(0, max(xs[-1], 0.25))
-    ax.set_ylim(0, most * 1.18)
+        point = (marker["min_span_years"], marker[first])
+        # Under the marker, or above it when the marker is too near the x axis for its label to clear the ticks.
+        room = (ax.transData.transform(point)[1] - ax.transAxes.transform((0, 0))[1]) * 72 / fig.dpi
+        dy, va = (-12, "baseline") if room >= 20 else (5, "bottom")
+        label = ax.annotate(f"{marker[first]} qualify now", point, xytext=(8, dy), textcoords="offset points",
+                            fontsize=8.5, color=INK, va=va)
+        if label.get_window_extent(fig.canvas.get_renderer()).x1 > fig.bbox.x1 - 6:
+            # A marker near the axis's end: its label to the left, inside the figure.
+            label.xyann = (-8, dy)
+            label.set_ha("right")
     ax.set_xlabel("minimum span, first to last visit of the chain (years)")
     ax.set_ylabel("subjects")
     style.hgrid(ax)
@@ -387,5 +435,5 @@ def sensitivity(plot):
 
 
 DRAW = {"years": years, "combinations": combinations, "quality": quality, "protocols": protocols,
-        "stacked_years": stacked_years, "two_panels": two_panels, "gaps": gaps, "overview": overview,
-        "funnel": funnel, "sensitivity": sensitivity}
+        "stacked_years": stacked_years, "two_panels": two_panels, "grouped_panels": grouped_panels, "gaps": gaps,
+        "overview": overview, "funnel": funnel, "sensitivity": sensitivity}

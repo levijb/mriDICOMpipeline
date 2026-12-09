@@ -842,8 +842,8 @@ def test_selector_version_does_not_follow_the_package_version():
     what select wrote, and keeps 0.6.0+rules5, so nothing republishes. 0.8.0 changes the review pages and sets
     prepare's duplicates aside, and keeps it too. 0.9.0 adds the run record beside the reports and the cohort command,
     which only reads them, and keeps it too. 0.10.0 adds summarize, which fills select's header cache through select's
-    own function, and the plots, and keeps it too."""
-    assert __version__ == '0.10.0'
+    own function, and the plots, and keeps it too, and so does 0.10.1, which changes only how they are shown."""
+    assert __version__ == '0.10.1'
     assert selection.SELECTION_RELEASE == '0.6.0'
     assert selection.SELECTOR_VERSION == '0.6.0+rules5'
 

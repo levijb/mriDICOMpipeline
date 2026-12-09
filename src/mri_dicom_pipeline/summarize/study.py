@@ -9,7 +9,9 @@ from collections import Counter
 from datetime import datetime
 
 from .. import prepare, reports
-from ..describe import (best_quality, field_label, maker_label, quality_bin, scanner_label, span_bin, visits_bin)
+from ..describe import (best_quality, field_label, largest_side, maker_label, quality_bin, scanner_label, span_bin,
+                        visits_bin)
+from ..plots.tables import scan_set_counts
 from ..selection import identity, rules
 
 RANKED = frozenset(rules.RANKED)
@@ -36,11 +38,17 @@ def reason_key(reason):
 
 
 def unit(series, family):
-    """One acquisition or volume: its quality bin, family and scanner facts, from its series record. A missing or
-    mixed record gives unknown quality; a mixed record keeps its scanner fields."""
+    """One acquisition or volume: its quality bin, acquisition type (2D, 3D or ""), family and scanner facts, from
+    its series record. A missing or mixed record gives unknown quality and no type; a mixed record keeps its scanner
+    fields.
+
+    The size is the native_mm text select writes in selection.csv (identity.native_text: 2 decimals, the first
+    phase-direction option), so a scan falls in the same bin in summarize and in cohort (0.10.1). A truncated
+    PixelSpacing (0.4688 for 0.46875) makes a nominal 1.0 mm scan compute to 1.0001 mm; its text says 1.00."""
     record = series or {}
     clean = record if not record.get("mixed") else {}
-    return {"quality": quality_bin(clean.get("mr_acq"), identity.native_sampling(clean)["max"]),
+    native = largest_side(identity.native_text(identity.native_sampling(clean)))
+    return {"quality": quality_bin(clean.get("mr_acq"), native), "acq": clean.get("mr_acq") or "",
             "family": family or "unknown", "field": record.get("field_t"), "maker": record.get("manufacturer")}
 
 
@@ -58,11 +66,19 @@ def units(session):
     return found
 
 
+def counted(session):
+    """The id() of every volume units() counts: each ranked acquisition's primary volume (its first-echo magnitude)
+    and every volume of the roles counted by volume. data/scans.csv marks them (0.10.1)."""
+    found = {id(acq.primary) for acq in session.acquisitions if acq.role in RANKED}
+    return found | {id(v) for v in session.volumes if v.role in VOLUME_ROLES}
+
+
 def visit_record(subject, day, session, series):
-    """The internal record of one described visit. It is never written: only counts leave it."""
+    """The internal record of one described visit. Only counts leave it, apart from summarize's data/ files
+    (summarize.data, 0.10.1), which also hold its subject and date."""
     field, maker = rules.scanner(list(series.values()))
     return {"subject": subject, "day": day.toordinal(), "year": day.year, "scanner": scanner_label(field, maker),
-            "modalities": units(session)}
+            "field": field, "maker": maker, "modalities": units(session)}
 
 
 def count_zips(folder):
@@ -108,4 +124,5 @@ def count(visits, listed):
             "first_to_last": Counter(span_bin(max(d) - min(d)) for d in days.values()),
             "by_year": Counter(v["year"] for v in visits),
             "modalities": [(m, modality_facts(visits, m)) for m in listed],
+            "scan_sets": scan_set_counts(visits),
             "scanners": Counter(v["scanner"] for v in visits)}

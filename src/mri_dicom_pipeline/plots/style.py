@@ -63,19 +63,23 @@ def subtitle_lines(subtitle):
     return [part for text in subtitle.split("\n") for part in (textwrap.wrap(text, SUBTITLE_WIDTH) or [""])]
 
 
+def header_height(subtitle):
+    """The inches header() takes from the top."""
+    return 0.42 + 0.165 * len(subtitle_lines(subtitle))
+
+
 def header(fig, title, subtitle):
     """The title (13 pt bold ink) and subtitle (8.5 pt secondary ink) at the top left. Returns the inches they
     take from the top."""
     fig.text(0.012, y_at(fig, 0.12), title, ha="left", va="top", fontsize=13, color=INK, weight="bold")
-    lines = subtitle_lines(subtitle)
-    fig.text(0.012, y_at(fig, 0.42), "\n".join(lines), ha="left", va="top", fontsize=8.5, color=INK2,
-             linespacing=1.35)
-    return 0.42 + 0.165 * len(lines)
+    fig.text(0.012, y_at(fig, 0.42), "\n".join(subtitle_lines(subtitle)), ha="left", va="top", fontsize=8.5,
+             color=INK2, linespacing=1.35)
+    return header_height(subtitle)
 
 
 def header_inches(subtitle, legend=False):
     """The inches header() and a legend band take, so a figure's height can be set before it is drawn."""
-    return 0.42 + 0.165 * len(subtitle_lines(subtitle)) + (0.32 if legend else 0) + 0.18
+    return header_height(subtitle) + (0.32 if legend else 0) + 0.18
 
 
 def hgrid(ax, axis="y"):

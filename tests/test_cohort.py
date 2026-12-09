@@ -666,6 +666,18 @@ def pdf_pages(path):
     return len(re.findall(rb'/Type\s*/Page\b(?!s)', path.read_bytes()))
 
 
+def pdf_page_sizes(path):
+    """Each PDF page's (width, height) in points."""
+    return [(float(w), float(h)) for w, h in
+            re.findall(rb'/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]', path.read_bytes())]
+
+
+def png_size(path):
+    from test_summarize import png_chunks
+    ihdr = png_chunks(path)[0][1]
+    return int.from_bytes(ihdr[:4], 'big'), int.from_bytes(ihdr[4:8], 'big')
+
+
 def lane_labels(found, name):
     return [t for figure, texts in found if figure == name for t, _ in texts if t.startswith('row ')]
 
@@ -686,6 +698,16 @@ def test_the_six_subject_study_plots(project, monkeypatch, capsys):
     assert sorted(p.stem for p in (folder / 'tables').iterdir()) == sorted(COHORT_PLOTS)
     assert pdf_pages(folder / 'plots/timelines.pdf') == 1
     assert lane_labels(found, 'timelines.pdf page 1') == ['row 1', 'row 5', 'row 3']
+    # 0.10.1: one page of 3 lanes is shorter than a full page (11 inches, 1,650 px), in the PDF and the PNG alike.
+    (width, height), = pdf_page_sizes(folder / 'plots/timelines.pdf')
+    png_width, png_height = png_size(folder / 'plots/timelines_p1.png')
+    assert width == 720 and png_width == 1500 and png_height < 1650 / 2 and abs(png_height - height / 72 * 150) < 1
+    # 0.10.1: S100's chain spans 730 days and S104's 320, and S105 follows up 2,200 days with no chain: the steps
+    # end at 2.5 years, one past 2.25 (821 days), where both lines are 0, no longer at 6.25.
+    sensitivity = table(folder / 'tables/sensitivity.csv')
+    assert [(r['kind'], r['min_span_years'], r['visits_2'], r['visits_3']) for r in sensitivity[-4:]] == [
+        ('line', '2.0', '1', '1'), ('line', '2.25', '0', '0'), ('line', '2.5', '0', '0'), ('marker', '0.0', '2', '')]
+    assert len(sensitivity) == 12
     assert set(json.loads((folder / 'criteria.json').read_text())) == {
         'package_version', 'run_id', 'given', 'resolved', 'selection_csv', 'run_record', 'warnings'}
     overview = table(folder / 'tables/overview.csv')
@@ -718,6 +740,10 @@ def test_thirty_five_subjects_take_two_timeline_pages(project, monkeypatch, caps
     assert '30 qualify now; up to 35 could qualify after review (5 more)' in capsys.readouterr().out
     folder = only_folder(project)
     assert pdf_pages(folder / 'plots/timelines.pdf') == 2
+    # 0.10.1: page 1 is a full page, 10 by 11 inches; page 2, of 5 lanes, is as wide and shorter.
+    (width, height), (width_2, height_2) = pdf_page_sizes(folder / 'plots/timelines.pdf')
+    assert (width, height) == (720, 792) and width_2 == 720 and height_2 < 792 / 2
+    assert png_size(folder / 'plots/timelines_p1.png') == (1500, 1650)
     after = [s for s in range(35) if s % 7 == 3]
     order = [f'row {s + 1}' for s in range(35) if s not in after] + [f'row {s + 1}' for s in after]
     assert lane_labels(found, 'timelines.pdf page 1') == order[:30] == lane_labels(found, 'timelines_p1.png')
@@ -763,6 +789,19 @@ def test_plot_modalities(project, capsys):
     (project / 'Selected' / selection.RUN_RECORD).unlink()
     assert cohort(project, '--min-visits', 2, '--no-plots') == 0
     assert "FLAIR not plotted (select didn't list it)" in capsys.readouterr().out  # the default, T1 and FLAIR
+
+
+def test_a_scanner_without_its_field_strength_is_one_item(project, capsys):
+    """0.10.1: chosen scans with a manufacturer and no field strength are 'GE (field unknown)' in the plots of the
+    chosen scans, with no comma to split it in a list."""
+    rows = [row('S1', '20160104', 'selected', field='', maker='GE'),
+            row('S1', '20170104', 'selected', field='', maker='GE')]
+    write_selection(project, rows)
+    write_record(project, '--modalities', 'T1', n_rows=len(rows))
+    assert cohort(project, '--min-visits', 2, '--no-plots') == 0
+    scanners = table(only_folder(project) / 'tables/scans_scanners_by_year.csv')
+    assert [(r['year'], r['scanner'], r['visits']) for r in scanners] == [('2016', 'GE (field unknown)', '1'),
+                                                                          ('2017', 'GE (field unknown)', '1')]
 
 
 def test_without_matplotlib_cohort_writes_its_tables(project, monkeypatch, capsys):

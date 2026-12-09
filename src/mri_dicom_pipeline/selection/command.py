@@ -43,7 +43,7 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # them: the run record is no input to any decision, manifest, receipt or "unchanged" check). 0.10.0 keeps it too: the
 # summarize command reads what select reads and fills its header cache through select's own function, and the plots
 # read select's reports; the steps moved out of _run (visits_in_state, read_visit, merge_visit, analyze_visit) are
-# unchanged.
+# unchanged; and so does 0.10.1, which changes only how the plots and the summary text show what was counted.
 SELECTION_RELEASE = "0.6.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
@@ -360,28 +360,36 @@ def _open_intent_keys(cfg):
 
 
 def _volume_row(subject, label, v, fate, info, folder_name):
-    s = v.series if v.series and not v.mixed else {}
-    sampling = identity.native_sampling(s)
-    acq, group = v.acq, v.group
     candidate = fate["candidate_id"]
     result = info.get(candidate, {})
     tier = result.get("tier")
+    return {
+        "subject_id": subject, "session": label, **volume_facts(v), "candidate_id": candidate,
+        "tier": tier[1]["name"] if tier else "", "eligible": result.get("eligible", ""),
+        "exclusion_reasons": result.get("reasons", ""), "rank": result.get("rank", ""), "fate": fate["fate"],
+        "selected_path": folder_name}
+
+
+def volume_facts(v):
+    """A volume's identity and header facts, as selection_volumes.csv writes them: its whole row but the subject, the
+    session and select's decision (candidate, tier, eligibility, rank, fate, export). summarize's data/scans.csv
+    (0.10.1) takes its columns from here, so the two files agree on every column they share."""
+    s = v.series if v.series and not v.mixed else {}
+    sampling = identity.native_sampling(s)
+    acq, group = v.acq, v.group
     g = v.gradients or {}
     dims = v.dims or []
     grid = ""
     if v.series and not v.mixed and s.get("pixel_mm"):
         grid = f"{s['pixel_mm'][1]:.3f}x{s['pixel_mm'][0]:.3f}"
     return {
-        "subject_id": subject, "session": label, "volume_id": v.vid, "source": v.relpath, "folder": v.folder,
+        "volume_id": v.vid, "source": v.relpath, "folder": v.folder,
         "role": v.role or "", "role_rule": v.role_rule, "family": v.family, "kind": v.kind, "part": v.part,
         "echo_te_ms": v.te, "acquisition_id": acq.id if acq else "",
         "duplicate_of": sorted(acq.duplicate_of) if acq else "", "derived_group_id": group.id if group else "",
         "link_state": group.link_state if group else "", "link_rung": group.link_rung if group else "",
         "link_parent": group.parent.id if group and group.parent else "",
-        "link_candidates": group.candidates if group else "", "candidate_id": candidate,
-        "tier": tier[1]["name"] if tier else "", "eligible": result.get("eligible", ""),
-        "exclusion_reasons": result.get("reasons", ""), "rank": result.get("rank", ""), "fate": fate["fate"],
-        "selected_path": folder_name, "series_number": v.sidecar.get("SeriesNumber"),
+        "link_candidates": group.candidates if group else "", "series_number": v.sidecar.get("SeriesNumber"),
         "image_type": v.image_type, "mr_acq": s.get("mr_acq"), "scan_seq": s.get("scan_seq"),
         "seq_var": s.get("seq_var"), "seq_name": s.get("seq_name"), "tr_ms": s.get("tr_ms"), "te_ms": v.te,
         "ti_ms": s.get("ti_ms"), "flip_deg": s.get("flip_deg"), "orientation": s.get("orientation"),

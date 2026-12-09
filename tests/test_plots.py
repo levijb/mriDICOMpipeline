@@ -18,10 +18,12 @@ from test_cohort import brute_force
 START = date(2015, 1, 1).toordinal()
 
 
-def visit(subject, day, modalities, scanner='GE 3 T', quality='3D <=1.0 mm'):
-    """A visit record: modalities {name: [family, ...]}."""
+def visit(subject, day, modalities, scanner='GE 3 T', quality='3D <=1.0 mm', acq=None):
+    """A visit record: modalities {name: [family, ...]}; acq, the acquisition type, follows the quality bin unless
+    given."""
+    acq = acq if acq is not None else '2D' if quality == '2D' else '' if quality == 'unknown' else '3D'
     return {'subject': subject, 'day': START + day, 'year': date.fromordinal(START + day).year, 'scanner': scanner,
-            'modalities': {m: [{'quality': quality, 'family': f} for f in families]
+            'modalities': {m: [{'quality': quality, 'family': f, 'acq': acq} for f in families]
                            for m, families in modalities.items()}}
 
 
@@ -43,10 +45,19 @@ def test_scanner_and_field_labels():
     assert describe.scanner_label(15000, 'GE') == 'GE 1.5 T'  # gauss
     assert describe.scanner_label(2.89, 'GE') == 'GE 3 T'
     assert describe.scanner_label(4.7, 'GE') == 'GE 4.7 T'
-    assert describe.scanner_label(None, 'GE') == 'GE, field unknown'
+    assert describe.scanner_label(None, 'GE') == 'GE (field unknown)'  # 0.10.1: no comma, one item in a list
     assert describe.scanner_label(3.0, None) == 'unknown 3 T'
     assert describe.scanner_label(None, None) == describe.scanner_label('', '') == 'unknown'
     assert describe.field_label('2.89') == describe.field_label(3) == '3 T'
+    visits = [visit('a', 0, {}, scanner=describe.scanner_label(None, 'PHILIPS')),
+              visit('b', 0, {}, scanner=describe.scanner_label(1.5, 'CANON'))]
+    plot = tables.scanners_by_year(visits, [], 'scope')
+    assert [(r['scanner'], r['visits']) for r in plot.rows] == [('CANON 1.5 T', 1), ('PHILIPS (field unknown)', 1)]
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import style
+    with style.context():
+        texts = style.figure_text(drawn(plot))
+    assert 'PHILIPS (field unknown)' in texts and not any('field unknown' in t and ',' in t for t in texts)
 
 
 def test_visit_and_span_bins_at_their_edges():
@@ -96,6 +107,27 @@ def test_protocols_and_scanners_fold_into_other_with_ties_by_name():
     assert 'past 4 scanners, the rest are other' in plot.subtitle
 
 
+def test_scan_sets_count_the_visits_that_have_every_scan():
+    """0.10.1: a: 3D T1 and FLAIR once, SWI at another visit, visits over 5 years: set A only, 1 visit, <1 y.
+    b: everything 2D: neither. c: a T1_POST with FLAIR and SWI: neither. d: a 3D T1 with no size (unknown), FLAIR
+    and SWI, twice 800 days apart: both sets, 2 visits, 2-5 y."""
+    full = {'T1': ['x'], 'FLAIR': ['y'], 'SWI': ['s']}
+    visits = [visit('a', 0, {'T1': ['x'], 'FLAIR': ['y']}), visit('a', 900, {'SWI': ['s']}),
+              visit('a', 2000, {'T1': ['x']}), visit('b', 0, full, quality='2D'),
+              visit('c', 0, {'T1_POST': ['x'], 'FLAIR': ['y'], 'SWI': ['s']}),
+              visit('d', 0, full, quality='unknown', acq='3D'), visit('d', 800, full, quality='unknown', acq='3D')]
+    assert tables.scan_set_days(visits) == {'3D T1 + FLAIR': {'a': [START], 'd': [START, START + 800]},
+                                            '3D T1 + FLAIR + SWI': {'d': [START, START + 800]}}
+    plot = tables.scan_sets(visits, [], 'scope')
+    assert [(r['set'], r['panel'], r['bin'], r['subjects']) for r in plot.rows if r['subjects']] == [
+        ('3D T1 + FLAIR', 'visits each', '1', 1), ('3D T1 + FLAIR', 'visits each', '2', 1),
+        ('3D T1 + FLAIR', 'first to last', '<1 y', 1), ('3D T1 + FLAIR', 'first to last', '2-5 y', 1),
+        ('3D T1 + FLAIR + SWI', 'visits each', '2', 1), ('3D T1 + FLAIR + SWI', 'first to last', '2-5 y', 1)]
+    assert plot.subtitle == '2 of 4 subjects have a visit with 3D T1 and FLAIR; 1 of them also has SWI at such a ' \
+                            'visit. T1 must be 3D; FLAIR and SWI can be 2D or 3D · scope'
+    assert plot.skip == '' and tables.scan_sets(visits[1:2], [], 'scope').skip == 'no visit has 3D T1 and FLAIR'
+
+
 def test_gap_bins_and_the_fold_past_ten_years():
     rows = tables.gap_rows([30, 400, 401])  # 0.99, 13.14 and 13.17 months: bins to 18
     assert len(rows) == 18 and [(r['from_months'], r['gaps']) for r in rows if r['gaps']] == [(0, 1), (13, 2)]
@@ -129,7 +161,10 @@ def test_sensitivity_counts_match_a_brute_force_search():
     plot = tables.sensitivity(day_lists, n_min, lo, hi, None, None, now, [], '5m to 20m')
     lines = [r for r in plot.rows if r['kind'] == 'line']
     assert lines[0]['min_span_years'] == 0 and lines[1]['min_span_years'] == 0.25
-    assert lines[-1]['min_span_years'] * 365.25 >= max(d[-1] - d[0] for d in day_lists if d)
+    keys = [k for k in ('visits_2', 'visits_3', 'visits_4') if k in lines[0]]
+    zero = next(k for k, r in enumerate(lines) if not any(r[key] for key in keys))
+    assert len(lines) == zero + 2  # one step past the first where every line is 0 (0.10.1)
+    assert lines[-1]['min_span_years'] * 365.25 < max(d[-1] - d[0] for d in day_lists if d)
     for r in lines:
         assert r['min_span_days'] == chain.bound_days(r['min_span_years'] * 365.25, True)
         for n in (2, 3, 4):
@@ -142,6 +177,68 @@ def test_sensitivity_counts_match_a_brute_force_search():
     assert 'marker: no --min-span' in plot.subtitle
     assert tables.sensitivity([[1], []], 1, 0, None, None, None, 1, [], '').skip == \
         'no subject has two qualifying visits'
+
+
+def test_the_sensitivity_axis_ends_a_step_after_every_line_is_0():
+    """0.10.1: one subject qualifies up to a 1-year span; another follows up 3,000 days with a gap no chain allows, so
+    the steps used to run to 8.25 years. They now end at 1.5 years, one step past 1.25, where every line is 0; at the
+    --min-span marker when it is later; and never past where they ended before."""
+    days = [[0, 365], [0, 3000]]
+
+    def ends(given, n_min=2, day_lists=days):
+        plot = tables.sensitivity(day_lists, n_min, 0, 400, given, None, 0, [], 'at most 400 days')
+        lines = [r for r in plot.rows if r['kind'] == 'line']
+        assert all(r.get(f'visits_{n_min + 1}', '') == '' for r in lines)  # one line: nobody has 3 visits
+        return [r[f'visits_{n_min}'] for r in lines], lines[-1]['min_span_years'], plot.rows[-1]['min_span_years']
+
+    assert ends(None) == ([1, 1, 1, 1, 1, 0, 0], 1.5, 0.0)
+    three_years = chain.bound_days(3 * 365.25, True)
+    assert ends(three_years)[1:] == (3.0, 3.0)  # the marker's step
+    assert ends(chain.bound_days(18 * chain.UNIT_DAYS['m'], True))[1:] == (1.5, 1.5)
+    assert ends(chain.bound_days(10 * 365.25, True))[1] == 8.25  # past the longest span: where it ended before
+    assert ends(None, day_lists=[[0, 365]])[:2] == ([1, 1, 1, 1, 1], 1.0)  # never 0: to the longest span
+    assert ends(None, n_min=3)[:2] == ([0, 0], 0.25)  # nobody at span 0: one step
+
+
+def test_the_sensitivity_marker_and_its_label_stay_inside_the_figure():
+    pytest.importorskip('matplotlib')
+    from matplotlib.text import Annotation
+    for given in (None, chain.bound_days(3 * 365.25, True)):
+        plot = tables.sensitivity([[0, 365], [0, 3000]], 2, 0, 400, given, '3y', 0 if given else 1, [], '')
+        fig = drawn(plot)
+        ax = fig.axes[0]
+        lines = [r for r in plot.rows if r['kind'] == 'line']
+        assert ax.get_xlim() == (0, lines[-1]['min_span_years'])
+        assert 0 <= plot.rows[-1]['min_span_years'] <= ax.get_xlim()[1]
+        label = next(t for t in ax.texts if isinstance(t, Annotation))
+        box = label.get_window_extent(fig.canvas.get_renderer())
+        assert fig.bbox.x0 <= box.x0 and box.x1 <= fig.bbox.x1, (given, box)
+        assert box.y0 >= ax.get_window_extent().y0, (given, box)  # clear of the x axis and its ticks
+
+
+def test_small_and_near_total_shares_read_under_1_and_over_99_percent():
+    """0.10.1: in figure labels a nonzero share that rounds to 0 is '<1%', and one short of all that rounds to 100
+    is '>99%'; the tables keep their numbers."""
+    assert [describe.share_text(*args) for args in ((0, 10), (1, 1232), (6, 1232), (7, 1232), (1231, 1232),
+                                                    (5, 5), (1, 4), (1, 8), (3, 8), (1, 0))] == [
+        '0%', '<1%', '<1%', '1%', '>99%', '100%', '25%', '12%', '38%', '0%']
+    assert describe.share_text(1, 3000, 0.0) == '<1%' and describe.share_text(2999, 3000, 100.0) == '>99%'
+    assert describe.share_text(1, 8, 12.5) == f'{12.5:.0f}%'  # a table's percent rounds as the labels did
+    visits = [visit(f's{k}', 0, {'T1': ['MAIN']}) for k in range(1231)] + [
+        visit('odd', 0, {'T1': ['RARE']}, quality='2D')]
+    protocols = tables.protocols(visits, ['T1'], [], 'scope')
+    assert [(r['family'], r['units'], r['percent']) for r in protocols.rows] == [('MAIN', 1231, 99.9),
+                                                                                ('RARE', 1, 0.1)]
+    quality = tables.quality(visits, ['T1'], [], 'scope')
+    assert [(r['bin'], r['visits'], r['percent']) for r in quality.rows if r['visits']] == [
+        ('3D <=1.0 mm', 1231, 99.9), ('2D', 1, 0.1)]
+    days = [[0, 300]] + [[0, 30]] * 250  # 251 gaps, 1 inside 9m to 15m
+    gaps = tables.qualifying_gaps(days, 273, 457, '9m to 15m', [])
+    assert 'holding <1% of the gaps' in gaps.subtitle
+    pytest.importorskip('matplotlib')
+    for plot, labels in ((protocols, ['>99%', '<1%']), (quality, ['>99%']), (gaps, ['  window: <1% of the gaps'])):
+        fig = drawn(plot)
+        assert [t.get_text() for ax in fig.axes for t in ax.texts if '%' in t.get_text()] == labels, plot.name
 
 
 # ---- the drawing --------------------------------------------------------------------------------------------------
@@ -221,6 +318,11 @@ def test_the_table_is_what_is_drawn():
                                                            if r['scanner'] == n]
         elif plot.kind == 'two_panels':
             assert [b.get_height() for b in bars(fig)] == [r['subjects'] for r in rows]
+        elif plot.kind == 'grouped_panels':  # each panel, then each set in it
+            panels, sets = list(dict.fromkeys(r['panel'] for r in rows)), list(dict.fromkeys(r['set'] for r in rows))
+            assert [b.get_height() for b in bars(fig)] == [r['subjects'] for p in panels for s in sets for r in rows
+                                                           if r['panel'] == p and r['set'] == s]
+            assert sum(r['subjects'] for r in rows) > 0
         elif plot.kind == 'gaps':
             assert [b.get_height() for b in bars(fig)] == [r['gaps'] for r in rows if r['kind'] == 'bin']
         elif plot.kind == 'funnel':
@@ -256,12 +358,50 @@ def test_the_timelines_take_30_lanes_a_page_in_subjects_csv_order(tmp_path):
     assert groups == sorted(groups, key=['qualifies', 'after review'].index) and order == sorted(
         order, key=lambda r: (groups[order.index(r)] != 'qualifies', r))
     assert timelines.page_count(plot) == 1
-    plot.data['lanes'] = plot.data['lanes'] * 7  # 84 lanes: pages of 30, 30 and 24
+    plot.data['lanes'] = plot.data['lanes'] * 7  # 77 lanes: pages of 30, 30 and 17
     assert timelines.page_count(plot) == 3
     with style.context():
         texts = style.figure_text(timelines.page(plot, 2))
     assert [t for t in texts if t.startswith('row ')] == [f"row {lane['row']}" for lane in plot.data['lanes'][60:]]
     assert 'Subject timelines: page 3 of 3' in texts
+
+
+def test_a_short_timeline_page_is_only_as_tall_as_its_lanes(tmp_path):
+    """0.10.1: 77 lanes give pages of 30, 30 and 17 lanes; the last is shorter, with the same width, lane height,
+    header, legends and x axis as a full page. A single page of fewer than 30 lanes is short, timelines_p1.png too."""
+    pytest.importorskip('matplotlib')
+    from matplotlib.text import Text
+    from mri_dicom_pipeline.plots import style, timelines
+    plot = next(p for p in all_plots() if p.kind == 'timelines')
+    single = len(plot.data['lanes'])
+    assert single == 11
+
+    def layout(fig):
+        """Inches: (width, height, lane height, axis top from the page's top, axis bottom, each text's top)."""
+        height = fig.get_figheight()
+        box = fig.axes[0].get_position()
+        low, high = fig.axes[0].get_ylim()
+        tops = [round((1 - t.get_position()[1]) * height, 6) for t in fig.texts if isinstance(t, Text)]
+        return (fig.get_figwidth(), height, round((box.y1 - box.y0) * height / (high - low), 6),
+                round((1 - box.y1) * height, 6), round(box.y0 * height, 6), tops)
+
+    with style.context():
+        one = layout(timelines.page(plot, 0))
+        plot.data['lanes'] = plot.data['lanes'] * 7  # 77 lanes
+        full, last = layout(timelines.page(plot, 1)), layout(timelines.page(plot, 2))
+    assert full[:2] == (10, 11)
+    assert last[0] == one[0] == 10 and last[1] < 11 and one[1] < last[1]
+    assert last[2:5] == full[2:5] and one[2:5] == full[2:5]  # lane height, axis top and bottom
+    assert last[5][:-1] == full[5][:-1] == one[5][:-1]  # the title, subtitle and legends; the note sits at the foot
+    assert abs(last[1] - 0.77 - last[3] - last[2] * 17.2) < 1e-4  # 17 lanes and the margins of 30
+    plot.data['lanes'] = plot.data['lanes'][:single]
+    folder = tmp_path / 'plots'
+    folder.mkdir()
+    with style.context():
+        assert timelines.write(plot, folder) == 1
+    from test_summarize import png_chunks
+    ihdr = png_chunks(folder / 'timelines_p1.png')[0][1]
+    assert int.from_bytes(ihdr[:4], 'big') == 1500 and abs(int.from_bytes(ihdr[4:8], 'big') - one[1] * 150) < 1
 
 
 def test_two_runs_write_the_same_bytes_and_the_pdf_has_no_creation_date(tmp_path):
@@ -276,7 +416,7 @@ def test_two_runs_write_the_same_bytes_and_the_pdf_has_no_creation_date(tmp_path
               if p.is_file()}
     assert first == second
     assert 'plots/timelines.pdf' in first and b'/CreationDate' not in first['plots/timelines.pdf']
-    assert len([name for name in first if name.endswith('.png')]) == 12
+    assert len([name for name in first if name.endswith('.png')]) == 13
 
 
 def test_the_summary_line_names_skipped_plots_once_per_reason():

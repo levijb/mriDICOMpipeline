@@ -158,7 +158,8 @@ def _identifiers(selected, project):
 def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     """summarize and cohort (0.10.0), run again in this process with every root option absolute: the text of every
     artist of every figure, collected before it is saved (titles, tick labels, legends, annotations), and every
-    table, summary.txt, criteria.json and the console text hold no subject ID, no visit date and no path."""
+    table, summary.txt, criteria.json and the console text hold no subject ID, no visit date and no path. The IDs
+    and dates are in summarize's data/ (0.10.1), which holds no path of the project either."""
     pytest.importorskip("matplotlib")
     from matplotlib.text import Text
     from mri_dicom_pipeline import runner
@@ -185,18 +186,36 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
                                   "--require", "T1"]) == 0
     out = capsys.readouterr().out
     assert len(texts) > 100, len(texts)  # every plot drew
-    folders = [os.path.join(summaries, os.listdir(summaries)[0])]
-    folders += [os.path.join(cohorts, name) for name in set(os.listdir(cohorts)) - before]
-    files = [os.path.join(d, f) for folder in folders for d, _dirs, names in os.walk(folder) for f in names
-             if f.endswith((".csv", ".txt", ".json")) and f not in ("subjects.csv", "visits.csv",
-                                                                     "cohort_subjects.csv")]
+    summary = os.path.join(summaries, os.listdir(summaries)[0])
+    cohort_folders = [os.path.join(cohorts, name) for name in set(os.listdir(cohorts)) - before]
+    # Where IDs are allowed: summarize's data/ (0.10.1), and cohort's subjects.csv, visits.csv and cohort_subjects.csv.
+    data = os.path.join(summary, "data")
+    files = [os.path.join(d, f) for d, _dirs, names in os.walk(summary) for f in names
+             if f.endswith((".csv", ".txt", ".json")) and d != data]
+    files += [os.path.join(d, f) for folder in cohort_folders for d, _dirs, names in os.walk(folder) for f in names
+              if f.endswith((".csv", ".txt", ".json")) and f not in ("subjects.csv", "visits.csv",
+                                                                      "cohort_subjects.csv")]
     assert any(f.endswith(os.path.join("tables", "funnel.csv")) for f in files)
+    assert any(f.endswith(os.path.join("tables", "scan_sets.csv")) for f in files)
     corpus = {"console": out, "figures": "\n".join(texts)}
     for path in files:
         with open(path, encoding="utf-8") as f:
             corpus[os.path.relpath(path, os.path.dirname(project.root))] = f.read()
-    hits = {name: sorted(n for n in _identifiers(selected, project) if n in text) for name, text in corpus.items()}
+    needles = _identifiers(selected, project)
+    hits = {name: sorted(n for n in needles if n in text) for name, text in corpus.items()}
     assert not {name: found for name, found in hits.items() if found}
+    # data/ holds the subject IDs and visit dates, as the guide says, and no path of the project.
+    assert sorted(os.listdir(data)) == ["pipeline_sessions.csv", "scans.csv", "subjects.csv", "visits.csv"]
+    held = ""
+    for name in sorted(os.listdir(data)):
+        with open(os.path.join(data, name), encoding="utf-8") as f:
+            held += f.read()
+    with open(os.path.join(selected, "selection.csv"), newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    ids = {r["subject_id"] for r in rows} | {f"{r['session'][:4]}-{r['session'][4:6]}-{r['session'][6:]}" for r in rows}
+    assert ids and not [n for n in ids if n not in held]
+    roots = {n for n in needles if os.sep in n or "/" in n}
+    assert roots and not [n for n in roots if n in held]
 
 
 # Reports/.naming_cache.json joined the listed channels by the owner's decision on R4-F-008 (2026-11-25): the guide's

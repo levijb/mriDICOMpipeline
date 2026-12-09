@@ -19,7 +19,7 @@ from mri_dicom_pipeline import __version__, plots, runner
 from mri_dicom_pipeline.selection import metadata as selection_metadata
 from support import archive_objects, call, child_env
 
-from test_selection import DWI, FLAIR, T1, select, series
+from test_selection import DWI, FLAIR, SWI, T1, select, series
 
 
 @pytest.fixture(autouse=True)
@@ -129,7 +129,7 @@ def plots_line(drawn):
 
 
 STUDY_PLOTS = ('modalities_by_year', 'combinations', 'scan_quality', 'protocols', 'scanners_by_year',
-               'visits_follow_up', 'gaps')
+               'visits_follow_up', 'scan_sets', 'gaps')
 
 SUMMARY = """\
 mri-dicom-pipeline summarize {version}
@@ -159,10 +159,19 @@ FLAIR, 2 visits (50%)
   manufacturer    GE 2
   protocols       2 acquisitions: FLAIR_2D 50%, FLAIR_3D 50%
 
+3D T1 + FLAIR at one visit, 1 of 2 subjects (50%), 2 visits
+  scans           T1 3D; FLAIR 2D or 3D
+  visits each     1: 0, 2: 1, 3: 0, 4: 0, 5+: 0
+  first to last   <1 y: 0, 1-2 y: 1, 2-5 y: 0, 5+ y: 0
+
+3D T1 + FLAIR + SWI at one visit, 0 of 2 subjects (0%), 0 visits
+  scans           T1 3D; FLAIR and SWI 2D or 3D
+
 Scanners
   visits          GE 3 T 2, GE 1.5 T 1, SIEMENS 1.5 T 1
 
 {plots}
+Data: 4 CSV files in data/ (subject IDs and visit dates; share summary.txt, plots/ and tables/ only)
 Wrote Reports/summary/<name>/ in the project.
 """
 
@@ -179,7 +188,10 @@ def test_summarize_a_project_where_select_never_ran(project, tmp_path, converter
     3D <=1.0 mm and T1_3D_IRGRE on GE 3 T; the 2D T1 SE of 2018 on GE 1.5 T; S002's 1.5 mm 3D T1 (3D coarser,
     T1_3D_IRGRE) on SIEMENS 1.5 T. The post-contrast T1 of the 2016 afternoon is a T1_POST, through identity alone.
     FLAIR: the 3D FLAIR of 2015 (3D <=1.0 mm) and the 2D FLAIR of 2016, both GE 3 T. The visits' scanners: GE 3 T
-    twice, GE 1.5 T and SIEMENS 1.5 T once each. The upload folders hold one ZIP each."""
+    twice, GE 1.5 T and SIEMENS 1.5 T once each. The upload folders hold one ZIP each.
+
+    Scan sets: S001's visits of 2015 (3D T1, 3D FLAIR) and 2016 (the morning's 3D T1, the afternoon's 2D FLAIR) have
+    3D T1 and FLAIR, 402 days apart, so 1-2 y; its 2018 visit has a 2D T1 only, and S002 has no FLAIR. No SWI."""
     build_study(project, tmp_path, converter)
     from mri_dicom_pipeline.selection import rules
     monkeypatch.setattr(rules, 'decide_session', lambda *a, **k: pytest.fail('summarize ran the choice of scans'))
@@ -191,7 +203,7 @@ def test_summarize_a_project_where_select_never_ran(project, tmp_path, converter
     capsys.readouterr()
     assert summarize(project) == 0
     out = capsys.readouterr().out
-    drawn = plots_line('Plots: 7 written in plots/, with their tables in tables/')
+    drawn = plots_line('Plots: 8 written in plots/, with their tables in tables/')
     assert masked(out) == SUMMARY.format(version=__version__, plots=drawn)
     folder = only_folder(project)
     assert masked((folder / 'summary.txt').read_text(encoding='utf-8')) == masked(out)
@@ -214,6 +226,9 @@ def test_summarize_a_project_where_select_never_ran(project, tmp_path, converter
     assert [(r['panel'], r['bin'], r['subjects']) for r in table(folder, 'visits_follow_up')
             if r['subjects'] != '0'] == [('visits each', '1', '1'), ('visits each', '3', '1'),
                                          ('first to last', '<1 y', '1'), ('first to last', '2-5 y', '1')]
+    assert [tuple(r.values()) for r in table(folder, 'scan_sets') if r['subjects'] != '0'] == [
+        ('3D T1 + FLAIR', 'visits each', '2', '1'), ('3D T1 + FLAIR', 'first to last', '1-2 y', '1')]
+    assert len(table(folder, 'scan_sets')) == 2 * (5 + 4)
     gaps = table(folder, 'gaps')  # 402 days (13.2 months) and 765 days (25.1 months); bins to 30 months
     assert len(gaps) == 30 and [(r['from_months'], r['gaps']) for r in gaps if r['gaps'] != '0'] == [
         ('13', '1'), ('25', '1')]
@@ -316,7 +331,7 @@ def test_every_plot_is_written_for_a_normal_study(project, tmp_path, converter, 
 
 def test_empty_data_skips_every_plot(tmp_path, converter, capsys):
     """Nothing converted: no plot, each named with its reason, and every table has its header only. Then one
-    converted visit: only the gaps are skipped."""
+    converted visit, a 3D T1 alone: only the scan sets and the gaps are skipped."""
     pytest.importorskip('matplotlib')
     project = tmp_path / 'one'
     project.mkdir()
@@ -329,8 +344,8 @@ def test_empty_data_skips_every_plot(tmp_path, converter, capsys):
     out = capsys.readouterr().out
     assert 'Plots: none drawn, their tables are in tables/; skipped: modalities by year (no visit); modality ' \
            'combinations (no visit); scan quality (no visit has a listed modality); protocols (no acquisition of a ' \
-           'listed modality); scanners by year (no visit); visits and follow-up (no subject); gaps (no subject has ' \
-           'two visits)' in out
+           'listed modality); scanners by year (no visit); visits and follow-up (no subject); scan sets (no visit ' \
+           'has 3D T1 and FLAIR); gaps (no subject has two visits)' in out
     assert 'Visits, 0 of 0 subjects' in out and 'T1, 0 visits' in out
     folder = only_folder(project)
     assert not (folder / 'plots').exists()
@@ -339,10 +354,11 @@ def test_empty_data_skips_every_plot(tmp_path, converter, capsys):
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
     capsys.readouterr()
     assert summarize(project) == 0
-    assert 'Plots: 6 written in plots/, with their tables in tables/; skipped: gaps (no subject has two visits)' in \
-        capsys.readouterr().out
+    assert 'Plots: 6 written in plots/, with their tables in tables/; skipped: scan sets (no visit has 3D T1 and ' \
+        'FLAIR); gaps (no subject has two visits)' in capsys.readouterr().out
     folder = folders(project)[-1]
-    assert sorted(p.stem for p in (folder / 'plots').iterdir()) == sorted(n for n in STUDY_PLOTS if n != 'gaps')
+    assert sorted(p.stem for p in (folder / 'plots').iterdir()) == sorted(n for n in STUDY_PLOTS
+                                                                          if n not in ('scan_sets', 'gaps'))
 
 
 def test_without_matplotlib_the_text_and_tables_are_written(project, tmp_path, converter, monkeypatch, capsys):
@@ -367,7 +383,7 @@ def test_no_plots_draws_nothing(project, tmp_path, converter, monkeypatch, capsy
     out = capsys.readouterr().out
     assert 'Plots: not drawn (--no-plots); their tables are in tables/\n' in out and 'plots skipped' not in out
     folder = only_folder(project)
-    assert sorted(p.name for p in folder.iterdir()) == ['criteria.json', 'summary.txt', 'tables']
+    assert sorted(p.name for p in folder.iterdir()) == ['criteria.json', 'data', 'summary.txt', 'tables']
     assert len(list((folder / 'tables').iterdir())) == len(STUDY_PLOTS)
 
 
@@ -378,8 +394,8 @@ def test_dry_run_writes_nothing(project, tmp_path, converter, capsys):
     capsys.readouterr()
     assert summarize(project, '--dry-run') == 0
     out = capsys.readouterr().out
-    assert out.endswith('Plots: not drawn (dry run)\nDry run: nothing was written; run without --dry-run to write '
-                        'the folder.\n')
+    assert out.endswith('Plots: not drawn (dry run)\nData: not written (dry run)\nDry run: nothing was written; run '
+                        'without --dry-run to write the folder.\n')
     assert 'described       4 visits (5 sessions)' in out
     assert digest(project) == before
 
@@ -416,6 +432,90 @@ def test_summarize_is_refused_while_convert_or_select_holds_the_lock(tmp_path, h
         child.stdin.close()
         child.wait(timeout=30)
     assert summarize(project) == 0
+
+
+def test_the_runbook_says_summarize_takes_selects_lock():
+    """0.10.1: the runbook says what the test above shows: summarize is refused, it does not wait."""
+    runbook = ' '.join((Path(__file__).resolve().parents[1] / 'docs/runbook.md').read_text(encoding='utf-8').split())
+    assert "`summarize` takes `select`'s lock, so it is refused while a `prepare`, `convert` or `select` runs" in \
+        runbook
+    assert "`summarize` waits for `select`'s lock" not in runbook
+
+
+def test_the_progress_line_says_under_1_min(project, tmp_path, converter, monkeypatch, capsys):
+    """0.10.1: under a minute, the progress line on stderr says 'under 1 min elapsed', not '0 min elapsed'."""
+    import mri_dicom_pipeline.summarize as command
+    assert [command.elapsed_text(s) for s in (0, 59.9, 60, 119.9, 750)] == [
+        'under 1 min', 'under 1 min', '1 min', '1 min', '12 min']
+    build_study(project, tmp_path, converter)
+    monkeypatch.setattr(command, 'PROGRESS_SECONDS', 0)  # a line before every visit
+    capsys.readouterr()
+    assert summarize(project, '--dry-run') == 0
+    err = capsys.readouterr().err
+    assert 'Reading headers: 0 of 5 visits; under 1 min elapsed\n' in err
+    assert ' 0 min elapsed' not in err
+
+
+def test_summary_lines_wrap_between_items_and_small_shares_read_under_1_percent():
+    """0.10.1: the by-year, protocols and scanner lines break only at their ', ' separators, so a year keeps its
+    count, a family its share and a scanner its visits, and an item longer than a line has a line of its own. A
+    scanner without its field strength is one item, 'GE (field unknown) 58'. A nonzero share that rounds to 0 reads
+    '<1%', and one short of all that rounds to 100 reads '>99%'."""
+    from collections import Counter
+    import textwrap
+    from mri_dicom_pipeline.describe import ranked_items, scanner_label, wrap_items
+    from mri_dicom_pipeline.summarize import study, summary
+    assert textwrap.wrap('2019 74, 2020 74', 13) == ['2019 74, 2020', '74']  # what 0.10.0 printed
+    assert wrap_items(['2019 74', '2020 74'], 13) == ['2019 74,', '2020 74']
+    assert wrap_items(['aaa', 'bbb', 'ccc'], 9) == ['aaa, bbb,', 'ccc']
+    assert wrap_items(['a' * 12, 'b', 'c'], 9) == ['a' * 12 + ',', 'b, c']
+    assert wrap_items([], 9) == ['']
+
+    def unit(family):
+        return {'quality': '3D <=1.0 mm', 'family': family, 'field': 3.0, 'maker': 'GE'}
+
+    rare = 'FLAIR_' + 'X' * 114  # longer than a line
+    makers, fields = ('GE', 'SIEMENS', 'PHILIPS', 'CANON', 'FUJIFILM', 'MAKER_SIX', 'MAKER_SEVEN'), (1.5, 3.0, None)
+    visits = []
+    for k in range(1232):  # 1232 visits over 37 years, 1990 to 2026
+        flair = rare if k < 5 else 'FLAIR_ONE_OFF' if k == 5 else f'FLAIR_3D_FAMILY_WITH_A_LONG_NAME_{k % 4}'
+        modalities = {'FLAIR': [unit(flair)]}
+        if k:
+            modalities['T1'] = [unit('T1_2D_SE' if k == 1 else 'T1_3D_IRGRE')]
+        visits.append({'subject': f's{k % 300}', 'day': k, 'year': 1990 + k % 37,
+                       'scanner': scanner_label(fields[k % 3], makers[k % 7]), 'modalities': modalities})
+    counts = study.count(visits, ['T1', 'FLAIR'])
+    status = {'sessions': 1232, 'prepared': Counter(ready=1232), 'accepted': 0, 'zips': [],
+              'conversion': {'converted': 1232, 'partial': 0, 'failed': 0, 'not converted': 0, 'output modified': 0}}
+    text = summary.render({'version': __version__, 'scope': 'scope', 'modalities': 'modalities', 'status': status,
+                           'counts': counts, 'n_visits': 1232, 'sessions_described': 1232,
+                           'not_described': Counter(), 'outside': None, 'ending': ['end']})
+    lines = text.split('\n')
+
+    def block(head, label):
+        """The text of a block line and its continuation lines, below the line head."""
+        i = next(k for k in range(lines.index(head), len(lines)) if lines[k].startswith(f'  {label:<16}'))
+        found = [lines[i][18:]]
+        while lines[i + 1].startswith(' ' * 18):
+            i += 1
+            found.append(lines[i][18:])
+        return found
+
+    years = block('Visits, 1232 of 300 subjects', 'by year')
+    assert len(years) == 4 and ' '.join(years) == ', '.join(f'{y} {counts["by_year"][y]}' for y in range(1990, 2027))
+    for found in years:
+        assert len(found) <= 100 and re.fullmatch(r'\d{4} \d+(, \d{4} \d+)*,?', found), found
+    assert 'T1, 1231 visits (>99%)' in lines and 'FLAIR, 1232 visits (100%)' in lines
+    assert block('T1, 1231 visits (>99%)', 'protocols') == ['1231 acquisitions: T1_3D_IRGRE >99%, T1_2D_SE <1%']
+    name = 'FLAIR_3D_FAMILY_WITH_A_LONG_NAME_'  # 307, 307, 306 and 306 acquisitions: 25% each
+    assert block('FLAIR, 1232 visits (100%)', 'protocols') == [
+        f'1232 acquisitions: {name}2 25%, {name}3 25%,', f'{name}0 25%, {name}1 25%,', f'{rare} <1%,', 'other <1%']
+    scanners = block('Scanners', 'visits')  # 21 scanners, 7 of them without a field strength
+    assert len(scanners) == 5 and ' '.join(scanners) == ', '.join(ranked_items(counts['scanners']))
+    item = r'[A-Z_]+ (\d(\.\d)? T|\(field unknown\)) \d+'
+    for found in scanners:
+        assert len(found) <= 100 and re.fullmatch(f'{item}(, {item})*,?', found), found
+    assert sum(found.count('(field unknown)') for found in scanners) == 7
 
 
 def test_options(project, tmp_path, converter, monkeypatch, capsys):
@@ -473,3 +573,332 @@ def test_a_folder_without_pipeline_state_is_refused_and_left_alone(tmp_path, cap
     assert summarize(folder) == 2
     assert 'No pipeline state in the report root' in capsys.readouterr().err
     assert not list(folder.iterdir())
+
+
+# ---- step 2 of 0.10.1: cohort's size bins in summarize, and the scan sets ----------------------------------------
+
+def study_project(tmp_path, name, visits):
+    """A project of the given visits, prepared and converted: visits are (subject, day, scans), scans as exam's, or a
+    list of ready objects."""
+    project = tmp_path / name
+    project.mkdir()
+    (project / 'sessions.csv').write_text('subject_id,scan_date\n' + ''.join(
+        f'{s},{d[4:6]}/{d[6:]}/{d[:4]}\n' for s, d, _ in visits))
+    return project
+
+
+def test_a_scan_gets_the_same_size_bin_in_summarize_and_cohort(tmp_path, converter, capsys):
+    """0.10.1: summarize bins each acquisition from the native_mm text select writes, so cohort, which bins that text,
+    agrees. S001: a nominal 1.0 mm 3D T1, PixelSpacing 0.4688 (0.46875 to 4 places), 512 rows, matrix 240:
+    1.0001 mm computed, 1.00 written, so <=1.0 mm in both (0.10.0's summarize said <=1.3 mm). S002: a 3D T1 that
+    lacks InPlanePhaseEncodingDirection, its pixels 1.2 by 1.0 mm: the options are 1.25 x 1.20 and 1.00 x 1.50 mm,
+    select writes the first, so <=1.3 mm in both (0.10.0's summarize took the larger, 1.50: coarser)."""
+    from support import mr_series
+    from test_selection import COMMON
+    project = study_project(tmp_path, 'sizes', [('S001', '20150105', None), ('S002', '20150105', None)])
+    frame = generate_uid()
+    truncated = dict(COMMON, FrameOfReferenceUID=frame, AcquisitionTime='100500', SeriesTime='100500',
+                     StudyDate='20150105', **T1, PixelSpacing=[0.4688, 0.4688], AcquisitionMatrix=[240, 0, 0, 240])
+    archive_objects(project, 'S001_20150105.zip', mr_series(
+        tmp_path, slices=10, fields=truncated, description='SAG 3D T1 BRAVO', series_number=3, rows=512,
+        columns=512)[1])
+    archive_objects(project, 'S002_20150105.zip', exam(tmp_path, '20150105', [
+        (3, 'SAG 3D T1', '100500', dict(T1, PixelSpacing=[1.2, 1.0], AcquisitionMatrix=[0, 10, 8, 0],
+                                        InPlanePhaseEncodingDirection=None), None)]))
+    assert call(project, 'prepare') == 0
+    assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
+    assert summarize(project, '--no-plots') == 0
+    summarized = {r['bin']: r['visits'] for r in table(only_folder(project), 'scan_quality') if r['modality'] == 'T1'}
+    assert select(project, tmp_path) == 0
+    chosen = sorted(r['native_mm'] for r in csv.DictReader((project / 'Selected/selection.csv').open(
+        newline='', encoding='utf-8')) if r['role'] == 'T1')
+    assert chosen == ['1.00x1.00x1.00', '1.25x1.20x1.00']
+    capsys.readouterr()
+    assert runner.main('cohort', ['--project-root', str(project), '--require', 'T1', '--no-plots']) == 0
+    assert '  native, largest <=1.0 mm 1, <=1.3 mm 1, <=2.0 mm 0, >2.0 mm 0\n' in capsys.readouterr().out
+    folder = next((project / 'Selected/cohort').iterdir())
+    with (folder / 'tables/scans_quality.csv').open(newline='', encoding='utf-8') as f:
+        cohort_bins = {r['bin']: r['visits'] for r in csv.DictReader(f) if r['modality'] == 'T1'}
+    assert summarized == cohort_bins
+    assert {b: n for b, n in summarized.items() if n != '0'} == {'3D <=1.0 mm': '1', '3D <=1.3 mm': '1'}
+
+
+SWI_PHASE_ONLY = dict(SWI, ImageType=['ORIGINAL', 'PRIMARY', 'P'])
+NO_SIZE = dict(T1, AcquisitionMatrix=None)  # 3D, with no native size
+SETS = """\
+3D T1 + FLAIR at one visit, 3 of 5 subjects (60%), 4 visits
+  scans           T1 3D; FLAIR 2D or 3D
+  visits each     1: 2, 2: 1, 3: 0, 4: 0, 5+: 0
+  first to last   <1 y: 2, 1-2 y: 0, 2-5 y: 1, 5+ y: 0
+
+3D T1 + FLAIR + SWI at one visit, 1 of 5 subjects (20%), 2 visits
+  scans           T1 3D; FLAIR and SWI 2D or 3D
+  visits each     1: 0, 2: 1, 3: 0, 4: 0, 5+: 0
+  first to last   <1 y: 0, 1-2 y: 0, 2-5 y: 1, 5+ y: 0
+
+Scanners
+"""
+
+
+def test_scan_sets_need_every_scan_at_one_visit(tmp_path, converter, monkeypatch, capsys):
+    """0.10.1, through prepare, convert and identity. --modalities is left out, so only T1 and FLAIR are listed, and
+    SWI still counts.
+    S001: a 3D T1 and a 2D FLAIR in 2015, an SWI alone in 2016: set A, not B; its span with the set is <1 y,
+    though its visits span more than a year.
+    S002: a 2D T1 SE with a FLAIR and an SWI: neither, T1 must be 3D.
+    S003: a post-contrast 3D T1 (a T1_POST) with a FLAIR and an SWI: neither.
+    S004: a 3D T1, a FLAIR and an SWI phase-only series: set A, not B; a phase-only acquisition is no SWI.
+    S005: a 3D T1 lacking AcquisitionMatrix (so its size is unknown), a FLAIR and an SWI, in 2015 and 2017 (786 days):
+    both sets, 2 visits, 2-5 y."""
+    pytest.importorskip('matplotlib')
+    found = text_artists(monkeypatch)
+    t1, flair, swi = (3, 'SAG 3D T1 BRAVO', '100500', T1, None), (5, 'AX FLAIR', '101000', FLAIR_2D, THICK), \
+        (7, 'AX SWI', '102000', SWI, None)
+    visits = [('S001', '20150105', [t1, flair]), ('S001', '20160601', [swi]),
+              ('S002', '20150105', [(4, 'AX T1 SE', '100000', T1_SE, THICK), flair, swi]),
+              ('S003', '20150105', [(3, 'SAG 3D T1 POST', '100500', dict(T1, ContrastBolusAgent='GADAVIST'), None),
+                                    flair, swi]),
+              ('S004', '20150105', [t1, flair, (7, 'AX SWI', '102000', SWI_PHASE_ONLY, None)]),
+              ('S005', '20150105', [(3, 'SAG 3D T1', '100500', NO_SIZE, None), flair, swi]),
+              ('S005', '20170301', [(3, 'SAG 3D T1', '100500', NO_SIZE, None), flair, swi])]
+    project = study_project(tmp_path, 'sets', visits)
+    for subject, day, scans in visits:
+        archive_objects(project, f'{subject}_{day}.zip', exam(tmp_path, day, scans))
+    assert call(project, 'prepare') == 0
+    assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
+    capsys.readouterr()
+    assert summarize(project) == 0
+    out = capsys.readouterr().out
+    assert 'modalities: T1 and FLAIR (default; --modalities all for every modality)\n' in out
+    assert '\n' + SETS in out
+    assert 'T1, 5 visits (71%)' in out  # S003's T1 is a T1_POST
+    folder = only_folder(project)
+    quality = {r['bin']: r['visits'] for r in table(folder, 'scan_quality') if r['modality'] == 'T1'}
+    assert quality['unknown'] == '2' and quality['2D'] == '1'  # S005's 3D T1 has no size; S002's is 2D
+    rows = table(folder, 'scan_sets')
+    assert list(rows[0]) == ['set', 'panel', 'bin', 'subjects']
+    # The block's numbers are the table's.
+    for name, block in zip(('3D T1 + FLAIR', '3D T1 + FLAIR + SWI'), SETS.split('\n\n')):
+        lines = block.splitlines()
+        for panel in ('visits each', 'first to last'):
+            text = next(line for line in lines if line.startswith(f'  {panel}'))[18:]
+            assert text == ', '.join(f"{r['bin']}: {r['subjects']}" for r in rows
+                                     if r['set'] == name and r['panel'] == panel), (name, panel)
+    texts = dict(found)['scan_sets.png']
+    assert ('3D T1 + FLAIR: 3 subjects', 'DejaVu Sans') in texts and ('3D T1 + FLAIR + SWI: 1 subject',
+                                                                      'DejaVu Sans') in texts
+
+
+# ---- step 3 of 0.10.1: the rows behind the counts, in data/ -------------------------------------------------------
+
+DATA_FILES = ['pipeline_sessions.csv', 'scans.csv', 'subjects.csv', 'visits.csv']
+
+
+def data_rows(folder):
+    """{file name: rows} of a summary folder's data/."""
+    found = {}
+    for name in DATA_FILES:
+        with (folder / 'data' / name).open(newline='', encoding='utf-8') as f:
+            found[name] = list(csv.DictReader(f))
+    return found
+
+
+def test_the_data_files_hold_every_session_visit_scan_and_subject(project, tmp_path, converter, capsys):
+    """data/ for the study of the first test. Sessions: the 6 of the state; S003's waits for its conversion and is in
+    no other file. Visits: 4, S001's two sessions of 2016-04-15 in one row, under select's session (the date). Scans:
+    every NIfTI volume of the described visits; the counted ones are each visit's units, by role and quality. Then
+    select, run after it with the default profile (every volume listed), writes the same value in every column the
+    two scan files share, and its evaluated visits are the visits of visits.csv."""
+    from mri_dicom_pipeline.describe import MODALITY_ORDER, best_quality
+    from mri_dicom_pipeline.selection.command import VOLUME_FIELDS
+    from mri_dicom_pipeline.summarize import data
+    from test_selection import rows
+    build_study(project, tmp_path, converter)
+    assert summarize(project, '--modalities', 'all', '--no-plots') == 0
+    folder = only_folder(project)
+    assert sorted(p.name for p in (folder / 'data').iterdir()) == DATA_FILES
+    criteria = json.loads((folder / 'criteria.json').read_text())
+    assert criteria['given']['no_data'] is False
+    assert criteria['data'] == {'written': True, 'files': ['data/pipeline_sessions.csv', 'data/visits.csv',
+                                                          'data/scans.csv', 'data/subjects.csv']}
+    found = data_rows(folder)
+    sessions, visits, scans, subjects = (found[name] for name in ('pipeline_sessions.csv', 'visits.csv', 'scans.csv',
+                                                                  'subjects.csv'))
+    assert list(sessions[0]) == ['subject_id', 'session', 'visit', 'prepared', 'conversion', 'accepted_partial',
+                                 'described', 'reason', 'outside_dates']
+    assert list(subjects[0]) == ['subject_id', 'visits', 'first_visit', 'last_visit', 'span_days', 'span_years',
+                                 'set_3d_t1_flair_visits', 'set_3d_t1_flair_span_days',
+                                 'set_3d_t1_flair_swi_visits', 'set_3d_t1_flair_swi_span_days']
+    assert list(visits[0])[:11] == ['subject_id', 'session', 'visit', 'sessions', 'visit_number', 'days_since_first',
+                                    'year', 'scanner', 'field_t', 'manufacturer', 'modalities']
+    assert list(visits[0])[11:] == [c for m in MODALITY_ORDER for c in (f'n_{m}', f'quality_{m}')] + [
+        'set_3d_t1_flair', 'set_3d_t1_flair_swi']
+    assert list(scans[0]) == ['subject_id', 'session', 'visit', 'volume_id', 'series_number', 'role', 'family',
+                              'kind', 'part', 'acquisition_id', 'counted', 'quality', 'source', 'image_type', 'mr_acq',
+                              'tr_ms', 'te_ms', 'ti_ms', 'flip_deg', 'orientation', 'grid_mm', 'native_mm', 'gap_mm',
+                              'n_slices', 'n_volumes', 'b_max', 'n_dirs', 'pe_dir', 'contrast_phase',
+                              'contrast_evidence', 'manufacturer', 'model', 'field_t', 'software']
+    assert [(r['subject_id'], r['session'], r['visit'], r['prepared'], r['conversion'], r['accepted_partial'],
+             r['described'], r['reason'], r['outside_dates']) for r in sessions] == [
+        ('S001', '20150310', '2015-03-10', 'ready', 'converted', 'false', 'true', '', 'false'),
+        ('S001', '20160415', '2016-04-15', 'ready', 'converted', 'false', 'true', '', 'false'),
+        ('S001', '20160415_2', '2016-04-15', 'ready', 'converted', 'false', 'true', '', 'false'),
+        ('S001', '20180520', '2018-05-20', 'ready', 'converted', 'false', 'true', '', 'false'),
+        ('S002', '20170101', '2017-01-01', 'ready', 'converted', 'false', 'true', '', 'false'),
+        ('S003', '20170601', '2017-06-01', 'ready', 'not converted', 'false', 'false', 'not_converted', 'false')]
+    assert [(r['subject_id'], r['session'], r['visit'], r['sessions'], r['visit_number'], r['days_since_first'],
+             r['year'], r['scanner'], r['field_t'], r['manufacturer'], r['modalities'], r['set_3d_t1_flair'],
+             r['set_3d_t1_flair_swi']) for r in visits] == [
+        ('S001', '20150310', '2015-03-10', '20150310', '1', '0', '2015', 'GE 3 T', '3', 'GE', 'T1;FLAIR;LOCALIZER',
+         'true', 'false'),
+        ('S001', '20160415', '2016-04-15', '20160415;20160415_2', '2', '402', '2016', 'GE 3 T', '3', 'GE',
+         'T1;T1_POST;FLAIR;LOCALIZER', 'true', 'false'),
+        ('S001', '20180520', '2018-05-20', '20180520', '3', '1167', '2018', 'GE 1.5 T', '1.5', 'GE', 'T1', 'false',
+         'false'),
+        ('S002', '20170101', '2017-01-01', '20170101', '1', '0', '2017', 'SIEMENS 1.5 T', '1.5', 'SIEMENS', 'T1;DWI',
+         'false', 'false')]
+    assert [(r['subject_id'], r['visits'], r['first_visit'], r['last_visit'], r['span_days'], r['span_years'],
+             r['set_3d_t1_flair_visits'], r['set_3d_t1_flair_span_days'], r['set_3d_t1_flair_swi_visits'],
+             r['set_3d_t1_flair_swi_span_days']) for r in subjects] == [
+        ('S001', '3', '2015-03-10', '2018-05-20', '1167', '3.2', '2', '402', '0', ''),
+        ('S002', '1', '2017-01-01', '2017-01-01', '0', '0', '0', '', '0', '')]
+    assert 'S003' not in {r['subject_id'] for r in visits + scans + subjects}
+    # Every scan of a visit, in session then series-number order; the counted ones are its units.
+    keys = [(r['subject_id'], r['visit']) for r in scans]
+    assert len(scans) == 11 and keys == sorted(keys)
+    afternoon = ['/20160415_2/' in r['source'] for r in scans if r['visit'] == '2016-04-15']
+    assert afternoon == [False] * 2 + [True] * 2  # the morning session's scans, then the afternoon's
+    for v in visits:
+        own = [r for r in scans if (r['subject_id'], r['session']) == (v['subject_id'], v['session'])]
+        units = {}
+        for r in own:
+            if r['counted'] == 'true':
+                units.setdefault(r['role'], []).append(r['quality'])
+        assert {m: len(q) for m, q in units.items()} == {m: int(v[f'n_{m}']) for m in MODALITY_ORDER
+                                                         if v[f'n_{m}'] != '0'}, v['visit']
+        assert {m: best_quality(q) for m, q in units.items()} == {m: v[f'quality_{m}'] for m in MODALITY_ORDER
+                                                                  if v[f'quality_{m}']}, v['visit']
+    reformat = [r for r in scans if r['role'] == 'T1' and r['counted'] == 'false']
+    assert len(reformat) == 1 and reformat[0]['kind'] != 'native'  # the reformat of 2015: no acquisition, no unit
+    # select agrees on every column the two scan files share, for every volume, and on the visits.
+    assert runner.main('select', ['--project-root', str(project)]) == 0
+    shared = [k for k in data.SCAN_FIELDS if k in VOLUME_FIELDS]
+    assert set(data.SCAN_FIELDS) - set(shared) == {'visit', 'counted', 'quality'}
+    volumes = rows(project / 'Selected/selection_volumes.csv')
+    assert sorted(r['source'] for r in volumes) == sorted(r['source'] for r in scans)
+    by_source = {r['source']: r for r in scans}
+    for r in volumes:
+        assert {k: by_source[r['source']][k] for k in shared} == {k: r[k] for k in shared}, r['volume_id']
+    evaluated = {(r['subject_id'], r['session'], r['sessions']) for r in rows(project / 'Selected/selection.csv')
+                 if r['outcome'] != 'source_not_ready'}
+    assert evaluated == {(r['subject_id'], r['session'], r['sessions']) for r in visits}
+
+
+def test_every_count_of_the_summary_follows_from_the_data_files(project, tmp_path, converter, capsys):
+    """The summary's numbers, rebuilt from visits.csv and subjects.csv (and the protocols from the counted rows of
+    scans.csv), are the tables' numbers: visits each, first to last, visits per year with each modality, quality
+    bins, scanners per year, protocols, scan sets and gaps."""
+    from collections import Counter
+    from mri_dicom_pipeline.describe import QUALITY_BINS, SPAN_LABELS, VISIT_BINS, span_bin, visits_bin
+    from mri_dicom_pipeline.plots.tables import gap_rows
+    build_study(project, tmp_path, converter)
+    assert summarize(project, '--modalities', 'all', '--no-plots') == 0
+    folder = only_folder(project)
+    found = data_rows(folder)
+    visits, scans, subjects = found['visits.csv'], found['scans.csv'], found['subjects.csv']
+    listed = ['T1', 'T1_POST', 'FLAIR', 'DWI']
+    each = Counter(visits_bin(int(r['visits'])) for r in subjects)
+    span = Counter(span_bin(int(r['span_days'])) for r in subjects)
+    assert {(r['panel'], r['bin']): int(r['subjects']) for r in table(folder, 'visits_follow_up')} == {
+        **{('visits each', b): each[b] for b in VISIT_BINS}, **{('first to last', b): span[b] for b in SPAN_LABELS}}
+    years = Counter(r['year'] for r in visits)
+    assert {(r['modality'], r['year']): (int(r['visits']), int(r['with_modality']))
+            for r in table(folder, 'modalities_by_year')} == {
+        (m, y): (years[y], sum(1 for r in visits if r['year'] == y and r[f'n_{m}'] != '0'))
+        for m in listed for y in years}
+    quality = {m: Counter(r[f'quality_{m}'] for r in visits if r[f'n_{m}'] != '0') for m in listed}
+    assert {(r['modality'], r['bin']): int(r['visits']) for r in table(folder, 'scan_quality')} == {
+        (m, b): quality[m][b] for m in listed for b in QUALITY_BINS}
+    scanners = Counter((r['year'], r['scanner']) for r in visits)
+    assert {(r['year'], r['scanner']): int(r['visits']) for r in table(folder, 'scanners_by_year')
+            if r['visits'] != '0'} == dict(scanners)
+    families = Counter((r['role'], r['family'] or 'unknown') for r in scans
+                       if r['counted'] == 'true' and r['role'] in listed)
+    assert {(r['modality'], r['family']): int(r['units']) for r in table(folder, 'protocols')} == dict(families)
+    sets = {}
+    for name, column in (('3D T1 + FLAIR', 'set_3d_t1_flair'), ('3D T1 + FLAIR + SWI', 'set_3d_t1_flair_swi')):
+        having = [r for r in subjects if r[f'{column}_visits'] != '0']
+        assert sum(int(r[f'{column}_visits']) for r in having) == sum(r[column] == 'true' for r in visits)
+        each = Counter(visits_bin(int(r[f'{column}_visits'])) for r in having)
+        span = Counter(span_bin(int(r[f'{column}_span_days'])) for r in having)
+        sets |= {(name, 'visits each', b): each[b] for b in VISIT_BINS}
+        sets |= {(name, 'first to last', b): span[b] for b in SPAN_LABELS}
+    assert {(r['set'], r['panel'], r['bin']): int(r['subjects']) for r in table(folder, 'scan_sets')} == sets
+    days = {}
+    for r in visits:
+        days.setdefault(r['subject_id'], []).append(int(r['days_since_first']))
+    gaps = [b - a for d in days.values() for a, b in zip(d, d[1:])]
+    assert [(r['from_months'], r['gaps']) for r in table(folder, 'gaps')] == [
+        (str(r['from_months']), str(r['gaps'])) for r in gap_rows(gaps)]
+
+
+def test_no_data_leaves_data_out_and_the_date_window_limits_the_rows(project, tmp_path, converter, capsys):
+    """--no-data writes no data/ and says so. A repeated run gives identical data/ files. With --visits-from
+    and --visits-to, visits.csv, scans.csv and subjects.csv keep only what lies between the dates, while
+    pipeline_sessions.csv lists all six sessions and flags the two before and after; S003's session lies between
+    them and is still not converted."""
+    build_study(project, tmp_path, converter)
+    capsys.readouterr()
+    assert summarize(project, '--no-plots', '--no-data') == 0
+    out = capsys.readouterr().out
+    assert '\nData: not written (--no-data)\nWrote Reports/summary/' in out and 'data/' not in out
+    folder = only_folder(project)
+    assert sorted(p.name for p in folder.iterdir()) == ['criteria.json', 'summary.txt', 'tables']
+    criteria = json.loads((folder / 'criteria.json').read_text())
+    assert criteria['given']['no_data'] is True and criteria['data'] == {'written': False, 'files': []}
+    assert summarize(project, '--no-plots') == 0
+    assert summarize(project, '--no-plots') == 0
+    first, second = folders(project)[-2:]
+    assert first != folder and second != folder
+    assert digest(first / 'data') == digest(second / 'data') and len(digest(first / 'data')) == 4
+    before = set(folders(project))
+    assert summarize(project, '--no-plots', '--visits-from', '2016-01-01', '--visits-to', '20171231') == 0
+    (window,) = set(folders(project)) - before
+    found = data_rows(window)
+    assert [(r['session'], r['described'], r['reason'], r['outside_dates']) for r in found['pipeline_sessions.csv']] \
+        == [('20150310', 'false', '', 'true'), ('20160415', 'true', '', 'false'), ('20160415_2', 'true', '', 'false'),
+            ('20180520', 'false', '', 'true'), ('20170101', 'true', '', 'false'),
+            ('20170601', 'false', 'not_converted', 'false')]
+    assert [(r['subject_id'], r['visit'], r['visit_number'], r['days_since_first']) for r in found['visits.csv']] == [
+        ('S001', '2016-04-15', '1', '0'), ('S002', '2017-01-01', '1', '0')]
+    assert sorted({r['visit'] for r in found['scans.csv']}) == ['2016-04-15', '2017-01-01']
+    assert [(r['subject_id'], r['visits'], r['first_visit'], r['last_visit'], r['span_days'])
+            for r in found['subjects.csv']] == [('S001', '1', '2016-04-15', '2016-04-15', '0'),
+                                                ('S002', '1', '2017-01-01', '2017-01-01', '0')]
+
+
+def test_subject_ids_and_visit_dates_are_in_data_and_nowhere_else(project, tmp_path, converter, monkeypatch,
+                                                                  capsys):
+    """The study's subject IDs, session labels and visit dates (YYYYMMDD and YYYY-MM-DD) are in data/, and in no
+    other file of the folder, in no text of a plot and not on the console."""
+    pytest.importorskip('matplotlib')
+    build_study(project, tmp_path, converter)
+    found = text_artists(monkeypatch)
+    capsys.readouterr()
+    assert summarize(project, '--modalities', 'all') == 0
+    captured = capsys.readouterr()
+    folder = only_folder(project)
+    needles = {s for s, _ in SESSIONS} | {d for _, d in SESSIONS} | {f'{d[:4]}-{d[4:6]}-{d[6:]}' for _, d in SESSIONS}
+    needles.add('20160415_2')
+    outside = {'console': captured.out + captured.err,
+               'figures': '\n'.join(text for _, texts in found for text, _ in texts)}
+    for path in folder.rglob('*'):
+        if path.is_file() and path.relative_to(folder).parts[0] != 'data':
+            outside[path.relative_to(folder).as_posix()] = path.read_bytes().decode('utf-8', 'replace')
+    # The console, the figures' text, summary.txt and criteria.json, every plot and every table.
+    assert len(outside) == 2 + 2 + 2 * len(STUDY_PLOTS)
+    assert {name: sorted(n for n in needles if n in text) for name, text in outside.items()
+            if any(n in text for n in needles)} == {}
+    inside = '\n'.join(path.read_text(encoding='utf-8') for path in (folder / 'data').iterdir())
+    assert sorted(n for n in needles if n not in inside) == []
+    assert str(project) not in inside and project.as_posix() not in inside
