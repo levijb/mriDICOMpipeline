@@ -20,6 +20,8 @@ def config_parser(phase):
         return review_parser()
     if phase == "cohort":
         return cohort_parser()
+    if phase == "summarize":
+        return summarize_parser()
     p = argparse.ArgumentParser(description={"prepare": "Sort, extract and cache DICOM ZIPs",
                                              "convert": "Convert prepared sessions with parallel subjects on one node",
                                              "select": "Choose one acquisition per modality folder for each converted "
@@ -161,7 +163,37 @@ def cohort_parser():
                                                           "for example 5y")
     p.add_argument("--visits-from", metavar="DATE", help="Count only visits on or after this date (YYYYMMDD)")
     p.add_argument("--visits-to", metavar="DATE", help="Count only visits on or before this date (YYYYMMDD)")
+    p.add_argument("--plot-modalities", metavar="LIST",
+                   help="Modalities of the timeline cells and the plots of the chosen scans, at most 4, for example "
+                        "T1,FLAIR; default: the required modalities, else T1,FLAIR")
+    p.add_argument("--no-plots", action="store_true", help="Write the plots' tables, but draw no plot")
     p.add_argument("--dry-run", action="store_true", help="Print the summary; write nothing")
+    return p
+
+
+def summarize_parser():
+    p = argparse.ArgumentParser(
+        description="Describe every converted session of the study, after convert: the modalities, scan quality, "
+                    "protocols, years and scanners, with plots. Needs no select and chooses nothing. Writes select's "
+                    "header cache and one new folder REPORT_ROOT/summary/<date_time>/, which holds counts only")
+    p.add_argument("--project-root", type=Path, help="Study data directory; default: current working directory")
+    p.add_argument("--version", action="version", version=__version__)
+    p.add_argument("--report-root", type=Path,
+                   help="Reports folder with the pipeline state and select's header cache; default: "
+                        "PROJECT_ROOT/Reports")
+    p.add_argument("--dicom-root", type=Path, help="DicomExtracted root (read only)")
+    p.add_argument("--nifti-root", type=Path, help="Niftis root (read only)")
+    p.add_argument("--summary-root", type=Path,
+                   help="Folder for summaries; each run writes a new <date_time> folder in it; default: "
+                        "REPORT_ROOT/summary")
+    p.add_argument("--modalities", metavar="LIST",
+                   help="Modalities of the per-modality text and plots, for example T1,FLAIR,DWI, or all (every "
+                        "modality present but LOCALIZER, unless named); default: T1,FLAIR")
+    p.add_argument("--visits-from", metavar="DATE", help="Describe only visits on or after this date (YYYYMMDD)")
+    p.add_argument("--visits-to", metavar="DATE", help="Describe only visits on or before this date (YYYYMMDD)")
+    p.add_argument("--no-plots", action="store_true", help="Write the text and the plots' tables, but draw no plot")
+    p.add_argument("--dry-run", action="store_true",
+                   help="Print the summary; write nothing (no cache entry, no folder, no history row) and take no lock")
     return p
 
 
@@ -172,6 +204,60 @@ def _date_option(text, option):
         except ValueError:
             pass
     raise ValueError(f"--{option} must be a date, YYYYMMDD or YYYY-MM-DD")
+
+
+def modality_names(text, option):
+    """Modality folder names from a comma-separated option, in any letter case; unknown names are refused."""
+    from .selection import rules
+    names = [x.strip().upper() for x in str(text).split(",") if x.strip()]
+    if not names:
+        raise ValueError(f"--{option} needs at least one modality")
+    unknown = sorted(set(names) - set(rules.REPORT_ROLES) - ({"ALL"} if option == "modalities" else set()))
+    if unknown:
+        raise ValueError(f"--{option}: unknown modality {', '.join(unknown)}; modalities are "
+                         f"{', '.join(rules.REPORT_ROLES)}")
+    return names
+
+
+def _dates(args):
+    args.date_from = _date_option(args.visits_from, "visits-from") if args.visits_from else None
+    args.date_to = _date_option(args.visits_to, "visits-to") if args.visits_to else None
+    if args.date_from and args.date_to and args.date_from > args.date_to:
+        raise ValueError("--visits-from is after --visits-to")
+
+
+def configure_summarize(args):
+    """Roots and options of summarize. It takes select's lock on DicomExtracted, Niftis and Reports (runner.main),
+    and writes select's header cache, one run_history.csv row and a new folder in the summary root."""
+    from .describe import MODALITY_ORDER
+    args.run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
+    args.given_roots = sorted(name for name in ("project_root", "report_root", "dicom_root", "nifti_root",
+                                                "summary_root") if getattr(args, name))
+    args.project_root = (args.project_root or Path.cwd()).resolve()
+    args.reports = (args.report_root or args.project_root / "Reports").resolve()
+    args.dicoms = (args.dicom_root or args.project_root / "DicomExtracted").resolve()
+    args.niftis = (args.nifti_root or args.project_root / "Niftis").resolve()
+    args.uploads = (args.project_root / "DicomUploads").resolve()
+    args.work = (args.project_root / ".work").resolve()
+    args.summary_root = (args.summary_root or args.reports / "summary").resolve()
+    args.audit = False  # summarize has no --audit; the header cache is read as select reads it without one
+    roots = [args.uploads, args.dicoms, args.niftis, args.reports, args.work]
+    for i, a in enumerate(roots):
+        for b in roots[i + 1:]:
+            if a == b or a.is_relative_to(b) or b.is_relative_to(a):
+                raise ValueError(f"Storage roots overlap: {a} and {b}")
+    # The summary never goes into a folder the pipeline owns.
+    for root in (args.niftis, args.dicoms, args.uploads, args.work, args.reports / ".selection_cache",
+                 args.reports / ".state"):
+        a, b = args.summary_root, root
+        if a == b or a.is_relative_to(b) or b.is_relative_to(a):
+            raise ValueError(f"The summary root {a} overlaps {b}: choose another --summary-root")
+    names = modality_names(args.modalities, "modalities") if args.modalities is not None else []
+    args.modalities_all = "ALL" in names
+    args.modality_names = sorted({n for n in names if n != "ALL"}, key=MODALITY_ORDER.index)
+    _dates(args)
+    args.lock_roots = [args.dicoms, args.niftis, args.reports]
+    return args
 
 
 def configure_cohort(args):
@@ -196,10 +282,7 @@ def configure_cohort(args):
     if bounds["min_interval"] is not None and bounds["max_interval"] is not None \
             and bounds["min_interval"] > bounds["max_interval"]:
         raise ValueError("--min-interval is longer than --max-interval")
-    args.date_from = _date_option(args.visits_from, "visits-from") if args.visits_from else None
-    args.date_to = _date_option(args.visits_to, "visits-to") if args.visits_to else None
-    if args.date_from and args.date_to and args.date_from > args.date_to:
-        raise ValueError("--visits-from is after --visits-to")
+    _dates(args)
     if args.require is not None:
         names = [x.strip().upper() for x in args.require.split(",") if x.strip()]
         if not names:
@@ -211,6 +294,14 @@ def configure_cohort(args):
         args.required = sorted(set(names), key=rules.REPORT_ROLES.index)
     else:
         args.required = None
+    if args.plot_modalities is not None:
+        from .describe import MODALITY_ORDER
+        names = sorted(set(modality_names(args.plot_modalities, "plot-modalities")), key=MODALITY_ORDER.index)
+        if len(names) > 4:
+            raise ValueError("--plot-modalities takes at most 4 modalities: a timeline cell per modality")
+        args.plot_list = names
+    else:
+        args.plot_list = None
     return args
 
 
@@ -271,6 +362,8 @@ def configure(args, phase):
         return configure_review(args)
     if phase == "cohort":
         return configure_cohort(args)
+    if phase == "summarize":
+        return configure_summarize(args)
     args.project_root = args.project_root.resolve()
     args.reports = (args.report_root or args.project_root / "Reports").resolve()
     args.reference = (args.reference_csv or args.project_root / "sessions.csv").resolve()

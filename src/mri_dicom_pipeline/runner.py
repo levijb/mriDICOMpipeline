@@ -76,6 +76,14 @@ def main(phase, argv=None):
             # Read-only too: it reads selection.csv and writes only a new folder in OUTPUT_ROOT/cohort/.
             from . import cohort
             return cohort.run(cfg, stopper)
+        if phase == "summarize":
+            # No roster; select's lock, as it reads what select reads and fills select's header cache.
+            from . import summarize
+            summarize.require_state(cfg)
+            if cfg.dry_run:
+                return summarize.run(cfg, stopper)
+            with locks.RootLocks(cfg.lock_roots, phase, cfg.run_id):
+                return summarize.run(cfg, stopper)
         ids, pairs, roster_warnings = roster.load_roster(cfg.reference, cfg.subject_column, cfg.date_column)
         # A lock on every root the command touches, so commands that share any
         # root exclude each other whatever their project roots (Q13). Dry runs

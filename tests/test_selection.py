@@ -16,7 +16,7 @@ import zipfile
 from pydicom.uid import generate_uid
 import pytest
 
-from mri_dicom_pipeline import __version__, convert, fsutil, locks, prepare, reports, runner
+from mri_dicom_pipeline import __version__, convert, fsutil, locks, plots, prepare, reports, runner
 from mri_dicom_pipeline.selection import command as selection, metadata as selection_metadata
 from support import archive_objects, call, mr_series, run_with_crash
 
@@ -832,6 +832,7 @@ def test_a_report_that_cannot_be_written_keeps_the_old_record(project, tmp_path,
 RELEASE_0_3_0 = '827f23c'
 RELEASE_0_7_0 = '508d7de'  # main after PR #7, merged with a merge commit
 RELEASE_0_8_0 = '4cf57d7'  # main after PR #8; the next merge (PR #9) changed only the README
+RELEASE_0_9_0 = 'd7a1667'  # main after PR #10, merged with a merge commit
 
 
 def test_selector_version_does_not_follow_the_package_version():
@@ -840,8 +841,9 @@ def test_selector_version_does_not_follow_the_package_version():
     rules revision 5 (fewer review choices), so it is 0.6.0+rules5. 0.7.0 adds the review command, which only reads
     what select wrote, and keeps 0.6.0+rules5, so nothing republishes. 0.8.0 changes the review pages and sets
     prepare's duplicates aside, and keeps it too. 0.9.0 adds the run record beside the reports and the cohort command,
-    which only reads them, and keeps it too."""
-    assert __version__ == '0.9.0'
+    which only reads them, and keeps it too. 0.10.0 adds summarize, which fills select's header cache through select's
+    own function, and the plots, and keeps it too."""
+    assert __version__ == '0.10.0'
     assert selection.SELECTION_RELEASE == '0.6.0'
     assert selection.SELECTOR_VERSION == '0.6.0+rules5'
 
@@ -1017,3 +1019,50 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_cohort_reads_its_report(project, 
     capsys.readouterr()
     assert runner.main('cohort', ['--project-root', str(project)]) == 0
     assert 'WARNING' not in capsys.readouterr().out
+    # 0.10.0's plots of the cohort, from the selection.csv 0.8.0 wrote (the first cohort run above).
+    first = sorted((project / 'Selected/cohort').iterdir())[0]
+    assert (first / 'tables/funnel.csv').is_file()
+    assert (first / 'plots/funnel.png').is_file() == plots.available()
+
+
+def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeypatch, capsys):
+    """After 0.9.0 prepared, converted and published (both layouts), 0.10.0 hashes and extracts no ZIP, converts
+    nothing and republishes nothing; summarize reads every visit from 0.9.0's header cache, opening no DICOM file;
+    cohort reads 0.9.0's selection.csv and run record with no warning, and writes its plots."""
+    env = old_release(tmp_path, RELEASE_0_9_0, '0.9.0')
+    for name in ('S001_20260725.zip', 'S002_20260725.zip'):
+        archive_objects(project, name, exam(tmp_path))
+    profile = write_profile(tmp_path)
+    run_release(env, tmp_path, 'prepare', project)
+    run_release(env, tmp_path, 'convert', project, '--dcm2niix-bin', converter)
+    run_release(env, tmp_path, 'select', project, '--profile', profile, '--bids', '--publish')
+    run_release(env, tmp_path, 'select', project, '--profile', profile, '--publish')
+    published = {root: digest(project / root, RECORD) for root in ('Selected', 'BIDS')}
+    cache = digest(project / 'Reports/.selection_cache')
+    monkeypatch.setattr(fsutil, 'sha256', lambda *args, **kwargs: pytest.fail('0.10.0 hashed a ZIP'))
+    monkeypatch.setattr(prepare, 'extract_archive', lambda *args, **kwargs: pytest.fail('0.10.0 read a ZIP'))
+    assert call(project, 'prepare') == 0
+    monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.10.0 converted a session'))
+    assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
+    import pydicom
+    monkeypatch.setattr(pydicom, 'dcmread', lambda *args, **kwargs: pytest.fail('0.10.0 read a DICOM header'))
+    capsys.readouterr()
+    assert runner.main('summarize', ['--project-root', str(project), '--no-plots']) == 0
+    assert 'header facts from the cache for 2 visits, read for 0' in capsys.readouterr().out
+    assert digest(project / 'Reports/.selection_cache') == cache
+    capsys.readouterr()
+    assert runner.main('cohort', ['--project-root', str(project)]) == 0  # 0.9.0's selection.csv and run record
+    out = capsys.readouterr().out
+    assert 'WARNING' not in out and '2 qualify now' in out and 'by select 0.9.0' in out
+    folder = next((project / 'Selected/cohort').iterdir())
+    assert (folder / 'tables/scans_quality.csv').is_file()
+    assert (folder / 'plots/timelines.pdf').is_file() == plots.available()
+    log_path = project / 'Reports/pipeline.log'
+    seen = len(log_path.read_text(encoding='utf-8'))
+    for layout in (('--bids',), ()):
+        assert select(project, tmp_path, *layout, '--publish') == 0
+    log = log_path.read_text(encoding='utf-8')[seen:]
+    assert log.count('evaluated=2 cached=2 ') == 2 and log.count('published=0 unchanged=2 ') == 2
+    now = {root: {p: h for p, h in digest(project / root, RECORD).items() if not p.startswith('cohort/')}
+           for root in ('Selected', 'BIDS')}
+    assert now == published

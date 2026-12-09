@@ -47,6 +47,11 @@ def run_sentinel_project(base, converter):
     # were given).
     result = project.run("cohort", "--output-root", selected, "--report-root", os.path.join(project.root, "Reports"))
     steps["cohort"], steps["cohort_out"] = result.code, result.stdout
+    # summarize (0.10.0), with every root option absolute; its folder goes to the default Reports/summary/.
+    result = project.run("summarize", "--report-root", os.path.join(project.root, "Reports"),
+                         "--dicom-root", os.path.join(project.root, "DicomExtracted"),
+                         "--nifti-root", os.path.join(project.root, "Niftis"))
+    steps["summarize"], steps["summarize_out"] = result.code, result.stdout
     return project, selected, bids_root, steps
 
 
@@ -71,6 +76,11 @@ def _new_feature_files(project, selected, bids_root):
     for dirpath, _d, files in os.walk(os.path.join(reports, ".selection_cache")):
         for f in files:
             out["Reports/.selection_cache/" + f] = os.path.join(dirpath, f)
+    summary = os.path.join(reports, "summary")  # summarize (0.10.0): text, tables and plots
+    for dirpath, _d, files in os.walk(summary):
+        for f in files:
+            rel = os.path.relpath(os.path.join(dirpath, f), summary).replace(os.sep, "/")
+            out["Reports/summary/" + rel] = os.path.join(dirpath, f)
     for name in os.listdir(reports):
         # latest_convert.log belongs to convert (rounds 1-3), a guide-listed channel; its content is
         # reported by finding R4-F-017, not counted here.
@@ -84,8 +94,10 @@ def _new_feature_files(project, selected, bids_root):
 def test_r4_prv_01_no_sentinel_in_new_outputs(sentinel_run):
     project, selected, bids_root, steps = sentinel_run
     assert steps["prepare"] == 0 and steps["convert"] == 0, steps
+    assert steps["summarize"] == 0, steps["summarize_out"][-2000:]
     files = _new_feature_files(project, selected, bids_root)
     assert any(k.startswith("Selected/") for k in files) and any(k.startswith("BIDS/") for k in files)
+    assert any(k.startswith("Reports/summary/") for k in files)
     hits = {}
     for rel, path in files.items():
         found = sentinels.scan_file(path, sentinels.needles_for_prv01())
@@ -120,11 +132,71 @@ def test_cohort_summary_holds_no_identifier_and_no_cohort_file_a_path(sentinel_r
     for text in (steps["cohort_out"], summary):
         found = sorted(n for n in needles | paths if n in text)
         assert not found, found
-    for path in [os.path.join(folder, name) for name in os.listdir(folder)] + [os.path.join(selected,
-                                                                                             "selection_run.json")]:
+    # Every file of the folder, its plots and tables (0.10.0) too, and selection_run.json.
+    files = [os.path.join(d, name) for d, _dirs, names in os.walk(folder) for name in names]
+    for path in files + [os.path.join(selected, "selection_run.json")]:
+        with open(path, "rb") as f:
+            data = f.read()
+        assert not [p for p in paths if p.encode("utf-8") in data], os.path.basename(path)
+
+
+def _identifiers(selected, project):
+    """The sentinel project's subject IDs and visit dates (YYYYMMDD and YYYY-MM-DD), and the project and base folder
+    in each spelling."""
+    with open(os.path.join(selected, "selection.csv"), newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert rows
+    needles = set()
+    for r in rows:
+        needles |= {r["subject_id"], r["session"], f"{r['session'][:4]}-{r['session'][4:6]}-{r['session'][6:]}"}
+        needles |= {s for s in r["sessions"].split(";") if s}
+    for root in (project.root, os.path.dirname(project.root)):
+        needles |= {root, root.replace(os.sep, "/"), root.replace("\\", "\\\\")}
+    return needles
+
+
+def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
+    """summarize and cohort (0.10.0), run again in this process with every root option absolute: the text of every
+    artist of every figure, collected before it is saved (titles, tick labels, legends, annotations), and every
+    table, summary.txt, criteria.json and the console text hold no subject ID, no visit date and no path."""
+    pytest.importorskip("matplotlib")
+    from matplotlib.text import Text
+    from mri_dicom_pipeline import runner
+    from mri_dicom_pipeline.plots import style
+    project, selected, _bids_root, steps = sentinel_run
+    texts = []
+    png, pdf = style.save_png, style.save_pdf
+
+    def collect(fig):
+        fig.canvas.draw()
+        texts.extend(t.get_text() for t in fig.findobj(Text))
+
+    monkeypatch.setattr(style, "save_png", lambda fig, path: (collect(fig), png(fig, path)))
+    monkeypatch.setattr(style, "save_pdf", lambda figures, path: ([collect(f) for f in figures], pdf(figures, path)))
+    reports = os.path.join(project.root, "Reports")
+    summaries, cohorts = os.path.join(os.path.dirname(project.root), "summaries"), os.path.join(selected, "cohort")
+    capsys.readouterr()
+    assert runner.main("summarize", ["--project-root", project.root, "--report-root", reports,
+                                     "--dicom-root", os.path.join(project.root, "DicomExtracted"),
+                                     "--nifti-root", os.path.join(project.root, "Niftis"),
+                                     "--summary-root", summaries, "--modalities", "all"]) == 0
+    before = set(os.listdir(cohorts))
+    assert runner.main("cohort", ["--project-root", project.root, "--output-root", selected, "--report-root", reports,
+                                  "--require", "T1"]) == 0
+    out = capsys.readouterr().out
+    assert len(texts) > 100, len(texts)  # every plot drew
+    folders = [os.path.join(summaries, os.listdir(summaries)[0])]
+    folders += [os.path.join(cohorts, name) for name in set(os.listdir(cohorts)) - before]
+    files = [os.path.join(d, f) for folder in folders for d, _dirs, names in os.walk(folder) for f in names
+             if f.endswith((".csv", ".txt", ".json")) and f not in ("subjects.csv", "visits.csv",
+                                                                     "cohort_subjects.csv")]
+    assert any(f.endswith(os.path.join("tables", "funnel.csv")) for f in files)
+    corpus = {"console": out, "figures": "\n".join(texts)}
+    for path in files:
         with open(path, encoding="utf-8") as f:
-            text = f.read()
-        assert not [p for p in paths if p in text], os.path.basename(path)
+            corpus[os.path.relpath(path, os.path.dirname(project.root))] = f.read()
+    hits = {name: sorted(n for n in _identifiers(selected, project) if n in text) for name, text in corpus.items()}
+    assert not {name: found for name, found in hits.items() if found}
 
 
 # Reports/.naming_cache.json joined the listed channels by the owner's decision on R4-F-008 (2026-11-25): the guide's

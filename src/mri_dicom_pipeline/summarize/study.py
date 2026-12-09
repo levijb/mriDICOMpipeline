@@ -1,0 +1,111 @@
+"""What summarize counts (0.10.0): each visit's description, read off select's own identity of its scans, and the
+pipeline status. Pure functions over state data and identity.Session objects, apart from the upload folder listing in
+pipeline_status. Nothing is chosen, ranked, required or excluded.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from datetime import datetime
+
+from .. import prepare, reports
+from ..describe import (best_quality, field_label, maker_label, quality_bin, scanner_label, span_bin, visits_bin)
+from ..selection import identity, rules
+
+RANKED = frozenset(rules.RANKED)
+# Roles that never get acquisitions: the derived maps and the kept roles. Their units are volumes.
+VOLUME_ROLES = identity.DERIVED_ROLES | identity.KEPT_ROLES
+CONVERSION_GROUPS = (("converted", ("converted", "accepted_partial")), ("partial", ("partial",)),
+                     ("failed", ("failed", "interrupted")), ("not converted", ("not_converted", "needs_conversion")),
+                     ("output modified", ("output_modified",)))
+ZIP_FOLDERS = ((prepare.HELD, "held for review"), (prepare.CORRUPTED, "damaged"),
+               (prepare.DUPLICATES, ("duplicate to delete", "duplicates to delete")))
+
+
+def visit_day(text):
+    """The date of a visit key (YYYYMMDD), or None."""
+    try:
+        return datetime.strptime(text, "%Y%m%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def reason_key(reason):
+    """A readiness reason without its detail: metadata_read_failed:KeyError is metadata_read_failed."""
+    return reason.split(":", 1)[0]
+
+
+def unit(series, family):
+    """One acquisition or volume: its quality bin, family and scanner facts, from its series record. A missing or
+    mixed record gives unknown quality; a mixed record keeps its scanner fields."""
+    record = series or {}
+    clean = record if not record.get("mixed") else {}
+    return {"quality": quality_bin(clean.get("mr_acq"), identity.native_sampling(clean)["max"]),
+            "family": family or "unknown", "field": record.get("field_t"), "maker": record.get("manufacturer")}
+
+
+def units(session):
+    """{modality: [unit]} of an analyzed visit: the acquisitions of each ranked role (select's candidates; an
+    SWI_PHASE acquisition holds phase images only and is not an SWI), and the volumes of the roles that never get
+    acquisitions. The T1 against T1_POST split is identity.analyze's (assign_phases, split_t1)."""
+    found = {}
+    for acq in session.acquisitions:
+        if acq.role in RANKED:
+            found.setdefault(acq.role, []).append(unit(acq.primary.series, acq.family))
+    for v in session.volumes:
+        if v.role in VOLUME_ROLES:
+            found.setdefault(v.role, []).append(unit(v.series, v.family))
+    return found
+
+
+def visit_record(subject, day, session, series):
+    """The internal record of one described visit. It is never written: only counts leave it."""
+    field, maker = rules.scanner(list(series.values()))
+    return {"subject": subject, "day": day.toordinal(), "year": day.year, "scanner": scanner_label(field, maker),
+            "modalities": units(session)}
+
+
+def count_zips(folder):
+    """ZIP files below a folder, by name only; none is opened."""
+    if not folder.is_dir():
+        return 0
+    return sum(1 for p in folder.rglob("*") if p.suffix.lower() == ".zip" and p.is_file())
+
+
+def pipeline_status(state, uploads):
+    """Counts from the state and the upload folders: nothing is read again."""
+    sessions, issues = state.data["sessions"], state.data["issues"]
+    prepared = Counter(entry.get("status") or "unknown" for entry in sessions.values())
+    words = Counter(reports.conversion_status(key, entry, issues) for key, entry in sessions.items()
+                    if entry.get("status") == "ready")
+    conversion = {group: sum(words[w] for w in members) for group, members in CONVERSION_GROUPS}
+    return {"sessions": len(sessions), "prepared": prepared, "conversion": conversion,
+            "accepted": words["accepted_partial"],
+            "zips": [(label, count_zips(uploads / folder)) for folder, label in ZIP_FOLDERS]}
+
+
+def modality_facts(visits, m):
+    """One modality's counts over the visits that have it."""
+    having = [v for v in visits if v["modalities"].get(m)]
+    fields, makers = Counter(), Counter()
+    for v in having:
+        field, maker = rules.scanner([{"field_t": u["field"], "manufacturer": u["maker"]} for u in v["modalities"][m]])
+        fields[field_label(field)] += 1
+        makers[maker_label(maker)] += 1
+    families = Counter(u["family"] for v in having for u in v["modalities"][m])
+    return {"visits": len(having), "quality": Counter(best_quality(u["quality"] for u in v["modalities"][m])
+                                                      for v in having),
+            "field": fields, "maker": makers, "families": families}
+
+
+def count(visits, listed):
+    """The summary's counts of the described visits."""
+    days = {}
+    for v in visits:
+        days.setdefault(v["subject"], []).append(v["day"])
+    return {"visits": len(visits), "subjects": len(days),
+            "visits_each": Counter(visits_bin(len(d)) for d in days.values()),
+            "first_to_last": Counter(span_bin(max(d) - min(d)) for d in days.values()),
+            "by_year": Counter(v["year"] for v in visits),
+            "modalities": [(m, modality_facts(visits, m)) for m in listed],
+            "scanners": Counter(v["scanner"] for v in visits)}

@@ -417,24 +417,33 @@ def normalized_field(value):
     return round(value / 10000 if value > 100 else value, 3)
 
 
+def scanner(series_records):
+    """(field strength in tesla or None, manufacturer or None) of a session's series records: the most common
+    normalized field strength and the most common manufacturer, ties to the lowest. select's scanner filter
+    (session_requirement) and the summarize command read a session's scanner from here."""
+    values = Counter(f for f in (normalized_field(s.get("field_t")) for s in series_records) if f)
+    names = Counter(s.get("manufacturer") for s in series_records if s.get("manufacturer"))
+    field = sorted(values, key=lambda f: (-values[f], f))[0] if values else None
+    maker = sorted(names, key=lambda n: (-names[n], n))[0] if names else None
+    return field, maker
+
+
 def session_requirement(series_records, profile):
     """(outcome, reason) when the session's scanner fails the field-strength or manufacturer requirement, else None.
 
     One session is one scanner, so these requirements decide the whole session (owner request, 2026-11-18).
     A value the headers do not give goes to review, never to a guess.
     """
+    field, maker = scanner(series_records)
     if profile.get("field_strength"):
-        values = Counter(f for f in (normalized_field(s.get("field_t")) for s in series_records) if f)
-        if not values:
+        if field is None:
             return "review_required", "field_strength_unknown"
-        field = sorted(values, key=lambda f: (-values[f], f))[0]
         if not any(abs(field - wanted) <= FIELD_TOLERANCE_T for wanted in profile["field_strength"]):
             return "session_excluded", "field_strength"
     if profile.get("manufacturer"):
-        names = Counter(s.get("manufacturer") for s in series_records if s.get("manufacturer"))
-        if not names:
+        if maker is None:
             return "review_required", "manufacturer_unknown"
-        if sorted(names, key=lambda n: (-names[n], n))[0] not in profile["manufacturer"]:
+        if maker not in profile["manufacturer"]:
             return "session_excluded", "manufacturer"
     return None
 

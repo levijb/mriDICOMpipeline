@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -97,6 +98,27 @@ def remove_tree(path, root):
     hook = {"onexc": make_writable} if sys.version_info >= (3, 12) else {"onerror": make_writable}
     if path.exists():
         retry_locked(lambda: shutil.rmtree(path, **hook))
+
+
+@contextlib.contextmanager
+def new_folder(root, stem):
+    """A new folder root/<stem>, or root/<stem>_2 and so on when that name is taken, for a command's dated report
+    folder (review, cohort, summarize). It is built as root/.building_<name>: yields (building folder, name), and
+    renames it when the block ends; any exception, a stop included, removes it instead."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    name, k = stem, 1
+    while (root / name).exists() or (root / f".building_{name}").exists():
+        k += 1
+        name = f"{stem}_{k}"
+    building = root / f".building_{name}"
+    building.mkdir()
+    try:
+        yield building, name
+        retry_locked(lambda: building.rename(root / name))
+    except BaseException:
+        remove_tree(building, root)
+        raise
 
 
 def swap_names(destination):

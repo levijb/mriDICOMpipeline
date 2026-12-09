@@ -24,10 +24,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install -e ".[test,acceptance]"
+      # The plots extra (0.10.0) for the plot tests of summarize and cohort.
+      - run: python -m pip install -e ".[test,acceptance,plots]"
       # Branch coverage is reported, with no failure threshold (round 4 spec D-6).
       - run: python -m coverage run --branch -m pytest
       - run: python -m coverage report
+
+  no-plots:
+    # summarize and cohort without matplotlib: they write their text and tables, say "plots skipped", and exit 0.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e ".[test]"
+      - name: Fail here rather than test with matplotlib present
+        run: python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('matplotlib') is not None)"
+      - run: python -m pytest tests/test_summarize.py tests/test_plots.py tests/test_cohort.py -rs
 
   real-converter:
     name: real-converter (${{ matrix.os }}, dcm2niix ${{ matrix.version }})
@@ -144,6 +160,7 @@ jobs:
       - run: python -m pip install dist/*.whl
       - run: mri-dicom-pipeline --help
       - run: python -m mri_dicom_pipeline prepare --help
+      - run: mri-dicom-pipeline summarize --help
       # Round 4 R-PRV-4: dependency vulnerability scan, pinned to the version recorded at Gate G0;
       # reported, never gating.
       - name: pip-audit

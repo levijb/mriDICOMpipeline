@@ -456,26 +456,14 @@ def run(cfg, stopper):
                                                               if cfg.warnings else "") + ". No sheet was written.",
               flush=True)
         return 0
-    cfg.review_root.mkdir(parents=True, exist_ok=True)
-    name = datetime.now().strftime("%Y%m%d_%H%M%S")
-    stem, k = name, 1
-    while (cfg.review_root / name).exists() or (cfg.review_root / f".building_{name}").exists():
-        k += 1
-        name = f"{stem}_{k}"
-    building = cfg.review_root / f".building_{name}"
-    building.mkdir()
     try:
-        cost = build(cfg, stopper, rows, volumes_by_visit, building)
-        write_sheet(cfg, data, rows, session_rows, building, name, cost, started)
-        final = cfg.review_root / name
-        fsutil.retry_locked(lambda: building.rename(final))
+        with fsutil.new_folder(cfg.review_root, datetime.now().strftime("%Y%m%d_%H%M%S")) as (building, name):
+            cost = build(cfg, stopper, rows, volumes_by_visit, building)
+            write_sheet(cfg, data, rows, session_rows, building, name, cost, started)
     except Stopped:
-        fsutil.remove_tree(building, cfg.review_root)
         print("Stopped; the unfinished sheet was removed. Nothing else was written.", flush=True)
         return 143 if stopper.signum == signal.SIGTERM else 130
-    except BaseException:
-        fsutil.remove_tree(building, cfg.review_root)
-        raise
+    final = cfg.review_root / name
     print(f"Wrote {final}: open index.html, fill decisions.csv, then run "
           f"mri-dicom-pipeline review --apply {final / 'decisions.csv'}", flush=True)
     return 0

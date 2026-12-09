@@ -14,11 +14,12 @@ import math
 from pathlib import Path
 import random
 import re
+import sys
 import time
 
 import pytest
 
-from mri_dicom_pipeline import __version__, config, reports, runner
+from mri_dicom_pipeline import __version__, config, plots, reports, runner
 from mri_dicom_pipeline.cohort import chain
 from mri_dicom_pipeline.selection import command as selection, rules
 from pydicom.uid import generate_uid
@@ -162,6 +163,7 @@ Result
   not now         4: too few visits 2, intervals 2, span 0, no qualifying visit 0
   chain span      <1 y: 1, 1-2 y: 0, 2-5 y: 1, 5+ y: 0
 
+{plots}
 Wrote cohort/<name>/ in the output root.
 To publish: mri-dicom-pipeline select --publish --output-root NEW_ROOT --modalities T1 --3d-only --max-voxel-mm 1.2 \
 --complete-only --subjects OUTPUT_ROOT/cohort/<name>/cohort_subjects.csv
@@ -174,6 +176,9 @@ def masked(text):
 
 
 SIX_ARGS = ('--min-visits', 2, '--min-interval', '9m', '--max-interval', '15m')
+# The one line 0.10.0 adds to the summary; without matplotlib (the no-plots CI job), the skip line instead.
+SIX_PLOTS = 'Plots: 11 written in plots/ (timelines.pdf: 1 page), with their tables in tables/' \
+    if plots.available() else plots.SKIPPED
 
 
 # ---- the chain search -------------------------------------------------------------------------------------------
@@ -287,7 +292,7 @@ def test_the_six_subject_study(project, capsys):
     six_study(project)
     assert cohort(project, *SIX_ARGS) == 0
     out = capsys.readouterr().out
-    assert masked(out) == SIX_SUMMARY.replace('\\\n', '').format(version=__version__)
+    assert masked(out) == SIX_SUMMARY.replace('\\\n', '').format(version=__version__, plots=SIX_PLOTS)
     folder = only_folder(project)
     assert masked((folder / 'summary.txt').read_text(encoding='utf-8')) == masked(out)
     subjects = {r['subject_id']: r for r in table(folder / 'subjects.csv')}
@@ -607,14 +612,15 @@ def test_criteria_json_holds_no_path(project, tmp_path, capsys):
     assert criteria['selection_csv']['sha256'] == hashlib.sha256(
         (project / 'Selected/selection.csv').read_bytes()).hexdigest()
     assert criteria['run_record']['matches'] and criteria['run_record']['scope']['modalities'] == ['T1']
-    for path in folder.iterdir():
-        text = path.read_text(encoding='utf-8')
+    for path in (p for p in folder.rglob('*') if p.is_file()):  # the plots and their tables too (0.10.0)
+        data = path.read_bytes()
         for root in (tmp_path, project):
-            assert str(root) not in text and root.as_posix() not in text, path.name
+            for spelling in (str(root), root.as_posix()):
+                assert spelling.encode('utf-8') not in data, path.name
 
 
-def test_three_thousand_visits_take_seconds(project, capsys):
-    """1,000 subjects with 3 visits, every modality listed (45,000 rows); and one subject with 1,000 visits."""
+def three_thousand_visits(project):
+    """1,000 subjects with 3 visits, every modality listed (45,000 rows)."""
     rows = []
     for s in range(1000):
         for k in range(3):
@@ -623,14 +629,175 @@ def test_three_thousand_visits_take_seconds(project, capsys):
                                                       for role in rules.REPORT_ROLES})
     write_selection(project, rows)
     write_record(project)
+
+
+def test_three_thousand_visits_take_seconds(project, capsys):
+    """The 3,000 visits with no plots; and one subject with 1,000 visits."""
+    three_thousand_visits(project)
     started = time.monotonic()
-    assert cohort(project, '--require', 'T1', '--min-visits', 2, '--min-interval', '9m', '--max-interval', '15m') == 0
+    assert cohort(project, '--require', 'T1', '--min-visits', 2, '--min-interval', '9m', '--max-interval', '15m',
+                  '--no-plots') == 0
     assert time.monotonic() - started < 10
     assert '1000 qualify now' in capsys.readouterr().out
     days = sorted(random.Random(1).sample(range(40000), 1000))
     started = time.monotonic()
     found, _ = chain.best_chain(days, 2, 273, None, 0)
     assert found and time.monotonic() - started < 10
+
+
+def test_the_plots_of_three_thousand_visits_take_less_than_two_minutes(project, capsys):
+    """Measured at 7 s alone and 26 s inside the full suite (34 timeline pages); the bound leaves room for slower
+    machines and CI's coverage run."""
+    pytest.importorskip('matplotlib')
+    three_thousand_visits(project)
+    started = time.monotonic()
+    assert cohort(project, '--require', 'T1', '--min-visits', 2, '--min-interval', '9m', '--max-interval', '15m') == 0
+    assert time.monotonic() - started < 120
+    assert 'Plots: 11 written in plots/ (timelines.pdf: 34 pages)' in capsys.readouterr().out
+
+
+# ---- the plots (0.10.0) -------------------------------------------------------------------------------------------
+
+COHORT_PLOTS = ('overview', 'funnel', 'sensitivity', 'gaps', 'scans_modalities_by_year', 'scans_combinations',
+                'scans_quality', 'scans_protocols', 'scans_scanners_by_year')
+
+
+def pdf_pages(path):
+    return len(re.findall(rb'/Type\s*/Page\b(?!s)', path.read_bytes()))
+
+
+def lane_labels(found, name):
+    return [t for figure, texts in found if figure == name for t, _ in texts if t.startswith('row ')]
+
+
+def test_the_six_subject_study_plots(project, monkeypatch, capsys):
+    """11 files: the timelines (S100 and S104 qualify, rows 1 and 5, then S102 after review, row 3), the overview,
+    funnel, sensitivity and gaps, and the 5 plots of the chosen scans. cohort's own files are those of 0.9.0."""
+    pytest.importorskip('matplotlib')
+    from test_summarize import text_artists
+    found = text_artists(monkeypatch)
+    six_study(project)
+    assert cohort(project, *SIX_ARGS) == 0
+    folder = only_folder(project)
+    assert sorted(p.name for p in folder.iterdir()) == ['cohort_subjects.csv', 'criteria.json', 'plots',
+                                                         'subjects.csv', 'summary.txt', 'tables', 'visits.csv']
+    assert sorted(p.name for p in (folder / 'plots').iterdir()) == sorted(
+        [f'{name}.png' for name in COHORT_PLOTS] + ['timelines.pdf', 'timelines_p1.png'])
+    assert sorted(p.stem for p in (folder / 'tables').iterdir()) == sorted(COHORT_PLOTS)
+    assert pdf_pages(folder / 'plots/timelines.pdf') == 1
+    assert lane_labels(found, 'timelines.pdf page 1') == ['row 1', 'row 5', 'row 3']
+    assert set(json.loads((folder / 'criteria.json').read_text())) == {
+        'package_version', 'run_id', 'given', 'resolved', 'selection_csv', 'run_record', 'warnings'}
+    overview = table(folder / 'tables/overview.csv')
+    # By group, then by span: S100's chain spans 2.0 years and S104's 0.9; S105 follows up 6.0 years, S101 0.5.
+    assert [(r['row'], r['group']) for r in overview] == [
+        ('1', 'qualifies'), ('5', 'qualifies'), ('3', 'after review'), ('6', 'intervals'), ('2', 'intervals'),
+        ('4', 'too few visits')]
+    assert [(r['step'], r['subjects']) for r in table(folder / 'tables/funnel.csv')] == [
+        ('subjects in scope', '6'), ('with a qualifying visit', '6'), ('with 2+ qualifying visits', '4'),
+        ('with each gap 9m to 15m', '2'), ('qualify now', '2'), ('up to, after review', '3')]
+    texts = [t for _, figure in found for t, _ in figure]
+    assert 'select: T1 only; 3D only, native voxels <= 1.2 mm; profile multimodal v1; all subjects; reports only' in \
+        '\n'.join(texts)
+
+
+def test_thirty_five_subjects_take_two_timeline_pages(project, monkeypatch, capsys):
+    """30 lanes a page: the subjects who qualify now, then those who could after review, each in subjects.csv
+    order."""
+    pytest.importorskip('matplotlib')
+    from test_summarize import text_artists
+    found = text_artists(monkeypatch)
+    rows = []
+    for s in range(35):
+        first = date(2016, 1, 4) + timedelta(days=s)
+        rows += [row(f'S{s:03d}', label(first), 'selected'),
+                 row(f'S{s:03d}', label(first + timedelta(days=365)), 'review_required' if s % 7 == 3 else 'selected')]
+    write_selection(project, rows)
+    write_record(project, '--modalities', 'T1', n_rows=len(rows))
+    assert cohort(project, *SIX_ARGS) == 0
+    assert '30 qualify now; up to 35 could qualify after review (5 more)' in capsys.readouterr().out
+    folder = only_folder(project)
+    assert pdf_pages(folder / 'plots/timelines.pdf') == 2
+    after = [s for s in range(35) if s % 7 == 3]
+    order = [f'row {s + 1}' for s in range(35) if s not in after] + [f'row {s + 1}' for s in after]
+    assert lane_labels(found, 'timelines.pdf page 1') == order[:30] == lane_labels(found, 'timelines_p1.png')
+    assert lane_labels(found, 'timelines.pdf page 2') == order[30:]
+    page_two = [t for name, texts in found if name == 'timelines.pdf page 2' for t, _ in texts]
+    assert 'Subject timelines: page 2 of 2' in page_two
+    assert any(t.startswith('lanes 31-35 of 35: 30 subjects who qualify now, then 5 who could after review')
+               for t in '\n'.join(page_two).split('\n'))
+
+
+def test_nobody_qualifying_skips_the_timelines_and_the_cohorts_scans(project, capsys):
+    pytest.importorskip('matplotlib')
+    six_study(project)
+    assert cohort(project, '--min-visits', 2, '--min-interval', '7y') == 0  # S105's longest gap is 6.0 years
+    out = capsys.readouterr().out
+    assert "Plots: 4 written in plots/, with their tables in tables/; skipped: timelines (no subject qualifies, now " \
+           "or after review); the cohort's scans (no subject qualifies now)\n" in out
+    folder = only_folder(project)
+    assert sorted(p.stem for p in (folder / 'plots').iterdir()) == ['funnel', 'gaps', 'overview', 'sensitivity']
+    assert (folder / 'tables/scans_quality.csv').read_text(encoding='utf-8').count('\n') == 1
+
+
+def test_plot_modalities(project, capsys):
+    """The default is the required modalities, else T1 and FLAIR; a modality select did not list is left out with a
+    line; at most 4, and only known names."""
+    rows = []
+    for s, d in (('S1', '20160104'), ('S1', '20170104')):
+        rows += visit_rows(s, d, {'T1': 'selected', 'DWI': 'selected', 'SWI': 'selected', 'T2': 'missing'})
+    write_selection(project, rows)
+    write_record(project, '--modalities', 'T1,T2,DWI,SWI', n_rows=len(rows))
+    assert cohort(project, '--min-visits', 2, '--require', 'T1,DWI,SWI', '--no-plots') == 0
+    assert 'Plots: not drawn (--no-plots); their tables are in tables/\n' in capsys.readouterr().out
+    quality = table(folders(project)[-1] / 'tables/scans_quality.csv')
+    assert list(dict.fromkeys(r['modality'] for r in quality)) == ['T1', 'DWI', 'SWI']  # the required ones
+    assert cohort(project, '--min-visits', 2, '--require', 't1', '--plot-modalities', 'dwi,Flair', '--no-plots') == 0
+    assert "Plots: not drawn (--no-plots); their tables are in tables/; FLAIR not plotted (select didn't list it)\n" \
+        in capsys.readouterr().out
+    assert sorted({r['modality'] for r in table(folders(project)[-1] / 'tables/scans_quality.csv')}) == ['DWI']
+    assert cohort(project, '--plot-modalities', 'T1,T2,FLAIR,DWI,SWI') == 2
+    assert '--plot-modalities takes at most 4 modalities' in capsys.readouterr().err
+    assert cohort(project, '--plot-modalities', 'T1,T9') == 2
+    assert '--plot-modalities: unknown modality T9' in capsys.readouterr().err
+    (project / 'Selected' / selection.RUN_RECORD).unlink()
+    assert cohort(project, '--min-visits', 2, '--no-plots') == 0
+    assert "FLAIR not plotted (select didn't list it)" in capsys.readouterr().out  # the default, T1 and FLAIR
+
+
+def test_without_matplotlib_cohort_writes_its_tables(project, monkeypatch, capsys):
+    six_study(project)
+    monkeypatch.setitem(sys.modules, 'matplotlib', None)
+    assert cohort(project, *SIX_ARGS) == 0
+    out = capsys.readouterr().out
+    assert 'plots skipped: install mri-dicom-pipeline[plots]\nWrote cohort/' in out
+    folder = only_folder(project)
+    assert not (folder / 'plots').exists() and sorted(p.stem for p in (folder / 'tables').iterdir()) == \
+        sorted(COHORT_PLOTS)
+    assert cohort(project, *SIX_ARGS, '--no-plots') == 0
+    assert 'Plots: not drawn (--no-plots); their tables are in tables/\nWrote cohort/' in capsys.readouterr().out
+    assert cohort(project, *SIX_ARGS, '--dry-run') == 0
+    assert 'Plots: not drawn (dry run)\nDry run: nothing was written' in capsys.readouterr().out
+
+
+def test_a_selection_csv_from_before_the_family_column(project, monkeypatch, capsys):
+    """cohort's columns and no run record: the plots are drawn, the subtitles say select's options are unknown, and
+    the protocols of the chosen scans are skipped for want of a family column."""
+    pytest.importorskip('matplotlib')
+    from test_summarize import text_artists
+    found = text_artists(monkeypatch)
+    rows = six_rows()
+    out = project / 'Selected'
+    out.mkdir(parents=True)
+    reports.write_csv(out / 'selection.csv', rows, list(rows[0]))
+    assert 'family' not in (out / 'selection.csv').read_text(encoding='utf-8').splitlines()[0]
+    assert cohort(project, '--require', 'T1', *SIX_ARGS) == 0
+    text = capsys.readouterr().out
+    assert "skipped: the cohort's protocols (selection.csv has no family column)" in text
+    folder = only_folder(project)
+    assert not (folder / 'plots/scans_protocols.png').exists() and (folder / 'plots/scans_quality.png').exists()
+    texts = '\n'.join(t for _, figure in found for t, _ in figure)
+    assert 'select: options unknown (no run record)' in texts
 
 
 # ---- end to end ----------------------------------------------------------------------------------------------------
