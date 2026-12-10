@@ -894,7 +894,7 @@ file is outside the project.
 | `--report-root DIR` | As for `select`; with `--output-root`, read only for `run_history.csv` |
 | `--dicom-root DIR`, `--nifti-root DIR` | As for `select`; the master data only (refused with `--output-root`) |
 | `--summary-root DIR` | Each run writes a new `<date_time>/` folder in it; default `REPORT_ROOT/summary`, or `DIR/summary` with `--output-root`. With `--output-root` it must lie outside `DIR`, or be `DIR/summary` |
-| `--modalities LIST` | The modalities of the per-modality text and plots, and (the first 4) of the timeline cells, by folder name in any letter case, for example `T1,FLAIR,DWI`; `all` is every modality present apart from `LOCALIZER` (`all,LOCALIZER` includes it). Default: the required modalities when the criteria name some, else `T1,FLAIR`. On a `select` folder, a modality `select` did not list is left out, and the `modalities:` line says so |
+| `--modalities LIST` | The modalities of the per-modality text and plots, and (the first 4) of the timeline cells, by folder name in any letter case, for example `T1,FLAIR,DWI`; `all` is every modality present apart from `LOCALIZER` (`all,LOCALIZER` includes it). Default: `T1,FLAIR,T2,DWI,SWI,QSM`, the scan sets' modalities, with the required modalities when the criteria name some; the timeline cells are then the required modalities, else `T1,FLAIR`. On a `select` folder, a modality `select` did not list is left out, and the `modalities:` line says so |
 | `--visits-from DATE`, `--visits-to DATE` | Describe only the visits in this range, inclusive (`YYYYMMDD` or `YYYY-MM-DD`); the others are counted as outside the dates, and on the master data their headers are not read |
 | `--require`, `--min-visits`, `--min-interval`, `--max-interval`, `--min-span` | The criteria across visits (below) |
 | `--no-plots` | Write the text and the tables; draw nothing |
@@ -917,19 +917,34 @@ criteria). Then:
 * on a `select` folder, the availability: every listed modality's outcomes
   over the evaluated visits, the visits not ready and, with dates, the
   visits outside them;
-* the visits: subjects, visits per subject (a `select` folder adds a `0` bin
-  for a subject whose visits all wait for conversion), each subject's
-  first-to-last span, and visits per year;
+* the visits: subjects, visits per subject (1 to 9, then 10+; a `select`
+  folder adds a `0` bin for a subject whose visits all wait for conversion),
+  each subject's first-to-last span (`1 visit` for a subject with one, then
+  one-year bins, `<1 y`, `1-2 y` ... `9-10 y` and `10+ y`), visits per year,
+  and the visits with each modality present, for every modality present
+  (`T1_POST`, `ADC`, `MRA` and the rest included);
 * per listed modality: the visits that have it, their quality bins, field
   strength and manufacturer, and the sequence families of its units
   (acquisitions, or chosen scans);
-* two scan sets, whatever `--modalities` lists: `3D T1 + FLAIR` and
-  `3D T1 + FLAIR + SWI`. A visit has a set when that one visit has every scan
-  of it: a 3D pre-contrast T1 (`T1_POST` does not count), and an acquisition
-  (or chosen scan), 2D or 3D, of FLAIR and, for the second set, of SWI (an
-  SWI phase-only acquisition does not count). For each set: the subjects with
-  at least one such visit, and those visits; each subject's number of such
-  visits; and the span from its first such visit to its last;
+* six scan sets, whatever `--modalities` lists, in this order:
+
+  | Key | Set |
+  |---|---|
+  | `t1` | `3D T1` |
+  | `t1_flair` | `3D T1 + FLAIR` |
+  | `t1_flair_t2` | `3D T1 + FLAIR + T2` |
+  | `t1_flair_swi` | `3D T1 + FLAIR + SWI` |
+  | `t1_flair_dwi` | `3D T1 + FLAIR + DWI` |
+  | `t1_flair_qsm` | `3D T1 + FLAIR + QSM` |
+
+  A visit has a set when that one visit has every scan of it: a 3D
+  pre-contrast T1 (`T1_POST` does not count), and an acquisition (or chosen
+  scan), 2D or 3D, of each other modality (an SWI phase-only acquisition is
+  no SWI). The four sets that add a modality are each inside
+  `3D T1 + FLAIR`, which is inside `3D T1`, but not inside one another. For
+  each set: the subjects with at least one such visit, and those visits; each
+  subject's number of such visits; and the span from its first such visit to
+  its last, in the bins above;
 * the scanners;
 * with criteria, the result (below).
 
@@ -946,24 +961,34 @@ too, and with `--measure` the measure's files (below).
 Each run draws its plots into `summary/<date_time>/plots/`, with each plot's
 numbers in `tables/`:
 
-* `modalities_by_year`: one small panel per listed modality, the share of
-  visits each year that have it.
-* `combinations`: which listed modalities occur together in a visit, as bars
-  over a dot matrix; with more than 8 combinations, the 8 most common, with
-  the total stated.
+* `modality_combinations`: six bars, one per scan set's modalities (T1;
+  T1 + FLAIR; T1 + FLAIR + T2, + SWI, + DWI and + QSM), whatever
+  `--modalities` lists. A visit counts in a bar when it has an acquisition
+  (or chosen scan) of every modality of the bar, so a visit with T1, FLAIR
+  and T2 counts in the first three bars. Each bar is stacked in three parts:
+  all 3D (every modality of the bar that can be 3D has a 3D acquisition; DWI
+  never is, so the T1 + FLAIR + DWI bar's all-3D part needs only T1 and
+  FLAIR 3D and can be larger than T1 + FLAIR + T2's); 3D T1, with another
+  modality of the bar 2D only; and no 3D T1 (a 2D T1, or an unknown
+  acquisition type, which counts as 2D). The T1 bar has two parts. A bar's
+  first two parts are the visits with its scan set.
 * `scan_quality`: per listed modality, its visits split by quality bin.
 * `protocols`: per listed modality, each sequence family's share of its
   units; past 5 families, the rest are "other". A `selection.csv` from
   before 0.8.0 has no family column, and the plot is skipped.
 * `scanners_by_year`: visits per year, stacked by scanner; past 4 scanners,
   the rest are "other".
-* `visits_follow_up`: subjects by number of visits (1 to 5+), and by
-  first-to-last span (under 1, 1-2, 2-5 and 5+ years).
-* `scan_sets`: the two scan sets of the summary side by side, as
-  `visits_follow_up` draws all visits: each set's subjects by number of
-  visits with the set, and by the span from their first visit with the set
-  to their last.
-* `gaps`: the gaps between each subject's consecutive visits, in months.
+* `visits_follow_up`: subjects by number of visits (1 to 9, then 10+), and by
+  first-to-last span (`1 visit`, then one-year bins to `10+ y`), with labels
+  on every second bin and on the last.
+* `scan_sets`: across the top, one bar per scan set, the subjects with at
+  least one visit with it; below it, one row per set, in its colour: its
+  subjects by number of visits with the set (1 to 9, then 10+), and by the
+  span from their first visit with the set to their last (`1 visit`, then
+  one-year bins). A set a `select` folder can't count is left out and named
+  in the subtitle.
+* `gaps`: the gaps between each subject's consecutive visits, in 1-month
+  bars on an axis in years, the gaps past 10 years in one bar marked `10+`.
 * `timelines.pdf`, with page 1 also as `timelines_p1.png`: one lane per
   subject in scope, 30 lanes a page, in `subjects.csv` order (with criteria,
   grouped by result as the overview groups them). x is years since the
@@ -981,8 +1006,8 @@ numbers in `tables/`:
   ID, and ends with its visits and follow-up, or with criteria its result.
   The last page, or the only one, is only as tall as its lanes need.
 
-With criteria, nine more (below); with `--measure`, two more (see "Matching
-an outside measure" below).
+With criteria, eight more (below); with `--measure`, one per scan set and
+one per minimum span (see "Matching an outside measure" below).
 
 A plot with no data is not drawn: the summary's `Plots:` line names it with
 the reason, and its table holds only its header. The plots need the `plots`
@@ -1029,7 +1054,7 @@ for them.
 | File | One row per | Columns |
 |---|---|---|
 | `pipeline_sessions.csv` | Session in the pipeline state, described or not (master data only) | `subject_id`; `session` (its label, such as `20160415_2`); `visit` (`YYYY-MM-DD`); `prepared` (its status in the state: `ready` once prepared); `conversion` (for a ready session: `converted`, `partial`, `failed`, `not converted` or `output modified`) and `accepted_partial`; `described`; `reason`, when it is not described, in the summary's terms (`not_converted`, `output_modified`, `needs_conversion`, `extraction_invalid`, `recovery_open`, `accepted_partial`, `metadata_read_failed`, `undated`), or `other_session_not_ready` when it is ready but another session of its visit is not, or `not_identified` when the state gives it no subject ID or no label, so it belongs to no visit; `outside_dates` |
-| `visits.csv` | Described visit (master data), or visit of `selection.csv` | `subject_id`; `session` (as `select` names the visit: its date, which same-day sessions share); `visit`; `sessions`; on a `select` folder `counted` (inside the dates and evaluated by `select`); `visit_number` (1 for the subject's first visit in scope) and `days_since_first`; `year`; `scanner`, `field_t` and `manufacturer` (the most common among its series, or chosen scans); `modalities`; for each modality `n_<modality>` (its units, as the summary counts them: acquisitions, volumes for the derived maps and kept roles, or chosen scans) and `quality_<modality>` (their best bin; empty when the visit has none); on a `select` folder `outcome_<modality>` (`select`'s outcome; empty when `select` did not list it); `set_3d_t1_flair` and `set_3d_t1_flair_swi` (empty for a set a `select` folder can't see); with criteria `status`, `missing` and `in_chain`, and on a `select` folder `review` and `in_chain_after_review` (below). A visit that is not counted has no scanner, modalities or units |
+| `visits.csv` | Described visit (master data), or visit of `selection.csv` | `subject_id`; `session` (as `select` names the visit: its date, which same-day sessions share); `visit`; `sessions`; on a `select` folder `counted` (inside the dates and evaluated by `select`); `visit_number` (1 for the subject's first visit in scope) and `days_since_first`; `year`; `scanner`, `field_t` and `manufacturer` (the most common among its series, or chosen scans); `modalities`; for each modality `n_<modality>` (its units, as the summary counts them: acquisitions, volumes for the derived maps and kept roles, or chosen scans) and `quality_<modality>` (their best bin; empty when the visit has none); on a `select` folder `outcome_<modality>` (`select`'s outcome; empty when `select` did not list it); per scan set `set_3d_t1`, `set_3d_t1_flair`, `set_3d_t1_flair_t2`, `set_3d_t1_flair_swi`, `set_3d_t1_flair_dwi` and `set_3d_t1_flair_qsm` (empty for a set a `select` folder can't see); with criteria `status`, `missing` and `in_chain`, and on a `select` folder `review` and `in_chain_after_review` (below). A visit that is not counted has no scanner, modalities or units |
 | `scans.csv` | NIfTI volume of a described visit (master data), or modality `select` chose or kept, per counted visit | `subject_id`, `session`, `visit`; `volume_id`, `series_number`, `role`, `family`, `kind`, `part`, `acquisition_id`; `counted` (whether the summary counts it: the first-echo magnitude volume of an acquisition, or a volume of a derived map or kept role; always true in a `select` folder) and `quality` (its bin); `source` (the NIfTI file, relative to `Niftis/`); `select`'s header facts: `image_type`, `mr_acq`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `orientation`, `grid_mm`, `native_mm`, `gap_mm`, `n_slices`, `n_volumes`, `b_max`, `n_dirs`, `pe_dir`, `contrast_phase`, `contrast_evidence`, `manufacturer`, `model`, `field_t`, `software`; on a `select` folder `outcome`, `decided_by`, `reasons` and `candidate_id`. In a `select` folder the volume columns (`volume_id` to `acquisition_id`, `image_type`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `grid_mm`, `gap_mm`, `n_slices`, `n_volumes`, `pe_dir`) come from `selection_volumes.csv`, and are empty without it, or for a `kept_all` modality, whose volumes are in `selection_volumes.csv` with fate `kept`. No series description |
 | `subjects.csv` | Subject in scope | `row` (the timelines' `row N`), `subject_id`, `visits` (counted), `first_visit`, `last_visit`, `span_days`, `span_years`; per scan set `<set>_visits` and `<set>_span_days` (from its first visit with the set to its last; empty without one, or for a set a `select` folder can't see); on a `select` folder `visits_not_ready` and `visits_excluded`; with criteria the subject's result (below) |
 | `qualifying_subjects.csv` | Subject who qualifies now (with criteria only) | One column, the one `select --publish --subjects` reads: the run record's `--subject-column` in a `select` folder, else `subject_id` |
@@ -1094,8 +1119,9 @@ allows 273 to 457 days, and the same date a year later is exactly `1y` away
   review`, `not ready` and `excluded`), the subjects with a qualifying visit
   and those who qualify now (and up to how many could after review), why the
   others don't (`too few visits`, `intervals`, `span`, `no qualifying
-  visit`), and the chain spans.
-* **Nine plots:**
+  visit`), and the chain spans, in the follow-up bins (`1 visit`, then
+  one-year bins to `10+ y`).
+* **Eight plots:**
   * `overview`: every subject in scope as a thin row, grouped by result;
   * `funnel`: the subjects left after each criterion that was set, ending
     with those who qualify now, and on a `select` folder up to how many could
@@ -1105,8 +1131,9 @@ allows 273 to 457 days, and the same date a year later is exactly `1y` away
     The span grows in steps of a quarter year and stops one step after every
     line reaches 0, or at the marker if that is later;
   * `qualifying_gaps`: the gaps between consecutive qualifying visits, in
-    months, with the interval window shaded and the share of gaps inside it;
-  * `chain_modalities_by_year`, `chain_combinations`, `chain_quality`,
+    1-month bars on an axis in years, with the interval window shaded and the
+    share of gaps inside it;
+  * `chain_modality_combinations`, `chain_quality`,
     `chain_protocols` and `chain_scanners_by_year`: the study plots over the
     chain visits of the subjects who qualify now.
 
@@ -1226,7 +1253,7 @@ subject IDs of `selection.csv`.
 | `--measure-windows DAYS` | `90,180` | How close a test must be to a visit, in whole days, at most 4. The first is the main window: the span panel, the timeline's pairs and its groups use it |
 | `--measure-side either\|before\|after` | `either` | `before`: the test on or before the visit; `after`: on or after it |
 | `--measure-min-years YEARS` | `3,5` | The minimum spans of the spans plot, at most 4; decimals are allowed, and `0` is any span |
-| `--measure-sets LIST` | `t1,t1_flair,t1_flair_swi` | The scan sets: `t1` (3D T1), `t1_flair` (3D T1 + FLAIR), `t1_flair_swi` (3D T1 + FLAIR + SWI) |
+| `--measure-sets LIST` | all six | The scan sets, by key: `t1`, `t1_flair`, `t1_flair_t2`, `t1_flair_swi`, `t1_flair_dwi`, `t1_flair_qsm` (see the scan sets above) |
 
 **The file.**
 
@@ -1268,10 +1295,12 @@ subject IDs of `selection.csv`.
 
 **The rule**, for each scan set and window:
 
-* **The scan sets** are those of the scan-set blocks above: a visit has
+* **The scan sets** are the six of the scan-set blocks above: a visit has
   `3D T1` when it has a 3D acquisition of the pre-contrast T1, with or
-  without a size; `3D T1 + FLAIR` and `3D T1 + FLAIR + SWI` as described
-  there.
+  without a size, and the others as described there. They don't nest: a
+  subject can qualify with `3D T1 + FLAIR + SWI` and not with
+  `3D T1 + FLAIR + T2`. One who qualifies with a set that adds a modality
+  qualifies with `3D T1 + FLAIR` too.
 * **Near:** a test is near a visit when it is within the window, before or
   after the visit (`--measure-side either`), on or before it (`before`), or
   on or after it (`after`).
@@ -1293,19 +1322,22 @@ the described subjects with no test, the rule and the windows. Then one
 block per set: the funnel, the spans at the main window, the windows and the
 minimum spans. It holds counts only, under `--measure-name`.
 
-**Two more plots**, in `plots/` with their tables in `tables/`:
+**More plots**, in `plots/` with one table each in `tables/`:
 
-* `measure_pairs`: three panels, the sets side by side:
-  * the funnel: all subjects, those with 1+ and with 2+ visits with the set,
-    then those who qualify at each window, widest first;
-  * the span from the earlier visit to the later one, at the main window;
+* `measure_pairs_<key>`, one per set, in the set's colour, three panels:
+  * the funnel: all subjects, those with `1+ visits w/ scan set` and with
+    `2+ visits w/ scan set`, then those who qualify at each window, widest
+    first;
+  * the span from the earlier visit to the later one, at the main window
+    (under 1, 1-2, 2-5 and 5+ years);
   * those who qualify at 30, 60, 90, 180 and 365 days and at every given
     window, the given windows shaded.
-* `measure_spans`: one panel per minimum span, on one y axis. First, two
-  visits with the set at least the span apart, with no test needed; then
-  those who also qualify at each window.
+* `measure_spans_<N>y`, one per minimum span (`measure_spans_3y`,
+  `measure_spans_5y`): first, two visits with the set at least the span
+  apart, with no test needed; then those who also qualify at each window;
+  the sets side by side in each step.
 
-Both are skipped, with the reason in the `Plots:` line, when no subject has
+They are skipped, with the reason in the `Plots:` line, when no subject has
 a test or no subject has two visits with a set.
 
 **In `data/`**, which already holds subject IDs, the measure adds:
@@ -1327,9 +1359,10 @@ a test or no subject has two visits with a set.
     match, find its `file_row` in your own file.
 * `measure_subjects.csv`: one row per described subject, in the timeline's
   order.
-  * `row` (the timeline's `row N`), `subject_id`, `group` (the largest set,
-    with the most scans, that the subject qualifies with at the main window,
-    or `none`), `visits` and
+  * `row` (the timeline's `row N`; `subjects.csv`'s `row` numbers the
+    subject timelines, in their own order), `subject_id`, `group` (the first
+    set the subject qualifies with at the main window, in the order
+    `t1_flair`, `t1`, then the other given sets; or `none`), `visits` and
     `tests`.
   * Per set: `<set>_visits`, `<set>_first_visit` (the earlier visit of every
     pair), `<set>_last_visit` and `<set>_first_to_last_days`.
@@ -1341,20 +1374,23 @@ a test or no subject has two visits with a set.
     `<set>_visits_2plus`; `<set>_w<days>` for every window of the
     sensitivity panel; `<set>_span_under_1y`, `_span_1_2y`, `_span_2_5y`
     and `_span_5y_plus`; `<set>_ge<years>y` (the first bar of each spans
-    panel) and `<set>_ge<years>y_w<days>`. Every bar of the two plots is
-    the sum of a flag column, apart from the funnel's first, which is the
-    number of rows.
+    figure) and `<set>_ge<years>y_w<days>`. Every bar of the measure's
+    figures is the sum of a flag column, apart from the funnel's first,
+    which is the number of rows.
 * `measure_timeline_p1.png` (one per page) and `measure_timeline.pdf` (every
   page): the timeline.
   * **Rows:** one per described subject, up to 150 a page, labelled
     `row N`, which is `measure_subjects.csv`'s `row`. They are grouped by
-    the largest set the subject qualifies with at the main window, then by
-    first visit.
-  * **Marks:** each visit is a circle in the colour of the largest given set
-    it has, or a hollow grey circle when it has a T1 or a FLAIR but no
-    given set; a visit with neither is not drawn. Each test is an open
-    diamond. For a qualifying subject, a line joins the earlier and the
-    later visit of its group's set, and the paired test is filled.
+    `group`, then by first visit. Every set that adds a modality is inside
+    `3D T1 + FLAIR`, so with it given the groups are `3D T1 + FLAIR`,
+    `3D T1` and no set; a row's label names the other sets the subject also
+    qualifies with (`+T2 +SWI`).
+  * **Marks:** each visit is a circle in the colour of the first set, in the
+    group order, that it has, or a hollow grey circle when it has a T1 or a
+    FLAIR but no given set; a visit with neither is not drawn. The legend
+    shows only the marks that can appear. Each test is an open diamond. For
+    a qualifying subject, a line joins the earlier and the later visit of
+    its group's set, and the paired test is filled.
   * **Dates:** it shows each subject's visits and tests at their calendar
     dates, so it stays with the project like the CSVs. It is drawn only
     when `data/` is written, and only with the `plots` extra and without

@@ -254,7 +254,9 @@ they are too.
 ## Summarizing the study
 
 `summarize` describes every converted visit, with plots: which modalities
-the visits have, scan quality, protocols, years and scanners (guide,
+the visits have, 3D or 2D, against six scan sets (3D T1, and 3D T1 + FLAIR
+with T2, SWI, DWI or QSM), scan quality, protocols, years, scanners, and
+each subject's visits and follow-up (guide,
 ["Summarizing the study"](guide.md#summarizing-the-study)). It needs no
 `select`, so run it after each `convert`. With `--output-root` it describes a
 `select` output folder instead, and with criteria it counts the subjects
@@ -728,6 +730,13 @@ usual commands: nothing is extracted, converted or published again, and
 * Summaries of the master data gain the `counted:` and `criteria:` lines,
   the subject timelines, and `row` in `data/subjects.csv`; a session that
   belongs to no visit is `not_identified` in `data/pipeline_sessions.csv`.
+* The scan sets are six (3D T1, and 3D T1 + FLAIR with T2, SWI, DWI or QSM),
+  in the summary, the plots, `--measure` (whose default is now all six) and
+  `data/` (four more `set_*` columns). The default modalities are T1, FLAIR,
+  T2, DWI, SWI and QSM. Visits per subject run to 10+, and follow-up from one
+  visit to 10+ years. `modalities_by_year` is gone; `combinations` is
+  `modality_combinations`; the measure's two plots are one per scan set and
+  one per minimum span. Scripts that read those tables need the new names.
 
 ## Upgrading to 0.10.0
 
