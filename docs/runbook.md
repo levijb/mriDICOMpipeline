@@ -296,6 +296,20 @@ The first run reads every converted session's DICOM headers, about as long
 as a first `select` (about 2 hours for 700 sessions). It fills `select`'s
 header cache as it goes, so later runs, and the next `select`, take minutes.
 
+To match an outside test to the visits, such as a cognitive score kept in a
+spreadsheet, save it as CSV and add `--measure` (guide,
+["Matching an outside measure"](guide.md#matching-an-outside-measure)):
+
+```bash
+sbatch --job-name=summarize --constraint=cpu2mem8a --cpus-per-task=1 --output=%x_%j.out \
+    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" summarize --project-root /path/to/study --measure /path/to/tests.csv --measure-subject-column "Subject ID" --measure-date-column "Visit Date" --measure-column Score --measure-name Score'
+```
+
+The file and the options are checked before any header is read, so a typo in
+a column name fails the job at once. The summary gains the measure's counts,
+`plots/` two more plots, and `data/` the matched tests and a timeline at
+calendar dates, which stay with the project like the other `data/` files.
+
 ## Choosing scans with select
 
 Run `select` on converted sessions, first without publishing:
