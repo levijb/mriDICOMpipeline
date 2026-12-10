@@ -43,10 +43,11 @@ def run_sentinel_project(base, converter):
     selected, bids_root = os.path.join(str(base), "Selected"), os.path.join(str(base), "BIDS")
     steps["select"] = project.run("select", "--output-root", selected, "--publish", "--extras").code
     steps["bids"] = project.run("select", "--output-root", bids_root, "--bids", "--publish").code
-    # cohort (0.9.0) with every path option absolute: none may reach its files (criteria.json records only that they
-    # were given).
-    result = project.run("cohort", "--output-root", selected, "--report-root", os.path.join(project.root, "Reports"))
-    steps["cohort"], steps["cohort_out"] = result.code, result.stdout
+    # summarize --output-root (0.12.0; cohort in 0.9.0-0.11.0) with criteria and every path option absolute: none may
+    # reach its files (criteria.json records only that they were given).
+    result = project.run("summarize", "--output-root", selected, "--report-root", os.path.join(project.root, "Reports"),
+                         "--min-visits", "1")
+    steps["selected"], steps["selected_out"] = result.code, result.stdout
     # summarize (0.10.0), with every root option absolute; its folder goes to the default Reports/summary/.
     result = project.run("summarize", "--report-root", os.path.join(project.root, "Reports"),
                          "--dicom-root", os.path.join(project.root, "DicomExtracted"),
@@ -107,12 +108,13 @@ def test_r4_prv_01_no_sentinel_in_new_outputs(sentinel_run):
     assert not hits, hits
 
 
-def test_cohort_summary_holds_no_identifier_and_no_cohort_file_a_path(sentinel_run):
-    """cohort's summary (stdout and summary.txt) holds counts only: none of the subject IDs or visit dates in
-    selection.csv, and neither the project nor the base folder. No file in the cohort folder, and not
-    selection_run.json, holds the base folder's path in any spelling."""
+def test_a_select_folders_summary_holds_no_identifier_and_no_file_a_path(sentinel_run):
+    """The summary of a select folder (summarize --output-root, the cohort command until 0.11.0), on stdout and in
+    summary.txt, holds counts only: none of the subject IDs or visit dates in selection.csv, and neither the project
+    nor the base folder. No file in its folder, data/ included, and not selection_run.json, holds the base folder's
+    path in any spelling."""
     project, selected, _bids_root, steps = sentinel_run
-    assert steps["cohort"] == 0, steps["cohort_out"][-2000:]
+    assert steps["selected"] == 0, steps["selected_out"][-2000:]
     with open(os.path.join(selected, "selection.csv"), newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert rows
@@ -124,15 +126,15 @@ def test_cohort_summary_holds_no_identifier_and_no_cohort_file_a_path(sentinel_r
     paths = set()
     for root in (project.root, base):
         paths |= {root, root.replace(os.sep, "/"), root.replace("\\", "\\\\")}
-    folders = os.listdir(os.path.join(selected, "cohort"))
+    folders = os.listdir(os.path.join(selected, "summary"))
     assert len(folders) == 1, folders
-    folder = os.path.join(selected, "cohort", folders[0])
+    folder = os.path.join(selected, "summary", folders[0])
     with open(os.path.join(folder, "summary.txt"), encoding="utf-8") as f:
         summary = f.read()
-    for text in (steps["cohort_out"], summary):
+    for text in (steps["selected_out"], summary):
         found = sorted(n for n in needles | paths if n in text)
         assert not found, found
-    # Every file of the folder, its plots and tables (0.10.0) too, and selection_run.json.
+    # Every file of the folder, its plots, tables and data/ too, and selection_run.json.
     files = [os.path.join(d, name) for d, _dirs, names in os.walk(folder) for name in names]
     for path in files + [os.path.join(selected, "selection_run.json")]:
         with open(path, "rb") as f:
@@ -156,10 +158,11 @@ def _identifiers(selected, project):
 
 
 def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
-    """summarize and cohort (0.10.0), run again in this process with every root option absolute: the text of every
-    artist of every figure, collected before it is saved (titles, tick labels, legends, annotations), and every
-    table, summary.txt, criteria.json and the console text hold no subject ID, no visit date and no path. The IDs
-    and dates are in summarize's data/ (0.10.1), which holds no path of the project either."""
+    """summarize, on the master data and (0.12.0) on a select folder with criteria, run again in this process with
+    every root option absolute: the text of every artist of every figure, collected before it is saved (titles, tick
+    labels, legends, annotations), and every table, summary.txt, criteria.json and the console text hold no subject
+    ID, no visit date and no path. The IDs and dates are in data/ (0.10.1) only, which holds no path of the project
+    either."""
     pytest.importorskip("matplotlib")
     from matplotlib.text import Text
     from mri_dicom_pipeline import runner
@@ -175,27 +178,27 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     monkeypatch.setattr(style, "save_png", lambda fig, path: (collect(fig), png(fig, path)))
     monkeypatch.setattr(style, "save_pdf", lambda figures, path: ([collect(f) for f in figures], pdf(figures, path)))
     reports = os.path.join(project.root, "Reports")
-    summaries, cohorts = os.path.join(os.path.dirname(project.root), "summaries"), os.path.join(selected, "cohort")
+    summaries, selected_summaries = os.path.join(os.path.dirname(project.root), "summaries"), \
+        os.path.join(selected, "summary")
     capsys.readouterr()
     assert runner.main("summarize", ["--project-root", project.root, "--report-root", reports,
                                      "--dicom-root", os.path.join(project.root, "DicomExtracted"),
                                      "--nifti-root", os.path.join(project.root, "Niftis"),
                                      "--summary-root", summaries, "--modalities", "all"]) == 0
-    before = set(os.listdir(cohorts))
-    assert runner.main("cohort", ["--project-root", project.root, "--output-root", selected, "--report-root", reports,
-                                  "--require", "T1"]) == 0
+    before = set(os.listdir(selected_summaries))
+    assert runner.main("summarize", ["--project-root", project.root, "--output-root", selected, "--report-root",
+                                     reports, "--require", "T1", "--min-visits", "1"]) == 0
     out = capsys.readouterr().out
     assert len(texts) > 100, len(texts)  # every plot drew
     summary = os.path.join(summaries, os.listdir(summaries)[0])
-    cohort_folders = [os.path.join(cohorts, name) for name in set(os.listdir(cohorts)) - before]
-    # Where IDs are allowed: summarize's data/ (0.10.1), and cohort's subjects.csv, visits.csv and cohort_subjects.csv.
+    selected_folders = [os.path.join(selected_summaries, name) for name in set(os.listdir(selected_summaries)) - before]
+    assert len(selected_folders) == 1
+    # Where IDs are allowed: data/ (0.10.1), on both data sets.
     data = os.path.join(summary, "data")
-    files = [os.path.join(d, f) for d, _dirs, names in os.walk(summary) for f in names
-             if f.endswith((".csv", ".txt", ".json")) and d != data]
-    files += [os.path.join(d, f) for folder in cohort_folders for d, _dirs, names in os.walk(folder) for f in names
-              if f.endswith((".csv", ".txt", ".json")) and f not in ("subjects.csv", "visits.csv",
-                                                                      "cohort_subjects.csv")]
+    files = [os.path.join(d, f) for folder in [summary] + selected_folders for d, _dirs, names in os.walk(folder)
+             for f in names if f.endswith((".csv", ".txt", ".json")) and os.path.basename(d) != "data"]
     assert any(f.endswith(os.path.join("tables", "funnel.csv")) for f in files)
+    assert any(f.endswith(os.path.join("tables", "chain_quality.csv")) for f in files)
     assert any(f.endswith(os.path.join("tables", "scan_sets.csv")) for f in files)
     corpus = {"console": out, "figures": "\n".join(texts)}
     for path in files:
@@ -265,7 +268,8 @@ def test_measure_values_ids_dates_and_file_name_stay_in_data(sentinel_run, monke
     data = os.path.join(summary, "data")
     assert "measure_timeline.pdf" in os.listdir(data)
     for sub in ("plots", "tables"):
-        assert not [n for n in os.listdir(os.path.join(summary, sub)) if "timeline" in n], sub
+        # The subject timelines (0.12.0) are in plots/; the measure timeline, which shows dates, never is.
+        assert not [n for n in os.listdir(os.path.join(summary, sub)) if n.startswith("measure_timeline")], sub
     corpus = {"console": captured.out + captured.err,
               "figures": "\n".join(t for where, texts in saved if os.path.normpath(where) != os.path.normpath(data)
                                    for t in texts)}

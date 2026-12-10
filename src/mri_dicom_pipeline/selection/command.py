@@ -44,7 +44,8 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # summarize command reads what select reads and fills its header cache through select's own function, and the plots
 # read select's reports; the steps moved out of _run (visits_in_state, read_visit, merge_visit, analyze_visit) are
 # unchanged; and so does 0.10.1, which changes only how the plots and the summary text show what was counted, and
-# 0.11.0, which adds summarize --measure and changes nothing select reads or writes.
+# 0.11.0, which adds summarize --measure and changes nothing select reads or writes, and 0.12.0, which folds cohort
+# into summarize: it reads select's reports as cohort did and writes summary/ beside them, which .bidsignore lists.
 SELECTION_RELEASE = "0.6.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
@@ -64,8 +65,8 @@ VOLUME_FIELDS = [
     "contrast_evidence", "desc_tokens", "manufacturer", "model", "field_t", "software", "variant",
     "has_acq_matrix", "has_phase_dir", "has_image_type_text", "warnings"]
 CHANGE_FIELDS = ("manufacturer", "model", "field_t", "family", "mr_acq")
-# How the run that wrote selection.csv ran, for the cohort command (0.9.0). Written after selection.csv, never read
-# back by select.
+# How the run that wrote selection.csv ran, for the cohort command (0.9.0; summarize --output-root since 0.12.0).
+# Written after selection.csv, never read back by select.
 RUN_RECORD = "selection_run.json"
 RUN_RECORD_FORMAT = 1
 # Header times are seconds after each session's first scan. In a visit, each later session's times and
@@ -965,8 +966,8 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
             try:
                 fsutil.atomic_json(cfg.output / RUN_RECORD, record, indent=1)
             except OSError as e:
-                logger.error("Could not write %s: %s; cohort will warn that it does not match selection.csv",
-                             cfg.output / RUN_RECORD, e)
+                logger.error("Could not write %s: %s; summarize --output-root will warn that it does not match "
+                             "selection.csv", cfg.output / RUN_RECORD, e)
                 counts["refused"] += 1
     terminated, interrupted = stopper.signum == signal.SIGTERM, stopper.signum is not None
     issues = review or blocking_not_ready or counts["refused"]

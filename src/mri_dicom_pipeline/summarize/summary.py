@@ -1,14 +1,30 @@
 """The words of the summarize command's summary (0.10.0): counts only, never a subject ID, a visit date or a path,
-so the owner can share it. ASCII only, as cohort's summary.
+so the owner can share it. ASCII only, so it prints the same in a console, a redirected Windows console and a Slurm
+log.
+
+Since 0.12.0 it describes either data set. The master data's blocks are 0.10.1's; a select folder's add the cohort
+command's Availability block and drop the pipeline status; with criteria, both end with the Result block. The
+header's counted line says what was counted.
 """
 
 from __future__ import annotations
 
 import textwrap
 
-from ..describe import (LABEL, QUALITY_BINS, SPAN_LABELS, VISIT_BINS, bins_items, bins_text, join_words, line,
-                        number, plural, ranked_items, share_text, wrap_items)
-from ..plots.tables import SCAN_SETS, measure_rule, units_text
+from ..describe import (FOLLOW_LABELS, LABEL, MODALITY_ORDER, QUALITY_BINS, SPAN_LABELS, VISIT_BINS, bins_items,
+                        bins_text, join_words, line, number, plural, ranked_items, share_text, wrap_items)
+from ..plots.tables import SCAN_SETS, SET_NAMES, measure_rule, units_text
+
+MASTER_COUNTED = "counted: master data: every converted visit and every acquisition; each visit's best scan for quality"
+DERIVATIVE_COUNTED = "counted: a select folder: the scans select chose or kept, one per modality and visit; pending " \
+                     "reviews apart"
+STATUS_WORDS = (("qualifying", "qualifying"), ("pending", "pending review"), ("not_qualifying", "not qualifying"),
+                ("not_ready", "not ready"), ("excluded", "excluded"))
+MASTER_STATUS_WORDS = (("qualifying", "qualifying"), ("not_qualifying", "not qualifying"))
+FAIL_WORDS = (("too_few_visits", "too few visits"), ("intervals", "intervals"), ("span", "span"),
+              ("no_qualifying_visit", "no qualifying visit"))
+OUTCOME_ORDER = ("selected", "selected_fallback", "kept_all", "review_required", "no_eligible_candidate", "missing",
+                 "session_excluded")
 
 REASON_WORDS = {"not_converted": "waiting for a conversion", "output_modified": "output modified",
                 "needs_conversion": "needing a new conversion", "extraction_invalid": "extraction changed",
@@ -31,12 +47,17 @@ def _prose(label, text):
     return [line(label, lines[0])] + [" " * (LABEL + 2) + rest for rest in lines[1:]]
 
 
-def modalities_line(listed, source, localizer_named):
+def modalities_line(listed, source, localizer_named, left_out=()):
+    """left_out (a select folder, 0.12.0): the modalities asked for that select did not list."""
     words = join_words(listed) if listed else "none present"
+    note = f"; {join_words(left_out)} left out: select did not list {'it' if len(left_out) == 1 else 'them'}" \
+        if left_out else ""
     if source == "default":
-        return f"modalities: {words} (default; --modalities all for every modality)"
+        return f"modalities: {words} (default; --modalities all for every modality{note})"
     if source == "option":
-        return f"modalities: {words} (--modalities)"
+        return f"modalities: {words} (--modalities{note})"
+    if source == "required":
+        return f"modalities: {words} (the required modalities{note})"
     tail = "" if localizer_named else "; LOCALIZER left out unless named"
     return f"modalities: every modality present: {words} (--modalities all{tail})"
 
@@ -64,7 +85,38 @@ def _status(f):
     return out
 
 
-def _modality(m, facts, n_visits):
+def _availability(f):
+    """A select folder's Availability block (the cohort command's, 0.9.0): every listed modality's outcomes over the
+    evaluated visits, then the visits not ready and, with dates, those outside them."""
+    a = f["availability"]
+    out = ["", f"Availability, {a['evaluated']} evaluated visits"]
+    out += [line(role, ", ".join(f"{c[o]} {o}" for o in OUTCOME_ORDER if c.get(o))) for role, c in a["roles"]]
+    if not a["roles"]:
+        out.append(line("(none)", ""))
+    out.append(line("not ready", f"{plural(a['not_ready'], 'visit')} (source_not_ready)"))
+    if a["outside"] is not None:
+        visits, subjects = a["outside"]
+        out.append(line("outside dates", f"{plural(visits, 'visit')}; {plural(subjects, 'subject')} with no visit "
+                                         "inside the dates"))
+    return out
+
+
+def _result(r, master):
+    """The Result block (the cohort command's): the visits by status, the subjects, why the others don't qualify, and
+    the chain spans. The master data has nothing pending: no after-review words."""
+    status, fail = r["status"], r["fail"]
+    words = MASTER_STATUS_WORDS if master else STATUS_WORDS
+    out = ["", "Result", line("visits", ", ".join(f"{status.get(k, 0)} {w}" for k, w in words))]
+    subjects = f"{r['with_qualifying']} with a qualifying visit; {r['now']} qualify now"
+    if not master:
+        subjects += f"; up to {r['after']} could qualify after review ({r['after'] - r['now']} more)"
+    out += [line("subjects", subjects),
+            line("not now", f"{sum(fail.values())}: " + ", ".join(f"{w} {fail.get(k, 0)}" for k, w in FAIL_WORDS)),
+            *_wrapped("chain span", bins_items(r["chain_span"], FOLLOW_LABELS))]
+    return out
+
+
+def _modality(m, facts, n_visits, chosen=False, has_family=True):
     n = facts["visits"]
     share = f" ({share_text(n, n_visits)})" if n_visits else ""
     if not n:
@@ -76,23 +128,29 @@ def _modality(m, facts, n_visits):
     rest = sum(families[k] for k in ordered[FAMILIES:])
     if rest:
         shown.append(f"other {share_text(rest, total)}")
-    shown[0] = f"{units_text(total, m)}: {shown[0]}"  # the total stays with the first family
+    shown[0] = f"{units_text(total, m, chosen)}: {shown[0]}"  # the total stays with the first family
+    protocols = _wrapped("protocols", shown) if has_family else [line("protocols", "no family column in selection.csv")]
     return ["", f"{m}, {plural(n, 'visit')}{share}",
             line("quality", bins_text(facts["quality"], QUALITY_BINS)),
             *_wrapped("field strength", ranked_items(facts["field"])),
             *_wrapped("manufacturer", ranked_items(facts["maker"])),
-            *_wrapped("protocols", shown)]
+            *protocols]
 
 
-def _scan_set(name, facts, n_subjects):
-    """A scan set's block (0.10.1): its subjects and visits, then the bins over its subjects."""
+def _scan_set(key, facts, n_subjects, skipped=""):
+    """A scan set's block (0.10.1; six sets since 0.12.0): its subjects and visits, then the bins over its subjects
+    (visits 1 to 9 and 10+; first to last, one visit, then yearly to 10+ y). skipped (a select folder): why the set is
+    not counted, in one line."""
+    name = SET_NAMES[key]
+    if skipped:
+        return ["", f"{name} at one visit: skipped ({skipped})"]
     share = f" ({share_text(facts['subjects'], n_subjects)})" if n_subjects else ""
     out = ["", f"{name} at one visit, {facts['subjects']} of {plural(n_subjects, 'subject')}{share}, "
                f"{plural(facts['visits'], 'visit')}",
-           line("scans", next(words for set_name, _, words in SCAN_SETS if set_name == name))]
+           line("scans", next(words for set_key, _, _, words in SCAN_SETS if set_key == key))]
     if facts["subjects"]:
         out += [*_wrapped("visits each", bins_items(facts["visits_each"], VISIT_BINS)),
-                *_wrapped("first to last", bins_items(facts["first_to_last"], SPAN_LABELS))]
+                *_wrapped("first to last", bins_items(facts["first_to_last"], FOLLOW_LABELS))]
     return out
 
 
@@ -119,6 +177,9 @@ def _measure(f):
                                "no test"]),
            *_prose("rule", measure_rule(s).replace(f"within {s['main']} days", "within the window", 1)),
            line("windows", f"{windows}; minimum spans {spans}")]
+    if s.get("left_out"):  # a select folder only (0.12.0)
+        out += _wrapped("sets", [f"{name} left out (select did not list {join_words(missing)})"
+                                 for name, missing in s["left_out"]])
     for c in m["sets"]:
         qualify = c["windows"][s["main"]]
         funnel = [plural(c["subjects"], "subject"), f"{c['visits_1plus']} with 1+ visits with the scans",
@@ -140,21 +201,35 @@ def _measure(f):
 
 
 def render(f):
-    """The summary text from what summarize counted (summarize.run)."""
+    """The summary text from what summarize counted (summarize.run). f["kind"] is master (the default) or derivative."""
     c = f["counts"]
-    out = [f"mri-dicom-pipeline summarize {f['version']}", f"scope: {f['scope']}", f["modalities"]]
-    out += _status(f)
+    master = f.get("kind", "master") == "master"
+    chosen = not master
+    out = list(f.get("warnings", ()))
+    out += [f"mri-dicom-pipeline summarize {f['version']}", MASTER_COUNTED if master else DERIVATIVE_COUNTED,
+            f"scope: {f['scope']}"]
+    if not master:
+        out += [f"selection.csv: {f['written']}; {plural(f['n_subjects_file'], 'subject')}, "
+                f"{plural(f['n_visits_file'], 'visit')}", f"since select: {f['since']}", f"select: {f['select']}"]
+    out += [f["modalities"], f["criteria_line"]]
+    out += _status(f) if master else _availability(f)
     out += ["", f"Visits, {c['visits']} of {plural(c['subjects'], 'subject')}"]
     if c["visits"]:
-        out += [line("visits each", bins_text(c["visits_each"], VISIT_BINS)),
-                line("first to last", bins_text(c["first_to_last"], SPAN_LABELS)),
-                *_wrapped("by year", [f"{y} {c['by_year'][y]}" for y in sorted(c["by_year"])])]
+        labels = (("0",) if c["visits_each"].get("0") else ()) + VISIT_BINS
+        present = [f"{m} {c['presence'][m]}" for m in MODALITY_ORDER if c["presence"].get(m)]
+        out += [*_wrapped("visits each", bins_items(c["visits_each"], labels)),
+                *_wrapped("first to last", bins_items(c["first_to_last"], FOLLOW_LABELS)),
+                *_wrapped("by year", [f"{y} {c['by_year'][y]}" for y in sorted(c["by_year"])]),
+                *_wrapped("modalities", present or ["none"])]
     for m, facts in c["modalities"]:
-        out += _modality(m, facts, c["visits"])
-    for name, facts in c["scan_sets"]:
-        out += _scan_set(name, facts, c["subjects"])
+        out += _modality(m, facts, c["visits"], chosen, f.get("has_family", True))
+    skipped = f.get("skipped_sets") or {}
+    for key, facts in c["scan_sets"]:
+        out += _scan_set(key, facts, c["subjects"], skipped.get(key, ""))
     if "measure" in f:
         out += _measure(f["measure"])
     out += ["", "Scanners", *_wrapped("visits", ranked_items(c["scanners"]))]
+    if f.get("result"):
+        out += _result(f["result"], master)
     out += [""] + f["ending"]
     return "\n".join(out)

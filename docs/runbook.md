@@ -254,9 +254,13 @@ they are too.
 ## Summarizing the study
 
 `summarize` describes every converted visit, with plots: which modalities
-the visits have, scan quality, protocols, years and scanners (guide,
+the visits have, 3D or 2D, against six scan sets (3D T1, and 3D T1 + FLAIR
+with T2, SWI, DWI or QSM), scan quality, protocols, years, scanners, and
+each subject's visits and follow-up (guide,
 ["Summarizing the study"](guide.md#summarizing-the-study)). It needs no
-`select`, so run it after each `convert`.
+`select`, so run it after each `convert`. With `--output-root` it describes a
+`select` output folder instead, and with criteria it counts the subjects
+with enough qualifying visits across time (below).
 
 The plots need matplotlib, the `plots` extra. Install it once in the
 environment, from the clone, while no job runs:
@@ -309,6 +313,64 @@ The file and the options are checked before any header is read, so a typo in
 a column name fails the job at once. The summary gains the measure's counts,
 `plots/` two more plots, and `data/` the matched tests and a timeline at
 calendar dates, which stay with the project like the other `data/` files.
+
+### A select folder, with criteria across visits
+
+To find out how many subjects meet criteria across time before publishing or
+moving data (for example two 3D T1 visits 9 to 15 months apart), run `select`
+without `--publish` into a folder of its own, then `summarize --output-root`
+on it with the criteria (guide,
+["Criteria across visits"](guide.md#criteria-across-visits)). Both are light
+one-CPU jobs. `select` exits 2 while choices wait for review, so `summarize`
+waits with `afterany`:
+
+```bash
+jid=$(sbatch --parsable --job-name=explore_select --constraint=cpu2mem8a --cpus-per-task=1 \
+    --output=%x_%j.out \
+    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" select --project-root /path/to/study --output-root /path/to/explore_t1_3d --modalities T1 --3d-only --max-voxel-mm 1.2')
+sbatch --job-name=explore_summarize --constraint=cpu2mem8a --cpus-per-task=1 --output=%x_%j.out \
+    --dependency=afterany:${jid%%;*} \
+    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" summarize --project-root /path/to/study --output-root /path/to/explore_t1_3d --require T1 --min-visits 2 --min-interval 9m --max-interval 15m'
+```
+
+The same works on a `select` folder you keep, such as the study's
+derivative: give it as `--output-root`. The run reads only that folder's
+reports, takes no lock and writes no history row, so it never waits for or
+blocks a `select` run.
+
+The summary is in `explore_summarize_<job id>.out`, and in
+`/path/to/explore_t1_3d/summary/<date_time>/`. Its first lines say what was
+counted: the scans `select` chose, with pending reviews apart. Its
+`summary.txt`, `plots/` and `tables/` hold counts only, so they can be
+shared; its `data/` holds subject IDs and visit dates, and with criteria
+`qualifying_subjects.csv`, the subject list. Change the criteria and run it
+again as often as needed (it takes seconds); change the `select` options in
+a new output folder. To publish the subjects who qualify, run the command on
+the summary's last line, with its placeholders filled in, as a third job:
+
+```bash
+sbatch --job-name=publish_selected --constraint=cpu2mem8a --cpus-per-task=1 --output=%x_%j.out \
+    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" select --publish --project-root /path/to/study --output-root /path/to/final --modalities T1 --3d-only --max-voxel-mm 1.2 --complete-only --subjects /path/to/explore_t1_3d/summary/<date_time>/data/qualifying_subjects.csv'
+```
+
+The plots (the `plots` extra, above) gain the criteria's: the subject
+timelines show each subject's qualifying chain, and the overview, the funnel
+of the criteria, how many subjects qualify as the minimum span grows, the
+gaps between qualifying visits and the plots of the chain visits are added.
+`--modalities` picks the timeline cells (the first 4), and `--no-plots` draws
+nothing.
+
+This publishes every qualifying visit of the listed subjects, not only the
+visits of each subject's chain. If the summary warns that `selection.csv` may
+be out of date (after `prepare`, `convert` or `review --apply`), run the
+`select` job again first. The `summary/` folders hold subject IDs and dates
+in their `data/`; delete the ones you no longer need.
+
+On the master data, the same criteria count acquisitions, not chosen scans
+(`summarize --require T1,FLAIR --min-visits 2`, in the job above): a quick
+first look before any `select`. Its subject list can be published the same
+way, but `select` still chooses each scan, so check the counts on the
+`select` folder first.
 
 ## Choosing scans with select
 
@@ -599,51 +661,6 @@ mri-dicom-pipeline select --bids --publish --bids-contrast-agent gadolinium
 * Write app outputs outside the root or under `BIDS/derivatives/`, which
   `select` never touches.
 
-### Exploring a cohort
-
-To find out how many subjects meet criteria across time before publishing or
-moving data (for example two 3D T1 visits 9 to 15 months apart), run `select`
-without `--publish` into a folder of its own, then `cohort` on it. Both are
-light one-CPU jobs. `sbatch --wrap` runs under `/bin/sh`, which has no
-`source`, so call the program by its path in the environment; `select` exits
-2 while choices wait for review, so `cohort` waits with `afterany`:
-
-```bash
-jid=$(sbatch --parsable --job-name=explore_select --constraint=cpu2mem8a --cpus-per-task=1 \
-    --output=%x_%j.out \
-    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" select --project-root /path/to/study --output-root /path/to/explore_t1_3d --modalities T1 --3d-only --max-voxel-mm 1.2')
-sbatch --job-name=explore_cohort --constraint=cpu2mem8a --cpus-per-task=1 --output=%x_%j.out \
-    --dependency=afterany:${jid%%;*} \
-    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" cohort --project-root /path/to/study --output-root /path/to/explore_t1_3d --min-visits 2 --min-interval 9m --max-interval 15m'
-```
-
-The summary is in `explore_cohort_<job id>.out`, and in
-`/path/to/explore_t1_3d/cohort/<date_time>/summary.txt`. It holds counts
-only, so it can be shared. Change the `cohort` options and run it again as
-often as needed (it takes seconds); change the `select` options in a new
-output folder. To publish the cohort, run the command on the summary's last
-line, with its placeholders filled in, as a third job:
-
-```bash
-sbatch --job-name=publish_cohort --constraint=cpu2mem8a --cpus-per-task=1 --output=%x_%j.out \
-    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" select --publish --project-root /path/to/study --output-root /path/to/final --modalities T1 --3d-only --max-voxel-mm 1.2 --complete-only --subjects /path/to/explore_t1_3d/cohort/<date_time>/cohort_subjects.csv'
-```
-
-With the `plots` extra installed (see "Summarizing the study"), each
-`cohort` run also writes its plots to `cohort/<date_time>/plots/`: the
-subject timelines (`timelines.pdf`, 30 subjects a page, each labelled by its
-row in `subjects.csv`), an overview of every subject, the funnel of the
-criteria, how many subjects qualify as the minimum span grows, the gaps
-between visits, and `summarize`'s plots over the chosen scans. Their numbers
-are in `tables/`; plots and tables hold counts only. `--plot-modalities`
-picks the timeline cells (at most 4), and `--no-plots` draws nothing.
-
-This publishes every qualifying visit of the listed subjects, not only the
-visits of each subject's chain. If the summary warns that `selection.csv` may
-be out of date (after `prepare`, `convert` or `review --apply`), run the
-`select` job again first. `cohort/` folders hold subject IDs and dates in
-their CSVs; delete the ones you no longer need.
-
 ## Explicit reconversion
 
 A complete session is never reconverted automatically. To reconvert one, for
@@ -690,6 +707,37 @@ published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
 
+## Upgrading to 0.12.0
+
+0.12.0 folds `cohort` into `summarize`: `summarize --output-root DIR`
+describes a `select` output folder, and the criteria options (`--require`,
+`--min-visits`, `--min-interval`, `--max-interval`, `--min-span`) work on it
+and on the master data (see "Summarizing the study"). Install it and run the
+usual commands: nothing is extracted, converted or published again, and
+`select --publish` reports every visit `unchanged` (`selector_version` stays
+`0.6.0+rules5`). The header cache is unchanged, so `summarize` stays warm.
+
+* A job that runs `cohort` exits 2 with one line naming its replacement:
+  change `cohort --output-root DIR` to `summarize --output-root DIR`, keeping
+  the criteria. With no criteria at all, add `--min-visits 1` to get
+  `cohort`'s result block. `--plot-modalities` is now `--modalities`.
+* Its folder is `DIR/summary/<date_time>/`, not `DIR/cohort/<date_time>/`.
+  The subject list is `data/qualifying_subjects.csv` (was
+  `cohort_subjects.csv`), and `subjects.csv` and `visits.csv` moved into
+  `data/`. Delete old `cohort/` folders when you no longer need them.
+* A BIDS root's `.bidsignore` gains one line, `summary/`, at the next
+  `--publish`.
+* Summaries of the master data gain the `counted:` and `criteria:` lines,
+  the subject timelines, and `row` in `data/subjects.csv`; a session that
+  belongs to no visit is `not_identified` in `data/pipeline_sessions.csv`.
+* The scan sets are six (3D T1, and 3D T1 + FLAIR with T2, SWI, DWI or QSM),
+  in the summary, the plots, `--measure` (whose default is now all six) and
+  `data/` (four more `set_*` columns). The default modalities are T1, FLAIR,
+  T2, DWI, SWI and QSM. Visits per subject run to 10+, and follow-up from one
+  visit to 10+ years. `modalities_by_year` is gone; `combinations` is
+  `modality_combinations`; the measure's two plots are one per scan set and
+  one per minimum span. Scripts that read those tables need the new names.
+
 ## Upgrading to 0.10.0
 
 0.10.0 adds the `summarize` command and the plots of `summarize` and
@@ -702,10 +750,11 @@ converted since. `cohort` reads a `selection.csv` written by 0.8.0 or 0.9.0.
 
 ## Upgrading to 0.9.0
 
-0.9.0 adds the `cohort` command (see "Exploring a cohort"). Install it and
-run the usual commands: nothing is extracted, converted or published again,
-and `select --publish` reports every visit `unchanged` (`selector_version`
-stays `0.6.0+rules5`). Each `select` run now also writes
+0.9.0 adds the `cohort` command (`summarize --output-root` since 0.12.0, see
+"Summarizing the study"). Install it and run the usual commands: nothing is
+extracted, converted or published again, and `select --publish` reports every
+visit `unchanged` (`selector_version` stays `0.6.0+rules5`). Each `select` run
+now also writes
 `selection_run.json` beside `selection.csv`. `cohort` on a `selection.csv`
 written by 0.8.0 or older works, with a warning that the run record is
 missing. A BIDS root's `.bidsignore` gains two lines, `selection_run.json`

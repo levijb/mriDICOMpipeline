@@ -2,14 +2,16 @@
 
 The drawing code (draw.py) reads only a plot's table rows, so each tables/<name>.csv holds exactly the numbers its
 plot draws. Nothing here holds a subject ID, a visit date or a path: calendar time is the year, time across a
-subject's visits is years since the first or a gap in months, and a subject in cohort's plots is its row number in
-subjects.csv.
+subject's visits is years since the first or a gap in months, and a subject in the timelines and the overview is its
+row number in data/subjects.csv.
 
-The study plots (summarize's, and cohort's plots of the chosen scans) take visit records:
+The study plots (summarize's, over the master data or a select folder, and the plots of the chain visits) take visit
+records:
     {"subject": an internal key, "day": a day number, "year": int, "scanner": a describe.scanner_label,
      "modalities": {modality: [unit, ...]}}, unit = {"quality": a describe.QUALITY_BINS bin, "family": str}, and in
-    summarize's records also "acq": the acquisition type (2D, 3D or ""), which the scan sets read. summarize's records
-    carry more keys for its data/ files (summarize.data); no plot reads them.
+    summarize's records also "acq": the acquisition type (2D, 3D or ""), which the scan sets read. On a select folder
+    (0.12.0) a unit is a chosen or kept scan (summarize.derivative). The records carry more keys for summarize's data/
+    files (summarize.data); no plot reads them.
 """
 
 from __future__ import annotations
@@ -18,13 +20,12 @@ from collections import Counter
 from dataclasses import dataclass, field
 import math
 
-from ..describe import (QUALITY_BINS, SPAN_LABELS, VISIT_BINS, best_quality, join_words, number, plural, share_text,
-                        span_bin, visits_bin)
-from ..selection import identity
+from ..describe import (FOLLOW_LABELS, QUALITY_BINS, SPAN_LABELS, VISIT_BINS, best_quality, follow_bin, join_words,
+                        number, plural, share_text, visits_bin)
+from ..selection import identity, rules
 
 MONTH_DAYS = 30.4375
 YEAR_DAYS = 365.25
-TOP_COMBINATIONS = 8
 TOP_FAMILIES = 5
 TOP_SCANNERS = 4
 GAP_FOLD_MONTHS = 120
@@ -60,26 +61,26 @@ def subtitle(head, text):
     return "\n".join(list(head) + [text])
 
 
-def unit_word(modality, cohort=False):
+def unit_word(modality, chosen=False):
     """What a modality's units are: select's candidates (acquisitions) for the ranked roles, volumes for the maps and
-    kept roles; chosen scans in cohort's plots."""
-    if cohort:
+    kept roles; chosen scans on a select folder."""
+    if chosen:
         return "chosen scans"
     return "volumes" if modality in identity.DERIVED_ROLES | identity.KEPT_ROLES else "acquisitions"
 
 
-def units_text(n, modality, cohort=False):
+def units_text(n, modality, chosen=False):
     """'812 acquisitions', '1 volume', '3 chosen scans'."""
-    word = unit_word(modality, cohort)
+    word = unit_word(modality, chosen)
     return f"{n} {word[:-1] if n == 1 else word}"
 
 
-def _totals(counts, cohort):
+def _totals(counts, chosen):
     """'812 T1 and 701 FLAIR acquisitions', or each with its word when the words differ."""
-    words = {unit_word(m, cohort) for m, _ in counts}
+    words = {unit_word(m, chosen) for m, _ in counts}
     if len(words) == 1 and sum(n for _, n in counts) > 1:
         return join_words([f"{n} {m}" for m, n in counts]) + f" {words.pop()}"
-    return join_words([f"{n} {m} {units_text(n, m, cohort).split(' ', 1)[1]}" for m, n in counts])
+    return join_words([f"{n} {m} {units_text(n, m, chosen).split(' ', 1)[1]}" for m, n in counts])
 
 
 # ---- the study plots ----------------------------------------------------------------------------------------------
@@ -89,37 +90,109 @@ def year_range(visits):
     return list(range(min(found), max(found) + 1)) if found else []
 
 
-def modalities_by_year(visits, listed, head, scope, name="modalities_by_year",
-                       title="Which modalities the visits have, by year",
-                       lead="share of visits each year with at least one acquisition of the modality"):
-    per_year = Counter(v["year"] for v in visits)
-    rows = []
-    for m in listed:
-        having = Counter(v["year"] for v in visits if v["modalities"].get(m))
-        for y in year_range(visits):
-            n = per_year[y]
-            rows.append({"modality": m, "year": y, "visits": n, "with_modality": having[y],
-                         "percent": percent(having[y], n) if n else ""})
-    return Plot(name, "years", "modalities by year", title, subtitle(head, f"{lead} · {scope}"),
-                ["modality", "year", "visits", "with_modality", "percent"], rows, "" if visits else "no visit")
+# The scan sets (0.10.1; six since 0.12.0), in this order everywhere: (key, name, the modalities besides a 3D T1, what
+# the scans may be). A visit has a set when that one visit has a 3D acquisition of T1 (pre-contrast: identity splits
+# off T1_POST) and an acquisition, 2D or 3D, of every other modality of the set (an SWI phase-only acquisition is no
+# SWI unit). The sets that add a modality to 3D T1 + FLAIR are each inside it, and not inside each other.
+SCAN_SETS = (("t1", "3D T1", (), "T1 3D"),
+             ("t1_flair", "3D T1 + FLAIR", ("FLAIR",), "T1 3D; FLAIR 2D or 3D"),
+             ("t1_flair_t2", "3D T1 + FLAIR + T2", ("FLAIR", "T2"), "T1 3D; FLAIR and T2 2D or 3D"),
+             ("t1_flair_swi", "3D T1 + FLAIR + SWI", ("FLAIR", "SWI"), "T1 3D; FLAIR and SWI 2D or 3D"),
+             ("t1_flair_dwi", "3D T1 + FLAIR + DWI", ("FLAIR", "DWI"), "T1 3D; FLAIR 2D or 3D; DWI"),
+             ("t1_flair_qsm", "3D T1 + FLAIR + QSM", ("FLAIR", "QSM"), "T1 3D; FLAIR and QSM 2D or 3D"))
+SET_NAMES = {key: name for key, name, _, _ in SCAN_SETS}
+# summarize --measure's sets (0.11.0) are the same six: (key, name, the modalities besides a 3D T1).
+MEASURE_SETS = tuple((key, name, others) for key, name, others, _ in SCAN_SETS)
+MEASURE_SET_NAMES = SET_NAMES
+THREE_D = frozenset(rules.THREE_D_ROLES)
 
 
-def combinations(visits, listed, head, scope, every=False, name="combinations",
-                 title="Modality combinations per visit"):
-    counts = Counter("+".join(m for m in listed if v["modalities"].get(m)) or "none" for v in visits)
-    ordered = sorted(counts, key=lambda c: (-counts[c], c))
-    rows = [{"combination": c, "visits": counts[c], "combinations": ""} for c in ordered[:TOP_COMBINATIONS]]
-    rows.append({"combination": "total", "visits": len(visits), "combinations": len(counts)})
-    what = (f"the {len(listed)} modalities present" if every else
-            join_words(listed) if len(listed) <= 4 else f"the {len(listed)} modalities listed")
-    if len(counts) > TOP_COMBINATIONS:
-        lead = f"the {TOP_COMBINATIONS} most common of {len(counts)} combinations of {what}"
-    elif len(counts) == 1:
-        lead = f"the one combination of {what} in these visits"
-    else:
-        lead = f"the {len(counts)} combinations of {what} in these visits"
-    return Plot(name, "combinations", "modality combinations", title, subtitle(head, f"{lead} · {scope}"),
-                ["combination", "visits", "combinations"], rows, "" if visits else "no visit")
+def has_3d_t1(v):
+    """Whether one visit has a 3D acquisition of the pre-contrast T1, whatever its size."""
+    return any(u.get("acq") == "3D" for u in v["modalities"].get("T1", ()))
+
+
+def visit_sets(v):
+    """The keys of the scan sets one visit has, in SCAN_SETS order: a 3D T1 acquisition, and an acquisition of each
+    other modality."""
+    if not has_3d_t1(v):
+        return []
+    return [key for key, _, others, _ in SCAN_SETS if all(v["modalities"].get(m) for m in others)]
+
+
+measure_visit_sets = visit_sets  # summarize --measure's name for it (0.11.0)
+
+
+def scan_set_days(visits):
+    """{set key: {subject: the sorted day numbers of its visits with the set}}, whatever modalities are listed."""
+    found = {key: {} for key, _, _, _ in SCAN_SETS}
+    for v in visits:
+        for key in visit_sets(v):
+            found[key].setdefault(v["subject"], []).append(v["day"])
+    return {key: {s: sorted(days) for s, days in subjects.items()} for key, subjects in found.items()}
+
+
+def scan_set_counts(visits):
+    """Each set's (key, counts): its subjects, visits, visits each and first-to-last bins (describe.VISIT_BINS and
+    FOLLOW_LABELS), for the summary blocks and the scan_sets plot."""
+    found = []
+    for key, days in scan_set_days(visits).items():
+        found.append((key, {"subjects": len(days), "visits": sum(len(d) for d in days.values()),
+                            "visits_each": Counter(visits_bin(len(d)) for d in days.values()),
+                            "first_to_last": Counter(follow_bin(len(d), d[-1] - d[0]) for d in days.values())}))
+    return found
+
+
+# modality_combinations (0.12.0): a bar per scan set's modalities, whatever --modalities lists. A visit counts in a bar
+# when it has an acquisition of each of its modalities, 3D T1 or not ("at least": a visit with T1, FLAIR and T2 counts
+# in the first three bars), in one of these parts. The first two parts of a bar are the visits with its scan set.
+COMBINATION_PARTS = ("all 3D", "3D T1, another only 2D", "no 3D T1")
+
+
+def combination_part(v, others):
+    """The part of a bar a visit is in: all 3D (a 3D T1, and a 3D acquisition of each other modality of the bar that
+    can be 3D, rules.THREE_D_ROLES; DWI never is), 3D T1 with another modality 2D only, or no 3D T1 (2D, or an
+    unknown acquisition type)."""
+    if not has_3d_t1(v):
+        return COMBINATION_PARTS[2]
+    if all(any(u.get("acq") == "3D" for u in v["modalities"][m]) for m in others if m in THREE_D):
+        return COMBINATION_PARTS[0]
+    return COMBINATION_PARTS[1]
+
+
+def combination_label(others):
+    return " + ".join(("T1", *others))
+
+
+def modality_combinations(visits, head, scope, chosen=False, skipped=None, name="modality_combinations",
+                          title="Visits with the modalities of each scan set, 3D or 2D"):
+    """Six bars, fixed: the visits with an acquisition (or chosen scan) of every modality of a scan set, each split
+    by combination_part. skipped (a select folder): {set key: why}, for a set with a modality select did not list;
+    its bar is left out and named."""
+    skipped = skipped or {}
+    rows, left_out = [], []
+    for key, set_name, others, _ in SCAN_SETS:
+        if key in skipped:
+            left_out.append(f"{combination_label(others)} not counted: {skipped[key]}")
+            continue
+        having = [v for v in visits if v["modalities"].get("T1") and all(v["modalities"].get(m) for m in others)]
+        parts = Counter(combination_part(v, others) for v in having)
+        for part in COMBINATION_PARTS:
+            if part == COMBINATION_PARTS[1] and not others:
+                continue  # the T1 bar has two parts
+            rows.append({"combination": combination_label(others), "set": key, "part": part, "visits": parts[part],
+                         "percent": percent(parts[part], len(visits))})
+    unit = "chosen scan" if chosen else "acquisition"
+    lead = f"{plural(len(visits), 'visit')}; a visit counts in every bar whose modalities it has (at least one " \
+           f"{unit} of each), so the bars nest only from T1 to T1 + FLAIR. All 3D: every modality of the bar that " \
+           "can be 3D has a 3D " + unit + "; DWI never is, so the T1 + FLAIR + DWI bar's all-3D part needs only T1 " \
+           "and FLAIR 3D and can be larger than T1 + FLAIR + T2's. An unknown acquisition type counts as 2D. The " \
+           "first two parts of a bar are the visits with its scan set"
+    if left_out:
+        lead += ". " + "; ".join(left_out)
+    reason = "no visit" if not visits else "no visit has a T1" if not any(r["visits"] for r in rows) else ""
+    return Plot(name, "stacked_bars", "modality combinations", title, subtitle(head, f"{lead} · {scope}"),
+                ["combination", "set", "part", "visits", "percent"], rows, skipped.get("t1", "") or reason)
 
 
 def quality(visits, listed, head, scope, name="scan_quality",
@@ -139,7 +212,7 @@ def quality(visits, listed, head, scope, name="scan_quality",
                 ["modality", "bin", "visits", "percent"], rows, "" if rows else "no visit has a listed modality")
 
 
-def protocols(visits, listed, head, scope, cohort=False, name="protocols",
+def protocols(visits, listed, head, scope, chosen=False, name="protocols",
               title="Protocols: the sequence families of each modality"):
     rows, totals = [], []
     for m in listed:
@@ -154,9 +227,9 @@ def protocols(visits, listed, head, scope, cohort=False, name="protocols",
         rest = sum(families[f] for f in ordered[TOP_FAMILIES:])
         if rest:
             rows.append({"modality": m, "family": "other", "units": rest, "percent": percent(rest, n)})
-    share = "share of chosen scans" if cohort else "share of acquisitions (of volumes for maps and kept roles)"
+    share = "share of chosen scans" if chosen else "share of acquisitions (of volumes for maps and kept roles)"
     lead = f"{share}; past {TOP_FAMILIES} families, the rest are other"
-    text = f"{lead} · {_totals(totals, cohort)} in {scope}" if totals else f"{lead} · {scope}"
+    text = f"{lead} · {_totals(totals, chosen)} in {scope}" if totals else f"{lead} · {scope}"
     return Plot(name, "protocols", "protocols", title, subtitle(head, text), ["modality", "family", "units", "percent"],
                 rows, "" if rows else "no acquisition of a listed modality")
 
@@ -185,93 +258,58 @@ def _subject_days(visits):
 
 
 def visits_follow_up(visits, head, scope, name="visits_follow_up", title="Visits and follow-up per subject"):
+    """Subjects by visits (1 to 9, then 10+) and by first-to-last span (one visit, then one-year bins to 10+ y)."""
     days = _subject_days(visits)
     each = Counter(visits_bin(len(d)) for d in days.values())
-    span = Counter(span_bin(d[-1] - d[0]) for d in days.values())
+    span = Counter(follow_bin(len(d), d[-1] - d[0]) for d in days.values())
     rows = [{"panel": "visits each", "bin": b, "subjects": each[b]} for b in VISIT_BINS]
-    rows += [{"panel": "first to last", "bin": b, "subjects": span[b]} for b in SPAN_LABELS]
+    rows += [{"panel": "first to last", "bin": b, "subjects": span[b]} for b in FOLLOW_LABELS]
     lead = "visits each subject has, and the time from each subject's first visit to the last"
     return Plot(name, "two_panels", "visits and follow-up", title, subtitle(head, f"{lead} · {scope}"),
                 ["panel", "bin", "subjects"], rows, "" if days else "no subject")
 
 
-# The scan sets (0.10.1): (name, the modalities besides a 3D T1, what the scans may be). A visit has a set when that
-# one visit has a 3D acquisition of T1 (pre-contrast: identity splits off T1_POST) and an acquisition, 2D or 3D, of
-# every other modality of the set (an SWI phase-only acquisition is no SWI unit). Set B is a subset of set A.
-SCAN_SETS = (("3D T1 + FLAIR", ("FLAIR",), "T1 3D; FLAIR 2D or 3D"),
-             ("3D T1 + FLAIR + SWI", ("FLAIR", "SWI"), "T1 3D; FLAIR and SWI 2D or 3D"))
-
-
-def has_3d_t1(v):
-    """Whether one visit has a 3D acquisition of the pre-contrast T1, whatever its size."""
-    return any(u.get("acq") == "3D" for u in v["modalities"].get("T1", ()))
-
-
-def visit_sets(v):
-    """The names of the scan sets one visit has: a 3D T1 acquisition, and an acquisition of each other modality."""
-    if not has_3d_t1(v):
-        return []
-    return [name for name, others, _ in SCAN_SETS if all(v["modalities"].get(m) for m in others)]
-
-
-# The scan sets summarize --measure matches (0.11.0), widest first: (option key, name, the modalities besides a 3D T1).
-# They nest at every visit: a visit with the last has the others.
-MEASURE_SETS = (("t1", "3D T1", ()), ("t1_flair", SCAN_SETS[0][0], SCAN_SETS[0][1]),
-                ("t1_flair_swi", SCAN_SETS[1][0], SCAN_SETS[1][1]))
-MEASURE_SET_NAMES = {key: name for key, name, _ in MEASURE_SETS}
-
-
-def measure_visit_sets(v):
-    """The keys of the MEASURE_SETS one visit has."""
-    if not has_3d_t1(v):
-        return []
-    return [key for key, _, others in MEASURE_SETS if all(v["modalities"].get(m) for m in others)]
-
-
-def scan_set_days(visits):
-    """{set name: {subject: the sorted day numbers of its visits with the set}}, whatever modalities are listed."""
-    found = {name: {} for name, _, _ in SCAN_SETS}
-    for v in visits:
-        for name in visit_sets(v):
-            found[name].setdefault(v["subject"], []).append(v["day"])
-    return {name: {s: sorted(days) for s, days in subjects.items()} for name, subjects in found.items()}
-
-
-def scan_set_counts(visits):
-    """Each set's subjects, visits, visits each and first-to-last bins: the summary block and the plot's table."""
-    found = []
-    for name, days in scan_set_days(visits).items():
-        found.append((name, {"subjects": len(days), "visits": sum(len(d) for d in days.values()),
-                             "visits_each": Counter(visits_bin(len(d)) for d in days.values()),
-                             "first_to_last": Counter(span_bin(d[-1] - d[0]) for d in days.values())}))
-    return found
-
-
-def scan_sets(visits, head, scope, name="scan_sets",
-              title="Subjects with 3D T1 and FLAIR at one visit, with and without SWI"):
-    """Two panels as visits_follow_up, the two sets side by side in every bin, over each set's subjects."""
+def scan_sets(visits, head, scope, name="scan_sets", title="Subjects with each scan set at one visit", skipped=None,
+              n_subjects=None):
+    """The six sets (0.12.0): one bar per set, its subjects with at least one visit with it; then one row per set, in
+    its colour, with its subjects by visits with the set (1 to 9, then 10+) and by the span from their first such
+    visit to their last (one visit, then one-year bins). skipped (a select folder): {set key: why}, for a set with a
+    modality select did not list; it is left out and named, and the plot is skipped when every set is."""
+    skipped = skipped or {}
     counts = scan_set_counts(visits)
     rows = []
-    for set_name, c in counts:
+    for key, c in counts:
+        if key in skipped:
+            continue
+        set_name = SET_NAMES[key]
+        rows.append({"set": set_name, "panel": "subjects", "bin": "", "subjects": c["subjects"]})
         rows += [{"set": set_name, "panel": "visits each", "bin": b, "subjects": c["visits_each"][b]}
                  for b in VISIT_BINS]
         rows += [{"set": set_name, "panel": "first to last", "bin": b, "subjects": c["first_to_last"][b]}
-                 for b in SPAN_LABELS]
-    a, b = (c["subjects"] for _, c in counts)
-    subjects = len({v["subject"] for v in visits})
-    lead = f"{a} of {plural(subjects, 'subject')} {'has' if a == 1 else 'have'} a visit with 3D T1 and FLAIR; " \
-           f"{b} of them also {'has' if b == 1 else 'have'} SWI at such a visit. T1 must be 3D; FLAIR and SWI can be " \
-           "2D or 3D"
-    return Plot(name, "grouped_panels", "scan sets", title, subtitle(head, f"{lead} · {scope}"),
-                ["set", "panel", "bin", "subjects"], rows, "" if a else "no visit has 3D T1 and FLAIR")
+                 for b in FOLLOW_LABELS]
+    subjects = len({v["subject"] for v in visits}) if n_subjects is None else n_subjects
+    columns = ["set", "panel", "bin", "subjects"]
+    if len(skipped) == len(SCAN_SETS):
+        return Plot(name, "set_rows", "scan sets", title, subtitle(head, scope), columns, [], skipped["t1"])
+    lead = f"{plural(subjects, 'subject')}; a visit has a set when it has a 3D T1 and an acquisition, 2D or 3D, " \
+           "of each other modality of the set (a phase-only SWI is no SWI). Top: subjects with at least one such " \
+           "visit. Each row: that set's subjects by their visits with it, and from their first such visit to the last"
+    left_out = [f"{SET_NAMES[key]} not counted: {why}" for key, why in skipped.items()]
+    if left_out:
+        lead += ". " + "; ".join(left_out)
+    total = sum(r["subjects"] for r in rows if r["panel"] == "subjects")
+    return Plot(name, "set_rows", "scan sets", title, subtitle(head, f"{lead} · {scope}"), columns, rows,
+                "" if total else "no visit has a 3D T1")
 
 
 # ---- summarize --measure (0.11.0) --------------------------------------------------------------------------------
-# The two plots take summarize.measure.counts(): column sums of each subject's flags, so a number here is a count of
-# subjects and nothing else. The measure timeline holds dates, so it is drawn into data/ (summarize.measure).
+# The plots take summarize.measure.counts(): column sums of each subject's flags, so a number here is a count of
+# subjects and nothing else. Since 0.12.0 there is one measure_pairs figure per scan set and one measure_spans figure
+# per minimum span. The measure timeline holds dates, so it is drawn into data/ (summarize.measure).
 
 MEASURE_SIDE_WORDS = {"either": "before or after it", "before": "on or before it", "after": "on or after it"}
 MEASURE_SIDE_SHORT = {"either": "before or after", "before": "test on or before", "after": "test on or after"}
+FUNNEL_WORDS = ("all subjects", "1+ visits w/ scan set", "2+ visits w/ scan set")  # the owner's words
 
 
 def _years_text(years):
@@ -290,56 +328,61 @@ def measure_spans_words(s):
 
 
 def measure_pairs(m, head, scope, skip=""):
-    """Three panels, the sets side by side in each: the funnel (every subject, those with 1+ and 2+ visits with the
-    set, then those who qualify at each window, widest first), the span from the earlier visit to the later at the
+    """One figure per scan set (0.12.0), its three panels: the funnel (every subject, those with 1+ and 2+ visits with
+    the set, then those who qualify at each window, widest first), the span from the earlier visit to the later at the
     main window, and the subjects who qualify at other windows, the given ones marked."""
     s = m["settings"]
-    rows = []
+    found = []
     for c in m["sets"]:
-        steps = [("all subjects", c["subjects"]), ("1+ visits", c["visits_1plus"]), ("2+ visits", c["visits_2plus"])]
+        steps = list(zip(FUNNEL_WORDS, (c["subjects"], c["visits_1plus"], c["visits_2plus"])))
         steps += [(f"test within {w} d", c["windows"][w]) for w in s["widest"]]
-        rows += [{"set": c["name"], "panel": "funnel", "bin": b, "subjects": n} for b, n in steps]
+        rows = [{"set": c["name"], "panel": "funnel", "bin": b, "subjects": n} for b, n in steps]
         rows += [{"set": c["name"], "panel": "span", "bin": b, "subjects": c["spans"][b]} for b in SPAN_LABELS]
         rows += [{"set": c["name"], "panel": "windows", "bin": f"{w} d", "subjects": c["windows"][w]}
                  for w in s["sensitivity"]]
-    data = {"panel": "panel", "bin": "bin", "share_y": False,
-            "titles": {"funnel": "Visits with the scans, then a test", "span": f"Span at {s['main']} d, earlier to "
-                       "later visit", "windows": f"At other windows, {MEASURE_SIDE_SHORT[s['side']]}"},
-            "marked": {"windows": [f"{w} d" for w in s["windows"]]}}
-    return Plot("measure_pairs", "grouped_steps", f"{s['name']} pairs",
-                f"{s['name']}: subjects with two MRI visits with the scans and a test near the later one",
-                subtitle(head, f"{measure_rule(s)} · {scope}"), ["set", "panel", "bin", "subjects"], rows, skip, data)
+        data = {"panel": "panel", "bin": "bin", "share_y": False,
+                "titles": {"funnel": "Visits with the scans, then a test", "span": f"Span at {s['main']} d, earlier "
+                           "to later visit", "windows": f"At other windows, {MEASURE_SIDE_SHORT[s['side']]}"},
+                "marked": {"windows": [f"{w} d" for w in s["windows"]]}}
+        found.append(Plot(f"measure_pairs_{c['key']}", "grouped_steps", f"{s['name']} pairs",
+                          f"{s['name']} and {c['name']}: two MRI visits and a test near the later",
+                          subtitle(head, f"{measure_rule(s)} · {scope}"),
+                          ["set", "panel", "bin", "subjects"], rows, skip, data))
+    return found
 
 
 def measure_spans(m, head, scope, skip=""):
-    """One panel per minimum span, on a shared y axis: two visits with the set at least the span apart (no test
-    needed), then those whose later visit has a test within each window, widest first; one bar per set."""
+    """One figure per minimum span (0.12.0): two visits with the set at least the span apart (no test needed), then
+    those whose later visit has a test within each window, widest first; the sets side by side in each step."""
     s = m["settings"]
-    rows, titles = [], {}
-    for c in m["sets"]:
-        for ms in c["min_spans"]:
-            y = number(ms["years"])
-            titles[y] = "Two visits, any span" if not ms["years"] else \
-                f"At least {y} year{'' if ms['years'] == 1 else 's'} apart"
-            first = "2 visits, any span" if not ms["years"] else f"2 visits {y}+ y apart"
-            rows.append({"set": c["name"], "min_years": y, "min_days": ms["days"], "step": first,
-                         "subjects": ms["pair"]})
-            rows += [{"set": c["name"], "min_years": y, "min_days": ms["days"], "step": f"and a test within {w} d",
+    found = []
+    for k, (years, days) in enumerate(zip(s["min_years"], s["min_days"])):
+        y = number(years)
+        first = "2 visits, any span" if not years else f"2 visits {y}+ y apart"
+        rows = []
+        for c in m["sets"]:
+            ms = c["min_spans"][k]
+            rows.append({"set": c["name"], "min_years": y, "min_days": days, "step": first, "subjects": ms["pair"]})
+            rows += [{"set": c["name"], "min_years": y, "min_days": days, "step": f"and a test within {w} d",
                       "subjects": ms["windows"][w]} for w in s["widest"]]
-    spans = measure_spans_words(s)
-    lead = f"both visits have the scans; the later visit has a test within the window, " \
-           f"{MEASURE_SIDE_WORDS[s['side']]}; the earlier visit needs no test. The first bars need no test: the " \
-           "first and last visits with the scans are at least the span apart" + (f" ({spans})" if spans else "")
-    data = {"panel": "min_years", "bin": "step", "share_y": True, "titles": titles, "marked": {}}
-    return Plot("measure_spans", "grouped_steps", f"{s['name']} spans",
-                f"{s['name']}: subjects with MRI visits years apart and a test near the later one",
-                subtitle(head, f"{lead} · {scope}"), ["set", "min_years", "min_days", "step", "subjects"], rows, skip,
-                data)
+        apart = "any span" if not years else f"at least {y} year{'' if years == 1 else 's'} apart ({days} d)"
+        lead = f"two MRI visits with the scans, {apart}; the later visit has a test within the window, " \
+               f"{MEASURE_SIDE_WORDS[s['side']]}; the earlier visit needs no test. The first bars need no test: the " \
+               "first and last visits with the scans are at least the span apart"
+        data = {"panel": "min_years", "bin": "step", "share_y": True, "titles": {y: f"Two visits, {apart}"},
+                "marked": {}}
+        found.append(Plot(f"measure_spans_{y}y", "grouped_steps", f"{s['name']} spans",
+                          f"{s['name']}: two MRI visits{' ' if years else ', '}{apart.split(' (')[0]}"
+                          f"{'' if years else ','} and a test near the later",
+                          subtitle(head, f"{lead} · {scope}"), ["set", "min_years", "min_days", "step", "subjects"],
+                          rows, skip, data))
+    return found
 
 
 def measure_plots(m, head, scope, skip):
-    """summarize --measure's two plots, after the study plots."""
-    return [measure_pairs(m, head, scope, skip), measure_spans(m, head, scope, skip)]
+    """summarize --measure's plots, after the study plots: one measure_pairs figure per set, then one measure_spans
+    figure per minimum span."""
+    return measure_pairs(m, head, scope, skip) + measure_spans(m, head, scope, skip)
 
 
 def gap_rows(gaps_days):
@@ -365,39 +408,55 @@ def visit_gaps(visits, head, scope, name="gaps", title="Gaps between a subject's
                 "" if gaps else "no subject has two visits")
 
 
-def study_plots(visits, listed, head, scope, every=False):
-    """summarize's eight plots."""
-    return [modalities_by_year(visits, listed, head, scope), combinations(visits, listed, head, scope, every),
-            quality(visits, listed, head, scope), protocols(visits, listed, head, scope),
-            scanners_by_year(visits, head, scope), visits_follow_up(visits, head, scope),
-            scan_sets(visits, head, scope), visit_gaps(visits, head, scope)]
-
-
-def scans_plots(visits, listed, head, scope, skip, has_family):
-    """cohort's plots of the chosen scans of the chain visits: summarize's builders, other names and words."""
-    prefix = "The cohort's chosen scans: "
-    found = [modalities_by_year(visits, listed, head, scope, "scans_modalities_by_year", prefix + "modalities by year",
-                                "share of chain visits each year with a chosen scan of the modality"),
-             combinations(visits, listed, head, scope, name="scans_combinations",
-                          title=prefix + "modality combinations per visit"),
-             quality(visits, listed, head, scope, "scans_quality", prefix + "3D or 2D, and native resolution",
-                     "the chosen scan of each chain visit"),
-             protocols(visits, listed, head, scope, True, "scans_protocols", prefix + "sequence families"),
-             scanners_by_year(visits, head, scope, "scans_scanners_by_year", prefix + "visits per year, by scanner",
-                              "scanner: manufacturer and field strength, the most common among the chosen scans")]
-    for plot in found:
-        plot.label = "the cohort's scans"
-        plot.skip = skip or plot.skip
-    if not has_family and not skip:
-        found[3].skip = "selection.csv has no family column"
-        found[3].label = "the cohort's protocols"
+def study_plots(visits, listed, head, scope, every=False, chosen=False, has_family=True, skipped=None,
+                n_subjects=None):
+    """summarize's seven plots (0.12.0). chosen: a select folder's visits, whose units are its chosen scans; then a
+    selection.csv with no family column (before 0.8.0) skips the protocols, and skipped names the scan sets with a
+    modality select did not list. every: --modalities all (no plot reads it since 0.12.0)."""
+    if not chosen:
+        return [modality_combinations(visits, head, scope), quality(visits, listed, head, scope),
+                protocols(visits, listed, head, scope), scanners_by_year(visits, head, scope),
+                visits_follow_up(visits, head, scope), scan_sets(visits, head, scope), visit_gaps(visits, head, scope)]
+    found = [modality_combinations(visits, head, scope, chosen=True, skipped=skipped),
+             quality(visits, listed, head, scope, lead="the chosen scan of each visit"),
+             protocols(visits, listed, head, scope, True),
+             scanners_by_year(visits, head, scope,
+                              lead="scanner: manufacturer and field strength, the most common among the visit's "
+                                   "chosen scans"),
+             visits_follow_up(visits, head, scope),
+             scan_sets(visits, head, scope, skipped=skipped, n_subjects=n_subjects), visit_gaps(visits, head, scope)]
+    if not has_family:
+        found[2].skip = found[2].skip or "selection.csv has no family column"
     return found
 
 
-# ---- cohort's plots -----------------------------------------------------------------------------------------------
-# A lane is one subject in scope: {"row": its subjects.csv row, "group": a GROUPS name, "follow": years from the first
-# to the last visit in scope, "chain": (from, to) years of the qualifying chain or None, "after": the same for the
-# chain after review, "visits": [{"x": years, "not_ready": bool, "cells": [filled|outline|empty per modality]}]}.
+def chain_plots(visits, listed, head, scope, skip, has_family=True, chosen=False, skipped=None):
+    """The plots of the chain visits of the subjects who qualify now (0.12.0; the cohort command's scans_* plots):
+    summarize's builders, other names and words. chosen: a select folder's chosen scans; else the master's
+    acquisitions."""
+    prefix = "The qualifying chains: "
+    found = [modality_combinations(visits, head, scope, chosen, skipped, "chain_modality_combinations",
+                                   prefix + "visits with the modalities of each scan set"),
+             quality(visits, listed, head, scope, "chain_quality", prefix + "3D or 2D, and native resolution",
+                     "the chosen scan of each chain visit" if chosen else "each chain visit's best acquisition"),
+             protocols(visits, listed, head, scope, chosen, "chain_protocols", prefix + "sequence families"),
+             scanners_by_year(visits, head, scope, "chain_scanners_by_year", prefix + "visits per year, by scanner",
+                              "scanner: manufacturer and field strength, the most common among the "
+                              + ("chosen scans" if chosen else "visit's series"))]
+    for plot in found:
+        plot.label = "the chains' scans"
+        plot.skip = skip or plot.skip
+    if not has_family and not skip:
+        found[2].skip = "selection.csv has no family column"
+        found[2].label = "the chains' protocols"
+    return found
+
+
+# ---- the plots across visits (summarize.longitudinal; the cohort command's until 0.11.0) ----------------------------
+# A lane is one subject in scope: {"row": its data/subjects.csv row, "group": a GROUPS name ("" without criteria),
+# "follow": years from the first to the last visit in scope, "chain": (from, to) years of the qualifying chain or None,
+# "after": the same for the chain after review (None on the master data), "visits": [{"x": years, "not_ready": bool,
+# "cells": [filled|pale|outline|empty per modality]}]}.
 
 def _span(lane):
     for key in ("chain", "after"):
@@ -423,7 +482,8 @@ def overview(lanes, head):
 
 def funnel(n_scope, fail, now, after, min_visits, interval_words, span_words, head):
     """In scope, then minus each failure reason in the chain search's order, a step only for a criterion that was
-    set. The last criterion's bar is the subjects who qualify now."""
+    set. The last criterion's bar is the subjects who qualify now. after: up to how many could after review, or None
+    on the master data, which has nothing pending (0.12.0): no after-review row."""
     steps = [("subjects in scope", n_scope)]
     left = n_scope - fail.get("no_qualifying_visit", 0)
     steps.append(("with a qualifying visit", left))
@@ -437,9 +497,11 @@ def funnel(n_scope, fail, now, after, min_visits, interval_words, span_words, he
         left -= fail.get("span", 0)
         steps.append((f"spanning at least {span_words}", left))
     rows = [{"step": name, "subjects": n} for name, n in steps]
-    rows += [{"step": "qualify now", "subjects": now}, {"step": "up to, after review", "subjects": after}]
+    rows.append({"step": "qualify now", "subjects": now})
+    if after is not None:
+        rows.append({"step": "up to, after review", "subjects": after})
     words = [f"{n_scope} subjects in scope"] + [f"{n} {name}" for name, n in steps[1:-1]]
-    text = ", ".join(words + [f"{now} qualify now", f"up to {after} after review"])
+    text = ", ".join(words + [f"{now} qualify now"] + ([f"up to {after} after review"] if after is not None else []))
     return Plot("funnel", "funnel", "funnel", "How the criteria narrow the cohort", subtitle(head, text),
                 ["step", "subjects"], rows, "" if n_scope else "no subject in scope")
 
@@ -456,7 +518,7 @@ def sensitivity(day_lists, min_visits, lo, hi, given_span, span_words, now, head
 
     The steps run from 0 to one step past the first where every drawn line is 0, or to the step of the --min-span
     marker when that is later, and never past the longest span (0.10.1): the table keeps the rows the plot draws."""
-    from ..cohort import chain
+    from ..summarize import chain
     longest = max((d[-1] - d[0] for d in day_lists if d), default=0)
     two = any(len(d) > 1 for d in day_lists)
     steps = _span_step(longest)
@@ -495,19 +557,23 @@ def qualifying_gaps(day_lists, lo, hi, window_words, head):
                f"{share_text(inside, len(gaps))} of the gaps"
     else:
         text = f"{plural(len(gaps), 'gap')}; no interval window set"
-    return Plot("gaps", "gaps", "gaps", "Gaps between a subject's consecutive qualifying visits",
+    return Plot("qualifying_gaps", "gaps", "qualifying gaps", "Gaps between a subject's consecutive qualifying visits",
                 subtitle(head, text), GAP_COLUMNS, rows, "" if gaps else "no subject has two qualifying visits")
 
 
-def timelines(lanes, plotted, head, window_words):
-    """The subject timelines: the subjects who qualify now, then those who could after review, each group in
-    subjects.csv order. No table: cohort's visits.csv is its table."""
-    now = sorted((lane for lane in lanes if lane["group"] == "qualifies"), key=lambda lane: lane["row"])
-    after = sorted((lane for lane in lanes if lane["group"] == "after review"), key=lambda lane: lane["row"])
-    drawn = now + after
+def timelines(lanes, plotted, head, window_words, kind="derivative", criteria=True):
+    """The subject timelines of every subject in scope (0.12.0): in subjects.csv order without criteria; with them
+    grouped as the overview groups them (GROUPS), each group in subjects.csv order. kind (master or derivative) picks
+    the legend. No table: data/visits.csv and data/subjects.csv hold its rows."""
+    if criteria:
+        drawn = sorted(lanes, key=lambda lane: (GROUPS.index(lane["group"]), lane["row"]))
+    else:
+        drawn = sorted(lanes, key=lambda lane: lane["row"])
+    groups = Counter(lane["group"] for lane in drawn)
     longest = max((lane["follow"] for lane in drawn), default=0)
     x_max = max(1, math.ceil(longest - 1e-9))
-    data = {"lanes": drawn, "plotted": list(plotted), "x_max": x_max, "now": len(now), "after": len(after),
-            "head": list(head), "window": window_words}
+    data = {"lanes": drawn, "plotted": list(plotted), "x_max": x_max, "now": groups["qualifies"],
+            "after": groups["after review"], "rest": len(drawn) - groups["qualifies"] - groups["after review"],
+            "head": list(head), "window": window_words, "kind": kind, "criteria": criteria}
     return Plot("timelines", "timelines", "timelines", "Subject timelines", "", None, [],
-                "" if drawn else "no subject qualifies, now or after review", data)
+                "" if drawn else "no subject in scope", data)

@@ -24,14 +24,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      # The plots extra (0.10.0) for the plot tests of summarize and cohort.
+      # The plots extra (0.10.0) for the plot tests of summarize.
       - run: python -m pip install -e ".[test,acceptance,plots]"
       # Branch coverage is reported, with no failure threshold (round 4 spec D-6).
       - run: python -m coverage run --branch -m pytest
       - run: python -m coverage report
 
   no-plots:
-    # summarize and cohort without matplotlib: they write their text and tables, say "plots skipped", and exit 0.
+    # summarize, on the master data and a select folder, without matplotlib: it writes its text and tables, says
+    # "plots skipped", and exits 0.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +44,7 @@ jobs:
       - run: python -m pip install -e ".[test]"
       - name: Fail here rather than test with matplotlib present
         run: python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('matplotlib') is not None)"
-      - run: python -m pytest tests/test_summarize.py tests/test_plots.py tests/test_cohort.py -rs
+      - run: python -m pytest tests/test_summarize.py tests/test_plots.py tests/test_derivative.py -rs
 
   real-converter:
     name: real-converter (${{ matrix.os }}, dcm2niix ${{ matrix.version }})

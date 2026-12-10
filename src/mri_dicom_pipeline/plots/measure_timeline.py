@@ -3,6 +3,10 @@ tests at their calendar dates. It shows dates, so summarize draws it into data/ 
 whose row column is its "row N" (summarize.measure.timeline builds its lanes). Up to ROWS rows a page, one PNG per
 page and one PDF of every page; the last page, or the only one, is only as tall as its rows. Called inside
 style.context(); matplotlib is imported inside the functions only.
+
+Since 0.12.0 the six scan sets don't nest: subjects are grouped by the first set they qualify with in
+measure.group_order, a visit's circle is the first set in that order it has, and each row's label names the other
+sets the subject also qualifies with. The legend shows only the marks that can appear (measure.lead_sets).
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ import math
 
 from . import style
 from .style import INK, INK2, SURFACE
+from ..describe import join_words
 from .tables import MEASURE_SET_NAMES, MEASURE_SIDE_WORDS
 
 ROWS = 150
@@ -72,17 +77,23 @@ def page(data, k):
     every, sets, name = data["lanes"], data["sets"], data["name"]
     lanes = every[k * ROWS:(k + 1) * ROWS]
     n, total, pages = len(lanes), len(every), page_count(len(every))
-    groups = [g for g in [*reversed(sets), None] if any(lane["group"] == g for lane in every)]
+    leads = data.get("leads", sets)
+    groups = [g for g in [*sets, None] if any(lane["group"] == g for lane in every)]
     sizes = {g: sum(lane["group"] == g for lane in every) for g in groups}
     hidden = sum(icon is None for lane in every for _, icon in lane["visits"])
     who = ", ".join(f"{sizes[g]} with {MEASURE_SET_NAMES[g] if g else 'no set'}" for g in groups)
-    subtitle = (f"{total} subjects, grouped by the largest set they qualify with at {data['main']} days: {who}. "
-                f"For a qualifying subject, a line joins its earlier "
-                f"and later visit with its group's scans, and the filled diamond is the test paired with the later "
-                f"visit (within {data['main']} days, {MEASURE_SIDE_WORDS[data['side']]}). Rows by group, then first "
-                f"MRI visit. {hidden} visit{'' if hidden == 1 else 's'} with neither T1 nor FLAIR "
-                f"{'is' if hidden == 1 else 'are'} not drawn."
-                + (_rows_words(k * ROWS + 1, k * ROWS + n, total) if pages > 1 else ""))
+    order = ", then ".join(MEASURE_SET_NAMES[key] for key in leads)
+    extras = [key for key in sets if key not in leads]
+    subtitle = (f"{total} subjects, grouped by the first scan set they qualify with at {data['main']} days, in the "
+                f"order {order}: {who}."
+                + (f" A row's label names the other sets it also qualifies with "
+                   f"({join_words(['+' + MEASURE_SET_NAMES[key].rsplit(' + ', 1)[-1] for key in extras])})."
+                   if extras else "")
+                + f" For a qualifying subject, a line joins its earlier and later visit with its group's scans, and "
+                f"the filled diamond is the test paired with the later visit (within {data['main']} days, "
+                f"{MEASURE_SIDE_WORDS[data['side']]}). Rows by group, then first MRI visit. {hidden} "
+                f"visit{'' if hidden == 1 else 's'} with neither T1 nor FLAIR {'is' if hidden == 1 else 'are'} not "
+                "drawn." + (_rows_words(k * ROWS + 1, k * ROWS + n, total) if pages > 1 else ""))
     title = f"{name}: MRI visits and tests, one row per subject" + (f": page {k + 1} of {pages}" if pages > 1 else "")
     top_in = style.header_height(subtitle)
     axes_top = top_in + LEGEND_IN + YEARS_IN
@@ -90,14 +101,14 @@ def page(data, k):
     height = fig.get_figheight()
     style.header(fig, title, subtitle)
     mark = marks(sets)
-    band = style.marker_band(fig, top_in, [(MEASURE_SET_NAMES[key], "marker", mark[key]) for key in reversed(sets)]
+    band = style.marker_band(fig, top_in, [(MEASURE_SET_NAMES[key], "marker", mark[key]) for key in leads]
                              + [("T1 or FLAIR, no set", "marker", mark["other"])], "MRI visits:")
     style.marker_band(fig, band, [("test", "marker", mark["test"]), ("paired with the later visit", "marker",
                                                                      mark["paired"])]
                       + [(f"pair, {MEASURE_SET_NAMES[key]}", "line",
-                          dict(color=style.SET_COLORS[MEASURE_SET_NAMES[key]], lw=1.2)) for key in reversed(sets)],
+                          dict(color=style.SET_COLORS[MEASURE_SET_NAMES[key]], lw=1.2)) for key in leads],
                       f"{name}:")
-    fig.subplots_adjust(left=0.07, right=0.76, top=style.y_at(fig, axes_top), bottom=BOTTOM_IN / height)
+    fig.subplots_adjust(left=0.07, right=0.69, top=style.y_at(fig, axes_top), bottom=BOTTOM_IN / height)
     ax = fig.add_subplot()
     lo, hi = _range(every)
     ax.set_xlim(lo, hi)
@@ -119,6 +130,9 @@ def page(data, k):
         if lane["pair"]:
             earlier, later = lane["pair"]
             pairs[lane["group"]].append([(year_x(earlier), y + MRI_DY), (year_x(later), y + MRI_DY)])
+        if lane.get("extras"):
+            ax.text(1.006, y, " ".join(f"+{m}" for m in lane["extras"]), va="center", ha="left", fontsize=6.5,
+                    color=INK2, transform=blended_transform_factory(ax.transAxes, ax.transData), clip_on=False)
     for key in sets:
         ax.add_collection(LineCollection(pairs[key], colors=style.SET_COLORS[MEASURE_SET_NAMES[key]], linewidths=1.2,
                                          zorder=2, label=f"pair {key}"))
@@ -136,8 +150,9 @@ def page(data, k):
         upper, lower = n - start + 0.5, n - end + 0.5
         if start:
             ax.axhline(upper, color=INK2, lw=0.7, zorder=8)
-        ax.plot([1.012, 1.012], [upper - 0.15, lower + 0.15], color=INK2, lw=0.8, transform=margin, clip_on=False)
-        ax.text(1.024, (upper + lower) / 2, group_label(g, sizes[g]), va="center", ha="left", fontsize=8.5, color=INK,
+        # Right of the rows' labels (0.12.0: up to four sets, "+T2 +SWI +DWI +QSM").
+        ax.plot([1.21, 1.21], [upper - 0.15, lower + 0.15], color=INK2, lw=0.8, transform=margin, clip_on=False)
+        ax.text(1.222, (upper + lower) / 2, group_label(g, sizes[g]), va="center", ha="left", fontsize=8.5, color=INK,
                 transform=margin)
         start = end
     ax.set_yticks([n - i for i in range(n)], [f"row {lane['row']}" for lane in lanes], fontsize=7, color=INK2)

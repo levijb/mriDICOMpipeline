@@ -18,8 +18,6 @@ SCHEMA_VERSION = 3
 def config_parser(phase):
     if phase == "review":
         return review_parser()
-    if phase == "cohort":
-        return cohort_parser()
     if phase == "summarize":
         return summarize_parser()
     p = argparse.ArgumentParser(description={"prepare": "Sort, extract and cache DICOM ZIPs",
@@ -138,58 +136,34 @@ def review_parser():
     return p
 
 
-def cohort_parser():
-    p = argparse.ArgumentParser(
-        description="Count the subjects and visits that meet criteria across time, from the selection.csv of a select "
-                    "run (for example two 3D T1 visits about a year apart), and write the subject list that "
-                    "select --publish --subjects takes. Reads no image; writes only a new folder "
-                    "OUTPUT_ROOT/cohort/<date_time>/")
-    p.add_argument("--project-root", type=Path, help="Study data directory; default: current working directory")
-    p.add_argument("--version", action="version", version=__version__)
-    p.add_argument("--output-root", type=Path,
-                   help="The select output folder holding selection.csv and selection_run.json; "
-                        "default: PROJECT_ROOT/Selected")
-    p.add_argument("--report-root", type=Path,
-                   help="Reports folder, read only for run_history.csv; default: PROJECT_ROOT/Reports")
-    p.add_argument("--require", metavar="LIST",
-                   help="Modalities a visit needs, for example T1,FLAIR; default: the modalities select listed")
-    p.add_argument("--min-visits", type=int, default=1, metavar="N",
-                   help="Qualifying visits a subject needs in one chain (default 1)")
-    p.add_argument("--min-interval", metavar="DURATION",
-                   help="Shortest gap between consecutive visits of the chain, for example 9m (d, w, m or y)")
-    p.add_argument("--max-interval", metavar="DURATION",
-                   help="Longest gap between consecutive visits of the chain, for example 15m")
-    p.add_argument("--min-span", metavar="DURATION", help="Shortest time from the chain's first to last visit, "
-                                                          "for example 5y")
-    p.add_argument("--visits-from", metavar="DATE", help="Count only visits on or after this date (YYYYMMDD)")
-    p.add_argument("--visits-to", metavar="DATE", help="Count only visits on or before this date (YYYYMMDD)")
-    p.add_argument("--plot-modalities", metavar="LIST",
-                   help="Modalities of the timeline cells and the plots of the chosen scans, at most 4, for example "
-                        "T1,FLAIR; default: the required modalities, else T1,FLAIR")
-    p.add_argument("--no-plots", action="store_true", help="Write the plots' tables, but draw no plot")
-    p.add_argument("--dry-run", action="store_true", help="Print the summary; write nothing")
-    return p
-
-
 def summarize_parser():
     p = argparse.ArgumentParser(
-        description="Describe every converted session of the study, after convert: the modalities, scan quality, "
-                    "protocols, years and scanners, with plots. Needs no select and chooses nothing. Writes select's "
-                    "header cache and one new folder REPORT_ROOT/summary/<date_time>/: counts, plots and their "
+        description="Describe a data set with plots: by default every converted session of the study, after convert "
+                    "(the modalities, scan quality, protocols, years and scanners; needs no select and chooses "
+                    "nothing; writes select's header cache), or with --output-root the scans a select run chose. With "
+                    "criteria (--require, --min-visits, --min-interval, --max-interval, --min-span), also count the "
+                    "subjects and visits that meet them across time, for example two 3D T1 visits about a year apart, "
+                    "and write the subject list that select --publish --subjects takes. Writes one new folder, "
+                    "REPORT_ROOT/summary/<date_time>/ or OUTPUT_ROOT/summary/<date_time>/: counts, plots and their "
                     "tables, and in data/ the rows behind them as CSV files, with subject IDs and visit dates")
     p.add_argument("--project-root", type=Path, help="Study data directory; default: current working directory")
     p.add_argument("--version", action="version", version=__version__)
+    p.add_argument("--output-root", type=Path,
+                   help="A select output folder (holding selection.csv and selection_run.json): describe the scans "
+                        "select chose there, not the master data")
     p.add_argument("--report-root", type=Path,
-                   help="Reports folder with the pipeline state and select's header cache; default: "
-                        "PROJECT_ROOT/Reports")
-    p.add_argument("--dicom-root", type=Path, help="DicomExtracted root (read only)")
-    p.add_argument("--nifti-root", type=Path, help="Niftis root (read only)")
+                   help="Reports folder with the pipeline state and select's header cache (with --output-root, read "
+                        "only for run_history.csv); default: PROJECT_ROOT/Reports")
+    p.add_argument("--dicom-root", type=Path, help="DicomExtracted root (read only; not with --output-root)")
+    p.add_argument("--nifti-root", type=Path, help="Niftis root (read only; not with --output-root)")
     p.add_argument("--summary-root", type=Path,
                    help="Folder for summaries; each run writes a new <date_time> folder in it; default: "
-                        "REPORT_ROOT/summary")
+                        "REPORT_ROOT/summary, or OUTPUT_ROOT/summary with --output-root")
     p.add_argument("--modalities", metavar="LIST",
-                   help="Modalities of the per-modality text and plots, for example T1,FLAIR,DWI, or all (every "
-                        "modality present but LOCALIZER, unless named); default: T1,FLAIR")
+                   help="Modalities of the per-modality text and plots, and (the first 4) the timeline cells, for "
+                        "example T1,FLAIR,DWI, or all (every modality present but LOCALIZER, unless named); default: "
+                        "T1,FLAIR,T2,DWI,SWI,QSM and the required modalities, with timeline cells for the required "
+                        "modalities, else T1,FLAIR")
     p.add_argument("--visits-from", metavar="DATE", help="Describe only visits on or after this date (YYYYMMDD)")
     p.add_argument("--visits-to", metavar="DATE", help="Describe only visits on or before this date (YYYYMMDD)")
     p.add_argument("--no-plots", action="store_true", help="Write the text and the plots' tables, but draw no plot")
@@ -198,11 +172,25 @@ def summarize_parser():
                         "counts only")
     p.add_argument("--dry-run", action="store_true",
                    help="Print the summary; write nothing (no cache entry, no folder, no history row) and take no lock")
+    c = p.add_argument_group(
+        "criteria across visits",
+        "Any of these adds each subject's qualifying chain, the result, its plots and data/qualifying_subjects.csv")
+    c.add_argument("--require", metavar="LIST",
+                   help="Modalities a qualifying visit needs, for example T1,FLAIR; default: none on the master data, "
+                        "the modalities select listed with --output-root")
+    c.add_argument("--min-visits", type=int, metavar="N",
+                   help="Qualifying visits a subject needs in one chain (1 when only other criteria are given)")
+    c.add_argument("--min-interval", metavar="DURATION",
+                   help="Shortest gap between consecutive visits of the chain, for example 9m (d, w, m or y)")
+    c.add_argument("--max-interval", metavar="DURATION",
+                   help="Longest gap between consecutive visits of the chain, for example 15m")
+    c.add_argument("--min-span", metavar="DURATION", help="Shortest time from the chain's first to last visit, "
+                                                          "for example 5y")
     m = p.add_argument_group(
         "an outside measure (--measure)",
         "Match the tests of a CSV (a subject, a date and a value per row, for example a cognitive score) to the MRI "
-        "visits: a summary block, two plots, and in data/ the matched rows and a timeline. The file and these options "
-        "are checked before any header is read")
+        "visits: a summary block, a plot per scan set and per minimum span, and in data/ the matched rows and a "
+        "timeline. The file and these options are checked before any header is read")
     m.add_argument("--measure", type=Path, metavar="CSV", help="The CSV of tests; turns the matching on")
     m.add_argument("--measure-column", metavar="COL", help="The column that holds the test's value (required)")
     m.add_argument("--measure-subject-column", metavar="COL", help="The subject ID column (default: subject_id)")
@@ -220,8 +208,8 @@ def summarize_parser():
     m.add_argument("--measure-min-years", metavar="YEARS",
                    help="Minimum spans between the two MRI visits, in years (default: 3,5)")
     m.add_argument("--measure-sets", metavar="LIST",
-                   help="The scan sets: t1 (3D T1), t1_flair (3D T1 + FLAIR), t1_flair_swi (3D T1 + FLAIR + SWI) "
-                        "(default: all three)")
+                   help="The scan sets: t1 (3D T1), t1_flair (3D T1 + FLAIR), t1_flair_t2, t1_flair_swi, t1_flair_dwi "
+                        "and t1_flair_qsm (3D T1 + FLAIR + T2, SWI, DWI or QSM) (default: all six)")
     return p
 
 
@@ -254,21 +242,67 @@ def _dates(args):
         raise ValueError("--visits-from is after --visits-to")
 
 
+def _criteria(args):
+    """The criteria options (0.12.0; the cohort command's): checked, as whole days, and whether any was given."""
+    from .selection import rules
+    from .summarize import chain
+    args.criteria = any(getattr(args, name) is not None for name in ("require", "min_visits", "min_interval",
+                                                                    "max_interval", "min_span"))
+    if args.min_visits is not None and args.min_visits < 1:
+        raise ValueError("--min-visits must be 1 or more")
+    bounds = {}
+    for name, lower in (("min_interval", True), ("max_interval", False), ("min_span", True)):
+        text = getattr(args, name)
+        bounds[name] = chain.bound_days(chain.parse_duration(text, "--" + name.replace("_", "-")), lower) \
+            if text is not None else None
+    args.bounds = bounds
+    if bounds["min_interval"] is not None and bounds["max_interval"] is not None \
+            and bounds["min_interval"] > bounds["max_interval"]:
+        raise ValueError("--min-interval is longer than --max-interval")
+    if args.require is not None:
+        names = [x.strip().upper() for x in args.require.split(",") if x.strip()]
+        if not names:
+            raise ValueError("--require needs at least one modality")
+        unknown = sorted(set(names) - set(rules.REPORT_ROLES))
+        if unknown:
+            raise ValueError(f"--require: unknown modality {', '.join(unknown)}; modalities are "
+                             f"{', '.join(rules.REPORT_ROLES)}")
+        args.required = sorted(set(names), key=rules.REPORT_ROLES.index)
+    else:
+        args.required = None
+    args.given_min_visits = args.min_visits
+    if args.criteria and args.min_visits is None:
+        args.min_visits = 1
+
+
 def configure_summarize(args):
-    """Roots and options of summarize. It takes select's lock on DicomExtracted, Niftis and Reports (runner.main),
-    and writes select's header cache, one run_history.csv row and a new folder in the summary root."""
+    """Roots and options of summarize. On the master data it takes select's lock on DicomExtracted, Niftis and Reports
+    (runner.main), and writes select's header cache, one run_history.csv row and a new folder in the summary root.
+    With --output-root (0.12.0) it reads that select folder only, takes no lock, and writes only its new folder."""
     from .describe import MODALITY_ORDER
     args.run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
-    args.given_roots = sorted(name for name in ("project_root", "report_root", "dicom_root", "nifti_root",
-                                                "summary_root") if getattr(args, name))
+    args.given_roots = sorted(name for name in ("project_root", "output_root", "report_root", "dicom_root",
+                                                "nifti_root", "summary_root") if getattr(args, name))
+    if args.output_root is not None:
+        given = [f"--{name.replace('_', '-')}" for name in ("dicom_root", "nifti_root") if getattr(args, name)]
+        if given:
+            raise ValueError(f"{' and '.join(given)} {'is' if len(given) == 1 else 'are'} for the master data: a "
+                             "select folder is read from its selection.csv")
     args.project_root = (args.project_root or Path.cwd()).resolve()
+    args.output = args.output_root.resolve() if args.output_root is not None else None
     args.reports = (args.report_root or args.project_root / "Reports").resolve()
     args.dicoms = (args.dicom_root or args.project_root / "DicomExtracted").resolve()
     args.niftis = (args.nifti_root or args.project_root / "Niftis").resolve()
     args.uploads = (args.project_root / "DicomUploads").resolve()
     args.work = (args.project_root / ".work").resolve()
-    args.summary_root = (args.summary_root or args.reports / "summary").resolve()
+    default = args.output / "summary" if args.output else args.reports / "summary"
+    args.summary_root = (args.summary_root or default).resolve()
     args.audit = False  # summarize has no --audit; the header cache is read as select reads it without one
+    if args.output is not None:
+        a, b = args.summary_root, args.output
+        if (a == b or a.is_relative_to(b) or b.is_relative_to(a)) and a != (b / "summary"):
+            raise ValueError(f"The summary root {a} overlaps the output root {b}: give its summary folder, "
+                             f"{b / 'summary'}, or a folder outside it as --summary-root")
     roots = [args.uploads, args.dicoms, args.niftis, args.reports, args.work]
     for i, a in enumerate(roots):
         for b in roots[i + 1:]:
@@ -284,55 +318,11 @@ def configure_summarize(args):
     args.modalities_all = "ALL" in names
     args.modality_names = sorted({n for n in names if n != "ALL"}, key=MODALITY_ORDER.index)
     _dates(args)
+    _criteria(args)
     from .summarize import measure
     args.measure_settings = measure.settings(args)  # the file itself is read by summarize.read_measure
     args.measure_file = None
-    args.lock_roots = [args.dicoms, args.niftis, args.reports]
-    return args
-
-
-def configure_cohort(args):
-    """Roots and criteria of cohort. Read-only toward the project: no lock, no log; it writes only a new folder in
-    OUTPUT_ROOT/cohort/."""
-    from .cohort import chain
-    from .selection import rules
-    args.run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
-    args.lock_roots = []
-    args.given_roots = sorted(name for name in ("project_root", "output_root", "report_root") if getattr(args, name))
-    args.project_root = (args.project_root or Path.cwd()).resolve()
-    args.output = (args.output_root or args.project_root / "Selected").resolve()
-    args.reports = (args.report_root or args.project_root / "Reports").resolve()
-    if args.min_visits < 1:
-        raise ValueError("--min-visits must be 1 or more")
-    bounds = {}
-    for name, lower in (("min_interval", True), ("max_interval", False), ("min_span", True)):
-        text = getattr(args, name)
-        bounds[name] = chain.bound_days(chain.parse_duration(text, "--" + name.replace("_", "-")), lower) \
-            if text is not None else None
-    args.bounds = bounds
-    if bounds["min_interval"] is not None and bounds["max_interval"] is not None \
-            and bounds["min_interval"] > bounds["max_interval"]:
-        raise ValueError("--min-interval is longer than --max-interval")
-    _dates(args)
-    if args.require is not None:
-        names = [x.strip().upper() for x in args.require.split(",") if x.strip()]
-        if not names:
-            raise ValueError("--require needs at least one modality")
-        unknown = sorted(set(names) - set(rules.REPORT_ROLES))
-        if unknown:
-            raise ValueError(f"--require: unknown modality {', '.join(unknown)}; modalities are "
-                             f"{', '.join(rules.REPORT_ROLES)}")
-        args.required = sorted(set(names), key=rules.REPORT_ROLES.index)
-    else:
-        args.required = None
-    if args.plot_modalities is not None:
-        from .describe import MODALITY_ORDER
-        names = sorted(set(modality_names(args.plot_modalities, "plot-modalities")), key=MODALITY_ORDER.index)
-        if len(names) > 4:
-            raise ValueError("--plot-modalities takes at most 4 modalities: a timeline cell per modality")
-        args.plot_list = names
-    else:
-        args.plot_list = None
+    args.lock_roots = [] if args.output is not None else [args.dicoms, args.niftis, args.reports]
     return args
 
 
@@ -391,8 +381,6 @@ def configure_review(args):
 def configure(args, phase):
     if phase == "review":
         return configure_review(args)
-    if phase == "cohort":
-        return configure_cohort(args)
     if phase == "summarize":
         return configure_summarize(args)
     args.project_root = args.project_root.resolve()

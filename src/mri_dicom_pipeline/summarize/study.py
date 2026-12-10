@@ -9,7 +9,7 @@ from collections import Counter
 from datetime import datetime
 
 from .. import prepare, reports
-from ..describe import (best_quality, field_label, largest_side, maker_label, quality_bin, scanner_label, span_bin,
+from ..describe import (best_quality, field_label, follow_bin, largest_side, maker_label, quality_bin, scanner_label,
                         visits_bin)
 from ..plots.tables import scan_set_counts
 from ..selection import identity, rules
@@ -75,10 +75,12 @@ def counted(session):
 
 def visit_record(subject, day, session, series):
     """The internal record of one described visit. Only counts leave it, apart from summarize's data/ files
-    (summarize.data, 0.10.1), which also hold its subject and date."""
+    (summarize.data, 0.10.1), which also hold its subject and date. status, counted, outcomes and rows (0.12.0) give
+    it the shape of a select folder's records (summarize.derivative): a described visit is always counted."""
     field, maker = rules.scanner(list(series.values()))
     return {"subject": subject, "day": day.toordinal(), "year": day.year, "scanner": scanner_label(field, maker),
-            "field": field, "maker": maker, "modalities": units(session)}
+            "field": field, "maker": maker, "modalities": units(session), "status": "described", "counted": True,
+            "outcomes": {}, "rows": []}
 
 
 def count_zips(folder):
@@ -114,15 +116,21 @@ def modality_facts(visits, m):
             "field": fields, "maker": makers, "families": families}
 
 
-def count(visits, listed):
-    """The summary's counts of the described visits."""
+def count(visits, listed, subjects=None):
+    """The summary's counts of the counted visits. subjects (a select folder, 0.12.0): every subject in scope; one
+    with no counted visit (all of them waiting for conversion) is in the 0 bin of visits each."""
     days = {}
     for v in visits:
         days.setdefault(v["subject"], []).append(v["day"])
-    return {"visits": len(visits), "subjects": len(days),
-            "visits_each": Counter(visits_bin(len(d)) for d in days.values()),
-            "first_to_last": Counter(span_bin(max(d) - min(d)) for d in days.values()),
+    each = Counter(visits_bin(len(d)) for d in days.values())
+    zero = len(set(subjects) - set(days)) if subjects is not None else 0
+    if zero:
+        each["0"] = zero
+    return {"visits": len(visits), "subjects": len(days) + zero,
+            "visits_each": each,
+            "first_to_last": Counter(follow_bin(len(d), max(d) - min(d)) for d in days.values()),
             "by_year": Counter(v["year"] for v in visits),
+            "presence": Counter(m for v in visits for m, units in v["modalities"].items() if units),
             "modalities": [(m, modality_facts(visits, m)) for m in listed],
             "scan_sets": scan_set_counts(visits),
             "scanners": Counter(v["scanner"] for v in visits)}

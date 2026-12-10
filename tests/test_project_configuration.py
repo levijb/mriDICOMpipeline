@@ -209,8 +209,7 @@ def test_old_state_rejected_without_writes(tmp_path, version):
 
 @pytest.mark.parametrize('args', [['--help'], ['--version'], ['prepare', '--help'], ['convert', '--help'],
                                   ['select', '--help'], ['review', '--help'], ['review', '--version'],
-                                  ['cohort', '--help'], ['cohort', '--version'], ['summarize', '--help'],
-                                  ['summarize', '--version']])
+                                  ['summarize', '--help'], ['summarize', '--version']])
 def test_public_cli_help(args, capsys):
     with pytest.raises(SystemExit) as exit:
         main(args)
@@ -219,3 +218,11 @@ def test_public_cli_help(args, capsys):
     assert output.strip()
     if '--version' in args:
         assert __version__ in output
+
+
+@pytest.mark.parametrize('args', [['cohort', '--help'], ['cohort', '--version']])
+def test_cohort_is_summarize_now(args, capsys):
+    """0.12.0: cohort is no command; its --help and --version exit 2 with one line naming summarize --output-root."""
+    assert main(args) == 2
+    captured = capsys.readouterr()
+    assert not captured.out and len(captured.err.splitlines()) == 1 and 'summarize --output-root DIR' in captured.err

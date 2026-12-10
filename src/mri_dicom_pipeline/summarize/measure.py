@@ -18,6 +18,8 @@ The rule, for one scan set and a window of W days (a gap is the test's day minus
 - a visit's paired test is its nearest near test; of two equally near, the earlier;
 - the earlier visit is the subject's first visit with the set, the later visit its latest visit with the set that
   has a near test; the subject qualifies when the later comes after the earlier. The earlier visit needs no test.
+- since 0.12.0 there are six sets, which don't nest; the timeline groups each subject by the first set it qualifies
+  with in group_order (3D T1 + FLAIR, then 3D T1, then the others), and names the other sets it qualifies with.
   With a minimum span of N years, the later visit must also be floor(N x 365.25) days or more after the earlier.
   The later visit is the latest possible and the earlier the first, so the span is the longest of any such pair.
 """
@@ -35,7 +37,7 @@ from pathlib import Path
 import re
 
 from .. import fsutil, reports
-from ..describe import SPAN_LABELS, join_words, number, span_bin
+from ..describe import MODALITY_ORDER, SPAN_LABELS, join_words, number, span_bin
 from ..plots.tables import MEASURE_SET_NAMES, MEASURE_SETS, YEAR_DAYS, measure_visit_sets
 from ..review.apply import cell_number, decode, delimiter
 from ..selection.command import fmt
@@ -107,7 +109,7 @@ def _sets(text):
     if unknown:
         raise ValueError(f"--measure-sets: unknown set {', '.join(unknown)}; sets are "
                          f"{join_words(list(MEASURE_SET_NAMES))}")
-    return [key for key, _, _ in MEASURE_SETS if key in keys]  # widest first, whatever the order given
+    return [key for key, _, _ in MEASURE_SETS if key in keys]  # the sets' own order, whatever the order given
 
 
 def settings(args):
@@ -296,6 +298,25 @@ def _ambiguous(many):
                       "as numbers, for example after lost leading zeros): make them unique")
 
 
+def limit_sets(s, listed):
+    """On a select folder (0.12.0): a set with a modality select did not list can't be counted. With --measure-sets
+    given, that refuses the run; by default the set is left out, and s["left_out"] names it with the modalities."""
+    absent = {key: [m for m in ("T1", *others) if m not in listed] for key, _, others in MEASURE_SETS
+              if key in s["sets"]}
+    bad = [key for key, missing in absent.items() if missing]
+    if not bad:
+        return s
+    missing = sorted({m for key in bad for m in absent[key]}, key=MODALITY_ORDER.index)
+    if s["given"].get("sets") is not None:
+        raise ValueError(f"--measure-sets: select did not list {join_words(missing)}, so {join_words(bad)} can't be "
+                         "counted: leave them out, or run select with them listed")
+    s["sets"] = [key for key in s["sets"] if key not in bad]
+    if not s["sets"]:
+        raise ValueError("--measure: select did not list T1, so no scan set can be counted")
+    s["left_out"] = [(MEASURE_SET_NAMES[key], absent[key]) for key in bad]
+    return s
+
+
 def check_subjects(file, subjects):
     """Refuses when a subject cell matches two or more of the pipeline's subjects (counts only)."""
     found = index(subjects)
@@ -346,7 +367,7 @@ def nearest_visit(days, test_day, window, side):
 
 
 def flags(record, s):
-    """One subject's flags, one per plotted step: every bar of the two plots is a column sum of them, and the
+    """One subject's flags, one per plotted step: every bar of the measure plots is a column sum of them, and the
     funnel's first bar is the number of subjects."""
     out = {}
     for key in s["sets"]:
@@ -371,6 +392,27 @@ def _record(visits, tests, s):
         days = [v["day"] for v in visits if key in measure_visit_sets(v)]
         sets[key] = {"days": days, "picks": {w: pick(days, tests, w, s["side"]) for w in s["sensitivity"]}}
     return sets
+
+
+LEADS = ("t1_flair", "t1")
+ADDED = {key: others[-1] for key, _, others in MEASURE_SETS if len(others) > 1}  # the modality a set adds: T2, SWI...
+
+
+def group_order(sets):
+    """The order of the timeline's groups (0.12.0): 3D T1 + FLAIR, then 3D T1, then the other given sets, in their
+    order. Every set that adds a modality to 3D T1 + FLAIR is inside it, so a subject who qualifies with one of them
+    qualifies with 3D T1 + FLAIR too, and is in its group whenever it is given."""
+    lead = [key for key in LEADS if key in sets]
+    return lead + [key for key in sets if key not in lead]
+
+
+def lead_sets(sets):
+    """The sets that can be a group, a visit's circle or a pair line: 3D T1 + FLAIR and 3D T1 when given; with 3D T1
+    + FLAIR given, no visit or subject reaches the sets inside it first. Without either, every given set."""
+    lead = [key for key in LEADS if key in sets]
+    if "t1_flair" in sets:
+        return lead
+    return lead or list(sets)
 
 
 def match(s, file, visits):
@@ -402,11 +444,13 @@ def match(s, file, visits):
         own.sort(key=lambda v: v["day"])
         mine = sorted(tests[subject])
         record = {"subject": subject, "visits": own, "tests": mine, "sets": _record(own, mine, s)}
-        qualifying = [key for key in s["sets"] if record["sets"][key]["picks"][s["main"]] is not None]
-        record["group"] = qualifying[-1] if qualifying else None
+        order = group_order(s["sets"])
+        qualifying = [key for key in order if record["sets"][key]["picks"][s["main"]] is not None]
+        record["group"] = qualifying[0] if qualifying else None
+        record["extras"] = [key for key in qualifying if key not in (record["group"], "t1")]
         record["flags"] = flags(record, s)
         records.append(record)
-    rank = list(reversed(s["sets"]))
+    rank = group_order(s["sets"])
     records.sort(key=lambda r: (rank.index(r["group"]) if r["group"] else len(rank), r["visits"][0]["day"],
                                 r["subject"]))
     for k, record in enumerate(records, 1):
@@ -431,7 +475,7 @@ def read_counts(result):
 
 
 def counts(result):
-    """Every number of the two plots and the summary block: column sums of the subjects' flags."""
+    """Every number of the measure plots and the summary block: column sums of the subjects' flags."""
     s, records = result["settings"], result["subjects"]
     sums = Counter()
     for record in records:
@@ -450,7 +494,7 @@ def counts(result):
 
 
 def skip(m):
-    """Why the two plots are not drawn, or ''."""
+    """Why the measure plots are not drawn, or ''."""
     if not m["subjects"]:
         return "no subject"
     if not m["with_test"]:
@@ -553,23 +597,27 @@ def subject_rows(result):
 
 
 def timeline(result):
-    """The measure timeline's lanes, in row order: visits (day, icon: the largest given set the visit has, 'other'
-    for a T1 or FLAIR with no given set, or None, not drawn), tests (day, paired), and the pair at the main window
-    of the subject's group set (earlier day, later day). Days, so it is drawn only into data/."""
+    """The measure timeline's lanes, in row order: visits (day, icon: the first set in group_order the visit has,
+    'other' for a T1 or FLAIR with no given set, or None, not drawn), tests (day, paired), the pair at the main window
+    of the subject's group set (earlier day, later day), and the modalities its other qualifying sets add (extras).
+    Days, so it is drawn only into data/."""
     s = result["settings"]
+    order = group_order(s["sets"])
     lanes = []
     for record in result["subjects"]:
         visits = []
         for v in record["visits"]:
-            keys = [k for k in measure_visit_sets(v) if k in s["sets"]]
+            keys = [k for k in order if k in measure_visit_sets(v)]
             other = v["modalities"].get("T1") or v["modalities"].get("FLAIR")
-            visits.append((v["day"], keys[-1] if keys else "other" if other else None))
+            visits.append((v["day"], keys[0] if keys else "other" if other else None))
         group = record["group"]
         p = record["sets"][group]["picks"][s["main"]] if group else None
         lanes.append({"row": record["row"], "group": group, "visits": visits,
                       "tests": [(t[0], p is not None and t == p["test"]) for t in record["tests"]],
-                      "pair": (record["sets"][group]["days"][0], p["later"]) if p else None})
-    return {"lanes": lanes, "sets": s["sets"], "name": s["name"], "main": s["main"], "side": s["side"]}
+                      "pair": (record["sets"][group]["days"][0], p["later"]) if p else None,
+                      "extras": [ADDED[k] for k in record["extras"] if k in ADDED]})
+    return {"lanes": lanes, "sets": order, "leads": lead_sets(s["sets"]), "name": s["name"], "main": s["main"],
+            "side": s["side"]}
 
 
 def write_data(folder, result, draw):

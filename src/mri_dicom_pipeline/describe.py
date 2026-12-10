@@ -16,11 +16,16 @@ LABEL = 16  # width of the labels inside a block
 # The order of modalities in the per-modality text and plots: select's report order with LOCALIZER last, so T1 takes
 # the first color whenever it is plotted.
 MODALITY_ORDER = tuple(r for r in rules.REPORT_ROLES if r != "LOCALIZER") + ("LOCALIZER",)
+# The measure's span bins (0.11.0), kept as they were when the follow-up bins grew (0.12.0).
 SPAN_LABELS = ("<1 y", "1-2 y", "2-5 y", "5+ y")
-VISIT_BINS = ("1", "2", "3", "4", "5+")
-# The span bins use the duration options' whole-day lower bounds (cohort.chain.bound_days): 1, 2 and 5 years of
-# 365.25 days are 365, 730 and 1826 days.
+# Visits per subject (0.12.0): 1 to 9, then 10+.
+VISIT_BINS = tuple(str(n) for n in range(1, 10)) + ("10+",)
+# A subject's follow-up, first to last visit (0.12.0): one visit, then one-year bins to 10+ years.
+FOLLOW_LABELS = ("1 visit", "<1 y") + tuple(f"{k}-{k + 1} y" for k in range(1, 10)) + ("10+ y",)
+# The span bins use the duration options' whole-day lower bounds (summarize.chain.bound_days): N years of 365.25 days
+# is floor(N x 365.25) days, so 1, 2 and 5 years are 365, 730 and 1826 days.
 SPAN_LIMITS = tuple(math.floor(years * 365.25 + 1e-9) for years in (1, 2, 5))
+FOLLOW_LIMITS = tuple(math.floor(years * 365.25 + 1e-9) for years in range(1, 11))
 # A visit's modality falls into the best of these bins among its acquisitions, in this order (unknown last).
 QUALITY_BINS = ("3D <=1.0 mm", "3D <=1.3 mm", "3D coarser", "2D", "unknown")
 QUALITY_LIMITS_MM = (1.0, 1.3)
@@ -161,11 +166,24 @@ def scanner_label(field, manufacturer):
 
 
 def span_bin(days):
+    """The measure's span bins (SPAN_LABELS)."""
     for limit, label in zip(SPAN_LIMITS, SPAN_LABELS):
         if days < limit:
             return label
     return SPAN_LABELS[-1]
 
 
+def follow_bin(visits, days):
+    """A follow-up's bin (FOLLOW_LABELS): '1 visit' for a single visit, else the days from first to last in one-year
+    bins, 10+ y past ten years."""
+    if visits <= 1:
+        return FOLLOW_LABELS[0]
+    for limit, label in zip(FOLLOW_LIMITS, FOLLOW_LABELS[1:]):
+        if days < limit:
+            return label
+    return FOLLOW_LABELS[-1]
+
+
 def visits_bin(n):
-    return "5+" if n >= 5 else str(n)
+    """Visits per subject (VISIT_BINS): 1 to 9, then 10+."""
+    return "10+" if n >= 10 else str(n)

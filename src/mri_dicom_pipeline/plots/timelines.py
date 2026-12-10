@@ -1,6 +1,11 @@
-"""cohort's subject timelines (0.10.0): one lane per subject, 30 lanes per page, in one multi-page PDF, with page 1
-also as a PNG. A lane is labelled "row N", the subject's row in subjects.csv, never its ID; x is years since the
-subject's first visit in scope. Called inside style.context().
+"""The subject timelines (0.10.0 in cohort; summarize's since 0.12.0): one lane per subject in scope, 30 lanes per
+page, in one multi-page PDF, with page 1 also as a PNG. A lane is labelled "row N", the subject's row in
+data/subjects.csv, never its ID; x is years since the subject's first visit in scope. Called inside style.context().
+
+The legend follows the data set (plot.data["kind"]): on the master data a cell is full for a 3D acquisition, pale
+when the modality's acquisitions are all 2D, light gray for none; a select folder adds the outline (waiting for
+review) and the circle (not converted yet). The lines (chain, chain after review, follow-up) come with criteria only,
+and the chain after review on a select folder only.
 
 A full page is PAGE_IN tall. The last page, or the only one, is only as tall as its lanes need (0.10.1): its header,
 legends, lane height and x axis are those of a full page, and every page has the same width.
@@ -20,26 +25,32 @@ NOTE_IN = 0.22  # the note's baseline, above the bottom of the page
 CELL_HEIGHT = 0.17  # of a lane
 CELL_GAP = 0.02
 CELL_WIDTH = 0.013  # of the x range
-CELLS = (("filled", "selected or fallback"), ("outline", "waiting for review"),
-         ("empty", "missing or not eligible"))
+CELL_WORDS = {
+    "master": "filled = a 3D acquisition (any, for a modality that is never 3D)    pale = 2D acquisitions only    "
+              "light gray = none",
+    "derivative": "filled = selected, fallback or kept    pale = selected, 2D    outline = waiting for review    "
+                  "light gray = missing or not eligible    circle = not converted yet"}
 
 
 def page_count(plot):
     return -(-len(plot.data["lanes"]) // LANES)
 
 
-def _legend(fig, top, plotted):
+def _legend(fig, top, plotted, kind, criteria):
     from matplotlib.lines import Line2D
     keys = [(style.SLOTS[i], m, "box") for i, m in enumerate(plotted)]
     style.legend_band(fig, top, keys, lead="Cells, top to bottom:")
-    fig.text(0.012, style.y_at(fig, top + 0.38), "filled = selected or fallback    outline = waiting for review    "
-             "light gray = missing or not eligible    circle = not converted yet", fontsize=8, color=INK2, va="center")
+    fig.text(0.012, style.y_at(fig, top + 0.38), CELL_WORDS[kind], fontsize=8, color=INK2, va="center")
+    if not criteria:
+        return top + LEGEND_IN
     y = style.y_at(fig, top + 0.66)
     t = fig.text(0.012, y, "Lines:", fontsize=8.5, color=INK, va="center", weight="bold")
     x = 0.012 + style.text_width(fig, t) + 0.012
-    for style_, color, width, text in (("-", INK, 2.6, "qualifying chain"),
-                                       ((0, (1.2, 1.2)), INK, 2.6, "chain once reviews are done (up to)"),
-                                       ("-", AXIS, 1.0, "follow-up")):
+    lines = [("-", INK, 2.6, "qualifying chain")]
+    if kind == "derivative":
+        lines.append(((0, (1.2, 1.2)), INK, 2.6, "chain once reviews are done (up to)"))
+    lines.append(("-", AXIS, 1.0, "follow-up"))
+    for style_, color, width, text in lines:
         fig.lines.append(Line2D([x, x + 0.03], [y, y], transform=fig.transFigure, color=color, lw=width, ls=style_,
                                 figure=fig))
         label = fig.text(x + 0.036, y, text, fontsize=8, color=INK2, va="center")
@@ -66,9 +77,15 @@ def page(plot, k):
     plotted, x_max = data["plotted"], data["x_max"]
     total, pages = len(data["lanes"]), page_count(plot)
     first, last = k * LANES + 1, k * LANES + len(lanes)
-    who = f"{data['now']} subjects who qualify now" if data["now"] != 1 else "1 subject who qualifies now"
-    if data["after"]:
-        who += f", then {data['after']} who could after review"
+    kind, criteria = data.get("kind", "derivative"), data.get("criteria", True)
+    if criteria:
+        who = f"{data['now']} subjects who qualify now" if data["now"] != 1 else "1 subject who qualifies now"
+        if data["after"]:
+            who += f", then {data['after']} who could after review"
+        if data.get("rest"):
+            who += f", then {data['rest']} who {'does' if data['rest'] == 1 else 'do'} not"
+    else:
+        who = "every subject in scope, in subjects.csv order"
     numbers = f"lanes {first}-{last} of {total}: {who}; x is years since the subject's first visit"
     if data["window"]:
         numbers += f"; {data['window']}"
@@ -77,14 +94,14 @@ def page(plot, k):
     fig = style.figure(page_height(subtitle, rows))
     height = fig.get_figheight()
     top = style.header(fig, f"Subject timelines: page {k + 1} of {pages}", subtitle)
-    bottom = _legend(fig, top, plotted)
+    bottom = _legend(fig, top, plotted, kind, criteria)
     fig.subplots_adjust(left=0.085, right=0.84, top=style.y_at(fig, bottom + GAP_IN), bottom=BOTTOM_IN / height)
     ax = fig.add_subplot()
     ax.set_xlim(-0.03 * x_max, x_max * 1.02)
     ax.set_ylim(0.4, rows + 0.6)
     width = CELL_WIDTH * x_max
     stack = len(plotted) * CELL_HEIGHT + (len(plotted) - 1) * CELL_GAP
-    follow, after, chain, filled, outlined, empty = [], [], [], [], [], []
+    follow, after, chain, filled, outlined, empty, pale = [], [], [], [], [], [], []
     circles = []
     for i, lane in enumerate(lanes):
         y = rows - i
@@ -100,12 +117,17 @@ def page(plot, k):
             for j, state in enumerate(visit["cells"]):
                 cy = y + stack / 2 - j * (CELL_HEIGHT + CELL_GAP) - CELL_HEIGHT
                 cell = (Rectangle((visit["x"] - width / 2, cy), width, CELL_HEIGHT), style.SLOTS[j])
-                {"filled": filled, "outline": outlined}.get(state, empty).append(cell)
+                {"filled": filled, "outline": outlined, "pale": pale}.get(state, empty).append(cell)
         ax.text(-0.04 * x_max, y, f"row {lane['row']}", ha="right", va="center", fontsize=8, color=INK2)
-        if lane["chain"]:
+        if not criteria:
+            n = sum(not visit["not_ready"] for visit in lane["visits"])
+            label = f"{n} visit{'' if n == 1 else 's'} · {lane['follow']:.1f} y"
+        elif lane["chain"]:
             label = f"qualifies · {lane['chain'][1] - lane['chain'][0]:.1f} y"
-        else:
+        elif lane["group"] == "after review":
             label = f"after review · up to {lane['after'][1] - lane['after'][0]:.1f} y"
+        else:
+            label = lane["group"]
         ax.text(x_max * 1.04, y, label, ha="left", va="center", fontsize=8, color=INK2, clip_on=False)
     ax.add_collection(LineCollection(follow, colors=AXIS, linewidths=1, zorder=1))
     ax.add_collection(LineCollection(after, colors=INK, linewidths=2.6, linestyles=[(0, (1.2, 1.2))], zorder=2))
@@ -116,6 +138,9 @@ def page(plot, k):
     if filled:
         ax.add_collection(PatchCollection([c for c, _ in filled], facecolors=[color for _, color in filled],
                                           edgecolors=SURFACE, linewidths=1, zorder=3))
+    if pale:
+        ax.add_collection(PatchCollection([c for c, _ in pale], facecolors=[style.pale(color) for _, color in pale],
+                                          edgecolors=[color for _, color in pale], linewidths=1.0, zorder=3))
     if outlined:
         ax.add_collection(PatchCollection([c for c, _ in outlined], facecolors=SURFACE,
                                           edgecolors=[color for _, color in outlined], linewidths=1.4, zorder=3))
