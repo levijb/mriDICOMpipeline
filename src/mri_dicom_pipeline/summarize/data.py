@@ -56,7 +56,7 @@ def set_column(name):
     return "set_" + re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
 
-SET_COLUMNS = [set_column(name) for name, _, _ in SCAN_SETS]
+SET_COLUMNS = [set_column(name) for _, name, _, _ in SCAN_SETS]
 SESSION_FIELDS = ["subject_id", "session", "visit", "prepared", "conversion", "accepted_partial", "described",
                   "reason", "outside_dates"]
 VISIT_FIELDS = ["subject_id", "session", "visit", "sessions", "visit_number", "days_since_first", "year", "scanner",
@@ -179,8 +179,8 @@ def visit_rows(visits, kind="master", criteria=False, skipped=None):
                 found = v["modalities"].get(m) or []
                 row[f"n_{m}"] = len(found)
                 row[f"quality_{m}"] = best_quality(u["quality"] for u in found) if found else ""
-            for (name, _, _), column in zip(SCAN_SETS, SET_COLUMNS):
-                row[column] = None if name in skipped else name in sets
+            for (key, _, _, _), column in zip(SCAN_SETS, SET_COLUMNS):
+                row[column] = None if key in skipped else key in sets
         for m, outcome in (v.get("outcomes") or {}).items():
             row[f"outcome_{m}"] = outcome
         if criteria:
@@ -208,10 +208,10 @@ def subject_rows(scope, kind="master", criteria=False, skipped=None):
         if own:
             row.update(first_visit=_day(own[0]), last_visit=_day(own[-1]), span_days=own[-1] - own[0],
                        span_years=years(own[-1] - own[0]))
-        for (name, _, _), column in zip(SCAN_SETS, SET_COLUMNS):
-            if name in skipped:
+        for (key, _, _, _), column in zip(SCAN_SETS, SET_COLUMNS):
+            if key in skipped:
                 continue
-            found = sets[name].get(subject, [])
+            found = sets[key].get(subject, [])
             row[f"{column}_visits"] = len(found)
             row[f"{column}_span_days"] = found[-1] - found[0] if found else None
         if criteria:

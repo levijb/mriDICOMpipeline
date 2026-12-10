@@ -25,8 +25,13 @@ OTHER, MISSING = "#b3b3b3", "#f1f1f1"
 QUALITY_COLORS = dict(zip(describe.QUALITY_BINS, (RAMP_650, RAMP_450, RAMP_250, TWO_D, UNKNOWN_FILL)))
 # Text on each quality fill: white on the two dark ramp steps, ink elsewhere.
 QUALITY_TEXT = dict(zip(describe.QUALITY_BINS, (SURFACE, SURFACE, INK, INK, INK)))
-# summarize --measure's scan sets (0.11.0), by name: 3D T1 + FLAIR and + SWI keep scan_sets' blue and orange.
-SET_COLORS = {"3D T1": SLOTS[2], "3D T1 + FLAIR": SLOTS[0], "3D T1 + FLAIR + SWI": SLOTS[1]}
+# The six scan sets (0.12.0), by name, in their order (plots.tables.SCAN_SETS). Six colours side by side are past the
+# four validated slots, so the reference palette's slots 5 and 6 (magenta, green) join, in an order that passes the
+# dataviz validator as adjacent pairs in light mode (all six inside the lightness band, chroma floor; adjacent CVD and
+# normal-vision separation). 96 of the 720 orders pass, none of them keeping 0.11.0's three set colours; this one keeps
+# blue for 3D T1 + FLAIR, the set read most. Every plot that uses them names each set in text and has its table.
+SET_COLORS = {"3D T1": "#f47230", "3D T1 + FLAIR": "#257de0", "3D T1 + FLAIR + T2": "#00b894",
+              "3D T1 + FLAIR + SWI": "#f2a600", "3D T1 + FLAIR + DWI": "#ee7fac", "3D T1 + FLAIR + QSM": "#008a17"}
 FONT = "DejaVu Sans"  # ships with matplotlib, so every machine draws the same glyphs
 WIDTH_IN, DPI = 10.0, 150  # PNG files are 1,500 px wide
 BAR_PX = 24  # the thickest bar, in pixels
@@ -106,11 +111,16 @@ def text_width(fig, artist):
     return artist.get_window_extent(fig.canvas.get_renderer()).width / fig.bbox.width
 
 
+LEGEND_ROW_IN = 0.24  # a legend band's second line, when its keys don't fit in one (0.12.0)
+
+
 def legend_band(fig, top_in, items, start=0.012, lead=None):
     """A row of keys in one band, top_in inches from the top. items: (color, label, kind), kind 'box', 'line',
-    'dotted' or 'outline'. lead: bold words before the keys. Returns the band's bottom in inches."""
+    'dotted' or 'outline'. lead: bold words before the keys. Keys that would run past the figure's right edge go on a
+    new line under the first key (0.12.0: six scan sets side by side). Returns the band's bottom in inches."""
     from matplotlib.lines import Line2D
     from matplotlib.patches import Rectangle
+    rows = 0
     y = y_at(fig, top_in + 0.12)
     x = start
     box_w = 0.11 / WIDTH_IN
@@ -118,7 +128,14 @@ def legend_band(fig, top_in, items, start=0.012, lead=None):
     if lead:
         t = fig.text(x, y, lead, fontsize=8.5, color=INK, va="center", weight="bold")
         x += text_width(fig, t) + 0.012
+    indent = x
     for color, label, kind in items:
+        t = fig.text(x, y, label, fontsize=8.5, color=INK, va="center")
+        key = box_w + 0.006 if kind in ("box", "outline") else 0.036
+        if x > indent and x + key + text_width(fig, t) > 0.988:
+            rows += 1
+            x, y = indent, y_at(fig, top_in + 0.12 + LEGEND_ROW_IN * rows)
+        t.set_position((x + key, y))
         if kind in ("box", "outline"):
             fig.patches.append(Rectangle((x, y - box_h / 2), box_w, box_h, transform=fig.transFigure,
                                          fc=color if kind == "box" else SURFACE, ec=color if kind == "outline"
@@ -130,9 +147,8 @@ def legend_band(fig, top_in, items, start=0.012, lead=None):
             fig.lines.append(Line2D([x, x + 0.03], [y, y], transform=fig.transFigure, color=color, lw=width,
                                     ls=style, figure=fig))
             x += 0.036
-        t = fig.text(x, y, label, fontsize=8.5, color=INK, va="center")
         x += text_width(fig, t) + 0.022
-    return top_in + 0.32
+    return top_in + 0.32 + LEGEND_ROW_IN * rows
 
 
 def marker_band(fig, top_in, items, lead):

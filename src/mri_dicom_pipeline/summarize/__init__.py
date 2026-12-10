@@ -40,7 +40,9 @@ from ..state import State, refuse_moved_project
 from . import criteria, data, derivative, longitudinal, measure, study, summary
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.summarize")
-DEFAULT_MODALITIES = ("T1", "FLAIR")
+# The default modalities (0.12.0): the scan sets' (plots.tables.SCAN_SETS); the timeline cells keep T1 and FLAIR.
+DEFAULT_MODALITIES = ("T1", "FLAIR", "T2", "DWI", "SWI", "QSM")
+DEFAULT_CELLS = ("T1", "FLAIR")
 PROGRESS_SECONDS = 30
 
 
@@ -60,30 +62,35 @@ def read_measure(cfg):
 
 
 def resolve_modalities(cfg, visits, required=None, present=None):
-    """(listed, source, localizer named, left out): the modalities of the per-modality text, the plots and, the
-    first 4, the timeline cells. The default is the required modalities when the criteria name some, else T1 and
-    FLAIR (0.12.0). present (a select folder): the modalities selection.csv has rows for; one it lacks is left out."""
+    """(listed, source, localizer named, left out, cells): the modalities of the per-modality text and plots, and of
+    the timeline cells (at most longitudinal.MOST). The default is T1, FLAIR, T2, DWI, SWI and QSM, joined by the
+    required modalities when the criteria name some (0.12.0); the cells are then the required modalities, else T1
+    and FLAIR. --modalities sets both. present (a select folder): the modalities selection.csv has rows for; one it
+    lacks is left out."""
     named = list(cfg.modality_names or ())
     if cfg.modalities_all:
         found = set(present) if present is not None else {m for v in visits for m in v["modalities"]}
         listed, source = sorted((found - {"LOCALIZER"}) | set(named), key=MODALITY_ORDER.index), "all"
+        cells = listed
     elif named:
         listed, source = sorted(set(named), key=MODALITY_ORDER.index), "option"
-    elif required:
-        listed, source = sorted(set(required), key=MODALITY_ORDER.index), "required"
+        cells = listed
     else:
-        listed, source = list(DEFAULT_MODALITIES), "default"
+        listed = sorted(set(DEFAULT_MODALITIES) | set(required or ()), key=MODALITY_ORDER.index)
+        source = "default"
+        cells = sorted(set(required), key=MODALITY_ORDER.index) if required else list(DEFAULT_CELLS)
     left_out = [m for m in listed if present is not None and m not in present]
-    return [m for m in listed if m not in left_out], source, "LOCALIZER" in named, left_out
+    cells = [m for m in cells if present is None or m in present]
+    return [m for m in listed if m not in left_out], source, "LOCALIZER" in named, left_out, cells
 
 
 def skipped_sets(present):
-    """{scan set name: why}: the sets a select folder can't count, for a modality select did not list (0.12.0)."""
+    """{scan set key: why}: the sets a select folder can't count, for a modality select did not list (0.12.0)."""
     found = {}
-    for name, others, _ in tables.SCAN_SETS:
+    for key, _, others, _ in tables.SCAN_SETS:
         missing = [m for m in ("T1", *others) if m not in present]
         if missing:
-            found[name] = f"select did not list {join_words(missing)}"
+            found[key] = f"select did not list {join_words(missing)}"
     return found
 
 
@@ -315,7 +322,7 @@ def _finish(cfg, stopper, ds, extra, keys, row):
     scope = data.scope_of(records)
     on = cfg.criteria
     required = ds["required"] if on else None
-    listed, source, localizer, left_out = resolve_modalities(cfg, counted, required, ds["present"])
+    listed, source, localizer, left_out, cells = resolve_modalities(cfg, counted, required, ds["present"])
     skipped = {} if master else skipped_sets(ds["present"])
     counts = study.count(counted, listed, None if master else [s["subject_id"] for s in scope])
     visits, subjects = counts["visits"], counts["subjects"]
@@ -345,14 +352,15 @@ def _finish(cfg, stopper, ds, extra, keys, row):
             found_plots += tables.measure_plots(m, head, scope_words, measure.skip(m))
             timeline = _timeline(cfg, how, m)
     if not cfg.dry_run:
-        found_plots += longitudinal.build(cfg, kind, (head, criteria_head), scope, result, listed, ds["has_family"])
+        found_plots += longitudinal.build(cfg, kind, (head, criteria_head), scope, result, listed, cells,
+                                          ds["has_family"], skipped)
     facts = {"version": __version__, "kind": kind, "counts": counts, "n_visits": visits,
              "modalities": summary.modalities_line(listed, source, localizer, left_out), "criteria_line": criteria_line,
              "has_family": ds["has_family"], "skipped_sets": skipped, "result": result, **extra}
     if match:
         facts["measure"] = {"read": measure.read_counts(match), "counts": m}
-    notes = [f"timeline cells: the first {longitudinal.MOST} modalities ({join_words(listed[:longitudinal.MOST])})"] \
-        if len(listed) > longitudinal.MOST else []
+    notes = [f"timeline cells: the first {longitudinal.MOST} modalities ({join_words(cells[:longitudinal.MOST])})"] \
+        if len(cells) > longitudinal.MOST else []
     plots_line = plots.summary_line(found_plots, how, notes,
                                     plots.timeline_pages(found_plots) if how == "draw" else 0)
     data_line = _data_line(cfg, timeline, kind, on, extra.get("volume_note", ""))

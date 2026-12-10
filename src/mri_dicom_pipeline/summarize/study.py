@@ -9,7 +9,7 @@ from collections import Counter
 from datetime import datetime
 
 from .. import prepare, reports
-from ..describe import (best_quality, field_label, largest_side, maker_label, quality_bin, scanner_label, span_bin,
+from ..describe import (best_quality, field_label, follow_bin, largest_side, maker_label, quality_bin, scanner_label,
                         visits_bin)
 from ..plots.tables import scan_set_counts
 from ..selection import identity, rules
@@ -128,8 +128,9 @@ def count(visits, listed, subjects=None):
         each["0"] = zero
     return {"visits": len(visits), "subjects": len(days) + zero,
             "visits_each": each,
-            "first_to_last": Counter(span_bin(max(d) - min(d)) for d in days.values()),
+            "first_to_last": Counter(follow_bin(len(d), max(d) - min(d)) for d in days.values()),
             "by_year": Counter(v["year"] for v in visits),
+            "presence": Counter(m for v in visits for m, units in v["modalities"].items() if units),
             "modalities": [(m, modality_facts(visits, m)) for m in listed],
             "scan_sets": scan_set_counts(visits),
             "scanners": Counter(v["scanner"] for v in visits)}

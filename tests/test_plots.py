@@ -66,34 +66,70 @@ def test_visit_and_span_bins_at_their_edges():
         (365, 730, 1826)
     assert [describe.span_bin(d) for d in (0, 364, 365, 729, 730, 1825, 1826)] == [
         '<1 y', '<1 y', '1-2 y', '1-2 y', '2-5 y', '2-5 y', '5+ y']
-    assert [describe.visits_bin(n) for n in (1, 4, 5, 9)] == ['1', '4', '5+', '5+']
+    # 0.12.0: visits 1 to 9, then 10+; follow-up one visit, then one-year bins of whole days to 10+ y.
+    assert describe.VISIT_BINS == ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10+')
+    assert [describe.visits_bin(n) for n in (1, 4, 5, 9, 10, 37)] == ['1', '4', '5', '9', '10+', '10+']
+    assert describe.FOLLOW_LIMITS == tuple(chain.bound_days(y * chain.UNIT_DAYS['y'], True) for y in range(1, 11))
+    assert describe.FOLLOW_LIMITS[:3] == (365, 730, 1095) and describe.FOLLOW_LIMITS[-1] == 3652
+    assert [describe.follow_bin(n, d) for n, d in ((1, 0), (2, 0), (2, 364), (2, 365), (3, 1095), (2, 3651),
+                                                   (2, 3652), (9, 9000))] == [
+        '1 visit', '<1 y', '<1 y', '1-2 y', '3-4 y', '9-10 y', '10+ y', '10+ y']
+    assert describe.FOLLOW_LABELS == ('1 visit', '<1 y', '1-2 y', '2-3 y', '3-4 y', '4-5 y', '5-6 y', '6-7 y', '7-8 y',
+                                      '8-9 y', '9-10 y', '10+ y')
     assert describe.MODALITY_ORDER[0] == 'T1' and describe.MODALITY_ORDER[-1] == 'LOCALIZER'
 
 
-def test_years_run_from_the_first_to_the_last_with_empty_years():
-    visits = [visit('a', 0, {'T1': ['T1_3D_IRGRE']}), visit('b', 3 * 366, {'FLAIR': ['FLAIR_3D']})]
-    plot = tables.modalities_by_year(visits, ['T1', 'FLAIR'], [], 'scope')
-    assert [(r['modality'], r['year'], r['visits'], r['with_modality'], r['percent']) for r in plot.rows] == [
-        ('T1', 2015, 1, 1, 100.0), ('T1', 2016, 0, 0, ''), ('T1', 2017, 0, 0, ''), ('T1', 2018, 1, 0, 0.0),
-        ('FLAIR', 2015, 1, 0, 0.0), ('FLAIR', 2016, 0, 0, ''), ('FLAIR', 2017, 0, 0, ''),
-        ('FLAIR', 2018, 1, 1, 100.0)]
-    assert tables.modalities_by_year([], ['T1'], [], 'scope').skip == 'no visit'
+def units(**acqs):
+    """A visit's modalities, each with acquisitions of the given types: units(T1=['3D'], FLAIR=['2D', '3D'])."""
+    return {m: [{'quality': '3D <=1.0 mm' if a == '3D' else '2D' if a == '2D' else 'unknown', 'family': 'x', 'acq': a}
+                for a in found] for m, found in acqs.items()}
 
 
-def test_combinations_are_cut_to_the_most_common_with_their_total():
-    names = ['T1', 'T2', 'FLAIR', 'DWI']
-    visits = []
-    for k in range(16):  # every subset of 4 modalities, the subset with k's bits k + 1 times
-        listed = {m: ['x'] for i, m in enumerate(names) if k >> i & 1}
-        visits += [visit(f's{k}', 0, listed)] * (k + 1)
-    plot = tables.combinations(visits, names, [], 'scope', every=True)
-    assert len(plot.rows) == 9 and plot.rows[-1] == {'combination': 'total', 'visits': 136, 'combinations': 16}
-    assert [r['visits'] for r in plot.rows[:8]] == list(range(16, 8, -1))
-    assert plot.rows[0]['combination'] == 'T1+T2+FLAIR+DWI'
-    assert 'the 8 most common of 16 combinations of the 4 modalities present' in plot.subtitle
-    few = tables.combinations([visit('a', 0, {'T1': ['x']}), visit('b', 0, {})], ['T1', 'FLAIR'], [], 'scope')
-    assert [(r['combination'], r['visits']) for r in few.rows] == [('T1', 1), ('none', 1), ('total', 2)]
-    assert 'the 2 combinations of T1 and FLAIR in these visits' in few.subtitle
+def record(subject, day, **acqs):
+    return {'subject': subject, 'day': START + day, 'year': date.fromordinal(START + day).year, 'scanner': 'GE 3 T',
+            'modalities': units(**acqs)}
+
+
+def test_modality_combinations_has_six_fixed_bars_in_three_parts():
+    """0.12.0: a visit counts in every bar whose modalities it has, in one part: all 3D (each modality of the bar that
+    can be 3D has a 3D acquisition; DWI never is), 3D T1 with another modality only 2D, or no 3D T1 (2D, or an
+    unknown type). The first two parts of each bar are the visits with its scan set."""
+    visits = [record('a', 0, T1=['3D'], FLAIR=['3D'], T2=['2D']),         # T1, +FLAIR all 3D; +T2 another only 2D
+              record('a', 400, T1=['3D'], FLAIR=['2D', '2D'], DWI=['2D']),  # +FLAIR, +DWI: another only 2D
+              record('b', 0, T1=['2D', '3D'], FLAIR=['3D'], DWI=['2D']),    # +DWI all 3D: DWI never 3D
+              record('c', 0, T1=['2D'], FLAIR=['3D']),                      # no 3D T1
+              record('d', 0, T1=[''], FLAIR=['3D'], SWI=['3D']),            # an unknown type: no 3D T1
+              record('e', 0, T1_POST=['3D'], FLAIR=['3D']),                 # no T1 at all
+              record('f', 0, T1=['3D'], FLAIR=['3D'], QSM=['2D'], SWI=['2D'])]
+    plot = tables.modality_combinations(visits, [], 'scope')
+    found = {(r['combination'], r['part']): r['visits'] for r in plot.rows}
+    assert found == {
+        ('T1', 'all 3D'): 4, ('T1', 'no 3D T1'): 2,
+        ('T1 + FLAIR', 'all 3D'): 3, ('T1 + FLAIR', '3D T1, another only 2D'): 1, ('T1 + FLAIR', 'no 3D T1'): 2,
+        ('T1 + FLAIR + T2', 'all 3D'): 0, ('T1 + FLAIR + T2', '3D T1, another only 2D'): 1,
+        ('T1 + FLAIR + T2', 'no 3D T1'): 0,
+        ('T1 + FLAIR + SWI', 'all 3D'): 0, ('T1 + FLAIR + SWI', '3D T1, another only 2D'): 1,
+        ('T1 + FLAIR + SWI', 'no 3D T1'): 1,
+        ('T1 + FLAIR + DWI', 'all 3D'): 1, ('T1 + FLAIR + DWI', '3D T1, another only 2D'): 1,
+        ('T1 + FLAIR + DWI', 'no 3D T1'): 0,
+        ('T1 + FLAIR + QSM', 'all 3D'): 0, ('T1 + FLAIR + QSM', '3D T1, another only 2D'): 1,
+        ('T1 + FLAIR + QSM', 'no 3D T1'): 0}
+    assert list(dict.fromkeys(r['combination'] for r in plot.rows)) == [
+        'T1', 'T1 + FLAIR', 'T1 + FLAIR + T2', 'T1 + FLAIR + SWI', 'T1 + FLAIR + DWI', 'T1 + FLAIR + QSM']
+    assert plot.rows[0]['percent'] == round(100 * 4 / 7, 1)
+    with_set = {key: sum(key in tables.visit_sets(v) for v in visits) for key, *_ in tables.SCAN_SETS}
+    for key, *_ in tables.SCAN_SETS:
+        assert sum(r['visits'] for r in plot.rows if r['set'] == key and r['part'] != 'no 3D T1') == with_set[key]
+    assert 'An unknown acquisition type counts as 2D' in plot.subtitle
+    assert "T1 + FLAIR + DWI bar's all-3D part needs only T1 and FLAIR 3D" in plot.subtitle
+    # On a select folder, the bar of a set select can't count is not drawn, and the subtitle says why.
+    skipped = {'t1_flair_qsm': 'select did not list QSM'}
+    derived = tables.modality_combinations(visits, [], 'scope', chosen=True, skipped=skipped)
+    assert 'T1 + FLAIR + QSM' not in {r['combination'] for r in derived.rows}
+    assert 'T1 + FLAIR + QSM not counted: select did not list QSM' in derived.subtitle
+    assert 'at least one chosen scan of each' in derived.subtitle
+    assert tables.modality_combinations([], [], 'scope').skip == 'no visit'
+    assert tables.modality_combinations(visits[5:6], [], 'scope').skip == 'no visit has a T1'
 
 
 def test_protocols_and_scanners_fold_into_other_with_ties_by_name():
@@ -109,24 +145,37 @@ def test_protocols_and_scanners_fold_into_other_with_ties_by_name():
 
 
 def test_scan_sets_count_the_visits_that_have_every_scan():
-    """0.10.1: a: 3D T1 and FLAIR once, SWI at another visit, visits over 5 years: set A only, 1 visit, <1 y.
-    b: everything 2D: neither. c: a T1_POST with FLAIR and SWI: neither. d: a 3D T1 with no size (unknown), FLAIR
-    and SWI, twice 800 days apart: both sets, 2 visits, 2-5 y."""
+    """0.10.1, six sets since 0.12.0. a: 3D T1 and FLAIR once, SWI alone at another visit, a 3D T1 alone 2,000 days
+    after the first: 3D T1 twice (5-6 y), 3D T1 + FLAIR once. b: everything 2D: none. c: a T1_POST with FLAIR and
+    SWI: none. d: a 3D T1 with no size (unknown), FLAIR and SWI, twice 800 days apart: 3D T1, + FLAIR and + SWI, 2
+    visits, 2-3 y. The sets that add a modality don't nest: d has + SWI and not + T2."""
     full = {'T1': ['x'], 'FLAIR': ['y'], 'SWI': ['s']}
     visits = [visit('a', 0, {'T1': ['x'], 'FLAIR': ['y']}), visit('a', 900, {'SWI': ['s']}),
               visit('a', 2000, {'T1': ['x']}), visit('b', 0, full, quality='2D'),
               visit('c', 0, {'T1_POST': ['x'], 'FLAIR': ['y'], 'SWI': ['s']}),
               visit('d', 0, full, quality='unknown', acq='3D'), visit('d', 800, full, quality='unknown', acq='3D')]
-    assert tables.scan_set_days(visits) == {'3D T1 + FLAIR': {'a': [START], 'd': [START, START + 800]},
-                                            '3D T1 + FLAIR + SWI': {'d': [START, START + 800]}}
+    assert tables.scan_set_days(visits) == {
+        't1': {'a': [START, START + 2000], 'd': [START, START + 800]}, 't1_flair': {'a': [START],
+                                                                                    'd': [START, START + 800]},
+        't1_flair_t2': {}, 't1_flair_swi': {'d': [START, START + 800]}, 't1_flair_dwi': {}, 't1_flair_qsm': {}}
     plot = tables.scan_sets(visits, [], 'scope')
     assert [(r['set'], r['panel'], r['bin'], r['subjects']) for r in plot.rows if r['subjects']] == [
-        ('3D T1 + FLAIR', 'visits each', '1', 1), ('3D T1 + FLAIR', 'visits each', '2', 1),
-        ('3D T1 + FLAIR', 'first to last', '<1 y', 1), ('3D T1 + FLAIR', 'first to last', '2-5 y', 1),
-        ('3D T1 + FLAIR + SWI', 'visits each', '2', 1), ('3D T1 + FLAIR + SWI', 'first to last', '2-5 y', 1)]
-    assert plot.subtitle == '2 of 4 subjects have a visit with 3D T1 and FLAIR; 1 of them also has SWI at such a ' \
-                            'visit. T1 must be 3D; FLAIR and SWI can be 2D or 3D · scope'
-    assert plot.skip == '' and tables.scan_sets(visits[1:2], [], 'scope').skip == 'no visit has 3D T1 and FLAIR'
+        ('3D T1', 'subjects', '', 2), ('3D T1', 'visits each', '2', 2), ('3D T1', 'first to last', '2-3 y', 1),
+        ('3D T1', 'first to last', '5-6 y', 1),
+        ('3D T1 + FLAIR', 'subjects', '', 2), ('3D T1 + FLAIR', 'visits each', '1', 1),
+        ('3D T1 + FLAIR', 'visits each', '2', 1), ('3D T1 + FLAIR', 'first to last', '1 visit', 1),
+        ('3D T1 + FLAIR', 'first to last', '2-3 y', 1),
+        ('3D T1 + FLAIR + SWI', 'subjects', '', 1), ('3D T1 + FLAIR + SWI', 'visits each', '2', 1),
+        ('3D T1 + FLAIR + SWI', 'first to last', '2-3 y', 1)]
+    assert len(plot.rows) == 6 * (1 + 10 + 12)
+    assert plot.subtitle.startswith('4 subjects; a visit has a set when it has a 3D T1 and an acquisition')
+    assert plot.skip == '' and tables.scan_sets(visits[1:2], [], 'scope').skip == 'no visit has a 3D T1'
+    skipped = {'t1_flair_swi': 'select did not list SWI'}
+    derived = tables.scan_sets(visits, [], 'scope', skipped=skipped)
+    assert '3D T1 + FLAIR + SWI' not in {r['set'] for r in derived.rows}
+    assert '3D T1 + FLAIR + SWI not counted: select did not list SWI' in derived.subtitle
+    every = {key: 'select did not list T1' for key, *_ in tables.SCAN_SETS}
+    assert tables.scan_sets(visits, [], 'scope', skipped=every).skip == 'select did not list T1'
 
 
 def test_gap_bins_and_the_fold_past_ten_years():
@@ -278,7 +327,8 @@ def lanes():
 
 
 def measure_plots():
-    """summarize --measure's two plots (0.11.0), over a random study of test_measure's."""
+    """summarize --measure's plots (0.11.0; one per set and per span since 0.12.0), over a random study of
+    test_measure's."""
     from mri_dicom_pipeline.summarize import measure
     from test_measure import matched, random_study
     visits, rows = random_study(13, subjects=60)
@@ -321,10 +371,16 @@ def test_the_table_is_what_is_drawn():
             continue
         fig = drawn(plot)
         rows = plot.rows
-        if plot.kind == 'years':
-            assert [round(b.get_height(), 6) for b in bars(fig)] == [r['percent'] for r in rows if r['percent'] != '']
-        elif plot.kind == 'combinations':
-            assert [b.get_height() for b in bars(fig)] == [r['visits'] for r in rows[:-1]]
+        if plot.kind == 'stacked_bars':  # each part, all 3D first, then each bar in it
+            assert [b.get_height() for b in bars(fig)] == [r['visits'] for part in tables.COMBINATION_PARTS
+                                                           for r in rows if r['part'] == part]
+            assert sum(r['visits'] for r in rows) > 0
+        elif plot.kind == 'set_rows':  # the top bars, then each set's two panels
+            sets = list(dict.fromkeys(r['set'] for r in rows))
+            assert [b.get_height() for b in bars(fig)] == [r['subjects'] for r in rows if r['panel'] == 'subjects'] + [
+                r['subjects'] for s in sets for panel in ('visits each', 'first to last') for r in rows
+                if r['set'] == s and r['panel'] == panel]
+            assert len(fig.axes) == 1 + 2 * len(sets)
         elif plot.kind == 'quality':
             assert [round(b.get_width(), 6) for b in bars(fig)] == [r['percent'] for r in rows if r['percent']]
         elif plot.kind == 'protocols':
@@ -335,11 +391,6 @@ def test_the_table_is_what_is_drawn():
                                                            if r['scanner'] == n]
         elif plot.kind == 'two_panels':
             assert [b.get_height() for b in bars(fig)] == [r['subjects'] for r in rows]
-        elif plot.kind == 'grouped_panels':  # each panel, then each set in it
-            panels, sets = list(dict.fromkeys(r['panel'] for r in rows)), list(dict.fromkeys(r['set'] for r in rows))
-            assert [b.get_height() for b in bars(fig)] == [r['subjects'] for p in panels for s in sets for r in rows
-                                                           if r['panel'] == p and r['set'] == s]
-            assert sum(r['subjects'] for r in rows) > 0
         elif plot.kind == 'grouped_steps':  # each panel, then each set in it
             d = plot.data
             panels, sets = list(dict.fromkeys(r[d['panel']] for r in rows)), list(dict.fromkeys(r['set'] for r in rows))
@@ -444,23 +495,34 @@ def test_two_runs_write_the_same_bytes_and_the_pdf_has_no_creation_date(tmp_path
               if p.is_file()}
     assert first == second
     assert 'plots/timelines.pdf' in first and b'/CreationDate' not in first['plots/timelines.pdf']
-    assert len([name for name in first if name.endswith('.png')]) == 16
+    assert len([name for name in first if name.endswith('.png')]) == 21
+
+
+SIX_SETS = ['3D T1', '3D T1 + FLAIR', '3D T1 + FLAIR + T2', '3D T1 + FLAIR + SWI', '3D T1 + FLAIR + DWI',
+            '3D T1 + FLAIR + QSM']
 
 
 def test_measure_plots_draw_exactly_their_tables():
-    """0.11.0: each panel's tick labels are its bins (joined back from their lines), each bar's label is its height,
-    each set has its colour, and the given windows are marked in bold; the spans plot shares one y axis."""
+    """0.11.0, split in 0.12.0: one measure_pairs figure per set, in its colour, and one measure_spans figure per
+    minimum span, with a bar for each set in every step. Each panel's tick labels are its bins (joined back from
+    their lines), each bar's label is its height, each set has its colour, and the given windows are marked in
+    bold."""
     pytest.importorskip('matplotlib')
     from matplotlib.colors import to_hex
     from mri_dicom_pipeline.plots import style
-    pairs, spans = measure_plots()
-    assert [p.name for p in (pairs, spans)] == ['measure_pairs', 'measure_spans'] and not pairs.skip
-    for plot in (pairs, spans):
+    found = measure_plots()
+    assert [p.name for p in found] == [f'measure_pairs_{key}' for key, *_ in tables.SCAN_SETS] + [
+        'measure_spans_3y', 'measure_spans_5y'] and not found[0].skip
+    pairs = found[1]
+    assert [r['bin'] for r in pairs.rows if r['panel'] == 'funnel'][:3] == [
+        'all subjects', '1+ visits w/ scan set', '2+ visits w/ scan set']
+    for plot in found:
         d = plot.data
         fig = drawn(plot)
         panels = list(dict.fromkeys(r[d['panel']] for r in plot.rows))
         sets = list(dict.fromkeys(r['set'] for r in plot.rows))
-        assert sets == ['3D T1', '3D T1 + FLAIR', '3D T1 + FLAIR + SWI'] and len(fig.axes) == len(panels)
+        assert sets == (SIX_SETS if plot.name.startswith('measure_spans') else [SIX_SETS[found.index(plot)]])
+        assert len(fig.axes) == len(panels) == (1 if plot.name.startswith('measure_spans') else 3)
         for ax, panel in zip(fig.axes, panels):
             here = [r for r in plot.rows if r[d['panel']] == panel]
             bins = list(dict.fromkeys(r[d['bin']] for r in here))
@@ -473,11 +535,11 @@ def test_measure_plots_draw_exactly_their_tables():
             marked = d['marked'].get(panel, [])
             assert [t.get_text() for t in ax.get_xticklabels() if t.get_fontweight() == 'bold'] == marked
             assert sum(t.get_text() == 'given' for t in ax.texts) == len(marked)
-        if d['share_y']:
-            assert len({ax.get_ylim() for ax in fig.axes}) == 1
     assert pairs.data['marked'] == {'windows': ['90 d', '180 d']}
     texts = style.figure_text(drawn(pairs))
     assert pairs.title in texts and 'Scans at both visits:' in texts
+    assert found[-1].title == 'score: two MRI visits at least 5 years apart and a test near the later'
+    assert found[0].title == 'score and 3D T1: two MRI visits and a test near the later'
 
 
 def made_up_counts(seed, low, high, **given):
@@ -514,34 +576,103 @@ def drawn_texts(fig):
     return [(t.get_text(), t.get_window_extent(renderer)) for t in found if t.get_visible() and t.get_text().strip()]
 
 
+def assert_texts_clear(fig, where):
+    """No drawn text of a figure overlaps another, and none leaves the figure."""
+    boxes = drawn_texts(fig)
+    inside = fig.bbox
+    outside = [text for text, b in boxes if b.x0 < inside.x0 - 0.5 or b.y0 < inside.y0 - 0.5
+               or b.x1 > inside.x1 + 0.5 or b.y1 > inside.y1 + 0.5]
+    assert not outside, (where, outside)
+    overlaps = [(a, b) for k, (a, box) in enumerate(boxes) for b, other in boxes[k + 1:]
+                if min(box.x1, other.x1) - max(box.x0, other.x0) > 0.5
+                and min(box.y1, other.y1) - max(box.y0, other.y0) > 0.5]
+    assert not overlaps, (where, overlaps[:5])
+
+
 def test_measure_plot_texts_never_overlap():
-    """0.11.0: the two bar plots drawn three ways: every bar a 3-digit number under the default settings; every bar a
-    4-digit number with as many windows and minimum spans as the options take, for all three sets; and a small
-    study. Each drawn text keeps clear of all the others and of the figure's edges. Counts that can't stand side by
-    side are turned upright, every one of the figure; the small study's stay level."""
+    """0.11.0, every split figure since 0.12.0: drawn three ways: every bar a 3-digit number under the default
+    settings, all six sets; every bar a 4-digit number with as many windows and minimum spans as the options take,
+    all six sets; and a small study. Each drawn text keeps clear of all the others and of the figure's edges. Counts
+    that can't stand side by side are turned upright, every one of the figure; the small study's stay level."""
     pytest.importorskip('matplotlib')
     from matplotlib.text import Annotation
     cases = {'default, 3 digits': made_up_counts(1, 100, 999),
              'widest, 4 digits': made_up_counts(2, 1000, 9999, windows='45,90,180,400', min_years='1,3,5,10'),
              'small': made_up_counts(3, 1, 99)}
     for case, m in cases.items():
-        for plot in tables.measure_plots(m, [], '9999 visits of 9999 subjects, every converted visit', ''):
+        found = tables.measure_plots(m, [], '9999 visits of 9999 subjects, every converted visit', '')
+        assert len(found) == 6 + len(m['settings']['min_years'])
+        for plot in found:
             fig = drawn(plot)
-            boxes = drawn_texts(fig)
-            inside = fig.bbox
-            outside = [text for text, b in boxes if b.x0 < inside.x0 - 0.5 or b.y0 < inside.y0 - 0.5
-                       or b.x1 > inside.x1 + 0.5 or b.y1 > inside.y1 + 0.5]
-            assert not outside, (case, plot.name, outside)
-            overlaps = [(a, b) for k, (a, box) in enumerate(boxes) for b, other in boxes[k + 1:]
-                        if min(box.x1, other.x1) - max(box.x0, other.x0) > 0.5
-                        and min(box.y1, other.y1) - max(box.y0, other.y0) > 0.5]
-            assert not overlaps, (case, plot.name, overlaps[:5])
+            assert_texts_clear(fig, (case, plot.name))
             counts = [t for ax in fig.axes for t in ax.texts if isinstance(t, Annotation)]
             assert len(counts) == len(plot.rows)
-            assert {t.get_rotation() for t in counts} == ({0.0} if case == 'small' else {90.0}), (case, plot.name)
+            upright = {t.get_rotation() for t in counts}
+            if case == 'small':
+                assert upright == {0.0}, (case, plot.name)
+            elif plot.name.startswith('measure_spans'):  # six sets side by side: no room for level 3-digit counts
+                assert upright == {90.0}, (case, plot.name)
+            else:
+                assert len(upright) == 1, (case, plot.name)
             for ax in fig.axes:  # every count label inside its axes
                 box = ax.get_window_extent()
                 assert all(t.get_window_extent().y1 <= box.y1 + 0.5 for t in ax.texts if isinstance(t, Annotation))
+
+
+def real_scale_study(seed=12, subjects=130):
+    """A synthetic study at the real study's scale: 130 subjects with 1 to 15 visits over 16 years (about 1,000
+    visits), each modality's acquisitions 3D, 2D or of unknown type, so every set, bar and bin fills."""
+    rng = random.Random(seed)
+    visits = []
+    for k in range(subjects):
+        day = rng.randint(0, 1500)
+        for _ in range(rng.randint(1, 15)):
+            found = {}
+            for m, p in (('T1', 0.97), ('FLAIR', 0.9), ('T2', 0.6), ('SWI', 0.55), ('DWI', 0.7), ('QSM', 0.2),
+                         ('T1_POST', 0.3)):
+                if rng.random() < p:
+                    found[m] = rng.choices(['3D', '2D', ''], [6, 3, 1], k=rng.randint(1, 2))
+            visits.append(dict(record(f's{k:03d}', day, **found),
+                               scanner=rng.choice(['GE 3 T', 'SIEMENS 3 T', 'GE 1.5 T', 'PHILIPS 3 T'])))
+            day += rng.randint(30, 700)
+    return visits
+
+
+def test_changed_plot_texts_never_overlap():
+    """0.12.0: every figure the owner's notes changed, drawn at the real study's scale (130 subjects, about 1,000
+    visits, 3-digit counts) and with every bin filled: modality_combinations, scan_sets, visits_follow_up and the
+    gaps on their years axis, for the study and the chain visits; and the measure timeline with its row labels. No
+    drawn text overlaps another or leaves the figure."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import measure_timeline, style
+    from mri_dicom_pipeline.summarize import measure
+    from test_measure import matched, random_study
+    visits = real_scale_study()
+    assert 800 < len(visits) < 1300
+    names = ['T1', 'T2', 'FLAIR', 'DWI', 'SWI', 'QSM']
+    found = tables.study_plots(visits, names, ['counted: master data'], 'scope') + tables.chain_plots(
+        visits, names, ['counted: master data', 'criteria: x'], 'scope', '')
+    changed = [p for p in found if p.kind in ('stacked_bars', 'set_rows', 'two_panels', 'gaps')]
+    assert sorted(p.name for p in changed) == ['chain_modality_combinations', 'gaps', 'modality_combinations',
+                                               'scan_sets', 'visits_follow_up']
+    days = [sorted({v['day'] for v in visits if v['subject'] == s}) for s in sorted({v['subject'] for v in visits})]
+    changed.append(tables.qualifying_gaps(days, 273, 457, '9m to 15m', []))
+    for plot in changed:
+        assert not plot.skip, plot.name
+        assert max(r.get('subjects', r.get('visits', r.get('gaps', 0))) or 0 for r in plot.rows) >= 10, plot.name
+        assert_texts_clear(drawn(plot), plot.name)
+    study, rows = random_study(15, subjects=150)
+    data = measure.timeline(matched(study, rows))
+    assert any(lane['extras'] for lane in data['lanes'])
+    with style.context():
+        fig = measure_timeline.page(data, 0)
+        assert_texts_clear(fig, 'measure timeline')
+        # The rows' labels of extra sets stay left of the groups' brackets (lines, which drawn_texts doesn't see).
+        renderer, ax = fig.canvas.get_renderer(), fig.axes[0]
+        ends = [t.get_window_extent(renderer).x1 for t in ax.texts if t.get_text().startswith('+')]
+        brackets = [ax.transAxes.transform((line.get_xdata()[0], 0))[0] for line in ax.lines
+                    if len(line.get_xdata()) and 1 < line.get_xdata()[0] < 1.5]
+        assert ends and brackets and max(ends) + 10 < min(brackets)
 
 
 def test_the_measure_timeline_pages_at_150_rows(tmp_path):
@@ -601,15 +732,19 @@ def test_the_summary_line_names_skipped_plots_once_per_reason():
 
 
 def test_a_study_spanning_years_is_drawn_in_one_figure_per_plot():
-    """A long study: 11 modalities wrap into rows of small multiples, and the gaps fold past 120 months."""
+    """A long study: 11 modalities wrap into rows of small multiples (the protocols, 3 a row), and the gaps fold past
+    120 months (10+ on the years axis, 0.12.0)."""
     pytest.importorskip('matplotlib')
     names = [m for m in describe.MODALITY_ORDER if m != 'LOCALIZER'][:11]
     visits = [visit('a', 0, {m: ['x'] for m in names}), visit('a', 4500, {m: ['y'] for m in names})]
     found = tables.study_plots(visits, names, [], 'scope', every=True)
     assert found[-1].rows[-1]['from_months'] == 120 and found[-1].rows[-1]['gaps'] == 1
-    fig = drawn(found[0])
+    fig = drawn(next(p for p in found if p.name == 'protocols'))
     assert len(fig.axes) == 11
     assert fig.get_figwidth() == 10 and fig.dpi == 150
+    gaps = drawn(found[-1])
+    assert [t.get_text() for t in gaps.axes[0].get_xticklabels()][-1] == '10+'
+    assert gaps.axes[0].get_xlabel() == 'years'
     for plot in found:
         assert drawn(plot).get_figwidth() == 10
     assert date.fromordinal(START + 4500) - date.fromordinal(START) == timedelta(days=4500)

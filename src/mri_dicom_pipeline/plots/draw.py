@@ -7,9 +7,10 @@ from __future__ import annotations
 import math
 import textwrap
 
-from ..describe import MODALITY_ORDER, QUALITY_BINS, plural, share_text
+from ..describe import QUALITY_BINS, share_text
 from . import style
-from .style import AXIS, BLUE, INK, INK2, ORANGE, OTHER, RAMP_250, SURFACE
+from .style import AXIS, BLUE, INK, INK2, ORANGE, OTHER, RAMP_250, RAMP_650, SURFACE, TWO_D
+from .tables import COMBINATION_PARTS
 
 LEFT, RIGHT = 0.08, 0.97
 
@@ -21,10 +22,6 @@ def _numbers(rows, key):
 def _in_order(names):
     """Distinct names in first-seen order."""
     return list(dict.fromkeys(names))
-
-
-def _modality_key(name):
-    return MODALITY_ORDER.index(name) if name in MODALITY_ORDER else len(MODALITY_ORDER)
 
 
 def _start(plot, area_in, legend=False, bottom_in=0.5):
@@ -46,74 +43,56 @@ def _year_ticks(ax, years, every=None):
     ax.set_xticks(ticks, [str(y) for y in ticks])
 
 
-def years(plot):
-    """Small multiples, one per modality: the share of visits each year that have it."""
-    modalities = _in_order(r["modality"] for r in plot.rows)
-    columns = min(len(modalities), 5)
-    lines = math.ceil(len(modalities) / columns)
-    fig, top = _start(plot, 2.1 * lines + 0.25 * (lines - 1) + 0.22, bottom_in=0.45)
-    height = fig.get_figheight()
-    grid = fig.add_gridspec(lines, columns, left=LEFT, right=0.98, top=style.y_at(fig, top + 0.42),
-                            bottom=0.45 / height, wspace=0.12, hspace=0.55)
-    first = None
-    for i, m in enumerate(modalities):
-        ax = fig.add_subplot(grid[i // columns, i % columns], sharey=first)
-        first = first or ax
-        rows = [r for r in plot.rows if r["modality"] == m]
-        all_years = _numbers(rows, "year")
-        drawn = [r for r in rows if r["percent"] != ""]
-        ax.set_xlim(all_years[0] - 0.7, all_years[-1] + 0.7)
-        width = style.bar_size(ax, fig, len(all_years) + 0.4)
-        ax.bar(_numbers(drawn, "year"), _numbers(drawn, "percent"), width=width, color=BLUE)
-        ax.set_title(m, fontsize=9.5, color=INK, loc="left")
-        _year_ticks(ax, all_years)
-        ax.set_ylim(0, 100)
-        ax.set_yticks([0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%"])
-        if i % columns:
-            ax.tick_params(axis="y", labelleft=False)
-        style.hgrid(ax)
-    return fig
+def sparse_ticks(ax, labels, fontsize=8.5):
+    """Bin labels every 2 (0.12.0), the first and always the last; the one before the last is dropped when the last
+    takes the next slot, so two labels never sit in neighbouring bins at the end."""
+    n = len(labels)
+    shown = {k for k in range(0, n, 2)} | {n - 1}
+    if n >= 2 and (n - 2) in shown:
+        shown.discard(n - 2)
+    ax.set_xticks(range(n), [b if k in shown else "" for k, b in enumerate(labels)], fontsize=fontsize)
 
 
-def combinations(plot):
-    """Bars of the most common combinations, over a dot matrix of the modalities in each."""
-    rows = [r for r in plot.rows if r["combination"] != "total"]
-    modalities = sorted({m for r in rows for m in r["combination"].split("+") if m != "none"}, key=_modality_key)
-    fig, top = _start(plot, 2.3 + 0.28 * max(len(modalities), 1) + 0.2, bottom_in=0.2)
+COMBINATION_COLORS = dict(zip(COMBINATION_PARTS, (RAMP_650, RAMP_250, TWO_D)))
+COMBINATION_TEXT = dict(zip(COMBINATION_PARTS, (SURFACE, INK, INK)))
+
+
+def stacked_bars(plot):
+    """modality_combinations (0.12.0): one column per scan set's modalities, stacked by part, all 3D at the bottom,
+    each part's count inside it when it fits and the column's total above it."""
+    rows = plot.rows
+    bars = _in_order(r["combination"] for r in rows)
+    fig, top = _start(plot, 3.0, legend=True, bottom_in=0.62)
+    band = style.legend_band(fig, top, [(COMBINATION_COLORS[p], p, "box") for p in COMBINATION_PARTS])
     height = fig.get_figheight()
-    matrix = 0.28 * max(len(modalities), 1) + 0.2
-    grid = fig.add_gridspec(2, 1, height_ratios=[2.3, matrix], hspace=0.05, left=0.12, right=RIGHT,
-                            top=style.y_at(fig, top + 0.2), bottom=0.2 / height)
-    ax = fig.add_subplot(grid[0])
-    xs = list(range(len(rows)))
-    ax.set_xlim(-0.6, max(len(rows), 4) - 0.4)
-    counts = _numbers(rows, "visits")
-    ax.bar(xs, counts, width=style.bar_size(ax, fig, max(len(rows), 4) + 0.2), color=BLUE)
-    for x, c in zip(xs, counts):
-        ax.annotate(str(c), (x, c), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
-                    fontsize=8.5, color=INK)
-    ax.set_xticks([])
+    fig.subplots_adjust(left=LEFT, right=RIGHT, top=style.y_at(fig, band + 0.3), bottom=0.62 / height)
+    ax = fig.add_subplot()
+    ax.set_xlim(-0.6, len(bars) - 0.4)
+    totals = {b: sum(r["visits"] for r in rows if r["combination"] == b) for b in bars}
+    most = max(totals.values()) or 1
+    ax.set_ylim(0, most * 1.15)
+    width = style.bar_size(ax, fig, len(bars) + 0.2, px=56)  # wide enough for a 4-digit count inside a part
+    px_per_visit = ax.get_position().height * height * style.DPI / (most * 1.15)
+    bottom = dict.fromkeys(bars, 0)
+    for part in COMBINATION_PARTS:
+        here = [r for r in rows if r["part"] == part]
+        xs = [bars.index(r["combination"]) for r in here]
+        ax.bar(xs, _numbers(here, "visits"), bottom=[bottom[r["combination"]] for r in here], width=width,
+               color=COMBINATION_COLORS[part], edgecolor=SURFACE, linewidth=1)
+        for x, r in zip(xs, here):
+            if r["visits"] and r["visits"] * px_per_visit >= 15:
+                ax.text(x, bottom[r["combination"]] + r["visits"] / 2, str(r["visits"]), ha="center", va="center",
+                        fontsize=7.5, color=COMBINATION_TEXT[part])
+            bottom[r["combination"]] += r["visits"]
+    for x, b in enumerate(bars):
+        ax.annotate(str(totals[b]), (x, totals[b]), xytext=(0, 3), textcoords="offset points", ha="center",
+                    va="bottom", fontsize=8.5, color=INK)
+    ax.set_xticks(range(len(bars)), [b.replace(" + FLAIR + ", " + FLAIR\n+ ") for b in bars], fontsize=8.5,
+                  color=INK)
+    ax.tick_params(axis="x", length=0)
     ax.set_ylabel("visits")
-    ax.set_ylim(0, max(counts) * 1.15 if counts and max(counts) else 1)
     style.hgrid(ax)
     style.counts(ax)
-    ax.spines["bottom"].set_visible(False)
-    dots = fig.add_subplot(grid[1], sharex=ax)
-    for k, m in enumerate(modalities):
-        y = len(modalities) - 1 - k
-        for x, r in zip(xs, rows):
-            dots.plot([x], [y], "o", ms=8, color=INK if m in r["combination"].split("+") else "#e1e1e1", mec=SURFACE,
-                      mew=1.5, zorder=3)
-    for x, r in zip(xs, rows):
-        ks = [len(modalities) - 1 - modalities.index(m) for m in r["combination"].split("+") if m in modalities]
-        if len(ks) > 1:
-            dots.plot([x, x], [min(ks), max(ks)], color=INK, lw=2, zorder=2)
-    dots.set_yticks(range(len(modalities)), modalities[::-1], fontsize=9, color=INK)
-    dots.tick_params(axis="y", length=0)
-    dots.tick_params(axis="x", length=0, labelbottom=False)
-    for spine in dots.spines.values():
-        spine.set_visible(False)
-    dots.set_ylim(-0.6, max(len(modalities), 1) - 0.4)
     return fig
 
 
@@ -224,8 +203,8 @@ def two_panels(plot):
         ax.bar(xs, counts, width=style.bar_size(ax, fig, len(rows) + 0.2), color=BLUE)
         for x, c in zip(xs, counts):
             ax.annotate(str(c), (x, c), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
-                        fontsize=8.5, color=INK)
-        ax.set_xticks(xs, _numbers(rows, "bin"))
+                        fontsize=7.5, color=INK)
+        sparse_ticks(ax, _numbers(rows, "bin"))
         ax.set_ylim(0, max(counts) * 1.18 if max(counts) else 1)
         ax.set_title(titles.get(name, name), fontsize=9.5, color=INK, loc="left")
         if i == 0:
@@ -235,42 +214,57 @@ def two_panels(plot):
     return fig
 
 
-def grouped_panels(plot):
-    """Two column charts side by side as two_panels, with one column per group (the table's set) in every bin, the
-    count on each column, and a legend band giving each group's subjects (the sum of its first panel)."""
-    groups = _in_order(r["set"] for r in plot.rows)
-    panels = _in_order(r["panel"] for r in plot.rows)
-    colors = dict(zip(groups, style.SLOTS))
-    totals = {g: sum(r["subjects"] for r in plot.rows if r["set"] == g and r["panel"] == panels[0]) for g in groups}
-    fig, top = _start(plot, 2.6, legend=True, bottom_in=0.5)
-    band = style.legend_band(fig, top, [(colors[g], f"{g}: {plural(totals[g], 'subject')}", "box") for g in groups])
+SET_ROW_IN = 1.45  # a scan set's row in set_rows
+
+
+def set_rows(plot):
+    """scan_sets (0.12.0): across the top, one column per scan set, its subjects; then a row per set, in its colour:
+    its subjects by visits with the set, and by first to last visit with it. No panel has more than one column a
+    bin, and each column has its count."""
+    from matplotlib.ticker import MaxNLocator
+    rows = plot.rows
+    sets = _in_order(r["set"] for r in rows)
+    each_bins = _in_order(r["bin"] for r in rows if r["panel"] == "visits each")
+    span_bins = _in_order(r["bin"] for r in rows if r["panel"] == "first to last")
+    fig, top = _start(plot, 1.9 + SET_ROW_IN * len(sets), bottom_in=0.5)
     height = fig.get_figheight()
-    grid = fig.add_gridspec(1, len(panels), left=LEFT, right=RIGHT, top=style.y_at(fig, band + 0.35),
-                            bottom=0.5 / height, wspace=0.25)
-    titles = {"visits each": "visits with the set, per subject", "first to last": "first to last visit with the set"}
-    for i, name in enumerate(panels):
-        ax = fig.add_subplot(grid[0, i])
-        here = [r for r in plot.rows if r["panel"] == name]
-        bins = _in_order(r["bin"] for r in here)
-        ax.set_xlim(-0.6, len(bins) - 0.4)
-        width = style.bar_size(ax, fig, len(bins) + 0.2, most=0.8 / len(groups))
-        step = width * 4 / 3  # a third of a bar between the columns of a bin, so 3-digit counts keep apart
-        for k, g in enumerate(groups):
-            rows = [r for r in here if r["set"] == g]
-            xs = [bins.index(r["bin"]) + (k - (len(groups) - 1) / 2) * step for r in rows]
-            counts = _numbers(rows, "subjects")
-            ax.bar(xs, counts, width=width, color=colors[g])
-            for x, c in zip(xs, counts):
-                ax.annotate(str(c), (x, c), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
-                            fontsize=7.5, color=INK)
-        ax.set_xticks(range(len(bins)), bins)
-        most = max(_numbers(here, "subjects"))
-        ax.set_ylim(0, most * 1.18 if most else 1)
-        ax.set_title(titles.get(name, name), fontsize=9.5, color=INK, loc="left")
-        if i == 0:
-            ax.set_ylabel("subjects")
-        style.hgrid(ax)
-        style.counts(ax)
+    grid = fig.add_gridspec(1 + len(sets), 2, height_ratios=[1.45] + [1.0] * len(sets),
+                            width_ratios=[len(each_bins) + 0.4, len(span_bins) + 0.4], left=LEFT, right=RIGHT,
+                            top=style.y_at(fig, top + 0.3), bottom=0.5 / height, wspace=0.12, hspace=0.95)
+    ax = fig.add_subplot(grid[0, :])
+    totals = [next(r["subjects"] for r in rows if r["set"] == name and r["panel"] == "subjects") for name in sets]
+    ax.set_xlim(-0.6, len(sets) - 0.4)
+    ax.bar(range(len(sets)), totals, width=style.bar_size(ax, fig, len(sets) + 0.2),
+           color=[style.SET_COLORS[name] for name in sets])
+    for x, n in enumerate(totals):
+        ax.annotate(str(n), (x, n), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom", fontsize=8.5,
+                    color=INK)
+    ax.set_xticks(range(len(sets)), sets, fontsize=8.5, color=INK)
+    ax.tick_params(axis="x", length=0)
+    ax.set_ylim(0, max(totals) * 1.2 if max(totals) else 1)
+    ax.set_title("Subjects with at least one visit with the set", fontsize=9.5, color=INK, loc="left")
+    ax.set_ylabel("subjects")
+    style.hgrid(ax)
+    style.counts(ax)
+    for i, name in enumerate(sets):
+        for j, (panel, bins, words) in enumerate((("visits each", each_bins, "visits with the set, per subject"),
+                                                   ("first to last", span_bins, "first to last visit with the set"))):
+            ax = fig.add_subplot(grid[1 + i, j])
+            here = [r for r in rows if r["set"] == name and r["panel"] == panel]
+            counts = _numbers(here, "subjects")
+            ax.set_xlim(-0.6, len(bins) - 0.4)
+            ax.bar(range(len(bins)), counts, width=style.bar_size(ax, fig, len(bins) + 0.2),
+                   color=style.SET_COLORS[name])
+            for x, c in enumerate(counts):
+                ax.annotate(str(c), (x, c), xytext=(0, 2), textcoords="offset points", ha="center", va="bottom",
+                            fontsize=7, color=INK)
+            sparse_ticks(ax, bins, fontsize=8)
+            ax.set_ylim(0, max(counts) * 1.3 if max(counts) else 1)
+            ax.set_title(f"{name}: {words}", fontsize=9, color=INK, loc="left")
+            if j == 0:
+                ax.set_ylabel("subjects")
+            style.hgrid(ax)
+            ax.yaxis.set_major_locator(MaxNLocator(nbins=3, integer=True))  # a short row: at most 3 ticks
     return fig
 
 
@@ -405,34 +399,36 @@ def grouped_steps(plot):
 
 
 def gaps(plot):
-    """A histogram of gaps in months; with a window row, the window shaded and the share inside it."""
+    """A histogram of gaps in 1-month bins, drawn on an axis in years (0.12.0): ticks at whole years, the bins past
+    10 years folded into one marked 10+; with a window row, the window shaded and the share inside it."""
     bins = [r for r in plot.rows if r["kind"] == "bin"]
     window = next((r for r in plot.rows if r["kind"] == "window"), None)
     fig, top = _start(plot, 2.6, bottom_in=0.5)
     height = fig.get_figheight()
     fig.subplots_adjust(left=LEFT, right=RIGHT, top=style.y_at(fig, top + 0.3), bottom=0.5 / height)
     ax = fig.add_subplot()
-    end = bins[-1]["from_months"] + 1
+    end = (bins[-1]["from_months"] + 1) / 12
     ax.set_xlim(0, end)
     if window:
-        lo = window["from_days"] / 30.4375
-        hi = window["to_days"] / 30.4375 if window["to_days"] != "" else end
+        lo = window["from_days"] / 365.25
+        hi = window["to_days"] / 365.25 if window["to_days"] != "" else end
         ax.axvspan(lo, min(hi, end), color=BLUE, alpha=0.10, lw=0, gid="window")
-    ax.bar([r["from_months"] + 0.5 for r in bins], _numbers(bins, "gaps"), width=0.8, color=BLUE)
+    ax.bar([(r["from_months"] + 0.5) / 12 for r in bins], _numbers(bins, "gaps"), width=0.8 / 12, color=BLUE)
     top_count = max(_numbers(bins, "gaps")) or 1
     ax.set_ylim(0, top_count * 1.15)
     if window:
         share = share_text(window["inside"], window["total"])
-        ax.text(min(hi, end - 0.5), top_count * 1.1, f"  window: {share} of the gaps", ha="left", va="top",
+        ax.text(min(hi, end - 0.5 / 12), top_count * 1.1, f"  window: {share} of the gaps", ha="left", va="top",
                 fontsize=8.5, color=INK, clip_on=False)
-    step = 6 if end <= 60 else 12
-    ticks = list(range(0, end, step))
+    folded = bins[-1]["to_months"] == ""
+    whole = int(end - 1 / 12 + 1e-9) if folded else int(end + 1e-9)
+    ticks = list(range(0, whole + 1))
     labels = [str(t) for t in ticks]
-    if bins[-1]["to_months"] == "":
-        ticks.append(end - 0.5)
-        labels.append(f"{bins[-1]['from_months']}+")
+    if folded:
+        ticks.append(end - 0.5 / 12)
+        labels.append(f"{bins[-1]['from_months'] // 12}+")
     ax.set_xticks(ticks, labels)
-    ax.set_xlabel("months")
+    ax.set_xlabel("years")
     ax.set_ylabel("gaps")
     style.hgrid(ax)
     style.counts(ax)
@@ -568,6 +564,6 @@ def sensitivity(plot):
     return fig
 
 
-DRAW = {"years": years, "combinations": combinations, "quality": quality, "protocols": protocols,
-        "stacked_years": stacked_years, "two_panels": two_panels, "grouped_panels": grouped_panels, "gaps": gaps,
-        "overview": overview, "funnel": funnel, "sensitivity": sensitivity, "grouped_steps": grouped_steps}
+DRAW = {"stacked_bars": stacked_bars, "quality": quality, "protocols": protocols, "stacked_years": stacked_years,
+        "two_panels": two_panels, "set_rows": set_rows, "gaps": gaps, "overview": overview, "funnel": funnel,
+        "sensitivity": sensitivity, "grouped_steps": grouped_steps}

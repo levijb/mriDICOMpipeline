@@ -128,17 +128,19 @@ def plots_line(drawn):
     return drawn if plots.available() else plots.SKIPPED
 
 
-STUDY_PLOTS = ('modalities_by_year', 'combinations', 'scan_quality', 'protocols', 'scanners_by_year',
-               'visits_follow_up', 'scan_sets', 'gaps')
+STUDY_PLOTS = ('modality_combinations', 'scan_quality', 'protocols', 'scanners_by_year', 'visits_follow_up',
+               'scan_sets', 'gaps')
 # The study plots' PNGs and, since 0.12.0, the timelines of every subject (a PDF and its first page).
 PLOT_FILES = tuple(f'{name}.png' for name in STUDY_PLOTS) + ('timelines.pdf', 'timelines_p1.png')
-DRAWN = 'Plots: 10 written in plots/ (timelines.pdf: 1 page), with their tables in tables/'
+DRAWN = 'Plots: 9 written in plots/ (timelines.pdf: 1 page), with their tables in tables/'
 
+# 0.12.0: the six default modalities, the visits per modality, the six scan sets and the new bins (visits 1 to 10+,
+# first to last from one visit to 10+ y).
 SUMMARY = """\
 mri-dicom-pipeline summarize {version}
 counted: master data: every converted visit and every acquisition; each visit's best scan for quality
 scope: every converted visit; header facts from the cache for 0 visits, read for 4
-modalities: T1 and FLAIR (default; --modalities all for every modality)
+modalities: T1, T2, FLAIR, DWI, SWI and QSM (default; --modalities all for every modality)
 criteria: none (--require, --min-visits, --min-interval, --max-interval or --min-span add the chains, the result and \
 the subject list)
 
@@ -149,9 +151,11 @@ Pipeline status, 6 sessions
   described       4 visits (5 sessions); 1 not described: 1 waiting for a conversion
 
 Visits, 4 of 2 subjects
-  visits each     1: 1, 2: 0, 3: 1, 4: 0, 5+: 0
-  first to last   <1 y: 1, 1-2 y: 0, 2-5 y: 1, 5+ y: 0
+  visits each     1: 1, 2: 0, 3: 1, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10+: 0
+  first to last   1 visit: 1, <1 y: 0, 1-2 y: 0, 2-3 y: 0, 3-4 y: 1, 4-5 y: 0, 5-6 y: 0, 6-7 y: 0, 7-8 y: 0, 8-9 y: 0,
+                  9-10 y: 0, 10+ y: 0
   by year         2015 1, 2016 1, 2017 1, 2018 1
+  modalities      T1 4, T1_POST 1, FLAIR 2, DWI 1, LOCALIZER 2
 
 T1, 4 visits (100%)
   quality         3D <=1.0 mm: 2, 3D <=1.3 mm: 0, 3D coarser: 1, 2D: 1, unknown: 0
@@ -159,19 +163,47 @@ T1, 4 visits (100%)
   manufacturer    GE 3, SIEMENS 1
   protocols       4 acquisitions: T1_3D_IRGRE 75%, T1_2D_SE 25%
 
+T2, 0 visits
+
 FLAIR, 2 visits (50%)
   quality         3D <=1.0 mm: 1, 3D <=1.3 mm: 0, 3D coarser: 0, 2D: 1, unknown: 0
   field strength  3 T 2
   manufacturer    GE 2
   protocols       2 acquisitions: FLAIR_2D 50%, FLAIR_3D 50%
 
+DWI, 1 visit (25%)
+  quality         3D <=1.0 mm: 0, 3D <=1.3 mm: 0, 3D coarser: 0, 2D: 1, unknown: 0
+  field strength  1.5 T 1
+  manufacturer    SIEMENS 1
+  protocols       1 acquisition: DWI_TENSOR 100%
+
+SWI, 0 visits
+
+QSM, 0 visits
+
+3D T1 at one visit, 2 of 2 subjects (100%), 3 visits
+  scans           T1 3D
+  visits each     1: 1, 2: 1, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10+: 0
+  first to last   1 visit: 1, <1 y: 0, 1-2 y: 1, 2-3 y: 0, 3-4 y: 0, 4-5 y: 0, 5-6 y: 0, 6-7 y: 0, 7-8 y: 0, 8-9 y: 0,
+                  9-10 y: 0, 10+ y: 0
+
 3D T1 + FLAIR at one visit, 1 of 2 subjects (50%), 2 visits
   scans           T1 3D; FLAIR 2D or 3D
-  visits each     1: 0, 2: 1, 3: 0, 4: 0, 5+: 0
-  first to last   <1 y: 0, 1-2 y: 1, 2-5 y: 0, 5+ y: 0
+  visits each     1: 0, 2: 1, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10+: 0
+  first to last   1 visit: 0, <1 y: 0, 1-2 y: 1, 2-3 y: 0, 3-4 y: 0, 4-5 y: 0, 5-6 y: 0, 6-7 y: 0, 7-8 y: 0, 8-9 y: 0,
+                  9-10 y: 0, 10+ y: 0
+
+3D T1 + FLAIR + T2 at one visit, 0 of 2 subjects (0%), 0 visits
+  scans           T1 3D; FLAIR and T2 2D or 3D
 
 3D T1 + FLAIR + SWI at one visit, 0 of 2 subjects (0%), 0 visits
   scans           T1 3D; FLAIR and SWI 2D or 3D
+
+3D T1 + FLAIR + DWI at one visit, 0 of 2 subjects (0%), 0 visits
+  scans           T1 3D; FLAIR 2D or 3D; DWI
+
+3D T1 + FLAIR + QSM at one visit, 0 of 2 subjects (0%), 0 visits
+  scans           T1 3D; FLAIR and QSM 2D or 3D
 
 Scanners
   visits          GE 3 T 2, GE 1.5 T 1, SIEMENS 1.5 T 1
@@ -214,34 +246,36 @@ def test_summarize_a_project_where_select_never_ran(project, tmp_path, converter
     folder = only_folder(project)
     assert masked((folder / 'summary.txt').read_text(encoding='utf-8')) == masked(out)
     assert sorted(p.name for p in (folder / 'tables').iterdir()) == sorted(f'{name}.csv' for name in STUDY_PLOTS)
-    assert [(r['modality'], r['year'], r['visits'], r['with_modality'], r['percent'])
-            for r in table(folder, 'modalities_by_year')] == [
-        ('T1', '2015', '1', '1', '100.0'), ('T1', '2016', '1', '1', '100.0'), ('T1', '2017', '1', '1', '100.0'),
-        ('T1', '2018', '1', '1', '100.0'), ('FLAIR', '2015', '1', '1', '100.0'), ('FLAIR', '2016', '1', '1', '100.0'),
-        ('FLAIR', '2017', '1', '0', '0.0'), ('FLAIR', '2018', '1', '0', '0.0')]
-    assert [tuple(r.values()) for r in table(folder, 'combinations')] == [
-        ('T1', '2', ''), ('T1+FLAIR', '2', ''), ('total', '4', '2')]
+    # 0.12.0: the six bars; S001's 2016 visit has a 3D T1 and a 2D FLAIR only; its 2018 visit a 2D T1 only.
+    assert [tuple(r.values()) for r in table(folder, 'modality_combinations') if r['visits'] != '0'] == [
+        ('T1', 't1', 'all 3D', '3', '75.0'), ('T1', 't1', 'no 3D T1', '1', '25.0'),
+        ('T1 + FLAIR', 't1_flair', 'all 3D', '1', '25.0'),
+        ('T1 + FLAIR', 't1_flair', '3D T1, another only 2D', '1', '25.0')]
+    assert len(table(folder, 'modality_combinations')) == 2 + 5 * 3
     assert [(r['modality'], r['bin'], r['visits']) for r in table(folder, 'scan_quality') if r['visits'] != '0'] == [
         ('T1', '3D <=1.0 mm', '2'), ('T1', '3D coarser', '1'), ('T1', '2D', '1'), ('FLAIR', '3D <=1.0 mm', '1'),
-        ('FLAIR', '2D', '1')]
+        ('FLAIR', '2D', '1'), ('DWI', '2D', '1')]
     assert [tuple(r.values()) for r in table(folder, 'protocols')] == [
         ('T1', 'T1_3D_IRGRE', '3', '75.0'), ('T1', 'T1_2D_SE', '1', '25.0'), ('FLAIR', 'FLAIR_2D', '1', '50.0'),
-        ('FLAIR', 'FLAIR_3D', '1', '50.0')]
+        ('FLAIR', 'FLAIR_3D', '1', '50.0'), ('DWI', 'DWI_TENSOR', '1', '100.0')]
     assert [tuple(r.values()) for r in table(folder, 'scanners_by_year') if r['visits'] != '0'] == [
         ('2015', 'GE 3 T', '1'), ('2016', 'GE 3 T', '1'), ('2017', 'SIEMENS 1.5 T', '1'), ('2018', 'GE 1.5 T', '1')]
     assert [(r['panel'], r['bin'], r['subjects']) for r in table(folder, 'visits_follow_up')
             if r['subjects'] != '0'] == [('visits each', '1', '1'), ('visits each', '3', '1'),
-                                         ('first to last', '<1 y', '1'), ('first to last', '2-5 y', '1')]
+                                         ('first to last', '1 visit', '1'), ('first to last', '3-4 y', '1')]
     assert [tuple(r.values()) for r in table(folder, 'scan_sets') if r['subjects'] != '0'] == [
-        ('3D T1 + FLAIR', 'visits each', '2', '1'), ('3D T1 + FLAIR', 'first to last', '1-2 y', '1')]
-    assert len(table(folder, 'scan_sets')) == 2 * (5 + 4)
+        ('3D T1', 'subjects', '', '2'), ('3D T1', 'visits each', '1', '1'), ('3D T1', 'visits each', '2', '1'),
+        ('3D T1', 'first to last', '1 visit', '1'), ('3D T1', 'first to last', '1-2 y', '1'),
+        ('3D T1 + FLAIR', 'subjects', '', '1'), ('3D T1 + FLAIR', 'visits each', '2', '1'),
+        ('3D T1 + FLAIR', 'first to last', '1-2 y', '1')]
+    assert len(table(folder, 'scan_sets')) == 6 * (1 + 10 + 12)
     gaps = table(folder, 'gaps')  # 402 days (13.2 months) and 765 days (25.1 months); bins to 30 months
     assert len(gaps) == 30 and [(r['from_months'], r['gaps']) for r in gaps if r['gaps'] != '0'] == [
         ('13', '1'), ('25', '1')]
     criteria = json.loads((folder / 'criteria.json').read_text())
     assert criteria['data_set'] == 'master' and criteria['criteria'] is None
-    assert criteria['resolved'] == {'modalities': ['T1', 'FLAIR'], 'modalities_from': 'default',
-                                    'visits_from': None, 'visits_to': None}
+    assert criteria['resolved'] == {'modalities': ['T1', 'T2', 'FLAIR', 'DWI', 'SWI', 'QSM'],
+                                    'modalities_from': 'default', 'visits_from': None, 'visits_to': None}
     assert criteria['identity'] == {'profile': 'multimodal', 'profile_version': 1, 'min_tensor_directions': 6,
                                     'contrast_unknown': 'presume_pre'}
     assert not (project / 'Selected').exists()
@@ -339,7 +373,7 @@ def test_every_plot_is_written_for_a_normal_study(project, tmp_path, converter, 
 
 def test_empty_data_skips_every_plot(tmp_path, converter, capsys):
     """Nothing converted: no plot, each named with its reason, and every table has its header only. Then one
-    converted visit, a 3D T1 alone: only the scan sets and the gaps are skipped."""
+    converted visit, a 3D T1 alone: only the gaps are skipped (0.12.0: 3D T1 alone is a scan set)."""
     pytest.importorskip('matplotlib')
     project = tmp_path / 'one'
     project.mkdir()
@@ -350,10 +384,10 @@ def test_empty_data_skips_every_plot(tmp_path, converter, capsys):
     capsys.readouterr()
     assert summarize(project) == 0
     out = capsys.readouterr().out
-    assert 'Plots: none drawn, their tables are in tables/; skipped: modalities by year (no visit); modality ' \
-           'combinations (no visit); scan quality (no visit has a listed modality); protocols (no acquisition of a ' \
-           'listed modality); scanners by year (no visit); visits and follow-up (no subject); scan sets (no visit ' \
-           'has 3D T1 and FLAIR); gaps (no subject has two visits); timelines (no subject in scope)' in out
+    assert 'Plots: none drawn, their tables are in tables/; skipped: modality combinations (no visit); scan ' \
+           'quality (no visit has a listed modality); protocols (no acquisition of a listed modality); scanners by ' \
+           'year (no visit); visits and follow-up (no subject); scan sets (no visit has a 3D T1); gaps (no subject ' \
+           'has two visits); timelines (no subject in scope)' in out
     assert 'Visits, 0 of 0 subjects' in out and 'T1, 0 visits' in out
     folder = only_folder(project)
     assert not (folder / 'plots').exists()
@@ -362,11 +396,11 @@ def test_empty_data_skips_every_plot(tmp_path, converter, capsys):
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
     capsys.readouterr()
     assert summarize(project) == 0
-    assert 'Plots: 8 written in plots/ (timelines.pdf: 1 page), with their tables in tables/; skipped: scan sets ' \
-        '(no visit has 3D T1 and FLAIR); gaps (no subject has two visits)' in capsys.readouterr().out
+    assert 'Plots: 8 written in plots/ (timelines.pdf: 1 page), with their tables in tables/; skipped: gaps (no ' \
+        'subject has two visits)' in capsys.readouterr().out
     folder = folders(project)[-1]
     assert sorted(p.stem for p in (folder / 'plots').iterdir()) == sorted(
-        [n for n in STUDY_PLOTS if n not in ('scan_sets', 'gaps')] + ['timelines', 'timelines_p1'])
+        [n for n in STUDY_PLOTS if n != 'gaps'] + ['timelines', 'timelines_p1'])
 
 
 def test_without_matplotlib_the_text_and_tables_are_written(project, tmp_path, converter, monkeypatch, capsys):
@@ -598,31 +632,59 @@ def study_project(tmp_path, name, visits):
 
 SWI_PHASE_ONLY = dict(SWI, ImageType=['ORIGINAL', 'PRIMARY', 'P'])
 NO_SIZE = dict(T1, AcquisitionMatrix=None)  # 3D, with no native size
-SETS = """\
+FIRST = "1 visit: {a}, <1 y: 0, 1-2 y: 0, 2-3 y: {b}, 3-4 y: 0, 4-5 y: 0, 5-6 y: 0, 6-7 y: 0, 7-8 y: 0, 8-9 y: 0,\n" \
+        "                  9-10 y: 0, 10+ y: 0"
+EACH = "1: {a}, 2: {b}, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10+: 0"
+SETS = f"""\
+3D T1 at one visit, 3 of 5 subjects (60%), 4 visits
+  scans           T1 3D
+  visits each     {EACH.format(a=2, b=1)}
+  first to last   {FIRST.format(a=2, b=1)}
+
 3D T1 + FLAIR at one visit, 3 of 5 subjects (60%), 4 visits
   scans           T1 3D; FLAIR 2D or 3D
-  visits each     1: 2, 2: 1, 3: 0, 4: 0, 5+: 0
-  first to last   <1 y: 2, 1-2 y: 0, 2-5 y: 1, 5+ y: 0
+  visits each     {EACH.format(a=2, b=1)}
+  first to last   {FIRST.format(a=2, b=1)}
+
+3D T1 + FLAIR + T2 at one visit, 0 of 5 subjects (0%), 0 visits
+  scans           T1 3D; FLAIR and T2 2D or 3D
 
 3D T1 + FLAIR + SWI at one visit, 1 of 5 subjects (20%), 2 visits
   scans           T1 3D; FLAIR and SWI 2D or 3D
-  visits each     1: 0, 2: 1, 3: 0, 4: 0, 5+: 0
-  first to last   <1 y: 0, 1-2 y: 0, 2-5 y: 1, 5+ y: 0
+  visits each     {EACH.format(a=0, b=1)}
+  first to last   {FIRST.format(a=0, b=1)}
+
+3D T1 + FLAIR + DWI at one visit, 0 of 5 subjects (0%), 0 visits
+  scans           T1 3D; FLAIR 2D or 3D; DWI
+
+3D T1 + FLAIR + QSM at one visit, 0 of 5 subjects (0%), 0 visits
+  scans           T1 3D; FLAIR and QSM 2D or 3D
 
 Scanners
 """
 
 
+def block_line(lines, label):
+    """A block line's text with its continuation lines joined: the items between ', ' back in one line."""
+    i = next(k for k, line in enumerate(lines) if line.startswith(f'  {label:<16}'))
+    found = [lines[i][18:]]
+    while i + 1 < len(lines) and lines[i + 1].startswith(' ' * 18):
+        i += 1
+        found.append(lines[i][18:])
+    return ' '.join(found)
+
+
 def test_scan_sets_need_every_scan_at_one_visit(tmp_path, converter, monkeypatch, capsys):
     """0.10.1, through prepare, convert and identity. --modalities is left out, so only T1 and FLAIR are listed, and
-    SWI still counts.
-    S001: a 3D T1 and a 2D FLAIR in 2015, an SWI alone in 2016: set A, not B; its span with the set is <1 y,
-    though its visits span more than a year.
+    SWI still counts. Six sets since 0.12.0, with the new bins; 3D T1 alone counts the same visits here as 3D T1 +
+    FLAIR, and T2, DWI and QSM are in none.
+    S001: a 3D T1 and a 2D FLAIR in 2015, an SWI alone in 2016: set A, not B; one visit with the set, though its
+    visits span more than a year.
     S002: a 2D T1 SE with a FLAIR and an SWI: neither, T1 must be 3D.
     S003: a post-contrast 3D T1 (a T1_POST) with a FLAIR and an SWI: neither.
     S004: a 3D T1, a FLAIR and an SWI phase-only series: set A, not B; a phase-only acquisition is no SWI.
     S005: a 3D T1 lacking AcquisitionMatrix (so its size is unknown), a FLAIR and an SWI, in 2015 and 2017 (786 days):
-    both sets, 2 visits, 2-5 y."""
+    both sets, 2 visits, 2-3 y."""
     pytest.importorskip('matplotlib')
     found = text_artists(monkeypatch)
     t1, flair, swi = (3, 'SAG 3D T1 BRAVO', '100500', T1, None), (5, 'AX FLAIR', '101000', FLAIR_2D, THICK), \
@@ -642,7 +704,7 @@ def test_scan_sets_need_every_scan_at_one_visit(tmp_path, converter, monkeypatch
     capsys.readouterr()
     assert summarize(project) == 0
     out = capsys.readouterr().out
-    assert 'modalities: T1 and FLAIR (default; --modalities all for every modality)\n' in out
+    assert 'modalities: T1, T2, FLAIR, DWI, SWI and QSM (default; --modalities all for every modality)\n' in out
     assert '\n' + SETS in out
     assert 'T1, 5 visits (71%)' in out  # S003's T1 is a T1_POST
     folder = only_folder(project)
@@ -650,16 +712,23 @@ def test_scan_sets_need_every_scan_at_one_visit(tmp_path, converter, monkeypatch
     assert quality['unknown'] == '2' and quality['2D'] == '1'  # S005's 3D T1 has no size; S002's is 2D
     rows = table(folder, 'scan_sets')
     assert list(rows[0]) == ['set', 'panel', 'bin', 'subjects']
-    # The block's numbers are the table's.
-    for name, block in zip(('3D T1 + FLAIR', '3D T1 + FLAIR + SWI'), SETS.split('\n\n')):
+    # The blocks' numbers are the table's.
+    for block in SETS.split('\n\n'):
         lines = block.splitlines()
+        if ' at one visit' not in lines[0]:
+            continue
+        name = lines[0].split(' at one visit')[0]
+        assert lines[0].split(', ')[1].split(' of ')[0] == next(r['subjects'] for r in rows
+                                                               if r['set'] == name and r['panel'] == 'subjects')
+        if not any(line.startswith('  visits each') for line in lines):
+            continue
         for panel in ('visits each', 'first to last'):
-            text = next(line for line in lines if line.startswith(f'  {panel}'))[18:]
-            assert text == ', '.join(f"{r['bin']}: {r['subjects']}" for r in rows
-                                     if r['set'] == name and r['panel'] == panel), (name, panel)
+            assert block_line(lines, panel) == ', '.join(f"{r['bin']}: {r['subjects']}" for r in rows
+                                                         if r['set'] == name and r['panel'] == panel), (name, panel)
     texts = dict(found)['scan_sets.png']
-    assert ('3D T1 + FLAIR: 3 subjects', 'DejaVu Sans') in texts and ('3D T1 + FLAIR + SWI: 1 subject',
-                                                                      'DejaVu Sans') in texts
+    for name in ('3D T1', '3D T1 + FLAIR', '3D T1 + FLAIR + T2', '3D T1 + FLAIR + SWI', '3D T1 + FLAIR + DWI',
+                 '3D T1 + FLAIR + QSM'):
+        assert (name, 'DejaVu Sans') in texts and (f'{name}: visits with the set, per subject', 'DejaVu Sans') in texts
 
 
 # ---- step 3 of 0.10.1: the rows behind the counts, in data/ -------------------------------------------------------
@@ -699,13 +768,13 @@ def test_the_data_files_hold_every_session_visit_scan_and_subject(project, tmp_p
                                                                   'subjects.csv'))
     assert list(sessions[0]) == ['subject_id', 'session', 'visit', 'prepared', 'conversion', 'accepted_partial',
                                  'described', 'reason', 'outside_dates']
+    sets = ['set_3d_t1', 'set_3d_t1_flair', 'set_3d_t1_flair_t2', 'set_3d_t1_flair_swi', 'set_3d_t1_flair_dwi',
+            'set_3d_t1_flair_qsm']
     assert list(subjects[0]) == ['row', 'subject_id', 'visits', 'first_visit', 'last_visit', 'span_days',
-                                 'span_years', 'set_3d_t1_flair_visits', 'set_3d_t1_flair_span_days',
-                                 'set_3d_t1_flair_swi_visits', 'set_3d_t1_flair_swi_span_days']
+                                 'span_years'] + [f'{c}_{part}' for c in sets for part in ('visits', 'span_days')]
     assert list(visits[0])[:11] == ['subject_id', 'session', 'visit', 'sessions', 'visit_number', 'days_since_first',
                                     'year', 'scanner', 'field_t', 'manufacturer', 'modalities']
-    assert list(visits[0])[11:] == [c for m in MODALITY_ORDER for c in (f'n_{m}', f'quality_{m}')] + [
-        'set_3d_t1_flair', 'set_3d_t1_flair_swi']
+    assert list(visits[0])[11:] == [c for m in MODALITY_ORDER for c in (f'n_{m}', f'quality_{m}')] + sets
     assert list(scans[0]) == ['subject_id', 'session', 'visit', 'volume_id', 'series_number', 'role', 'family',
                               'kind', 'part', 'acquisition_id', 'counted', 'quality', 'source', 'image_type', 'mr_acq',
                               'tr_ms', 'te_ms', 'ti_ms', 'flip_deg', 'orientation', 'grid_mm', 'native_mm', 'gap_mm',
@@ -769,10 +838,11 @@ def test_the_data_files_hold_every_session_visit_scan_and_subject(project, tmp_p
 
 def test_every_count_of_the_summary_follows_from_the_data_files(project, tmp_path, converter, capsys):
     """The summary's numbers, rebuilt from visits.csv and subjects.csv (and the protocols from the counted rows of
-    scans.csv), are the tables' numbers: visits each, first to last, visits per year with each modality, quality
-    bins, scanners per year, protocols, scan sets and gaps."""
+    scans.csv), are the tables' numbers: visits each, first to last, the modality combinations' parts (0.12.0),
+    quality bins, scanners per year, protocols, scan sets and gaps; and the Visits block's modalities line."""
     from collections import Counter
-    from mri_dicom_pipeline.describe import QUALITY_BINS, SPAN_LABELS, VISIT_BINS, span_bin, visits_bin
+    from mri_dicom_pipeline.describe import (FOLLOW_LABELS, MODALITY_ORDER, QUALITY_BINS, VISIT_BINS, follow_bin,
+                                             visits_bin)
     from mri_dicom_pipeline.plots.tables import gap_rows
     build_study(project, tmp_path, converter)
     assert summarize(project, '--modalities', 'all', '--no-plots') == 0
@@ -781,14 +851,25 @@ def test_every_count_of_the_summary_follows_from_the_data_files(project, tmp_pat
     visits, scans, subjects = found['visits.csv'], found['scans.csv'], found['subjects.csv']
     listed = ['T1', 'T1_POST', 'FLAIR', 'DWI']
     each = Counter(visits_bin(int(r['visits'])) for r in subjects)
-    span = Counter(span_bin(int(r['span_days'])) for r in subjects)
+    span = Counter(follow_bin(int(r['visits']), int(r['span_days'])) for r in subjects)
     assert {(r['panel'], r['bin']): int(r['subjects']) for r in table(folder, 'visits_follow_up')} == {
-        **{('visits each', b): each[b] for b in VISIT_BINS}, **{('first to last', b): span[b] for b in SPAN_LABELS}}
-    years = Counter(r['year'] for r in visits)
-    assert {(r['modality'], r['year']): (int(r['visits']), int(r['with_modality']))
-            for r in table(folder, 'modalities_by_year')} == {
-        (m, y): (years[y], sum(1 for r in visits if r['year'] == y and r[f'n_{m}'] != '0'))
-        for m in listed for y in years}
+        **{('visits each', b): each[b] for b in VISIT_BINS}, **{('first to last', b): span[b] for b in FOLLOW_LABELS}}
+    # modality_combinations (0.12.0): a modality is 3D at a visit when its best quality bin is a 3D one.
+    three_d = {'T1', 'T1_POST', 'T2', 'FLAIR', 'SWI', 'QSM', 'GRE'}
+
+    def part(r, others):
+        if not r['quality_T1'].startswith('3D'):
+            return 'no 3D T1'
+        return 'all 3D' if all(r[f'quality_{m}'].startswith('3D') for m in others if m in three_d) else \
+            '3D T1, another only 2D'
+
+    combos = Counter()
+    for r in visits:
+        for others in ((), ('FLAIR',), ('FLAIR', 'T2'), ('FLAIR', 'SWI'), ('FLAIR', 'DWI'), ('FLAIR', 'QSM')):
+            if r['n_T1'] != '0' and all(r[f'n_{m}'] != '0' for m in others):
+                combos[(' + '.join(('T1', *others)), part(r, others))] += 1
+    assert {(r['combination'], r['part']): int(r['visits']) for r in table(folder, 'modality_combinations')
+            if r['visits'] != '0'} == dict(combos)
     quality = {m: Counter(r[f'quality_{m}'] for r in visits if r[f'n_{m}'] != '0') for m in listed}
     assert {(r['modality'], r['bin']): int(r['visits']) for r in table(folder, 'scan_quality')} == {
         (m, b): quality[m][b] for m in listed for b in QUALITY_BINS}
@@ -798,14 +879,20 @@ def test_every_count_of_the_summary_follows_from_the_data_files(project, tmp_pat
     families = Counter((r['role'], r['family'] or 'unknown') for r in scans
                        if r['counted'] == 'true' and r['role'] in listed)
     assert {(r['modality'], r['family']): int(r['units']) for r in table(folder, 'protocols')} == dict(families)
+    out = capsys.readouterr().out
+    present = {m: sum(r[f'n_{m}'] != '0' for r in visits) for m in MODALITY_ORDER}
+    assert '  modalities      ' + ', '.join(f'{m} {n}' for m, n in present.items() if n) + '\n' in out
     sets = {}
-    for name, column in (('3D T1 + FLAIR', 'set_3d_t1_flair'), ('3D T1 + FLAIR + SWI', 'set_3d_t1_flair_swi')):
+    from mri_dicom_pipeline.summarize.data import SET_COLUMNS
+    from mri_dicom_pipeline.plots.tables import SCAN_SETS
+    for (_, name, _, _), column in zip(SCAN_SETS, SET_COLUMNS):
         having = [r for r in subjects if r[f'{column}_visits'] != '0']
         assert sum(int(r[f'{column}_visits']) for r in having) == sum(r[column] == 'true' for r in visits)
         each = Counter(visits_bin(int(r[f'{column}_visits'])) for r in having)
-        span = Counter(span_bin(int(r[f'{column}_span_days'])) for r in having)
+        span = Counter(follow_bin(int(r[f'{column}_visits']), int(r[f'{column}_span_days'])) for r in having)
+        sets[(name, 'subjects', '')] = len(having)
         sets |= {(name, 'visits each', b): each[b] for b in VISIT_BINS}
-        sets |= {(name, 'first to last', b): span[b] for b in SPAN_LABELS}
+        sets |= {(name, 'first to last', b): span[b] for b in FOLLOW_LABELS}
     assert {(r['set'], r['panel'], r['bin']): int(r['subjects']) for r in table(folder, 'scan_sets')} == sets
     days = {}
     for r in visits:
@@ -884,7 +971,8 @@ Result
   visits          2 qualifying, 2 not qualifying
   subjects        1 with a qualifying visit; 1 qualify now
   not now         1: too few visits 0, intervals 0, span 0, no qualifying visit 1
-  chain span      <1 y: 0, 1-2 y: 1, 2-5 y: 0, 5+ y: 0
+  chain span      1 visit: 0, <1 y: 0, 1-2 y: 1, 2-3 y: 0, 3-4 y: 0, 4-5 y: 0, 5-6 y: 0, 6-7 y: 0, 7-8 y: 0, 8-9 y: 0,
+                  9-10 y: 0, 10+ y: 0
 
 """
 
@@ -900,8 +988,8 @@ def test_criteria_on_the_master_data(project, tmp_path, converter, monkeypatch, 
     assert summarize(project, '--require', 'T1,FLAIR', '--min-visits', 2) == 0
     out = capsys.readouterr().out
     assert '\ncriteria: T1 and FLAIR required (--require); at least 2 qualifying visits\n' in out
-    assert 'modalities: T1 and FLAIR (the required modalities)\n' in out
-    assert '\n\n' + MASTER_RESULT + plots_line('Plots: 19 written in plots/ (timelines.pdf: 1 page), with their '
+    assert 'modalities: T1, T2, FLAIR, DWI, SWI and QSM (default; --modalities all for every modality)\n' in out
+    assert '\n\n' + MASTER_RESULT + plots_line('Plots: 17 written in plots/ (timelines.pdf: 1 page), with their '
                                                 'tables in tables/') in out
     assert '\nData: 5 CSV files in data/' in out and 'after review' not in out
     assert out.rstrip().endswith('To publish: mri-dicom-pipeline select --publish with your select options and '
@@ -913,8 +1001,9 @@ def test_criteria_on_the_master_data(project, tmp_path, converter, monkeypatch, 
         ('qualify now', '1')]
     assert [(r['row'], r['group'], r['after_from_years']) for r in table(folder, 'overview')] == [
         ('1', 'qualifies', ''), ('2', 'no qualifying visit', '')]
-    assert [tuple(r.values()) for r in table(folder, 'chain_combinations')] == [
-        ('T1+FLAIR', '2', ''), ('total', '2', '1')]
+    assert [(r['combination'], r['part'], r['visits']) for r in table(folder, 'chain_modality_combinations')
+            if r['visits'] != '0'] == [('T1', 'all 3D', '2'), ('T1 + FLAIR', 'all 3D', '1'),
+                                       ('T1 + FLAIR', '3D T1, another only 2D', '1')]
     rows = data_rows(folder)
     visits, subjects = rows['visits.csv'], rows['subjects.csv']
     assert list(visits[0])[-3:] == ['status', 'missing', 'in_chain']
@@ -953,7 +1042,7 @@ def test_every_count_of_the_criteria_follows_from_the_data_files(project, tmp_pa
     """The master's Result block, funnel, chain spans and qualifying gaps, rebuilt from visits.csv and subjects.csv."""
     from collections import Counter
     from datetime import date
-    from mri_dicom_pipeline.describe import SPAN_LABELS, span_bin
+    from mri_dicom_pipeline.describe import FOLLOW_LABELS, follow_bin
     from mri_dicom_pipeline.plots.tables import gap_rows
     build_study(project, tmp_path, converter)
     capsys.readouterr()
@@ -967,8 +1056,8 @@ def test_every_count_of_the_criteria_follows_from_the_data_files(project, tmp_pa
     now = [r for r in subjects if r['qualifies'] == 'true']
     with_one = sum(r['visits_qualifying'] != '0' for r in subjects)
     assert f"  subjects        {with_one} with a qualifying visit; {len(now)} qualify now\n" in out
-    spans = Counter(span_bin(int(r['chain_span_days'])) for r in now)
-    assert f"  chain span      {', '.join(f'{b}: {spans[b]}' for b in SPAN_LABELS)}\n" in out
+    spans = Counter(follow_bin(int(r['chain_visits']), int(r['chain_span_days'])) for r in now)
+    assert block_line(out.splitlines(), 'chain span') == ', '.join(f'{b}: {spans[b]}' for b in FOLLOW_LABELS)
     fail = Counter(r['reason'] for r in subjects if r['qualifies'] == 'false')
     assert [(r['step'], int(r['subjects'])) for r in table(folder, 'funnel')] == [
         ('subjects in scope', len(subjects)), ('with a qualifying visit', len(subjects) - fail['no_qualifying_visit']),

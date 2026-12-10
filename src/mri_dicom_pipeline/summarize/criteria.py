@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import date
 
-from ..describe import join_words, number, span_bin
+from ..describe import follow_bin, join_words, number
 from ..selection import rules
 from . import chain, derivative
 
@@ -69,7 +69,8 @@ def result(scope):
             "with_qualifying": sum(s["visits_qualifying"] > 0 for s in scope),
             "now": sum(s["qualifies"] for s in scope), "after": sum(s["qualifies_after_review"] for s in scope),
             "fail": Counter(s["reason"] for s in scope if not s["qualifies"]),
-            "chain_span": Counter(span_bin(s["chain_span_days"]) for s in scope if s["qualifies"])}
+            "chain_span": Counter(follow_bin(s["chain_visits"], s["chain_span_days"]) for s in scope
+                                  if s["qualifies"])}
 
 
 def day_lists(scope):

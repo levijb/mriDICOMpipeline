@@ -63,11 +63,12 @@ def lanes(scope, plotted, kind, criteria_on):
     return found
 
 
-def build(cfg, kind, heads, scope, facts, listed, has_family):
+def build(cfg, kind, heads, scope, facts, listed, cells, has_family, skipped=None):
     """The timelines, and with criteria the overview, funnel, sensitivity, qualifying gaps and chain plots, in the
     order of the Plots line. heads: (the study plots' head lines, with the criteria line added when there are
-    criteria); facts: criteria.result's counts, or None without criteria."""
-    plotted = listed[:MOST]
+    criteria); facts: criteria.result's counts, or None without criteria; listed: the chain plots' modalities; cells:
+    the timeline cells' (the first MOST are drawn); skipped: a select folder's scan sets it can't count."""
+    plotted = cells[:MOST]
     head, criteria_head = heads
     on = facts is not None
     found_lanes = lanes(scope, plotted, kind, on)
@@ -88,5 +89,6 @@ def build(cfg, kind, heads, scope, facts, listed, has_family):
     scope_words = f"the {len(chained)} chain visit{'' if len(chained) == 1 else 's'} of the {subjects} " \
                   f"subject{'' if subjects == 1 else 's'} who qualify now"
     found += tables.chain_plots(chained, listed, criteria_head, scope_words,
-                                "" if facts["now"] else "no subject qualifies now", has_family, kind == "derivative")
+                                "" if facts["now"] else "no subject qualifies now", has_family, kind == "derivative",
+                                skipped)
     return found

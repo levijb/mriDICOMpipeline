@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import textwrap
 
-from ..describe import (LABEL, QUALITY_BINS, SPAN_LABELS, VISIT_BINS, bins_items, bins_text, join_words, line,
-                        number, plural, ranked_items, share_text, wrap_items)
-from ..plots.tables import SCAN_SETS, measure_rule, units_text
+from ..describe import (FOLLOW_LABELS, LABEL, MODALITY_ORDER, QUALITY_BINS, SPAN_LABELS, VISIT_BINS, bins_items,
+                        bins_text, join_words, line, number, plural, ranked_items, share_text, wrap_items)
+from ..plots.tables import SCAN_SETS, SET_NAMES, measure_rule, units_text
 
 MASTER_COUNTED = "counted: master data: every converted visit and every acquisition; each visit's best scan for quality"
 DERIVATIVE_COUNTED = "counted: a select folder: the scans select chose or kept, one per modality and visit; pending " \
@@ -112,7 +112,7 @@ def _result(r, master):
         subjects += f"; up to {r['after']} could qualify after review ({r['after'] - r['now']} more)"
     out += [line("subjects", subjects),
             line("not now", f"{sum(fail.values())}: " + ", ".join(f"{w} {fail.get(k, 0)}" for k, w in FAIL_WORDS)),
-            line("chain span", bins_text(r["chain_span"], SPAN_LABELS))]
+            *_wrapped("chain span", bins_items(r["chain_span"], FOLLOW_LABELS))]
     return out
 
 
@@ -137,18 +137,20 @@ def _modality(m, facts, n_visits, chosen=False, has_family=True):
             *protocols]
 
 
-def _scan_set(name, facts, n_subjects, skipped=""):
-    """A scan set's block (0.10.1): its subjects and visits, then the bins over its subjects. skipped (a select
-    folder, 0.12.0): why the set is not counted, in one line."""
+def _scan_set(key, facts, n_subjects, skipped=""):
+    """A scan set's block (0.10.1; six sets since 0.12.0): its subjects and visits, then the bins over its subjects
+    (visits 1 to 9 and 10+; first to last, one visit, then yearly to 10+ y). skipped (a select folder): why the set is
+    not counted, in one line."""
+    name = SET_NAMES[key]
     if skipped:
         return ["", f"{name} at one visit: skipped ({skipped})"]
     share = f" ({share_text(facts['subjects'], n_subjects)})" if n_subjects else ""
     out = ["", f"{name} at one visit, {facts['subjects']} of {plural(n_subjects, 'subject')}{share}, "
                f"{plural(facts['visits'], 'visit')}",
-           line("scans", next(words for set_name, _, words in SCAN_SETS if set_name == name))]
+           line("scans", next(words for set_key, _, _, words in SCAN_SETS if set_key == key))]
     if facts["subjects"]:
         out += [*_wrapped("visits each", bins_items(facts["visits_each"], VISIT_BINS)),
-                *_wrapped("first to last", bins_items(facts["first_to_last"], SPAN_LABELS))]
+                *_wrapped("first to last", bins_items(facts["first_to_last"], FOLLOW_LABELS))]
     return out
 
 
@@ -214,14 +216,16 @@ def render(f):
     out += ["", f"Visits, {c['visits']} of {plural(c['subjects'], 'subject')}"]
     if c["visits"]:
         labels = (("0",) if c["visits_each"].get("0") else ()) + VISIT_BINS
-        out += [line("visits each", bins_text(c["visits_each"], labels)),
-                line("first to last", bins_text(c["first_to_last"], SPAN_LABELS)),
-                *_wrapped("by year", [f"{y} {c['by_year'][y]}" for y in sorted(c["by_year"])])]
+        present = [f"{m} {c['presence'][m]}" for m in MODALITY_ORDER if c["presence"].get(m)]
+        out += [*_wrapped("visits each", bins_items(c["visits_each"], labels)),
+                *_wrapped("first to last", bins_items(c["first_to_last"], FOLLOW_LABELS)),
+                *_wrapped("by year", [f"{y} {c['by_year'][y]}" for y in sorted(c["by_year"])]),
+                *_wrapped("modalities", present or ["none"])]
     for m, facts in c["modalities"]:
         out += _modality(m, facts, c["visits"], chosen, f.get("has_family", True))
     skipped = f.get("skipped_sets") or {}
-    for name, facts in c["scan_sets"]:
-        out += _scan_set(name, facts, c["subjects"], skipped.get(name, ""))
+    for key, facts in c["scan_sets"]:
+        out += _scan_set(key, facts, c["subjects"], skipped.get(key, ""))
     if "measure" in f:
         out += _measure(f["measure"])
     out += ["", "Scanners", *_wrapped("visits", ranked_items(c["scanners"]))]

@@ -162,7 +162,8 @@ def summarize_parser():
     p.add_argument("--modalities", metavar="LIST",
                    help="Modalities of the per-modality text and plots, and (the first 4) the timeline cells, for "
                         "example T1,FLAIR,DWI, or all (every modality present but LOCALIZER, unless named); default: "
-                        "the required modalities with criteria, else T1,FLAIR")
+                        "T1,FLAIR,T2,DWI,SWI,QSM and the required modalities, with timeline cells for the required "
+                        "modalities, else T1,FLAIR")
     p.add_argument("--visits-from", metavar="DATE", help="Describe only visits on or after this date (YYYYMMDD)")
     p.add_argument("--visits-to", metavar="DATE", help="Describe only visits on or before this date (YYYYMMDD)")
     p.add_argument("--no-plots", action="store_true", help="Write the text and the plots' tables, but draw no plot")
@@ -188,8 +189,8 @@ def summarize_parser():
     m = p.add_argument_group(
         "an outside measure (--measure)",
         "Match the tests of a CSV (a subject, a date and a value per row, for example a cognitive score) to the MRI "
-        "visits: a summary block, two plots, and in data/ the matched rows and a timeline. The file and these options "
-        "are checked before any header is read")
+        "visits: a summary block, a plot per scan set and per minimum span, and in data/ the matched rows and a "
+        "timeline. The file and these options are checked before any header is read")
     m.add_argument("--measure", type=Path, metavar="CSV", help="The CSV of tests; turns the matching on")
     m.add_argument("--measure-column", metavar="COL", help="The column that holds the test's value (required)")
     m.add_argument("--measure-subject-column", metavar="COL", help="The subject ID column (default: subject_id)")
@@ -207,8 +208,8 @@ def summarize_parser():
     m.add_argument("--measure-min-years", metavar="YEARS",
                    help="Minimum spans between the two MRI visits, in years (default: 3,5)")
     m.add_argument("--measure-sets", metavar="LIST",
-                   help="The scan sets: t1 (3D T1), t1_flair (3D T1 + FLAIR), t1_flair_swi (3D T1 + FLAIR + SWI) "
-                        "(default: all three)")
+                   help="The scan sets: t1 (3D T1), t1_flair (3D T1 + FLAIR), t1_flair_t2, t1_flair_swi, t1_flair_dwi "
+                        "and t1_flair_qsm (3D T1 + FLAIR + T2, SWI, DWI or QSM) (default: all six)")
     return p
 
 
