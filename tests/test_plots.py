@@ -272,9 +272,18 @@ def lanes():
     return found
 
 
+def measure_plots():
+    """summarize --measure's two plots (0.11.0), over a random study of test_measure's."""
+    from mri_dicom_pipeline.summarize import measure
+    from test_measure import matched, random_study
+    visits, rows = random_study(13, subjects=60)
+    m = measure.counts(matched(visits, rows))
+    return tables.measure_plots(m, [], 'scope', measure.skip(m))
+
+
 def all_plots():
     visits = study()
-    found = tables.study_plots(visits, ['T1', 'FLAIR', 'DWI'], [], 'scope', every=True)
+    found = tables.study_plots(visits, ['T1', 'FLAIR', 'DWI'], [], 'scope', every=True) + measure_plots()
     days = [sorted({v['day'] for v in visits if v['subject'] == f's{s}'}) for s in range(40)]
     found_lanes = lanes()
     found += [tables.overview(found_lanes, ['select: x', 'cohort: y']),
@@ -294,7 +303,8 @@ def drawn(plot):
 
 def bars(fig):
     from matplotlib.patches import Rectangle
-    return [p for ax in fig.axes for p in ax.patches if isinstance(p, Rectangle) and p.get_gid() != 'window']
+    return [p for ax in fig.axes for p in ax.patches if isinstance(p, Rectangle) and p.get_gid() not in ('window',
+                                                                                                         'marked')]
 
 
 def test_the_table_is_what_is_drawn():
@@ -322,6 +332,12 @@ def test_the_table_is_what_is_drawn():
             panels, sets = list(dict.fromkeys(r['panel'] for r in rows)), list(dict.fromkeys(r['set'] for r in rows))
             assert [b.get_height() for b in bars(fig)] == [r['subjects'] for p in panels for s in sets for r in rows
                                                            if r['panel'] == p and r['set'] == s]
+            assert sum(r['subjects'] for r in rows) > 0
+        elif plot.kind == 'grouped_steps':  # each panel, then each set in it
+            d = plot.data
+            panels, sets = list(dict.fromkeys(r[d['panel']] for r in rows)), list(dict.fromkeys(r['set'] for r in rows))
+            assert [b.get_height() for b in bars(fig)] == [r['subjects'] for p in panels for s in sets for r in rows
+                                                           if r[d['panel']] == p and r['set'] == s]
             assert sum(r['subjects'] for r in rows) > 0
         elif plot.kind == 'gaps':
             assert [b.get_height() for b in bars(fig)] == [r['gaps'] for r in rows if r['kind'] == 'bin']
@@ -416,7 +432,147 @@ def test_two_runs_write_the_same_bytes_and_the_pdf_has_no_creation_date(tmp_path
               if p.is_file()}
     assert first == second
     assert 'plots/timelines.pdf' in first and b'/CreationDate' not in first['plots/timelines.pdf']
-    assert len([name for name in first if name.endswith('.png')]) == 13
+    assert len([name for name in first if name.endswith('.png')]) == 15
+
+
+def test_measure_plots_draw_exactly_their_tables():
+    """0.11.0: each panel's tick labels are its bins (joined back from their lines), each bar's label is its height,
+    each set has its colour, and the given windows are marked in bold; the spans plot shares one y axis."""
+    pytest.importorskip('matplotlib')
+    from matplotlib.colors import to_hex
+    from mri_dicom_pipeline.plots import style
+    pairs, spans = measure_plots()
+    assert [p.name for p in (pairs, spans)] == ['measure_pairs', 'measure_spans'] and not pairs.skip
+    for plot in (pairs, spans):
+        d = plot.data
+        fig = drawn(plot)
+        panels = list(dict.fromkeys(r[d['panel']] for r in plot.rows))
+        sets = list(dict.fromkeys(r['set'] for r in plot.rows))
+        assert sets == ['3D T1', '3D T1 + FLAIR', '3D T1 + FLAIR + SWI'] and len(fig.axes) == len(panels)
+        for ax, panel in zip(fig.axes, panels):
+            here = [r for r in plot.rows if r[d['panel']] == panel]
+            bins = list(dict.fromkeys(r[d['bin']] for r in here))
+            assert [t.get_text().replace('\n', ' ') for t in ax.get_xticklabels()] == bins
+            drawn_bars = [b for b in bars(fig) if b.axes is ax]
+            assert [str(int(b.get_height())) for b in drawn_bars] == [t.get_text() for t in ax.texts
+                                                                       if t.get_text() != 'given']
+            assert [to_hex(b.get_facecolor()) for b in drawn_bars] == [style.SET_COLORS[s] for s in sets
+                                                                       for _ in bins]
+            marked = d['marked'].get(panel, [])
+            assert [t.get_text() for t in ax.get_xticklabels() if t.get_fontweight() == 'bold'] == marked
+            assert sum(t.get_text() == 'given' for t in ax.texts) == len(marked)
+        if d['share_y']:
+            assert len({ax.get_ylim() for ax in fig.axes}) == 1
+    assert pairs.data['marked'] == {'windows': ['90 d', '180 d']}
+    texts = style.figure_text(drawn(pairs))
+    assert pairs.title in texts and 'Scans at both visits:' in texts
+
+
+def made_up_counts(seed, low, high, **given):
+    """summarize.measure.counts' shape with made-up numbers, every bar from low to high: for drawing at a scale no
+    synthetic study reaches."""
+    from mri_dicom_pipeline.summarize import measure
+    from test_measure import options
+    s = measure.settings(options(column='score', **given))
+    rng = random.Random(seed)
+
+    def n():
+        return rng.randint(low, high)
+
+    sets = [{'key': key, 'name': tables.MEASURE_SET_NAMES[key], 'subjects': high, 'visits_1plus': n(),
+             'visits_2plus': n(), 'windows': {w: n() for w in s['sensitivity']},
+             'spans': {b: n() for b in describe.SPAN_LABELS},
+             'min_spans': [{'years': y, 'days': d, 'pair': n(), 'windows': {w: n() for w in s['widest']}}
+                           for y, d in zip(s['min_years'], s['min_days'])]} for key in s['sets']]
+    return {'settings': s, 'subjects': high, 'with_test': high, 'two_visits': True, 'sets': sets}
+
+
+def drawn_texts(fig):
+    """(text, window extent) of every text drawn: the figure's texts, and in each axes its title, labels,
+    annotations and the tick labels inside its view."""
+    from matplotlib.text import Text
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    found = [t for t in fig.texts if isinstance(t, Text)]
+    for ax in fig.axes:
+        found += [ax.title, ax._left_title, ax._right_title, ax.xaxis.label, ax.yaxis.label, *ax.texts]
+        for axis, (low, high) in ((ax.xaxis, ax.get_xlim()), (ax.yaxis, ax.get_ylim())):
+            found += [label for loc, label in zip(axis.get_ticklocs(), axis.get_ticklabels())
+                      if min(low, high) - 1e-9 <= loc <= max(low, high) + 1e-9]
+    return [(t.get_text(), t.get_window_extent(renderer)) for t in found if t.get_visible() and t.get_text().strip()]
+
+
+def test_measure_plot_texts_never_overlap():
+    """0.11.0: the two bar plots drawn three ways: every bar a 3-digit number under the default settings; every bar a
+    4-digit number with as many windows and minimum spans as the options take, for all three sets; and a small
+    study. Each drawn text keeps clear of all the others and of the figure's edges. Counts that can't stand side by
+    side are turned upright, every one of the figure; the small study's stay level."""
+    pytest.importorskip('matplotlib')
+    from matplotlib.text import Annotation
+    cases = {'default, 3 digits': made_up_counts(1, 100, 999),
+             'widest, 4 digits': made_up_counts(2, 1000, 9999, windows='45,90,180,400', min_years='1,3,5,10'),
+             'small': made_up_counts(3, 1, 99)}
+    for case, m in cases.items():
+        for plot in tables.measure_plots(m, [], '9999 visits of 9999 subjects, every converted visit', ''):
+            fig = drawn(plot)
+            boxes = drawn_texts(fig)
+            inside = fig.bbox
+            outside = [text for text, b in boxes if b.x0 < inside.x0 - 0.5 or b.y0 < inside.y0 - 0.5
+                       or b.x1 > inside.x1 + 0.5 or b.y1 > inside.y1 + 0.5]
+            assert not outside, (case, plot.name, outside)
+            overlaps = [(a, b) for k, (a, box) in enumerate(boxes) for b, other in boxes[k + 1:]
+                        if min(box.x1, other.x1) - max(box.x0, other.x0) > 0.5
+                        and min(box.y1, other.y1) - max(box.y0, other.y0) > 0.5]
+            assert not overlaps, (case, plot.name, overlaps[:5])
+            counts = [t for ax in fig.axes for t in ax.texts if isinstance(t, Annotation)]
+            assert len(counts) == len(plot.rows)
+            assert {t.get_rotation() for t in counts} == ({0.0} if case == 'small' else {90.0}), (case, plot.name)
+            for ax in fig.axes:  # every count label inside its axes
+                box = ax.get_window_extent()
+                assert all(t.get_window_extent().y1 <= box.y1 + 0.5 for t in ax.texts if isinstance(t, Annotation))
+
+
+def test_the_measure_timeline_pages_at_150_rows(tmp_path):
+    """0.11.0: 151 subjects give a page of 150 rows and a page of 1, shorter, as wide and with the same row height.
+    Every mark drawn is counted back to the lanes; one PNG per page and one PDF of both, with no creation date."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import measure_timeline, style
+    from mri_dicom_pipeline.summarize import measure
+    from test_measure import matched, random_study
+    from test_summarize import png_chunks
+    visits, rows = random_study(14, subjects=151)
+    data = measure.timeline(matched(visits, rows))
+    assert [measure_timeline.page_count(n) for n in (1, 150, 151, 300, 301)] == [1, 1, 2, 2, 3]
+    with style.context():
+        pages = [measure_timeline.page(data, k) for k in (0, 1)]
+    keys = ['other', *data['sets'], 'test', 'paired']
+    for k, fig in enumerate(pages):
+        lanes = data['lanes'][k * 150:(k + 1) * 150]
+        ax = fig.axes[0]
+        assert [t.get_text() for t in ax.get_yticklabels()] == [f"row {lane['row']}" for lane in lanes]
+        counted = {line.get_label(): len(line.get_xdata()) for line in ax.lines if line.get_label() in keys}
+        expected = {key: sum(icon == key for lane in lanes for _, icon in lane['visits']) for key in keys}
+        expected['test'] = sum(not p for lane in lanes for _, p in lane['tests'])
+        expected['paired'] = sum(p for lane in lanes for _, p in lane['tests'])
+        assert counted == expected
+        from matplotlib.collections import LineCollection
+        segments = sum(len(c.get_segments()) for c in ax.collections if isinstance(c, LineCollection))
+        assert segments == sum(lane['pair'] is not None for lane in lanes) == expected['paired']
+    (w0, h0), (w1, h1) = (fig.get_size_inches() for fig in pages)
+    assert w0 == w1 == 10 and 24 < h0 < 26 and h1 < h0 / 3
+
+    def row_height(fig):
+        box, (low, high) = fig.axes[0].get_position(), fig.axes[0].get_ylim()
+        return round((box.y1 - box.y0) * fig.get_figheight() / (high - low), 6)
+
+    assert row_height(pages[0]) == row_height(pages[1]) == 0.15
+    with style.context():
+        assert measure_timeline.write(data, tmp_path) == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['measure_timeline.pdf', 'measure_timeline_p1.png',
+                                                          'measure_timeline_p2.png']
+    pdf = (tmp_path / 'measure_timeline.pdf').read_bytes()
+    assert b'/CreationDate' not in pdf and pdf.count(b'/Type /Page\n') + pdf.count(b'/Type /Page ') == 2
+    assert int.from_bytes(png_chunks(tmp_path / 'measure_timeline_p1.png')[0][1][:4], 'big') == 1500
 
 
 def test_the_summary_line_names_skipped_plots_once_per_reason():

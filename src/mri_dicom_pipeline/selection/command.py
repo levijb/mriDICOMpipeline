@@ -43,7 +43,8 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # them: the run record is no input to any decision, manifest, receipt or "unchanged" check). 0.10.0 keeps it too: the
 # summarize command reads what select reads and fills its header cache through select's own function, and the plots
 # read select's reports; the steps moved out of _run (visits_in_state, read_visit, merge_visit, analyze_visit) are
-# unchanged; and so does 0.10.1, which changes only how the plots and the summary text show what was counted.
+# unchanged; and so does 0.10.1, which changes only how the plots and the summary text show what was counted, and
+# 0.11.0, which adds summarize --measure and changes nothing select reads or writes.
 SELECTION_RELEASE = "0.6.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [

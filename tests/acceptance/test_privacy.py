@@ -218,6 +218,78 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     assert roots and not [n for n in roots if n in held]
 
 
+def test_measure_values_ids_dates_and_file_name_stay_in_data(sentinel_run, monkeypatch, capsys):
+    """summarize --measure (0.11.0) on the sentinel project. A file named with sentinel tokens, in a sentinel-named
+    folder, has one row per visit of the project: the subject's ID, the day ten days later, and an R4SENT_ value of
+    its own. Outside data/, nothing holds a value, an ID, a date (either spelling), the file's
+    name or its path: the console, the text of every figure saved outside data/, summary.txt, criteria.json and
+    tables/. The measure timeline is in data/ only; data/ holds neither the file's name nor its path, and the
+    timeline's PDF has no creation date."""
+    pytest.importorskip("matplotlib")
+    from datetime import date, timedelta
+    from matplotlib.text import Text
+    from mri_dicom_pipeline import runner
+    from mri_dicom_pipeline.plots import style
+    project, selected, _bids_root, _steps = sentinel_run
+    with open(os.path.join(selected, "selection.csv"), newline="", encoding="utf-8") as f:
+        visits = sorted({(r["subject_id"], r["session"][:8]) for r in csv.DictReader(f)})
+    assert visits
+    base = os.path.dirname(project.root)
+    folder = os.path.join(base, "R4SENT_MEASURE_FOLDER")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "R4SENT_MEASURE_FILE.csv")
+    values, tested, lines = [], set(), ["subject_id,date,score"]
+    for k, (subject, day) in enumerate(visits):
+        when = date(int(day[:4]), int(day[4:6]), int(day[6:])) + timedelta(days=10)
+        values.append(f"R4SENT_VALUE_{k:02d}")
+        tested |= {when.isoformat(), when.strftime("%Y%m%d")}
+        lines.append(f"{subject},{when.isoformat()},{values[-1]}")
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write("\n".join(lines) + "\n")
+    saved = []
+    png, pdf = style.save_png, style.save_pdf
+
+    def collect(fig, target):
+        fig.canvas.draw()
+        saved.append((os.path.dirname(str(target)), [t.get_text() for t in fig.findobj(Text)]))
+
+    monkeypatch.setattr(style, "save_png", lambda fig, target: (collect(fig, target), png(fig, target)))
+    monkeypatch.setattr(style, "save_pdf", lambda figures, target: ([collect(f, target) for f in figures],
+                                                                    pdf(figures, target)))
+    summaries = os.path.join(base, "measure_summaries")
+    capsys.readouterr()
+    assert runner.main("summarize", ["--project-root", project.root, "--summary-root", summaries, "--measure", path,
+                                     "--measure-column", "score"]) == 0
+    captured = capsys.readouterr()
+    summary = os.path.join(summaries, os.listdir(summaries)[0])
+    data = os.path.join(summary, "data")
+    assert "measure_timeline.pdf" in os.listdir(data)
+    for sub in ("plots", "tables"):
+        assert not [n for n in os.listdir(os.path.join(summary, sub)) if "timeline" in n], sub
+    corpus = {"console": captured.out + captured.err,
+              "figures": "\n".join(t for where, texts in saved if os.path.normpath(where) != os.path.normpath(data)
+                                   for t in texts)}
+    assert len(corpus["figures"]) > 100
+    for dirpath, _dirs, names in os.walk(summary):
+        for name in names:
+            if dirpath != data and name.endswith((".csv", ".txt", ".json")):
+                with open(os.path.join(dirpath, name), encoding="utf-8") as f:
+                    corpus[os.path.relpath(os.path.join(dirpath, name), base)] = f.read()
+    names = {"R4SENT_MEASURE_FILE", "R4SENT_MEASURE_FOLDER", path, path.replace(os.sep, "/"), folder,
+             folder.replace(os.sep, "/")}
+    needles = _identifiers(selected, project) | set(values) | tested | names
+    hits = {name: sorted(n for n in needles if n in text) for name, text in corpus.items()}
+    assert not {name: found for name, found in hits.items() if found}
+    held = {}
+    for name in os.listdir(data):
+        with open(os.path.join(data, name), "rb") as f:
+            held[name] = f.read()
+    assert not {name: [n for n in names if n.encode("utf-8") in raw] for name, raw in held.items()
+                if any(n.encode("utf-8") in raw for n in names)}
+    assert b"/CreationDate" not in held["measure_timeline.pdf"]
+    assert [v for v in values if v.encode() in held["measure_tests.csv"]] == values  # the values are in data/
+
+
 # Reports/.naming_cache.json joined the listed channels by the owner's decision on R4-F-008 (2026-11-25): the guide's
 # privacy section lists it as holding upload folder names, with no code change.
 ALLOWED_PATH_CHANNELS = ("Reports/renamed_uploads.csv", "Reports/issues.csv", "Reports/.state/", "Reports/.naming_cache.json")

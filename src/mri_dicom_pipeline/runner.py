@@ -80,6 +80,7 @@ def main(phase, argv=None):
             # No roster; select's lock, as it reads what select reads and fills select's header cache.
             from . import summarize
             summarize.require_state(cfg)
+            summarize.read_measure(cfg)  # before the lock and any header: a --measure problem costs nothing
             if cfg.dry_run:
                 return summarize.run(cfg, stopper)
             with locks.RootLocks(cfg.lock_roots, phase, cfg.run_id):

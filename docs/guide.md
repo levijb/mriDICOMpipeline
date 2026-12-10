@@ -818,6 +818,7 @@ are converted.
 | `--visits-from DATE`, `--visits-to DATE` | Describe only the visits in this range, inclusive (`YYYYMMDD` or `YYYY-MM-DD`); the others are counted as outside the dates, and their headers are not read |
 | `--no-plots` | Write the text and the tables; draw nothing |
 | `--no-data` | Leave out `data/`, the CSV files with subject IDs and visit dates (below); the folder then holds counts only |
+| `--measure CSV` and its options | Match an outside test to the visits (see "Matching an outside measure" below) |
 | `--dry-run` | Print the summary; write nothing (no cache entry, no folder, no history row) and take no lock |
 
 **The summary** covers:
@@ -842,7 +843,8 @@ are converted.
 It ends with the `Plots:` line, the `Data:` line and a line that names the
 new folder, relative to the project. The `Data:` line reads
 `Data: 4 CSV files in data/ (subject IDs and visit dates; share summary.txt, plots/ and tables/ only)`,
-or `Data: not written (--no-data)`.
+or `Data: not written (--no-data)`. With `--measure` it also counts the
+measure's files (below).
 
 **The files** in `summary/<date_time>/`:
 
@@ -853,6 +855,7 @@ or `Data: not written (--no-data)`.
 | `tables/*.csv` | One table per plot, with exactly the numbers the plot draws; written also with `--no-plots` or without matplotlib |
 | `plots/*.png` | The plots |
 | `data/*.csv` | The rows behind the counts, with subject IDs and visit dates (below); left out with `--no-data` |
+| `data/measure_*` | With `--measure`: the matched tests, every subject's pairs, and the measure timeline at calendar dates (below) |
 
 **The plots**, over every described visit:
 
@@ -873,6 +876,9 @@ or `Data: not written (--no-data)`.
   visits with the set, and by the span from their first visit with the set
   to their last.
 * `gaps`: the gaps between each subject's consecutive visits, in months.
+
+With `--measure`, two more: `measure_pairs` and `measure_spans` (see
+"Matching an outside measure" below).
 
 A plot with no data is not drawn: the summary's `Plots:` line names it with
 the reason, and its table holds only its header. The plots need the `plots`
@@ -923,6 +929,175 @@ under a minute, and reads only the sessions converted since.
 The identity step uses the built-in profile. A project profile that changes
 `min_tensor_directions` can make `select` name a DWI family differently from
 `summarize`; the contrast phase never depends on a profile.
+
+#### Matching an outside measure
+
+`--measure` matches an outside test to the visits: any measure with a
+subject, a date and a value, such as a cognitive score (for example the
+SDMT), a disability scale or a blood test. It answers: how many subjects
+have two MRI visits with the scans an analysis needs, and a test near the
+later one?
+
+```bash
+mri-dicom-pipeline summarize --measure /path/to/tests.csv \
+    --measure-subject-column "Subject ID" --measure-date-column "Visit Date" \
+    --measure-column "SDMT Result" --measure-name SDMT
+```
+
+Without `--measure`, `summarize` writes what it wrote before, file for file.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--measure CSV` | none | The file of tests; turns the matching on |
+| `--measure-column COL` | required | The column that holds the test's value |
+| `--measure-subject-column COL` | `subject_id` | The subject ID column |
+| `--measure-date-column COL` | `date` | The test date column |
+| `--measure-date-order mdy\|dmy` | none | How to read a date written with the day and month: month first or day first (below) |
+| `--measure-name NAME` | the value column's name | The test's name in the summary and the plots; plain ASCII, at most 40 characters |
+| `--measure-windows DAYS` | `90,180` | How close a test must be to a visit, in whole days, at most 4. The first is the main window: the span panel, the timeline's pairs and its groups use it |
+| `--measure-side either\|before\|after` | `either` | `before`: the test on or before the visit; `after`: on or after it |
+| `--measure-min-years YEARS` | `3,5` | The minimum spans of the spans plot, at most 4; decimals are allowed, and `0` is any span |
+| `--measure-sets LIST` | `t1,t1_flair,t1_flair_swi` | The scan sets: `t1` (3D T1), `t1_flair` (3D T1 + FLAIR), `t1_flair_swi` (3D T1 + FLAIR + SWI) |
+
+**The file.**
+
+* **Format:** a CSV with a header row, saved as UTF-8 (with or without a
+  byte order mark) or as Windows-1252 (Excel's plain "CSV"). Cells are
+  separated by commas or, as Excel saves them in some locales, by
+  semicolons. Excel's "Unicode Text" (UTF-16) is refused: save the sheet as
+  CSV.
+* **Columns** are found by their exact name, letter case included.
+* **Subjects:** a cell matches a described subject when the two IDs are
+  equal as text, or both are numbers and equal, so an ID that Excel stripped
+  of its leading zeros still matches. A cell that matches two subjects of
+  the pipeline is refused.
+* **Dates:** `YYYY-MM-DD`, `YYYYMMDD`, or the year first with `/` or `.`
+  (`YYYY/MM/DD`).
+  * A date written with the day and month (`M/D/YYYY` or `D/M/YYYY`, as
+    Excel saves dates in many locales) is read only with
+    `--measure-date-order mdy` (month first) or `dmy` (day first): nothing
+    is guessed. Without the option, such a date stops the run.
+  * With the option, a date that is a real date only the other way round
+    (under `mdy`, a first part over 12) stops it too.
+  * No check can tell the order when every day is 12 or less: check one row
+    of your file.
+* **Tests:** a row is a test when it has a subject ID, a readable date and
+  a value. The other rows are counted:
+  * a blank value;
+  * no subject ID;
+  * an unreadable date: blank, a 2-digit year, a time after the date, a date
+    that doesn't exist.
+
+  The same subject on the same date more than once is one test, the first
+  row in the file's order; the others are counted as duplicates, with how
+  many of them have a different value. The value is kept as text: nothing
+  is computed from it.
+* **Every problem stops the run before any header is read** (exit 2): an
+  option, a missing file or column, the encoding, the dates. The message
+  names the column, and never a cell, the file's name or its path. A typo
+  costs seconds, not the hours a first run spends reading headers.
+
+**The rule**, for each scan set and window:
+
+* **The scan sets** are those of the scan-set blocks above: a visit has
+  `3D T1` when it has a 3D acquisition of the pre-contrast T1, with or
+  without a size; `3D T1 + FLAIR` and `3D T1 + FLAIR + SWI` as described
+  there.
+* **Near:** a test is near a visit when it is within the window, before or
+  after the visit (`--measure-side either`), on or before it (`before`), or
+  on or after it (`after`).
+* **The later visit** is the subject's latest visit with the set that has a
+  test near it. Its paired test is the nearest such test; of two equally
+  near, the earlier.
+* **The earlier visit** is the subject's first visit with the set. It needs
+  no test.
+* **The subject qualifies** when the later visit comes after the earlier
+  one. With a minimum span of N years, it must come at least
+  floor(N × 365.25) days after, as the span bins count: 3 years is 1095
+  days and 5 years 1826.
+* **`--visits-from` and `--visits-to`** limit the visits, not the tests: a
+  test just past the window can pair with the last visit inside it.
+
+**The summary** gains a block for the measure after the scan-set blocks:
+the rows read and how each was counted, the subjects matched and unmatched,
+the described subjects with no test, the rule and the windows. Then one
+block per set: the funnel, the spans at the main window, the windows and the
+minimum spans. It holds counts only, under `--measure-name`.
+
+**Two more plots**, in `plots/` with their tables in `tables/`:
+
+* `measure_pairs`: three panels, the sets side by side:
+  * the funnel: all subjects, those with 1+ and with 2+ visits with the set,
+    then those who qualify at each window, widest first;
+  * the span from the earlier visit to the later one, at the main window;
+  * those who qualify at 30, 60, 90, 180 and 365 days and at every given
+    window, the given windows shaded.
+* `measure_spans`: one panel per minimum span, on one y axis. First, two
+  visits with the set at least the span apart, with no test needed; then
+  those who also qualify at each window.
+
+Both are skipped, with the reason in the `Plots:` line, when no subject has
+a test or no subject has two visits with a set.
+
+**In `data/`**, which already holds subject IDs, the measure adds:
+
+* `measure_tests.csv`: one row per row of the file, in its order.
+  * Every row has `file_row`, the row's number as a spreadsheet shows it
+    (the header is row 1); `counted`; `reason` (`blank_value`,
+    `no_subject_id`, `unreadable_date` or `duplicate`; empty for a test);
+    and `matched`.
+  * A row of a matched subject also has `subject_id` (the cell),
+    `matched_subject` (the ID as the pipeline writes it), `date` (as
+    written), `test_date` (`YYYY-MM-DD`) and `value`. For a test it has, per
+    set and window, the nearest visit with the set that the test is near
+    (`<set>_w<days>_visit`) and the gap in days (`<set>_w<days>_gap_days`,
+    negative when the test came first).
+  * A row whose subject matches no described subject keeps only `file_row`,
+    `counted`, `reason` and `matched` (`false`): the summary is not about
+    that person, so none of their data is copied. To see why a row didn't
+    match, find its `file_row` in your own file.
+* `measure_subjects.csv`: one row per described subject, in the timeline's
+  order.
+  * `row` (the timeline's `row N`), `subject_id`, `group` (the largest set,
+    with the most scans, that the subject qualifies with at the main window,
+    or `none`), `visits` and
+    `tests`.
+  * Per set: `<set>_visits`, `<set>_first_visit` (the earlier visit of every
+    pair), `<set>_last_visit` and `<set>_first_to_last_days`.
+  * Per set and window: `<set>_w<days>_later_visit`, `_span_days`,
+    `_test_date`, `_gap_days`, `_value` and `_test_near_earlier` (whether
+    the earlier visit has a test near it too); empty when the subject
+    doesn't qualify.
+  * One `true`/`false` flag per bar: `<set>_visits_1plus` and
+    `<set>_visits_2plus`; `<set>_w<days>` for every window of the
+    sensitivity panel; `<set>_span_under_1y`, `_span_1_2y`, `_span_2_5y`
+    and `_span_5y_plus`; `<set>_ge<years>y` (the first bar of each spans
+    panel) and `<set>_ge<years>y_w<days>`. Every bar of the two plots is
+    the sum of a flag column, apart from the funnel's first, which is the
+    number of rows.
+* `measure_timeline_p1.png` (one per page) and `measure_timeline.pdf` (every
+  page): the timeline.
+  * **Rows:** one per described subject, up to 150 a page, labelled
+    `row N`, which is `measure_subjects.csv`'s `row`. They are grouped by
+    the largest set the subject qualifies with at the main window, then by
+    first visit.
+  * **Marks:** each visit is a circle in the colour of the largest given set
+    it has, or a hollow grey circle when it has a T1 or a FLAIR but no
+    given set; a visit with neither is not drawn. Each test is an open
+    diamond. For a qualifying subject, a line joins the earlier and the
+    later visit of its group's set, and the paired test is filled.
+  * **Dates:** it shows each subject's visits and tests at their calendar
+    dates, so it stays with the project like the CSVs. It is drawn only
+    when `data/` is written, and only with the `plots` extra and without
+    `--no-plots`.
+
+The `Data:` line then reads, for example,
+`Data: 6 CSV files and the measure timeline (1 page) in data/ (subject IDs, dates and measure values; share summary.txt, plots/ and tables/ only)`,
+or says why the timeline was not drawn.
+
+**`criteria.json`** records the measure options as given and as resolved,
+the column names, and the file's SHA-256, encoding, separator and counts:
+never its name or its path.
 
 ### Cohorts across visits
 
@@ -1119,7 +1294,10 @@ pipeline does not de-identify any of them:
   summary `cohort` prints, hold counts and criteria only.
 * the `data/` folder of a summary folder (`Reports/summary/<date_time>/data/`),
   whose CSV files hold subject IDs, session labels, visit dates and NIfTI
-  paths relative to `Niftis/` by design, as `select`'s reports do.
+  paths relative to `Niftis/` by design, as `select`'s reports do. With
+  `summarize --measure`, it also holds the measure's tests (subject IDs,
+  dates and values, for the subjects of the summary only) and the measure
+  timeline, which shows visits and tests at calendar dates.
   `summarize --no-data` leaves it out.
 * summary folders (`Reports/summary/<date_time>/`, or the `--summary-root`
   folder) apart from their `data/`, and every plot and table of `summarize`
@@ -1159,7 +1337,7 @@ No timestamped report folder is created, apart from the review sheets that
 | Selected/selection_volumes.csv | One row per converted volume: its role, acquisition, fate and folder |
 | Selected/selection_run.json | How the `select` run that wrote `selection.csv` ran: its options, scope and counts, and the SHA-256 of that `selection.csv` (read by `cohort`) |
 | Selected/cohort/<date_time>/ | A `cohort` run: `summary.txt`, `subjects.csv`, `visits.csv`, `cohort_subjects.csv`, `criteria.json`; the CSVs hold subject IDs and dates; `plots/` and `tables/` hold counts only |
-| Reports/summary/<date_time>/ | A `summarize` run: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds subject IDs and visit dates; the rest holds counts only |
+| Reports/summary/<date_time>/ | A `summarize` run: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds subject IDs and visit dates, and with `--measure` the measure's tests and its timeline; the rest holds counts only |
 | Reports/.selection_cache | Normalized header facts per session for `select` and `summarize`; safe to delete |
 | Reports/review/<date_time>/ | A review sheet (`review`): a page per open choice, `decisions.csv` to fill in, `sheet.json` for `--apply`, `review.log`; private |
 

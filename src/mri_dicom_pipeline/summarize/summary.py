@@ -4,9 +4,11 @@ so the owner can share it. ASCII only, as cohort's summary.
 
 from __future__ import annotations
 
+import textwrap
+
 from ..describe import (LABEL, QUALITY_BINS, SPAN_LABELS, VISIT_BINS, bins_items, bins_text, join_words, line,
-                        plural, ranked_items, share_text, wrap_items)
-from ..plots.tables import SCAN_SETS, units_text
+                        number, plural, ranked_items, share_text, wrap_items)
+from ..plots.tables import SCAN_SETS, measure_rule, units_text
 
 REASON_WORDS = {"not_converted": "waiting for a conversion", "output_modified": "output modified",
                 "needs_conversion": "needing a new conversion", "extraction_invalid": "extraction changed",
@@ -20,6 +22,12 @@ WIDTH = 118
 def _wrapped(label, items):
     """A block line of items, wrapped under its text between items only, so a label keeps its count."""
     lines = wrap_items(items, WIDTH - LABEL - 2)
+    return [line(label, lines[0])] + [" " * (LABEL + 2) + rest for rest in lines[1:]]
+
+
+def _prose(label, text):
+    """A block line of running text, wrapped between words under its text (0.11.0)."""
+    lines = textwrap.wrap(text, WIDTH - LABEL - 2) or [""]
     return [line(label, lines[0])] + [" " * (LABEL + 2) + rest for rest in lines[1:]]
 
 
@@ -88,6 +96,49 @@ def _scan_set(name, facts, n_subjects):
     return out
 
 
+def _measure(f):
+    """The measure's blocks (0.11.0): what was read, then per scan set the numbers of the measure_pairs and
+    measure_spans tables. Counts only: the name is --measure-name; no column name, file name, value, ID or date."""
+    read, m = f["read"], f["counts"]
+    s = m["settings"]
+    name = s["name"]
+    windows = ", ".join(f"{w} d" + (" (main)" if k == 0 else "") for k, w in enumerate(s["windows"]))
+    spans = ", ".join("any span" if not y else f"{number(y)} y ({d} d)" for y, d in zip(s["min_years"], s["min_days"]))
+    out = ["", f"{name}, an outside measure matched to the MRI visits",
+           *_wrapped("rows", [f"{read['rows']} read: {plural(read['tests'], 'test')}",
+                              plural(read["blank_value"], "blank value"),
+                              f"{read['no_subject_id']} without a subject ID",
+                              plural(read["unreadable_date"], "unreadable date"),
+                              f"{plural(read['duplicate'], 'duplicate')} ({read['differing']} with a different "
+                              "value)"]),
+           *_wrapped("subjects", [f"{read['subjects']} in the file: {read['matched']} matched to a described subject",
+                                  f"{read['unmatched']} unmatched"]),
+           *_wrapped("tests", [f"{plural(read['described_tests'], 'test')} of "
+                               f"{plural(read['with_test'], 'described subject')}",
+                               f"{read['without_test']} of {plural(read['described'], 'described subject')} with "
+                               "no test"]),
+           *_prose("rule", measure_rule(s).replace(f"within {s['main']} days", "within the window", 1)),
+           line("windows", f"{windows}; minimum spans {spans}")]
+    for c in m["sets"]:
+        qualify = c["windows"][s["main"]]
+        funnel = [plural(c["subjects"], "subject"), f"{c['visits_1plus']} with 1+ visits with the scans",
+                  f"{c['visits_2plus']} with 2+"]
+        funnel += [f"{c['windows'][w]} {'with a test ' if k == 0 else ''}within {w} d"
+                   for k, w in enumerate(s["widest"])]
+        out += ["", f"{name} and {c['name']}, {qualify} of {plural(c['subjects'], 'subject')} "
+                    f"{'qualifies' if qualify == 1 else 'qualify'} at {s['main']} d",
+                *_wrapped("funnel", funnel),
+                line(f"span at {s['main']} d", bins_text(c["spans"], SPAN_LABELS)),
+                *_wrapped("windows", [f"{w} d: {n}" for w, n in c["windows"].items()])]
+        for ms in c["min_spans"]:
+            label = "any span" if not ms["years"] else f"{number(ms['years'])} y apart"
+            items = [f"{plural(ms['pair'], 'subject')}; with a test within {s['widest'][0]} d "
+                     f"{ms['windows'][s['widest'][0]]}"]
+            items += [f"within {w} d {ms['windows'][w]}" for w in s["widest"][1:]]
+            out += _wrapped(label, items)
+    return out
+
+
 def render(f):
     """The summary text from what summarize counted (summarize.run)."""
     c = f["counts"]
@@ -102,6 +153,8 @@ def render(f):
         out += _modality(m, facts, c["visits"])
     for name, facts in c["scan_sets"]:
         out += _scan_set(name, facts, c["subjects"])
+    if "measure" in f:
+        out += _measure(f["measure"])
     out += ["", "Scanners", *_wrapped("visits", ranked_items(c["scanners"]))]
     out += [""] + f["ending"]
     return "\n".join(out)

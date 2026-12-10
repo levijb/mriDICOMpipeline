@@ -1,0 +1,164 @@
+"""The measure timeline (0.11.0, summarize --measure): one row per described subject, with its MRI visits and its
+tests at their calendar dates. It shows dates, so summarize draws it into data/ only, beside measure_subjects.csv,
+whose row column is its "row N" (summarize.measure.timeline builds its lanes). Up to ROWS rows a page, one PNG per
+page and one PDF of every page; the last page, or the only one, is only as tall as its rows. Called inside
+style.context(); matplotlib is imported inside the functions only.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+import math
+
+from . import style
+from .style import INK, INK2, SURFACE
+from .tables import MEASURE_SET_NAMES, MEASURE_SIDE_WORDS
+
+ROWS = 150
+LANE_IN = 0.15  # a row's height
+LEGEND_IN = 0.6  # the two legend bands
+YEARS_IN = 0.42  # the year labels above the rows
+BOTTOM_IN = 0.62
+MRI_DY, TEST_DY = 0.2, -0.22  # within a row: MRI visits above its middle, tests below, so both show when close
+OTHER_MRI = "#8c8c8c"
+
+
+def page_count(rows):
+    return -(-rows // ROWS)
+
+
+def year_x(day):
+    """A day number as calendar years: 2016.0 is 1 January 2016."""
+    d = date.fromordinal(day)
+    start = date(d.year, 1, 1).toordinal()
+    return d.year + (day - start) / (date(d.year + 1, 1, 1).toordinal() - start)
+
+
+def marks(sets):
+    """The Line2D keywords of every mark: a circle per scan set in its colour, a hollow grey circle for a visit with
+    a T1 or a FLAIR but no given set, an open diamond per test and a filled one for a paired test."""
+    found = {key: dict(marker="o", ms=4.8, mfc=style.SET_COLORS[MEASURE_SET_NAMES[key]], mec=SURFACE, mew=0.5)
+             for key in sets}
+    found.update(other=dict(marker="o", ms=3.6, mfc="none", mec=OTHER_MRI, mew=0.8),
+                 test=dict(marker="D", ms=3.7, mfc="none", mec=INK, mew=0.8),
+                 paired=dict(marker="D", ms=4.3, mfc=INK, mec=INK, mew=0.6))
+    return found
+
+
+def group_label(group, size):
+    """A group's label in the right margin, on one line so a group of one row keeps it within its row."""
+    return f"{MEASURE_SET_NAMES[group] if group else 'no set'}, {size} subject{'' if size == 1 else 's'}"
+
+
+def _rows_words(first, last, total):
+    return f" Row {first} of {total}." if first == last else f" Rows {first}-{last} of {total}."
+
+
+def _range(lanes):
+    days = [d for lane in lanes for d, icon in lane["visits"] if icon] + [d for lane in lanes for d, _ in lane["tests"]]
+    lo, hi = year_x(min(days)), year_x(max(days))
+    pad = max(0.015 * (hi - lo), 0.05)
+    lo, hi = lo - pad, hi + pad
+    if math.ceil(lo) > math.floor(hi):  # within one calendar year: start at its 1 January, so a year is labelled
+        lo = math.floor(lo)
+    return lo, hi
+
+
+def page(data, k):
+    """Page k (from 0) of the timeline, as a figure. Each series of marks is labelled with its key and each pair
+    collection 'pair <set>', so what is drawn can be counted back."""
+    from matplotlib.collections import LineCollection
+    from matplotlib.transforms import blended_transform_factory
+    every, sets, name = data["lanes"], data["sets"], data["name"]
+    lanes = every[k * ROWS:(k + 1) * ROWS]
+    n, total, pages = len(lanes), len(every), page_count(len(every))
+    groups = [g for g in [*reversed(sets), None] if any(lane["group"] == g for lane in every)]
+    sizes = {g: sum(lane["group"] == g for lane in every) for g in groups}
+    hidden = sum(icon is None for lane in every for _, icon in lane["visits"])
+    who = ", ".join(f"{sizes[g]} with {MEASURE_SET_NAMES[g] if g else 'no set'}" for g in groups)
+    subtitle = (f"{total} subjects, grouped by the largest set they qualify with at {data['main']} days: {who}. "
+                f"For a qualifying subject, a line joins its earlier "
+                f"and later visit with its group's scans, and the filled diamond is the test paired with the later "
+                f"visit (within {data['main']} days, {MEASURE_SIDE_WORDS[data['side']]}). Rows by group, then first "
+                f"MRI visit. {hidden} visit{'' if hidden == 1 else 's'} with neither T1 nor FLAIR "
+                f"{'is' if hidden == 1 else 'are'} not drawn."
+                + (_rows_words(k * ROWS + 1, k * ROWS + n, total) if pages > 1 else ""))
+    title = f"{name}: MRI visits and tests, one row per subject" + (f": page {k + 1} of {pages}" if pages > 1 else "")
+    top_in = style.header_height(subtitle)
+    axes_top = top_in + LEGEND_IN + YEARS_IN
+    fig = style.figure(axes_top + LANE_IN * (n + 0.4) + BOTTOM_IN)
+    height = fig.get_figheight()
+    style.header(fig, title, subtitle)
+    mark = marks(sets)
+    band = style.marker_band(fig, top_in, [(MEASURE_SET_NAMES[key], "marker", mark[key]) for key in reversed(sets)]
+                             + [("T1 or FLAIR, no set", "marker", mark["other"])], "MRI visits:")
+    style.marker_band(fig, band, [("test", "marker", mark["test"]), ("paired with the later visit", "marker",
+                                                                     mark["paired"])]
+                      + [(f"pair, {MEASURE_SET_NAMES[key]}", "line",
+                          dict(color=style.SET_COLORS[MEASURE_SET_NAMES[key]], lw=1.2)) for key in reversed(sets)],
+                      f"{name}:")
+    fig.subplots_adjust(left=0.07, right=0.76, top=style.y_at(fig, axes_top), bottom=BOTTOM_IN / height)
+    ax = fig.add_subplot()
+    lo, hi = _range(every)
+    ax.set_xlim(lo, hi)
+    ax.set_ylim(0.3, n + 0.7)
+    points = {key: ([], []) for key in mark}
+    pairs = {key: [] for key in sets}
+    for i, lane in enumerate(lanes):
+        y = n - i
+        if i % 2:
+            ax.axhspan(y - 0.5, y + 0.5, color="#f6f6f6", lw=0, zorder=0)
+        for day, icon in lane["visits"]:
+            if icon:
+                points[icon][0].append(year_x(day))
+                points[icon][1].append(y + MRI_DY)
+        for day, is_paired in lane["tests"]:
+            key = "paired" if is_paired else "test"
+            points[key][0].append(year_x(day))
+            points[key][1].append(y + TEST_DY)
+        if lane["pair"]:
+            earlier, later = lane["pair"]
+            pairs[lane["group"]].append([(year_x(earlier), y + MRI_DY), (year_x(later), y + MRI_DY)])
+    for key in sets:
+        ax.add_collection(LineCollection(pairs[key], colors=style.SET_COLORS[MEASURE_SET_NAMES[key]], linewidths=1.2,
+                                         zorder=2, label=f"pair {key}"))
+    for z, key in enumerate(["other", *sets, "test", "paired"]):
+        xs, ys = points[key]
+        ax.plot(xs, ys, ls="none", clip_on=False, zorder=3 + z, label=key, **mark[key])
+    # Each group's part of the page: a separator above it, and its name and size in the right margin.
+    margin = blended_transform_factory(ax.transAxes, ax.transData)
+    start = 0
+    while start < n:
+        g = lanes[start]["group"]
+        end = start
+        while end < n and lanes[end]["group"] == g:
+            end += 1
+        upper, lower = n - start + 0.5, n - end + 0.5
+        if start:
+            ax.axhline(upper, color=INK2, lw=0.7, zorder=8)
+        ax.plot([1.012, 1.012], [upper - 0.15, lower + 0.15], color=INK2, lw=0.8, transform=margin, clip_on=False)
+        ax.text(1.024, (upper + lower) / 2, group_label(g, sizes[g]), va="center", ha="left", fontsize=8.5, color=INK,
+                transform=margin)
+        start = end
+    ax.set_yticks([n - i for i in range(n)], [f"row {lane['row']}" for lane in lanes], fontsize=7, color=INK2)
+    ax.tick_params(axis="y", length=0, pad=6)
+    ax.spines["left"].set_visible(False)
+    years = list(range(math.ceil(lo), math.floor(hi) + 1))
+    step = 1 if len(years) <= 18 else 2
+    ax.set_xticks([y for y in years if (y - years[0]) % step == 0])
+    ax.xaxis.set_major_formatter(lambda value, _: str(int(round(value))))
+    ax.tick_params(axis="x", top=True, labeltop=True)
+    ax.spines["top"].set_visible(True)
+    style.hgrid(ax, "x")
+    fig.text(0.988, 0.2 / height, "\"row N\" is the subject's row in measure_subjects.csv", fontsize=8, color=INK2,
+             ha="right")
+    return fig
+
+
+def write(data, folder):
+    """measure_timeline.pdf, every page, and measure_timeline_p<k>.png for each page. Returns the number of pages."""
+    pages = [page(data, k) for k in range(page_count(len(data["lanes"])))]
+    style.save_pdf(pages, folder / "measure_timeline.pdf")
+    for k, fig in enumerate(pages, 1):
+        style.save_png(fig, folder / f"measure_timeline_p{k}.png")
+    return len(pages)

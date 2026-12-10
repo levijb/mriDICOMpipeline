@@ -5,6 +5,7 @@ tables/ is what is drawn. Called inside style.context(); matplotlib is imported 
 from __future__ import annotations
 
 import math
+import textwrap
 
 from ..describe import MODALITY_ORDER, QUALITY_BINS, plural, share_text
 from . import style
@@ -273,6 +274,136 @@ def grouped_panels(plot):
     return fig
 
 
+def step_text(label, width):
+    """A bar label in lines of about width characters, broken between words only: before 'within' and after
+    '2 visits' first, and never inside a word. Joining the lines with a space gives the label back."""
+    if len(label) <= width:
+        return label
+    if " within " in label:
+        head, tail = label.split(" within ", 1)
+        rest = f"within {tail}" if len(tail) + 7 <= width else f"within\n{tail}"
+        return f"{step_text(head, width)}\n{rest}"
+    if label.startswith("2 visits "):
+        return "2 visits\n" + step_text(label[len("2 visits "):], width)
+    return "\n".join(textwrap.wrap(label, width, break_long_words=False, break_on_hyphens=False)) or label
+
+
+def _text_inches(fig, text, fontsize):
+    """A text's width and height in inches, measured on the figure's renderer (the text is removed again)."""
+    t = fig.text(0, 0, text, fontsize=fontsize)
+    box = t.get_window_extent(fig.canvas.get_renderer())
+    t.remove()
+    return box.width / fig.dpi, box.height / fig.dpi
+
+
+def _fit_words(fig, text, width_in, fontsize):
+    """A text in lines broken between words, each no wider than width_in unless one word is."""
+    lines = []
+    for word in text.split():
+        if lines and _text_inches(fig, f"{lines[-1]} {word}", fontsize)[0] <= width_in:
+            lines[-1] += f" {word}"
+        else:
+            lines.append(word)
+    return "\n".join(lines)
+
+
+def _panel_widths(ratios, left, right, wspace):
+    """The panels' widths in inches, as a one-row GridSpec lays them out."""
+    cell = (right - left) * style.WIDTH_IN / (len(ratios) + wspace * (len(ratios) - 1))
+    return [r * cell * len(ratios) / sum(ratios) for r in ratios]
+
+
+COUNT_PT, LABEL_ROOM_PX = 7.5, 4  # count labels; the least space between two of them
+
+
+def grouped_steps(plot):
+    """Panels of grouped columns (0.11.0, summarize --measure): in every bin of a panel one column per set, side by
+    side, with its count, zeros included. plot.data names the panel and bin columns and gives the panel titles, the
+    marked bins (shaded, labelled 'given', in bold) and whether the panels share the y axis; a panel is as wide as
+    its bins. The legend band names each set in its colour (style.SET_COLORS).
+
+    No text overlaps another: the tick labels and panel titles wrap between words to their room, and the counts stand
+    on end, all of them, when the widest is wider than the space between two neighbouring columns, with the y axis
+    raised so they stay inside it."""
+    d = plot.data
+    groups = _in_order(r["set"] for r in plot.rows)
+    panels = _in_order(r[d["panel"]] for r in plot.rows)
+    bins_of = {p: _in_order(r[d["bin"]] for r in plot.rows if r[d["panel"]] == p) for p in panels}
+    share = d["share_y"]
+    right, wspace = 0.985, 0.06 if share else 0.18
+    ratios = [len(bins_of[p]) + 0.4 for p in panels]
+    widths = dict(zip(panels, _panel_widths(ratios, LEFT, right, wspace)))
+    sizes = style.figure(1.0)  # measures texts before the figure's height is known
+    ticks = {p: [step_text(b, max(6, int(widths[p] / (len(bins_of[p]) + 0.2) / 0.068))) for b in bins_of[p]]
+             for p in panels}
+    lines = max(text.count("\n") + 1 for p in panels for text in ticks[p])
+    bottom_in = max(0.62, 0.24 + 0.135 * lines)
+    titles = {p: _fit_words(sizes, d["titles"].get(p, str(p)), widths[p], 9.5) for p in panels}
+    extra = 0.17 * max(text.count("\n") for text in titles.values())  # a second title line
+    label_w = max(_text_inches(sizes, str(n), COUNT_PT)[0] for n in set(_numbers(plot.rows, "subjects"))) * style.DPI
+    label_h = _text_inches(sizes, "0", COUNT_PT)[1] * style.DPI
+    given_h = _text_inches(sizes, "given", COUNT_PT)[1] * style.DPI
+    fig, top = _start(plot, 2.8 + extra, legend=True, bottom_in=bottom_in)
+    band = style.legend_band(fig, top, [(style.SET_COLORS[g], g, "box") for g in groups], lead="Scans at both visits:")
+    height = fig.get_figheight()
+    grid = fig.add_gridspec(1, len(panels), width_ratios=ratios, left=LEFT, right=right,
+                            top=style.y_at(fig, band + 0.4 + extra), bottom=bottom_in / height, wspace=wspace)
+    layout, first = {}, None
+    for i, name in enumerate(panels):
+        ax = fig.add_subplot(grid[0, i], sharey=first if share else None)
+        first = first or ax
+        bins = bins_of[name]
+        ax.set_xlim(-0.6, len(bins) - 0.4)
+        pixels = ax.get_position().width * style.WIDTH_IN * style.DPI
+        per_pixel = (len(bins) + 0.2) / pixels if pixels > 0 else 0.01
+        width = style.bar_size(ax, fig, len(bins) + 0.2, most=0.8 / len(groups))
+        step = min(max(width * 4 / 3, 26 * per_pixel), 0.92 / len(groups))  # room for 3-digit counts side by side
+        apart = min(step, 1 - (len(groups) - 1) * step) if len(groups) > 1 else 1.0  # neighbouring columns
+        layout[name] = (ax, step, min(width, step * 0.86), apart / per_pixel)
+    upright = label_w + LABEL_ROOM_PX > min(gap for *_, gap in layout.values())
+    rise = (label_w if upright else label_h) + 2.5 / 72 * style.DPI + 4  # a count above its column, and its offset
+    overall = max(_numbers(plot.rows, "subjects"))
+    tops = {}
+    for name, (ax, *_) in layout.items():
+        most = overall if share else max(r["subjects"] for r in plot.rows if r[d["panel"]] == name)
+        room = ax.get_position().height * height * style.DPI
+        marked = any(d["marked"].values()) if share else bool(d["marked"].get(name))
+        need = rise + (given_h + 6 if marked else 0)
+        tops[name] = max(most * 1.2, most / max(1 - need / room, 0.2)) if most else 1
+    if share:
+        tops = dict.fromkeys(tops, max(tops.values()))
+    for i, name in enumerate(panels):
+        ax, step, width, _ = layout[name]
+        here = [r for r in plot.rows if r[d["panel"]] == name]
+        bins = bins_of[name]
+        top_y = tops[name]
+        ax.set_ylim(0, top_y)
+        for b in d["marked"].get(name, ()):
+            k = bins.index(b)
+            ax.axvspan(k - 0.46, k + 0.46, color="#f1f1f1", lw=0, zorder=0, gid="marked")
+            ax.text(k, top_y * 0.985, "given", ha="center", va="top", fontsize=COUNT_PT, color=INK2)
+        for k, g in enumerate(groups):
+            rows = [r for r in here if r["set"] == g]
+            xs = [bins.index(r[d["bin"]]) + (k - (len(groups) - 1) / 2) * step for r in rows]
+            counts = _numbers(rows, "subjects")
+            ax.bar(xs, counts, width=width, color=style.SET_COLORS[g], zorder=2)
+            for x, c in zip(xs, counts):
+                ax.annotate(str(c), (x, c), xytext=(0, 2.5), textcoords="offset points", ha="center", va="bottom",
+                            fontsize=COUNT_PT, color=INK, rotation=90 if upright else 0)
+        ax.set_xticks(range(len(bins)), ticks[name], fontsize=8)
+        for b in d["marked"].get(name, ()):
+            ax.get_xticklabels()[bins.index(b)].set_fontweight("bold")
+        ax.tick_params(axis="x", length=0)
+        ax.set_title(titles[name], fontsize=9.5, color=INK, loc="left")
+        if i == 0:
+            ax.set_ylabel("subjects")
+        elif share:
+            ax.tick_params(axis="y", labelleft=False, length=0)
+        style.hgrid(ax)
+        style.counts(ax)
+    return fig
+
+
 def gaps(plot):
     """A histogram of gaps in months; with a window row, the window shaded and the share inside it."""
     bins = [r for r in plot.rows if r["kind"] == "bin"]
@@ -436,4 +567,4 @@ def sensitivity(plot):
 
 DRAW = {"years": years, "combinations": combinations, "quality": quality, "protocols": protocols,
         "stacked_years": stacked_years, "two_panels": two_panels, "grouped_panels": grouped_panels, "gaps": gaps,
-        "overview": overview, "funnel": funnel, "sensitivity": sensitivity}
+        "overview": overview, "funnel": funnel, "sensitivity": sensitivity, "grouped_steps": grouped_steps}

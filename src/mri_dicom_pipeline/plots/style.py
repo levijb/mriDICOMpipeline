@@ -25,6 +25,8 @@ OTHER, MISSING = "#b3b3b3", "#f1f1f1"
 QUALITY_COLORS = dict(zip(describe.QUALITY_BINS, (RAMP_650, RAMP_450, RAMP_250, TWO_D, UNKNOWN_FILL)))
 # Text on each quality fill: white on the two dark ramp steps, ink elsewhere.
 QUALITY_TEXT = dict(zip(describe.QUALITY_BINS, (SURFACE, SURFACE, INK, INK, INK)))
+# summarize --measure's scan sets (0.11.0), by name: 3D T1 + FLAIR and + SWI keep scan_sets' blue and orange.
+SET_COLORS = {"3D T1": SLOTS[2], "3D T1 + FLAIR": SLOTS[0], "3D T1 + FLAIR + SWI": SLOTS[1]}
 FONT = "DejaVu Sans"  # ships with matplotlib, so every machine draws the same glyphs
 WIDTH_IN, DPI = 10.0, 150  # PNG files are 1,500 px wide
 BAR_PX = 24  # the thickest bar, in pixels
@@ -125,6 +127,25 @@ def legend_band(fig, top_in, items, start=0.012, lead=None):
         t = fig.text(x, y, label, fontsize=8.5, color=INK, va="center")
         x += text_width(fig, t) + 0.022
     return top_in + 0.32
+
+
+def marker_band(fig, top_in, items, lead):
+    """A row of marker and line keys, top_in inches from the top (0.11.0, the measure timeline). items: (label, kind,
+    matplotlib Line2D keywords), kind 'marker' or 'line'. Returns the band's bottom in inches."""
+    from matplotlib.lines import Line2D
+    y = y_at(fig, top_in + 0.12)
+    t = fig.text(0.012, y, lead, fontsize=8.5, color=INK, va="center", weight="bold")
+    x = 0.012 + text_width(fig, t) + 0.012
+    for label, kind, keywords in items:
+        if kind == "line":
+            fig.lines.append(Line2D([x, x + 0.03], [y, y], transform=fig.transFigure, figure=fig, **keywords))
+            x += 0.036
+        else:
+            fig.lines.append(Line2D([x + 0.007], [y], transform=fig.transFigure, figure=fig, ls="none", **keywords))
+            x += 0.018
+        t = fig.text(x, y, label, fontsize=8.5, color=INK, va="center")
+        x += text_width(fig, t) + 0.022
+    return top_in + 0.3
 
 
 def bar_size(ax, fig, data_span, px=BAR_PX, horizontal=False, most=0.6):
