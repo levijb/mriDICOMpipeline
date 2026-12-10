@@ -18,7 +18,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 import math
 
-from ..describe import (QUALITY_BINS, SPAN_LABELS, VISIT_BINS, best_quality, join_words, plural, share_text,
+from ..describe import (QUALITY_BINS, SPAN_LABELS, VISIT_BINS, best_quality, join_words, number, plural, share_text,
                         span_bin, visits_bin)
 from ..selection import identity
 
@@ -45,7 +45,7 @@ class Plot:
     columns: list | None  # None: no table (the timelines, whose table is cohort's visits.csv)
     rows: list
     skip: str = ""  # why it is not drawn; "" when it is
-    data: dict = field(default_factory=dict)  # the timelines' lanes: they have no table
+    data: dict = field(default_factory=dict)  # the timelines' lanes (no table); grouped_steps' display settings
 
 
 def percent(part, whole):
@@ -202,11 +202,30 @@ SCAN_SETS = (("3D T1 + FLAIR", ("FLAIR",), "T1 3D; FLAIR 2D or 3D"),
              ("3D T1 + FLAIR + SWI", ("FLAIR", "SWI"), "T1 3D; FLAIR and SWI 2D or 3D"))
 
 
+def has_3d_t1(v):
+    """Whether one visit has a 3D acquisition of the pre-contrast T1, whatever its size."""
+    return any(u.get("acq") == "3D" for u in v["modalities"].get("T1", ()))
+
+
 def visit_sets(v):
     """The names of the scan sets one visit has: a 3D T1 acquisition, and an acquisition of each other modality."""
-    if not any(u.get("acq") == "3D" for u in v["modalities"].get("T1", ())):
+    if not has_3d_t1(v):
         return []
     return [name for name, others, _ in SCAN_SETS if all(v["modalities"].get(m) for m in others)]
+
+
+# The scan sets summarize --measure matches (0.11.0), widest first: (option key, name, the modalities besides a 3D T1).
+# They nest at every visit: a visit with the last has the others.
+MEASURE_SETS = (("t1", "3D T1", ()), ("t1_flair", SCAN_SETS[0][0], SCAN_SETS[0][1]),
+                ("t1_flair_swi", SCAN_SETS[1][0], SCAN_SETS[1][1]))
+MEASURE_SET_NAMES = {key: name for key, name, _ in MEASURE_SETS}
+
+
+def measure_visit_sets(v):
+    """The keys of the MEASURE_SETS one visit has."""
+    if not has_3d_t1(v):
+        return []
+    return [key for key, _, others in MEASURE_SETS if all(v["modalities"].get(m) for m in others)]
 
 
 def scan_set_days(visits):
@@ -245,6 +264,82 @@ def scan_sets(visits, head, scope, name="scan_sets",
            "2D or 3D"
     return Plot(name, "grouped_panels", "scan sets", title, subtitle(head, f"{lead} · {scope}"),
                 ["set", "panel", "bin", "subjects"], rows, "" if a else "no visit has 3D T1 and FLAIR")
+
+
+# ---- summarize --measure (0.11.0) --------------------------------------------------------------------------------
+# The two plots take summarize.measure.counts(): column sums of each subject's flags, so a number here is a count of
+# subjects and nothing else. The measure timeline holds dates, so it is drawn into data/ (summarize.measure).
+
+MEASURE_SIDE_WORDS = {"either": "before or after it", "before": "on or before it", "after": "on or after it"}
+MEASURE_SIDE_SHORT = {"either": "before or after", "before": "test on or before", "after": "test on or after"}
+
+
+def _years_text(years):
+    return f"{number(years)} y"
+
+
+def measure_rule(s):
+    """The rule in words, for the summary block and the plots' subtitles."""
+    return f"a test within {s['main']} days of the later visit, {MEASURE_SIDE_WORDS[s['side']]}; both visits have " \
+           "the scans; the earlier visit is the subject's first with them and needs no test"
+
+
+def measure_spans_words(s):
+    """'3 y = 1095 d, 5 y = 1826 d', or '' for no span but 0."""
+    return ", ".join(f"{_years_text(y)} = {d} d" for y, d in zip(s["min_years"], s["min_days"]) if y)
+
+
+def measure_pairs(m, head, scope, skip=""):
+    """Three panels, the sets side by side in each: the funnel (every subject, those with 1+ and 2+ visits with the
+    set, then those who qualify at each window, widest first), the span from the earlier visit to the later at the
+    main window, and the subjects who qualify at other windows, the given ones marked."""
+    s = m["settings"]
+    rows = []
+    for c in m["sets"]:
+        steps = [("all subjects", c["subjects"]), ("1+ visits", c["visits_1plus"]), ("2+ visits", c["visits_2plus"])]
+        steps += [(f"test within {w} d", c["windows"][w]) for w in s["widest"]]
+        rows += [{"set": c["name"], "panel": "funnel", "bin": b, "subjects": n} for b, n in steps]
+        rows += [{"set": c["name"], "panel": "span", "bin": b, "subjects": c["spans"][b]} for b in SPAN_LABELS]
+        rows += [{"set": c["name"], "panel": "windows", "bin": f"{w} d", "subjects": c["windows"][w]}
+                 for w in s["sensitivity"]]
+    data = {"panel": "panel", "bin": "bin", "share_y": False,
+            "titles": {"funnel": "Visits with the scans, then a test", "span": f"Span at {s['main']} d, earlier to "
+                       "later visit", "windows": f"At other windows, {MEASURE_SIDE_SHORT[s['side']]}"},
+            "marked": {"windows": [f"{w} d" for w in s["windows"]]}}
+    return Plot("measure_pairs", "grouped_steps", f"{s['name']} pairs",
+                f"{s['name']}: subjects with two MRI visits with the scans and a test near the later one",
+                subtitle(head, f"{measure_rule(s)} · {scope}"), ["set", "panel", "bin", "subjects"], rows, skip, data)
+
+
+def measure_spans(m, head, scope, skip=""):
+    """One panel per minimum span, on a shared y axis: two visits with the set at least the span apart (no test
+    needed), then those whose later visit has a test within each window, widest first; one bar per set."""
+    s = m["settings"]
+    rows, titles = [], {}
+    for c in m["sets"]:
+        for ms in c["min_spans"]:
+            y = number(ms["years"])
+            titles[y] = "Two visits, any span" if not ms["years"] else \
+                f"At least {y} year{'' if ms['years'] == 1 else 's'} apart"
+            first = "2 visits, any span" if not ms["years"] else f"2 visits {y}+ y apart"
+            rows.append({"set": c["name"], "min_years": y, "min_days": ms["days"], "step": first,
+                         "subjects": ms["pair"]})
+            rows += [{"set": c["name"], "min_years": y, "min_days": ms["days"], "step": f"and a test within {w} d",
+                      "subjects": ms["windows"][w]} for w in s["widest"]]
+    spans = measure_spans_words(s)
+    lead = f"both visits have the scans; the later visit has a test within the window, " \
+           f"{MEASURE_SIDE_WORDS[s['side']]}; the earlier visit needs no test. The first bars need no test: the " \
+           "first and last visits with the scans are at least the span apart" + (f" ({spans})" if spans else "")
+    data = {"panel": "min_years", "bin": "step", "share_y": True, "titles": titles, "marked": {}}
+    return Plot("measure_spans", "grouped_steps", f"{s['name']} spans",
+                f"{s['name']}: subjects with MRI visits years apart and a test near the later one",
+                subtitle(head, f"{lead} · {scope}"), ["set", "min_years", "min_days", "step", "subjects"], rows, skip,
+                data)
+
+
+def measure_plots(m, head, scope, skip):
+    """summarize --measure's two plots, after the study plots."""
+    return [measure_pairs(m, head, scope, skip), measure_spans(m, head, scope, skip)]
 
 
 def gap_rows(gaps_days):

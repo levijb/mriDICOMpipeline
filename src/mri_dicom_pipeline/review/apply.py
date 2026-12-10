@@ -51,7 +51,9 @@ def decode(raw):
             return raw.decode("latin-1")
 
 
-def _number(text):
+def cell_number(text):
+    """The number a cell holds, or None: what same() compares when the texts differ (0.11.0: summarize --measure
+    indexes subject IDs by it)."""
     if not _NUMBER.fullmatch(text):
         return None
     value = float(text)
@@ -63,8 +65,15 @@ def same(a, b):
     zeros and writes long numbers in scientific notation)."""
     if a == b:
         return True
-    x, y = _number(a), _number(b)
+    x, y = cell_number(a), cell_number(b)
     return x is not None and y is not None and x == y
+
+
+def delimiter(text):
+    """The cell separator of a CSV text as Excel saves it: a semicolon when its first line holds more semicolons
+    than commas (some locales), else a comma."""
+    first = text.splitlines()[0] if text else ""
+    return ";" if first.count(";") > first.count(",") else ","
 
 
 def count(parsed):
@@ -88,9 +97,7 @@ def _parse(data, shown, folder):
 def read_decisions(path, record, problems):
     """The decided lines of a decisions file, checked against the sheet; problems collects what is wrong."""
     text = decode(fsutil.retry_locked(Path(path).read_bytes))
-    first = text.splitlines()[0] if text else ""
-    reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=";" if first.count(";") > first.count(",")
-                            else ",")
+    reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter(text))
     fields = [(f or "").strip() for f in reader.fieldnames or []]
     missing = [c for c in REQUIRED if c not in fields]
     if missing:

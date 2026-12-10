@@ -198,6 +198,30 @@ def summarize_parser():
                         "counts only")
     p.add_argument("--dry-run", action="store_true",
                    help="Print the summary; write nothing (no cache entry, no folder, no history row) and take no lock")
+    m = p.add_argument_group(
+        "an outside measure (--measure)",
+        "Match the tests of a CSV (a subject, a date and a value per row, for example a cognitive score) to the MRI "
+        "visits: a summary block, two plots, and in data/ the matched rows and a timeline. The file and these options "
+        "are checked before any header is read")
+    m.add_argument("--measure", type=Path, metavar="CSV", help="The CSV of tests; turns the matching on")
+    m.add_argument("--measure-column", metavar="COL", help="The column that holds the test's value (required)")
+    m.add_argument("--measure-subject-column", metavar="COL", help="The subject ID column (default: subject_id)")
+    m.add_argument("--measure-date-column", metavar="COL", help="The test date column (default: date)")
+    m.add_argument("--measure-date-order", choices=("mdy", "dmy"),
+                   help="Read dates written with the day and month (M/D/YYYY or D/M/YYYY, as Excel saves them) month "
+                        "first or day first; without it, only year-first dates (YYYY-MM-DD, YYYYMMDD) are read")
+    m.add_argument("--measure-name", metavar="NAME",
+                   help="The test's name in the summary and the plots (default: the value column's name)")
+    m.add_argument("--measure-windows", metavar="DAYS",
+                   help="How close a test must be to an MRI visit, in whole days; the first is the main window "
+                        "(default: 90,180)")
+    m.add_argument("--measure-side", choices=("either", "before", "after"),
+                   help="either (default); before: the test on or before the MRI; after: on or after it")
+    m.add_argument("--measure-min-years", metavar="YEARS",
+                   help="Minimum spans between the two MRI visits, in years (default: 3,5)")
+    m.add_argument("--measure-sets", metavar="LIST",
+                   help="The scan sets: t1 (3D T1), t1_flair (3D T1 + FLAIR), t1_flair_swi (3D T1 + FLAIR + SWI) "
+                        "(default: all three)")
     return p
 
 
@@ -260,6 +284,9 @@ def configure_summarize(args):
     args.modalities_all = "ALL" in names
     args.modality_names = sorted({n for n in names if n != "ALL"}, key=MODALITY_ORDER.index)
     _dates(args)
+    from .summarize import measure
+    args.measure_settings = measure.settings(args)  # the file itself is read by summarize.read_measure
+    args.measure_file = None
     args.lock_roots = [args.dicoms, args.niftis, args.reports]
     return args
 

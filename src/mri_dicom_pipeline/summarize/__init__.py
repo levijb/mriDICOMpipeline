@@ -11,6 +11,10 @@ byte, one run_history.csv row, and one new folder REPORT_ROOT/summary/<date_time
 .building_<name> and renamed when complete. That folder, like the console summary, holds counts only: no subject ID,
 no visit date and no path; apart from its data/ subfolder (0.10.1, left out with --no-data), whose CSV files hold the
 rows behind the counts, with subject IDs, visit dates and NIfTI paths (summarize.data).
+
+With --measure (0.11.0), an outside test is matched to the described visits (summarize.measure): a summary block and
+two plots of counts, and in data/ the matched rows, every subject's pairs and a timeline at calendar dates. Without
+--measure, every file and line is 0.10.1's.
 """
 
 from __future__ import annotations
@@ -23,11 +27,11 @@ import sys
 import time
 
 from .. import __version__, fsutil, plots, recovery, reports
-from ..describe import MODALITY_ORDER
+from ..describe import MODALITY_ORDER, plural
 from ..plots import tables
 from ..selection import command, rules
 from ..state import State, refuse_moved_project
-from . import data, study, summary
+from . import data, measure, study, summary
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.summarize")
 DEFAULT_MODALITIES = ("T1", "FLAIR")
@@ -40,6 +44,13 @@ def require_state(cfg):
     if not ((state / "index.json").is_file() or (state / "index.json.bak").is_file()):
         raise ValueError("No pipeline state in the report root: run summarize in the project folder, after prepare "
                          "and convert, or give --project-root (and --report-root if the reports are elsewhere)")
+
+
+def read_measure(cfg):
+    """With --measure, read and check the measure file (summarize.measure.read), before the lock and before any
+    header: every problem with it stops the run at once."""
+    if cfg.measure_settings:
+        cfg.measure_file = measure.read(cfg.measure_settings, cfg.measure)
 
 
 def resolve_modalities(cfg, visits):
@@ -144,14 +155,33 @@ def _window(cfg):
     return f"; visits dated {end} or earlier only" if end else ""
 
 
-def _data_line(cfg):
-    """The summary's Data line (0.10.1)."""
+def _data_line(cfg, timeline=None):
+    """The summary's Data line (0.10.1). With --measure (0.11.0), timeline is (pages drawn, why not drawn): the line
+    counts the measure files, names the timeline, and says that data/ also holds measure values."""
     if cfg.dry_run:
         return "Data: not written (dry run)"
     if cfg.no_data:
         return "Data: not written (--no-data)"
-    return f"Data: {len(data.FILES)} CSV files in data/ (subject IDs and visit dates; share summary.txt, plots/ and " \
-           "tables/ only)"
+    if timeline is None:
+        return f"Data: {len(data.FILES)} CSV files in data/ (subject IDs and visit dates; share summary.txt, plots/ " \
+               "and tables/ only)"
+    pages, reason = timeline
+    files = len(data.FILES) + len(measure.FILES)
+    what = f"{files} CSV files and the measure timeline ({plural(pages, 'page')})" if pages else f"{files} CSV files"
+    tail = f"; measure timeline not drawn ({reason})" if reason else ""
+    return f"Data: {what} in data/ (subject IDs, dates and measure values; share summary.txt, plots/ and tables/ " \
+           f"only){tail}"
+
+
+def _timeline(cfg, how, m):
+    """(pages, why not drawn) of the measure timeline in data/."""
+    from ..plots.measure_timeline import page_count
+    if how == "no_plots":
+        return 0, "--no-plots"
+    if how == "missing":
+        return 0, "install mri-dicom-pipeline[plots]"
+    reason = measure.timeline_skip(m)
+    return (0, reason) if reason else (page_count(m["subjects"]), "")
 
 
 def _written(cfg, name):
@@ -166,6 +196,8 @@ def _written(cfg, name):
 def _run(cfg, stopper, row):
     state = State(cfg.reports)
     refuse_moved_project(cfg, state)
+    if cfg.measure_settings:  # needs the pipeline's subjects; still before any header is read
+        measure.check_subjects(cfg.measure_file, {subject for subject, _ in command.visits_in_state(state)})
     status = study.pipeline_status(state, cfg.uploads)
     found, profile = read_visits(cfg, state, stopper.event)
     described = found["described"]
@@ -181,13 +213,22 @@ def _run(cfg, stopper, row):
                   f"subject{'' if subjects == 1 else 's'}, every converted visit{_window(cfg)}"
     how = plots.mode(cfg.dry_run, cfg.no_plots)
     found_plots = [] if cfg.dry_run else tables.study_plots(described, listed, [], scope_words, source == "all")
+    result = m = timeline = None
+    if cfg.measure_settings:
+        result = measure.match(cfg.measure_settings, cfg.measure_file, described)
+        m = measure.counts(result)
+        if not cfg.dry_run:
+            found_plots += tables.measure_plots(m, [], scope_words, measure.skip(m))
+            timeline = _timeline(cfg, how, m)
     facts = {"version": __version__, "scope": _scope(cfg, found), "status": status,
              "modalities": summary.modalities_line(listed, source, localizer), "counts": counts,
              "n_visits": counts["visits"], "sessions_described": found["sessions"],
              "not_described": found["not_described"],
              "outside": found["outside"] if cfg.date_from or cfg.date_to else None}
+    if result:
+        facts["measure"] = {"read": measure.read_counts(result), "counts": m}
     plots_line = plots.summary_line(found_plots, how)
-    data_line = _data_line(cfg)
+    data_line = _data_line(cfg, timeline)
     if cfg.dry_run:
         facts["ending"] = [plots_line, data_line,
                            "Dry run: nothing was written; run without --dry-run to write the folder."]
@@ -205,6 +246,13 @@ def _run(cfg, stopper, row):
                 "plots": {"how": how, "matplotlib": plots.matplotlib_version() if how == "draw" else None},
                 "data": {"written": not cfg.no_data,
                          "files": [] if cfg.no_data else [f"{data.FOLDER}/{name}" for name, _ in data.FILES]}}
+    if result:
+        criteria["measure"] = measure.criteria(result)
+        if not cfg.no_data:
+            pages = timeline[0]
+            criteria["data"]["files"] += [f"{data.FOLDER}/{name}" for name in measure.FILES] + \
+                ([f"{data.FOLDER}/measure_timeline.pdf"] if pages else []) + \
+                [f"{data.FOLDER}/measure_timeline_p{k}.png" for k in range(1, pages + 1)]
     try:
         with fsutil.new_folder(cfg.summary_root, cfg.run_id[:15]) as (building, name):
             facts["ending"] = [plots_line, data_line, _written(cfg, name)]
@@ -215,6 +263,8 @@ def _run(cfg, stopper, row):
             plots.write(building, found_plots, how)
             if not cfg.no_data:
                 data.write(building, state, found["seen"], described)
+                if result:
+                    measure.write_data(building / data.FOLDER, result, bool(timeline[0]))
             if stopper.event.is_set():
                 raise InterruptedError
     except InterruptedError:
