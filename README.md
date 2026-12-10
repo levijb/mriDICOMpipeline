@@ -76,11 +76,12 @@ is left open for review instead of guessed. `--publish` copies the chosen scans 
 into a BIDS dataset; `Niftis/` is never changed. See [Scan selection](docs/guide.md#scan-selection) and
 [BIDS output](docs/guide.md#bids-output).
 
-After a `select` run without `--publish`, the optional `cohort` command counts the subjects with enough qualifying
-visits across time, for example two 3D T1 visits about a year apart. It reads `select`'s reports, never an image,
-and writes the subject list that `select --publish --subjects` takes. See [Cohorts across visits](docs/guide.md#cohorts-across-visits).
 Before any `select`, right after `convert`, the optional `summarize` command describes the whole study with plots:
 its modalities, scan quality, protocols, years and scanners. See [Summarizing the study](docs/guide.md#summarizing-the-study).
+After a `select` run without `--publish`, `summarize --output-root` describes the scans it chose, and with criteria
+counts the subjects with enough qualifying visits across time, for example two 3D T1 visits about a year apart. It
+reads `select`'s reports, never an image, and writes the subject list that `select --publish --subjects` takes. See
+[Criteria across visits](docs/guide.md#criteria-across-visits).
 
 ### 4 · `review`: decide the open choices
 

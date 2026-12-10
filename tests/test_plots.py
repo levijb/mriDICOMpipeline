@@ -1,7 +1,8 @@
 """The plots (0.10.0): the pure tables of plots/tables.py, and the drawing, which must show exactly its table.
 
-The study plots take synthetic visit records built here; the cohort plots take lanes and day lists. The drawing tests
-need matplotlib (the plots extra) and skip without it.
+The study plots take synthetic visit records built here; the plots across visits (summarize.longitudinal, the cohort
+command's until 0.11.0) take lanes and day lists. The drawing tests need matplotlib (the plots extra) and skip without
+it.
 """
 from collections import Counter
 from datetime import date, timedelta
@@ -10,10 +11,10 @@ import random
 import pytest
 
 from mri_dicom_pipeline import describe, plots
-from mri_dicom_pipeline.cohort import chain
 from mri_dicom_pipeline.plots import tables
+from mri_dicom_pipeline.summarize import chain
 
-from test_cohort import brute_force
+from test_chain import brute_force
 
 START = date(2015, 1, 1).toordinal()
 
@@ -151,6 +152,10 @@ def test_the_funnel_has_a_step_per_criterion_set_and_ends_with_qualify_now():
                                               'up to, after review']
     assert plot.rows[1]['subjects'] == plot.rows[2]['subjects'] == 90
     assert tables.funnel(0, Counter(), 0, 0, 1, '', '', []).skip == 'no subject in scope'
+    # The master data (0.12.0) has nothing pending: no after-review row, and no words for it.
+    plot = tables.funnel(100, fail, 35, None, 2, '9m to 15m', '2y', [])
+    assert [r['step'] for r in plot.rows][-2:] == ['spanning at least 2y', 'qualify now']
+    assert 'after review' not in plot.subtitle
 
 
 def test_sensitivity_counts_match_a_brute_force_search():
@@ -286,12 +291,14 @@ def all_plots():
     found = tables.study_plots(visits, ['T1', 'FLAIR', 'DWI'], [], 'scope', every=True) + measure_plots()
     days = [sorted({v['day'] for v in visits if v['subject'] == f's{s}'}) for s in range(40)]
     found_lanes = lanes()
-    found += [tables.overview(found_lanes, ['select: x', 'cohort: y']),
+    found += [tables.overview(found_lanes, ['select: x', 'criteria: y']),
               tables.funnel(35, Counter({'no_qualifying_visit': 5, 'too_few_visits': 10}), 12, 15, 2, '', '', []),
               tables.sensitivity(days, 2, 0, None, 365, '1y', 20, [], ''),
               tables.qualifying_gaps(days, 273, 457, '9m to 15m', []),
-              tables.timelines(found_lanes, ['T1', 'FLAIR'], ['select: x', 'cohort: y'], '')]
-    found[-2].name = 'qualifying_gaps'  # cohort's gaps beside summarize's, here only
+              tables.timelines(found_lanes, ['T1', 'FLAIR'], ['select: x', 'criteria: y'], '')]
+    master = tables.funnel(35, Counter({'no_qualifying_visit': 5}), 30, None, 1, '', '', [])  # nothing pending
+    master.name = 'master_funnel'
+    found.insert(len(found) - 1, master)
     return found
 
 
@@ -342,10 +349,11 @@ def test_the_table_is_what_is_drawn():
         elif plot.kind == 'gaps':
             assert [b.get_height() for b in bars(fig)] == [r['gaps'] for r in rows if r['kind'] == 'bin']
         elif plot.kind == 'funnel':
-            steps = rows[:-2]
+            after = rows[-1]['step'] == 'up to, after review'
+            steps = rows[:-2] if after else rows[:-1]
             widths = [b.get_width() for b in bars(fig)]
             assert widths[:len(steps)] == [r['subjects'] for r in steps]
-            assert widths[len(steps):] == [rows[-1]['subjects'] - rows[-2]['subjects']]
+            assert widths[len(steps):] == ([rows[-1]['subjects'] - rows[-2]['subjects']] if after else [])
         elif plot.kind == 'sensitivity':
             lines = [r for r in rows if r['kind'] == 'line']
             drawn_lines = [line for line in fig.axes[0].get_lines() if len(line.get_xdata()) > 1]
@@ -366,15 +374,19 @@ def test_the_table_is_what_is_drawn():
 
 
 def test_the_timelines_take_30_lanes_a_page_in_subjects_csv_order(tmp_path):
+    """0.12.0: every subject in scope has a lane: with criteria grouped by result (the overview's groups), each group
+    in subjects.csv order; without criteria in subjects.csv order."""
     pytest.importorskip('matplotlib')
     from mri_dicom_pipeline.plots import style, timelines
     plot = next(p for p in all_plots() if p.kind == 'timelines')
     order = [lane['row'] for lane in plot.data['lanes']]
     groups = [lane['group'] for lane in plot.data['lanes']]
-    assert groups == sorted(groups, key=['qualifies', 'after review'].index) and order == sorted(
-        order, key=lambda r: (groups[order.index(r)] != 'qualifies', r))
-    assert timelines.page_count(plot) == 1
-    plot.data['lanes'] = plot.data['lanes'] * 7  # 77 lanes: pages of 30, 30 and 17
+    assert len(order) == 35 and order == sorted(order, key=lambda r: (tables.GROUPS.index(groups[order.index(r)]), r))
+    assert (plot.data['now'], plot.data['after'], plot.data['rest']) == (5, 6, 24)
+    plain = tables.timelines(lanes(), ['T1', 'FLAIR'], ['counted: x'], '', 'master', False)
+    assert [lane['row'] for lane in plain.data['lanes']] == list(range(1, 36))
+    assert timelines.page_count(plot) == 2
+    plot.data['lanes'] = plot.data['lanes'] * 2 + plot.data['lanes'][:7]  # 77 lanes: pages of 30, 30 and 17
     assert timelines.page_count(plot) == 3
     with style.context():
         texts = style.figure_text(timelines.page(plot, 2))
@@ -389,8 +401,8 @@ def test_a_short_timeline_page_is_only_as_tall_as_its_lanes(tmp_path):
     from matplotlib.text import Text
     from mri_dicom_pipeline.plots import style, timelines
     plot = next(p for p in all_plots() if p.kind == 'timelines')
+    plot.data['lanes'] = plot.data['lanes'][:11]
     single = len(plot.data['lanes'])
-    assert single == 11
 
     def layout(fig):
         """Inches: (width, height, lane height, axis top from the page's top, axis bottom, each text's top)."""
@@ -432,7 +444,7 @@ def test_two_runs_write_the_same_bytes_and_the_pdf_has_no_creation_date(tmp_path
               if p.is_file()}
     assert first == second
     assert 'plots/timelines.pdf' in first and b'/CreationDate' not in first['plots/timelines.pdf']
-    assert len([name for name in first if name.endswith('.png')]) == 15
+    assert len([name for name in first if name.endswith('.png')]) == 16
 
 
 def test_measure_plots_draw_exactly_their_tables():
@@ -576,9 +588,9 @@ def test_the_measure_timeline_pages_at_150_rows(tmp_path):
 
 
 def test_the_summary_line_names_skipped_plots_once_per_reason():
-    found = tables.scans_plots([], ['T1'], [], 'scope', 'no subject qualifies now', True)
+    found = tables.chain_plots([], ['T1'], [], 'scope', 'no subject qualifies now', True)
     assert plots.summary_line(found, 'draw') == "Plots: none drawn, their tables are in tables/; skipped: the " \
-                                                "cohort's scans (no subject qualifies now)"
+                                                "chains' scans (no subject qualifies now)"
     assert plots.summary_line(found, 'no_plots', ['FLAIR not plotted']) == \
         'Plots: not drawn (--no-plots); their tables are in tables/; FLAIR not plotted'
     assert plots.summary_line(found, 'missing') == plots.SKIPPED == 'plots skipped: install mri-dicom-pipeline[plots]'

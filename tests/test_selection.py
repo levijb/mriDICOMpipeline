@@ -791,7 +791,7 @@ def test_run_record_names_files_outside_the_project_by_base_name(project, tmp_pa
 
 def test_a_report_that_cannot_be_written_keeps_the_old_record(project, tmp_path, converter, monkeypatch, capsys):
     """A selection.csv that cannot be replaced leaves the old pair as it was; a record that cannot be written is
-    counted as refused (exit 2), and cohort then finds that the old record does not match."""
+    counted as refused (exit 2), and summarize --output-root then finds that the old record does not match."""
     convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': exam(tmp_path)})
     assert select(project, tmp_path) == 0
     out = project / 'Selected'
@@ -821,7 +821,7 @@ def test_a_report_that_cannot_be_written_keeps_the_old_record(project, tmp_path,
     assert 'Could not write' in capsys.readouterr().out
     assert (out / selection.RUN_RECORD).read_bytes() == pair[selection.RUN_RECORD]
     (out / 'selection.csv').write_bytes(pair['selection.csv'] + b'\r\n')
-    assert runner.main('cohort', ['--project-root', str(project)]) == 0
+    assert runner.main('summarize', ['--project-root', str(project), '--output-root', str(out), '--no-plots']) == 0
     assert 'WARNING: the run record does not match selection.csv' in capsys.readouterr().out
 
 
@@ -843,8 +843,9 @@ def test_selector_version_does_not_follow_the_package_version():
     prepare's duplicates aside, and keeps it too. 0.9.0 adds the run record beside the reports and the cohort command,
     which only reads them, and keeps it too. 0.10.0 adds summarize, which fills select's header cache through select's
     own function, and the plots, and keeps it too, and so does 0.10.1, which changes only how they are shown, and
-    0.11.0, which adds summarize --measure and changes nothing select reads or writes."""
-    assert __version__ == '0.11.0'
+    0.11.0, which adds summarize --measure and changes nothing select reads or writes, and 0.12.0, which folds cohort
+    into summarize and lists summary/ in .bidsignore, a dataset file, no decision, report or receipt."""
+    assert __version__ == '0.12.0'
     assert selection.SELECTION_RELEASE == '0.6.0'
     assert selection.SELECTOR_VERSION == '0.6.0+rules5'
 
@@ -979,12 +980,12 @@ def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(pro
     assert digest(project / 'Selected', RECORD) == published
 
 
-def test_upgrade_from_0_8_0_redoes_nothing_and_cohort_reads_its_report(project, tmp_path, converter, monkeypatch,
-                                                                     capsys):
-    """After 0.8.0 prepared, converted and published (both layouts), 0.9.0's cohort reads the selection.csv that
-    0.8.0 wrote, warning that it has no run record and requiring nothing. 0.9.0 then hashes and extracts no ZIP,
-    converts nothing and republishes nothing: each root keeps every file, apart from the new run record and the two
-    lines .bidsignore gains (selection_run.json and cohort/)."""
+def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(project, tmp_path, converter,
+                                                                        monkeypatch, capsys):
+    """After 0.8.0 prepared, converted and published (both layouts), summarize --output-root (cohort in 0.9.0 to
+    0.11.0) reads the selection.csv that 0.8.0 wrote, warning that it has no run record and requiring nothing. The
+    new release then hashes and extracts no ZIP, converts nothing and republishes nothing: each root keeps every file,
+    apart from the new run record and the three lines .bidsignore gains (selection_run.json, cohort/ and summary/)."""
     env = old_release(tmp_path, RELEASE_0_8_0, '0.8.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -996,7 +997,8 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_cohort_reads_its_report(project, 
     published = {root: digest(project / root) for root in ('Selected', 'BIDS')}
     assert not (project / 'Selected' / selection.RUN_RECORD).exists()
     capsys.readouterr()
-    assert runner.main('cohort', ['--project-root', str(project)]) == 0
+    selected = ['--project-root', str(project), '--output-root', str(project / 'Selected')]
+    assert runner.main('summarize', [*selected, '--min-visits', '1']) == 0
     out = capsys.readouterr().out
     assert out.startswith('WARNING: no run record (selection_run.json)')
     assert 'no modality required (no run record)' in out and '2 qualify now' in out
@@ -1012,16 +1014,16 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_cohort_reads_its_report(project, 
         assert select(project, tmp_path, *layout, '--publish') == 0
     assert log_path.read_text(encoding='utf-8')[seen:].count('published=0 unchanged=2 ') == 2
     now = {root: {p: h for p, h in digest(project / root, RECORD + ('.bidsignore',)).items()
-                  if not p.startswith('cohort/')} for root in ('Selected', 'BIDS')}
+                  if not p.startswith('summary/')} for root in ('Selected', 'BIDS')}
     assert now == {root: {p: h for p, h in found.items() if p != '.bidsignore'} for root, found in published.items()}
     assert all((project / root / selection.RUN_RECORD).is_file() for root in ('Selected', 'BIDS'))
     lines = set((project / 'BIDS/.bidsignore').read_text(encoding='utf-8').splitlines())
-    assert {'selection_run.json', 'cohort/'} <= lines
+    assert {'selection_run.json', 'cohort/', 'summary/'} <= lines
     capsys.readouterr()
-    assert runner.main('cohort', ['--project-root', str(project)]) == 0
+    assert runner.main('summarize', [*selected, '--min-visits', '1']) == 0
     assert 'WARNING' not in capsys.readouterr().out
-    # 0.10.0's plots of the cohort, from the selection.csv 0.8.0 wrote (the first cohort run above).
-    first = sorted((project / 'Selected/cohort').iterdir())[0]
+    # The criteria plots, from the selection.csv 0.8.0 wrote (the first run above).
+    first = sorted((project / 'Selected/summary').iterdir())[0]
     assert (first / 'tables/funnel.csv').is_file()
     assert (first / 'plots/funnel.png').is_file() == plots.available()
 
@@ -1029,7 +1031,8 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_cohort_reads_its_report(project, 
 def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeypatch, capsys):
     """After 0.9.0 prepared, converted and published (both layouts), 0.10.0 hashes and extracts no ZIP, converts
     nothing and republishes nothing; summarize reads every visit from 0.9.0's header cache, opening no DICOM file;
-    cohort reads 0.9.0's selection.csv and run record with no warning, and writes its plots."""
+    summarize --output-root reads 0.9.0's selection.csv and run record with no warning, and writes its plots. Of the
+    published files, only .bidsignore changes: it gains summary/ (0.12.0)."""
     env = old_release(tmp_path, RELEASE_0_9_0, '0.9.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -1052,11 +1055,12 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
     assert 'header facts from the cache for 2 visits, read for 0' in capsys.readouterr().out
     assert digest(project / 'Reports/.selection_cache') == cache
     capsys.readouterr()
-    assert runner.main('cohort', ['--project-root', str(project)]) == 0  # 0.9.0's selection.csv and run record
+    assert runner.main('summarize', ['--project-root', str(project), '--output-root', str(project / 'Selected'),
+                                     '--min-visits', '1']) == 0  # 0.9.0's selection.csv and run record
     out = capsys.readouterr().out
     assert 'WARNING' not in out and '2 qualify now' in out and 'by select 0.9.0' in out
-    folder = next((project / 'Selected/cohort').iterdir())
-    assert (folder / 'tables/scans_quality.csv').is_file()
+    folder = next((project / 'Selected/summary').iterdir())
+    assert (folder / 'tables/chain_quality.csv').is_file()
     assert (folder / 'plots/timelines.pdf').is_file() == plots.available()
     log_path = project / 'Reports/pipeline.log'
     seen = len(log_path.read_text(encoding='utf-8'))
@@ -1064,6 +1068,10 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
         assert select(project, tmp_path, *layout, '--publish') == 0
     log = log_path.read_text(encoding='utf-8')[seen:]
     assert log.count('evaluated=2 cached=2 ') == 2 and log.count('published=0 unchanged=2 ') == 2
-    now = {root: {p: h for p, h in digest(project / root, RECORD).items() if not p.startswith('cohort/')}
+    now = {root: {p: h for p, h in digest(project / root, RECORD).items() if not p.startswith('summary/')}
            for root in ('Selected', 'BIDS')}
-    assert now == published
+    assert {p: h for p, h in now['BIDS'].items() if p != '.bidsignore'} == {
+        p: h for p, h in published['BIDS'].items() if p != '.bidsignore'}
+    assert now['Selected'] == published['Selected']
+    lines = (project / 'BIDS/.bidsignore').read_text(encoding='utf-8').splitlines()
+    assert 'summary/' in lines and lines.index('summary/') == lines.index('cohort/') + 1

@@ -1,4 +1,5 @@
-"""Durations and the chain search of the cohort command (0.9.0). Pure functions: no I/O.
+"""Durations and the chain search of summarize's criteria (0.12.0; the cohort command's, 0.9.0). Pure functions: no
+I/O.
 
 A chain is a subject's visits in date order, a subsequence of the visits that count, in which each gap between
 consecutive chain visits is within [lo, hi] days. It qualifies with at least n_min visits and a first-to-last span of

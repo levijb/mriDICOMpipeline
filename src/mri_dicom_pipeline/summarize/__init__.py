@@ -1,20 +1,26 @@
-"""The summarize command (0.10.0): a description of the whole study, every converted visit, right after convert.
+"""The summarize command (0.10.0): a description of a data set, with plots. Since 0.12.0 it describes either:
 
-It needs no select and reads none of select's reports. It reads what select reads, through select's own steps
-(selection.command: visits_in_state, read_visit, merge_visit, analyze_visit): the pipeline state, each converted
-session's header facts through metadata.session_metadata and its header cache, and identity.analyze for the roles,
-families and contrast phase (T1 against T1_POST). It never calls rules.decide_session: nothing is ranked, required,
-reviewed or overridden.
+- the master data (the default): every converted visit, right after convert. It needs no select and reads none of
+  select's reports. It reads what select reads, through select's own steps (selection.command: visits_in_state,
+  read_visit, merge_visit, analyze_visit): the pipeline state, each converted session's header facts through
+  metadata.session_metadata and its header cache, and identity.analyze for the roles, families and contrast phase (T1
+  against T1_POST). It never calls rules.decide_session: nothing is ranked, required, reviewed or overridden. It runs
+  under select's lock (runner.main) and writes only the header cache entries select would write, byte for byte, one
+  run_history.csv row, and one new folder REPORT_ROOT/summary/<date_time>/ (--summary-root);
+- a select output folder (--output-root DIR; summarize.derivative): the scans select chose or kept, from
+  DIR/selection.csv, as the cohort command read it until 0.11.0. Read-only toward the project: no lock, no history
+  row, no log; one new folder DIR/summary/<date_time>/ (--summary-root).
 
-It runs under select's lock (runner.main) and writes only the header cache entries select would write, byte for
-byte, one run_history.csv row, and one new folder REPORT_ROOT/summary/<date_time>/ (--summary-root), built as
-.building_<name> and renamed when complete. That folder, like the console summary, holds counts only: no subject ID,
-no visit date and no path; apart from its data/ subfolder (0.10.1, left out with --no-data), whose CSV files hold the
-rows behind the counts, with subject IDs, visit dates and NIfTI paths (summarize.data).
+The folder is built as .building_<name> and renamed when complete. Like the console summary, it holds counts only: no
+subject ID, no visit date and no path; apart from its data/ subfolder (0.10.1, left out with --no-data), whose CSV
+files hold the rows behind the counts, with subject IDs, visit dates and NIfTI paths (summarize.data).
 
-With --measure (0.11.0), an outside test is matched to the described visits (summarize.measure): a summary block and
-two plots of counts, and in data/ the matched rows, every subject's pairs and a timeline at calendar dates. Without
---measure, every file and line is 0.10.1's.
+With criteria (0.12.0: --require, --min-visits, --min-interval, --max-interval and --min-span, the cohort command's),
+the run also finds each subject's qualifying chain (summarize.criteria), draws the cohort command's plots
+(summarize.longitudinal) and writes data/qualifying_subjects.csv for select --publish --subjects.
+
+With --measure (0.11.0), an outside test is matched to the counted visits (summarize.measure): a summary block and two
+plots of counts, and in data/ the matched rows, every subject's pairs and a timeline at calendar dates.
 """
 
 from __future__ import annotations
@@ -27,11 +33,11 @@ import sys
 import time
 
 from .. import __version__, fsutil, plots, recovery, reports
-from ..describe import MODALITY_ORDER, plural
+from ..describe import MODALITY_ORDER, join_words, plural
 from ..plots import tables
 from ..selection import command, rules
 from ..state import State, refuse_moved_project
-from . import data, measure, study, summary
+from . import criteria, data, derivative, longitudinal, measure, study, summary
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.summarize")
 DEFAULT_MODALITIES = ("T1", "FLAIR")
@@ -53,16 +59,32 @@ def read_measure(cfg):
         cfg.measure_file = measure.read(cfg.measure_settings, cfg.measure)
 
 
-def resolve_modalities(cfg, visits):
-    """(listed, source, localizer named): the modalities of the per-modality text and plots."""
+def resolve_modalities(cfg, visits, required=None, present=None):
+    """(listed, source, localizer named, left out): the modalities of the per-modality text, the plots and, the
+    first 4, the timeline cells. The default is the required modalities when the criteria name some, else T1 and
+    FLAIR (0.12.0). present (a select folder): the modalities selection.csv has rows for; one it lacks is left out."""
     named = list(cfg.modality_names or ())
     if cfg.modalities_all:
-        present = {m for v in visits for m in v["modalities"]}
-        chosen = (present - {"LOCALIZER"}) | set(named)
-        return sorted(chosen, key=MODALITY_ORDER.index), "all", "LOCALIZER" in named
-    if named:
-        return sorted(set(named), key=MODALITY_ORDER.index), "option", "LOCALIZER" in named
-    return list(DEFAULT_MODALITIES), "default", False
+        found = set(present) if present is not None else {m for v in visits for m in v["modalities"]}
+        listed, source = sorted((found - {"LOCALIZER"}) | set(named), key=MODALITY_ORDER.index), "all"
+    elif named:
+        listed, source = sorted(set(named), key=MODALITY_ORDER.index), "option"
+    elif required:
+        listed, source = sorted(set(required), key=MODALITY_ORDER.index), "required"
+    else:
+        listed, source = list(DEFAULT_MODALITIES), "default"
+    left_out = [m for m in listed if present is not None and m not in present]
+    return [m for m in listed if m not in left_out], source, "LOCALIZER" in named, left_out
+
+
+def skipped_sets(present):
+    """{scan set name: why}: the sets a select folder can't count, for a modality select did not list (0.12.0)."""
+    found = {}
+    for name, others, _ in tables.SCAN_SETS:
+        missing = [m for m in ("T1", *others) if m not in present]
+        if missing:
+            found[name] = f"select did not list {join_words(missing)}"
+    return found
 
 
 def _stopped(stopper):
@@ -70,6 +92,8 @@ def _stopped(stopper):
 
 
 def run(cfg, stopper):
+    if cfg.output is not None:
+        return _run_derivative(cfg, stopper)
     started = time.monotonic()
     row = {"run_id": cfg.run_id, "stage": "summarize", "outcome": "aborted", "reconciled": 0, "notes": ""}
     try:
@@ -155,22 +179,26 @@ def _window(cfg):
     return f"; visits dated {end} or earlier only" if end else ""
 
 
-def _data_line(cfg, timeline=None):
+def _data_line(cfg, timeline=None, kind="master", on=False, note=""):
     """The summary's Data line (0.10.1). With --measure (0.11.0), timeline is (pages drawn, why not drawn): the line
-    counts the measure files, names the timeline, and says that data/ also holds measure values."""
+    counts the measure files, names the timeline, and says that data/ also holds measure values. A select folder
+    (0.12.0) writes no pipeline_sessions.csv, and its line says so, and why scans.csv lacks the volume facts."""
     if cfg.dry_run:
         return "Data: not written (dry run)"
     if cfg.no_data:
         return "Data: not written (--no-data)"
+    n = len(data.files(kind, on))
+    tail = "; pipeline_sessions.csv is written for the master data only" if kind == "derivative" else ""
+    tail += f"; {note}" if note else ""
     if timeline is None:
-        return f"Data: {len(data.FILES)} CSV files in data/ (subject IDs and visit dates; share summary.txt, plots/ " \
-               "and tables/ only)"
+        return f"Data: {n} CSV files in data/ (subject IDs and visit dates; share summary.txt, plots/ and tables/ " \
+               f"only){tail}"
     pages, reason = timeline
-    files = len(data.FILES) + len(measure.FILES)
+    files = n + len(measure.FILES)
     what = f"{files} CSV files and the measure timeline ({plural(pages, 'page')})" if pages else f"{files} CSV files"
-    tail = f"; measure timeline not drawn ({reason})" if reason else ""
+    measure_tail = f"; measure timeline not drawn ({reason})" if reason else ""
     return f"Data: {what} in data/ (subject IDs, dates and measure values; share summary.txt, plots/ and tables/ " \
-           f"only){tail}"
+           f"only){measure_tail}{tail}"
 
 
 def _timeline(cfg, how, m):
@@ -184,16 +212,38 @@ def _timeline(cfg, how, m):
     return (0, reason) if reason else (page_count(m["subjects"]), "")
 
 
-def _written(cfg, name):
+def _written(cfg, name, kind):
     folder = cfg.summary_root / name
-    if folder.is_relative_to(cfg.project_root):
+    if kind == "derivative" and "summary_root" not in cfg.given_roots:
+        return f"Wrote summary/{name}/ in the output root."
+    if kind == "master" and folder.is_relative_to(cfg.project_root):
         return f"Wrote {folder.relative_to(cfg.project_root).as_posix()}/ in the project."
     if "summary_root" in cfg.given_roots:
         return f"Wrote {name}/ in the --summary-root folder."
     return f"Wrote {name}/ in REPORT_ROOT/summary."
 
 
+def _subjects_file(cfg, name, kind):
+    """The subject list's path in the publish line: a placeholder for the root, never a path."""
+    if "summary_root" in cfg.given_roots:
+        return f"SUMMARY_ROOT/{name}/data/{data.QUALIFYING}"
+    root = "OUTPUT_ROOT/summary" if kind == "derivative" else "REPORT_ROOT/summary"
+    return f"{root}/{name}/data/{data.QUALIFYING}"
+
+
+def _publish_line(cfg, ds, result, name):
+    if not result["now"]:
+        return "Nothing to publish: no subject qualifies now."
+    if cfg.no_data:
+        return f"Nothing to publish from this run: --no-data left out data/{data.QUALIFYING}."
+    path = _subjects_file(cfg, name, ds["kind"])
+    if ds["kind"] == "master":
+        return criteria.master_publish_line(path)
+    return criteria.publish_command(ds["record"], ds["required"], path)
+
+
 def _run(cfg, stopper, row):
+    """The master data: the pipeline state and the header cache, under select's lock."""
     state = State(cfg.reports)
     refuse_moved_project(cfg, state)
     if cfg.measure_settings:  # needs the pipeline's subjects; still before any header is read
@@ -206,71 +256,156 @@ def _run(cfg, stopper, row):
         row["outcome"] = "terminated" if stopper.signum == signal.SIGTERM else "interrupted"
         print("Stopped; no summary was written. The header cache keeps the sessions read so far.", flush=True)
         return _stopped(stopper)
-    listed, source, localizer = resolve_modalities(cfg, described)
-    counts = study.count(described, listed)
-    subjects = counts["subjects"]
-    scope_words = f"{counts['visits']} visit{'' if counts['visits'] == 1 else 's'} of {subjects} " \
-                  f"subject{'' if subjects == 1 else 's'}, every converted visit{_window(cfg)}"
-    how = plots.mode(cfg.dry_run, cfg.no_plots)
-    found_plots = [] if cfg.dry_run else tables.study_plots(described, listed, [], scope_words, source == "all")
-    result = m = timeline = None
-    if cfg.measure_settings:
-        result = measure.match(cfg.measure_settings, cfg.measure_file, described)
-        m = measure.counts(result)
-        if not cfg.dry_run:
-            found_plots += tables.measure_plots(m, [], scope_words, measure.skip(m))
-            timeline = _timeline(cfg, how, m)
-    facts = {"version": __version__, "scope": _scope(cfg, found), "status": status,
-             "modalities": summary.modalities_line(listed, source, localizer), "counts": counts,
-             "n_visits": counts["visits"], "sessions_described": found["sessions"],
+    ds = {"kind": "master", "records": described, "state": state, "seen": found["seen"],
+          "required": list(cfg.required or []), "require_from": "option" if cfg.required else "master",
+          "has_family": True, "present": None, "column": "subject_id", "record": None}
+    extra = {"scope": _scope(cfg, found), "status": status, "sessions_described": found["sessions"],
              "not_described": found["not_described"],
              "outside": found["outside"] if cfg.date_from or cfg.date_to else None}
-    if result:
-        facts["measure"] = {"read": measure.read_counts(result), "counts": m}
-    plots_line = plots.summary_line(found_plots, how)
-    data_line = _data_line(cfg, timeline)
+    keys = {"identity": {"profile": profile["name"], "profile_version": profile["version"],
+                         "min_tensor_directions": profile["roles"]["DWI"].get("min_tensor_directions", 6),
+                         "contrast_unknown": profile["contrast_unknown"]}}
+    return _finish(cfg, stopper, ds, extra, keys, row)
+
+
+def _run_derivative(cfg, stopper):
+    """A select folder (0.12.0): its selection.csv, as the cohort command read it. No lock, no history row."""
+    sel = derivative.read(cfg)
+    if cfg.measure_settings:
+        measure.check_subjects(cfg.measure_file, sel["subjects"])
+        measure.limit_sets(cfg.measure_settings, sel["listed"])
+    record = sel["record"]
+    written = f"written {sel['when']} by select {record.get('package_version')}" if sel["time_from"] == "record" \
+        else f"file time {sel['when']}"
+    select = criteria.select_line(record)
+    ds = {"kind": "derivative", "records": sel["records"], "state": None, "seen": None, "required": sel["required"],
+          "require_from": sel["require_from"], "has_family": sel["has_family"], "present": sel["listed"],
+          "column": sel["column"], "record": record, "select": select}
+    records = sel["records"]
+    outside = None
+    if cfg.date_from or cfg.date_to:
+        inside = {v["subject"] for v in records if v["status"] != "outside_dates"}
+        outside = (sum(v["status"] == "outside_dates" for v in records), len(sel["subjects"] - inside))
+    counted = [v for v in records if v["counted"]]
+    extra = {"warnings": sel["warnings"], "written": written, "n_subjects_file": len(sel["subjects"]),
+             "n_visits_file": sel["n_visits_file"], "since": sel["since"], "select": select,
+             "scope": f"every visit in selection.csv{_window(cfg)}",
+             "availability": {"evaluated": len(counted), "outside": outside,
+                              "not_ready": sum(v["status"] == "not_ready" for v in records),
+                              "roles": [(role, Counter(r["outcome"] for v in counted for r in v["rows"]
+                                                       if r["role"] == role)) for role in sel["listed"]]},
+             "volume_note": sel["volume_note"]}
+    keys = {"selection_csv": {"file": derivative.SELECTION, "sha256": sel["digest"], "rows": len(sel["rows"]),
+                              "written": sel["when"], "time_from": sel["time_from"]},
+            "selection_volumes_csv": dict(sel["volumes"]),
+            "run_record": {"present": sel["present"], "matches": record is not None,
+                           **({"run_id": record.get("run_id"), "package_version": record.get("package_version"),
+                               "scope": record.get("scope"), "profile_sha256": record.get("profile_sha256")}
+                              if record else {})},
+            "warnings": sel["warnings"]}
+    return _finish(cfg, stopper, ds, extra, keys, None)
+
+
+def _finish(cfg, stopper, ds, extra, keys, row):
+    """What both data sets share: the modalities, the counts, the criteria, the plots, the text, criteria.json and the
+    folder. row: the master's history row (None on a select folder)."""
+    kind, records = ds["kind"], ds["records"]
+    master = kind == "master"
+    counted = [v for v in records if v["counted"]]
+    scope = data.scope_of(records)
+    on = cfg.criteria
+    required = ds["required"] if on else None
+    listed, source, localizer, left_out = resolve_modalities(cfg, counted, required, ds["present"])
+    skipped = {} if master else skipped_sets(ds["present"])
+    counts = study.count(counted, listed, None if master else [s["subject_id"] for s in scope])
+    visits, subjects = counts["visits"], counts["subjects"]
+    if master:
+        scope_words = f"{plural(visits, 'visit')} of {plural(subjects, 'subject')}, every converted visit{_window(cfg)}"
+    else:
+        scope_words = f"{plural(visits, 'evaluated visit')} of {plural(subjects, 'subject')} in selection.csv" \
+                      f"{_window(cfg)}"
+    head = [summary.MASTER_COUNTED] if master else [summary.DERIVATIVE_COUNTED, f"select: {ds['select']}"]
+    result = None
+    if on:
+        criteria.evaluate(cfg, scope, kind, required)
+        result = criteria.result(scope)
+        criteria_line = f"criteria: {criteria.criteria_words(cfg, required, ds['require_from'])}"
+    else:
+        criteria_line = criteria.NONE_LINE
+    criteria_head = head + [criteria_line] if on else head
+    how = plots.mode(cfg.dry_run, cfg.no_plots)
+    found_plots = [] if cfg.dry_run else tables.study_plots(
+        counted, listed, head, scope_words, source == "all", chosen=not master, has_family=ds["has_family"],
+        skipped=skipped, n_subjects=subjects)
+    match = m = timeline = None
+    if cfg.measure_settings:
+        match = measure.match(cfg.measure_settings, cfg.measure_file, counted)
+        m = measure.counts(match)
+        if not cfg.dry_run:
+            found_plots += tables.measure_plots(m, head, scope_words, measure.skip(m))
+            timeline = _timeline(cfg, how, m)
+    if not cfg.dry_run:
+        found_plots += longitudinal.build(cfg, kind, (head, criteria_head), scope, result, listed, ds["has_family"])
+    facts = {"version": __version__, "kind": kind, "counts": counts, "n_visits": visits,
+             "modalities": summary.modalities_line(listed, source, localizer, left_out), "criteria_line": criteria_line,
+             "has_family": ds["has_family"], "skipped_sets": skipped, "result": result, **extra}
+    if match:
+        facts["measure"] = {"read": measure.read_counts(match), "counts": m}
+    notes = [f"timeline cells: the first {longitudinal.MOST} modalities ({join_words(listed[:longitudinal.MOST])})"] \
+        if len(listed) > longitudinal.MOST else []
+    plots_line = plots.summary_line(found_plots, how, notes,
+                                    plots.timeline_pages(found_plots) if how == "draw" else 0)
+    data_line = _data_line(cfg, timeline, kind, on, extra.get("volume_note", ""))
     if cfg.dry_run:
         facts["ending"] = [plots_line, data_line,
                            "Dry run: nothing was written; run without --dry-run to write the folder."]
         print(summary.render(facts), flush=True)
         return 0
-    criteria = {"package_version": __version__, "run_id": cfg.run_id,
-                "given": {"modalities": cfg.modalities, "visits_from": cfg.visits_from, "visits_to": cfg.visits_to,
-                          "no_plots": cfg.no_plots, "no_data": cfg.no_data, "roots_given": cfg.given_roots},
-                "resolved": {"modalities": listed, "modalities_from": source,
-                             "visits_from": cfg.date_from.isoformat() if cfg.date_from else None,
-                             "visits_to": cfg.date_to.isoformat() if cfg.date_to else None},
-                "identity": {"profile": profile["name"], "profile_version": profile["version"],
-                             "min_tensor_directions": profile["roles"]["DWI"].get("min_tensor_directions", 6),
-                             "contrast_unknown": profile["contrast_unknown"]},
-                "plots": {"how": how, "matplotlib": plots.matplotlib_version() if how == "draw" else None},
-                "data": {"written": not cfg.no_data,
-                         "files": [] if cfg.no_data else [f"{data.FOLDER}/{name}" for name, _ in data.FILES]}}
-    if result:
-        criteria["measure"] = measure.criteria(result)
+    files = [f"{data.FOLDER}/{name}" for name in data.files(kind, on)]
+    record = {"package_version": __version__, "run_id": cfg.run_id, "data_set": kind,
+              "given": {"modalities": cfg.modalities, "visits_from": cfg.visits_from, "visits_to": cfg.visits_to,
+                        "no_plots": cfg.no_plots, "no_data": cfg.no_data, "roots_given": cfg.given_roots},
+              "resolved": {"modalities": listed, "modalities_from": source,
+                           "visits_from": cfg.date_from.isoformat() if cfg.date_from else None,
+                           "visits_to": cfg.date_to.isoformat() if cfg.date_to else None}}
+    if master:
+        record.update(keys)
+    record.update(plots={"how": how, "matplotlib": plots.matplotlib_version() if how == "draw" else None},
+                  data={"written": not cfg.no_data, "files": [] if cfg.no_data else files})
+    if not master:
+        record.update(keys)
+    record["criteria"] = {"given": criteria.given(cfg), "resolved": criteria.resolved(cfg, required,
+                                                                                      ds["require_from"])} \
+        if on else None
+    if match:
+        record["measure"] = measure.criteria(match)
         if not cfg.no_data:
             pages = timeline[0]
-            criteria["data"]["files"] += [f"{data.FOLDER}/{name}" for name in measure.FILES] + \
+            record["data"]["files"] += [f"{data.FOLDER}/{name}" for name in measure.FILES] + \
                 ([f"{data.FOLDER}/measure_timeline.pdf"] if pages else []) + \
                 [f"{data.FOLDER}/measure_timeline_p{k}.png" for k in range(1, pages + 1)]
     try:
         with fsutil.new_folder(cfg.summary_root, cfg.run_id[:15]) as (building, name):
-            facts["ending"] = [plots_line, data_line, _written(cfg, name)]
+            facts["ending"] = [plots_line, data_line, _written(cfg, name, kind)]
+            if on:
+                facts["ending"].append(_publish_line(cfg, ds, result, name))
             text = summary.render(facts)
             (building / "summary.txt").write_bytes((text + "\n").encode("utf-8"))
             (building / "criteria.json").write_bytes(
-                (json.dumps(criteria, indent=1, ensure_ascii=True, allow_nan=False) + "\n").encode("utf-8"))
+                (json.dumps(record, indent=1, ensure_ascii=True, allow_nan=False) + "\n").encode("utf-8"))
             plots.write(building, found_plots, how)
             if not cfg.no_data:
-                data.write(building, state, found["seen"], described)
-                if result:
-                    measure.write_data(building / data.FOLDER, result, bool(timeline[0]))
+                data.write(building, ds["state"], ds["seen"], records, kind, scope, on, ds["column"], skipped)
+                if match:
+                    measure.write_data(building / data.FOLDER, match, bool(timeline[0]))
             if stopper.event.is_set():
                 raise InterruptedError
     except InterruptedError:
-        row["outcome"] = "terminated" if stopper.signum == signal.SIGTERM else "interrupted"
+        if row is not None:
+            row["outcome"] = "terminated" if stopper.signum == signal.SIGTERM else "interrupted"
         print("Stopped; the unfinished summary folder was removed. Nothing else was written.", flush=True)
         return _stopped(stopper)
     print(text, flush=True)
-    row["outcome"] = "ok"
+    if row is not None:
+        row["outcome"] = "ok"
     return 0

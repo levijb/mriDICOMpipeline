@@ -60,7 +60,15 @@ def process_subject(items, cfg, phase, session_state, events, stop):
         events.put(event)
 
 
+# cohort (0.9.0 to 0.11.0) became summarize --output-root in 0.12.0.
+COHORT_GONE = ("ERROR: cohort is now summarize --output-root DIR: run mri-dicom-pipeline summarize --output-root DIR "
+               "with the same criteria (--require, --min-visits, --min-interval, --max-interval, --min-span)")
+
+
 def main(phase, argv=None):
+    if phase == "cohort":
+        print(COHORT_GONE, file=sys.stderr)
+        return 2
     args = config.config_parser(phase).parse_args(argv)
     stopper, previous_handlers = StopSignal(), {}
     if threading.current_thread() is threading.main_thread():
@@ -72,16 +80,15 @@ def main(phase, argv=None):
             # Read-only toward the project: no roster, no lock and no shared log (review/__init__.py).
             from . import review
             return review.run(cfg, stopper)
-        if phase == "cohort":
-            # Read-only too: it reads selection.csv and writes only a new folder in OUTPUT_ROOT/cohort/.
-            from . import cohort
-            return cohort.run(cfg, stopper)
         if phase == "summarize":
-            # No roster; select's lock, as it reads what select reads and fills select's header cache.
+            # No roster. On the master data, select's lock, as it reads what select reads and fills select's header
+            # cache. A select folder (--output-root, 0.12.0) is read-only toward the project: no lock (lock_roots is
+            # empty), so it never blocks a select run.
             from . import summarize
-            summarize.require_state(cfg)
+            if cfg.output is None:
+                summarize.require_state(cfg)
             summarize.read_measure(cfg)  # before the lock and any header: a --measure problem costs nothing
-            if cfg.dry_run:
+            if cfg.dry_run or not cfg.lock_roots:
                 return summarize.run(cfg, stopper)
             with locks.RootLocks(cfg.lock_roots, phase, cfg.run_id):
                 return summarize.run(cfg, stopper)

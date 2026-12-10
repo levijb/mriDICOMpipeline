@@ -75,10 +75,12 @@ def counted(session):
 
 def visit_record(subject, day, session, series):
     """The internal record of one described visit. Only counts leave it, apart from summarize's data/ files
-    (summarize.data, 0.10.1), which also hold its subject and date."""
+    (summarize.data, 0.10.1), which also hold its subject and date. status, counted, outcomes and rows (0.12.0) give
+    it the shape of a select folder's records (summarize.derivative): a described visit is always counted."""
     field, maker = rules.scanner(list(series.values()))
     return {"subject": subject, "day": day.toordinal(), "year": day.year, "scanner": scanner_label(field, maker),
-            "field": field, "maker": maker, "modalities": units(session)}
+            "field": field, "maker": maker, "modalities": units(session), "status": "described", "counted": True,
+            "outcomes": {}, "rows": []}
 
 
 def count_zips(folder):
@@ -114,13 +116,18 @@ def modality_facts(visits, m):
             "field": fields, "maker": makers, "families": families}
 
 
-def count(visits, listed):
-    """The summary's counts of the described visits."""
+def count(visits, listed, subjects=None):
+    """The summary's counts of the counted visits. subjects (a select folder, 0.12.0): every subject in scope; one
+    with no counted visit (all of them waiting for conversion) is in the 0 bin of visits each."""
     days = {}
     for v in visits:
         days.setdefault(v["subject"], []).append(v["day"])
-    return {"visits": len(visits), "subjects": len(days),
-            "visits_each": Counter(visits_bin(len(d)) for d in days.values()),
+    each = Counter(visits_bin(len(d)) for d in days.values())
+    zero = len(set(subjects) - set(days)) if subjects is not None else 0
+    if zero:
+        each["0"] = zero
+    return {"visits": len(visits), "subjects": len(days) + zero,
+            "visits_each": each,
             "first_to_last": Counter(span_bin(max(d) - min(d)) for d in days.values()),
             "by_year": Counter(v["year"] for v in visits),
             "modalities": [(m, modality_facts(visits, m)) for m in listed],

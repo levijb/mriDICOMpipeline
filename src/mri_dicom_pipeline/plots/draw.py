@@ -443,14 +443,16 @@ GROUP_ORDER = ("qualifies", "after review", "span", "intervals", "too few visits
 
 
 def overview(plot):
-    """Every subject as a thin row: gray follow-up, orange chain after review, blue qualifying chain on top."""
+    """Every subject as a thin row: gray follow-up, orange chain after review, blue qualifying chain on top. The
+    master data has nothing pending (0.12.0): its table has no chain after review, and the legend no key for it."""
     from matplotlib.collections import LineCollection
     n = len(plot.rows)
     area = min(7.0, max(2.0, 0.6 + 0.12 * n))
     fig, top = _start(plot, area, legend=True, bottom_in=0.5)
-    band = style.legend_band(fig, top, [(BLUE, "qualifying chain", "line"),
-                                        (ORANGE, "chain once reviews are done (up to)", "line"),
-                                        (AXIS, "follow-up", "line")])
+    keys = [(BLUE, "qualifying chain", "line")]
+    if any(r["after_from_years"] != "" for r in plot.rows):
+        keys.append((ORANGE, "chain once reviews are done (up to)", "line"))
+    band = style.legend_band(fig, top, keys + [(AXIS, "follow-up", "line")])
     height = fig.get_figheight()
     fig.subplots_adjust(left=0.05, right=0.78, top=style.y_at(fig, band + 0.05), bottom=0.5 / height)
     ax = fig.add_subplot()
@@ -489,10 +491,11 @@ def overview(plot):
 
 
 def funnel(plot):
-    """Horizontal bars: the subjects left after each criterion; the last bar extends to 'up to N after review'."""
+    """Horizontal bars: the subjects left after each criterion; the last bar extends to 'up to N after review'. The
+    master data's table has no after-review row (0.12.0): nothing extends."""
     steps = [r for r in plot.rows if r["step"] not in ("qualify now", "up to, after review")]
     now = next(r["subjects"] for r in plot.rows if r["step"] == "qualify now")
-    after = next(r["subjects"] for r in plot.rows if r["step"] == "up to, after review")
+    after = next((r["subjects"] for r in plot.rows if r["step"] == "up to, after review"), now)
     fig, top = _start(plot, 0.45 * len(steps) + 0.3, bottom_in=0.5)
     height = fig.get_figheight()
     fig.subplots_adjust(left=0.27, right=0.9, top=style.y_at(fig, top + 0.25), bottom=0.5 / height)

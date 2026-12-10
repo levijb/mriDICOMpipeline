@@ -296,6 +296,25 @@ def _ambiguous(many):
                       "as numbers, for example after lost leading zeros): make them unique")
 
 
+def limit_sets(s, listed):
+    """On a select folder (0.12.0): a set with a modality select did not list can't be counted. With --measure-sets
+    given, that refuses the run; by default the set is left out, and s["left_out"] names it with the modalities."""
+    absent = {key: [m for m in ("T1", *others) if m not in listed] for key, _, others in MEASURE_SETS
+              if key in s["sets"]}
+    bad = [key for key, missing in absent.items() if missing]
+    if not bad:
+        return s
+    missing = sorted({m for key in bad for m in absent[key]}, key=("T1", "FLAIR", "SWI").index)
+    if s["given"].get("sets") is not None:
+        raise ValueError(f"--measure-sets: select did not list {join_words(missing)}, so {join_words(bad)} can't be "
+                         "counted: leave them out, or run select with them listed")
+    s["sets"] = [key for key in s["sets"] if key not in bad]
+    if not s["sets"]:
+        raise ValueError("--measure: select did not list T1, so no scan set can be counted")
+    s["left_out"] = [(MEASURE_SET_NAMES[key], absent[key]) for key in bad]
+    return s
+
+
 def check_subjects(file, subjects):
     """Refuses when a subject cell matches two or more of the pipeline's subjects (counts only)."""
     found = index(subjects)

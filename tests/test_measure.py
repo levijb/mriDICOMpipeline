@@ -21,8 +21,8 @@ from mri_dicom_pipeline.summarize import measure
 from support import archive_objects, call, fake_converter_script
 
 from test_selection import FLAIR, SWI, T1
-from test_summarize import (NO_SIZE, SUMMARY, SWI_PHASE_ONLY, T1_SE, THICK, build_study, digest, exam, folders,
-                            history, masked, plots_line, study_project, summarize, table)
+from test_summarize import (DRAWN, NO_SIZE, SUMMARY, SWI_PHASE_ONLY, T1_SE, THICK, build_study, digest, exam,
+                            folders, history, masked, plots_line, study_project, summarize, table)
 
 
 @pytest.fixture(autouse=True)
@@ -450,17 +450,17 @@ def measured(tmp_path_factory):
 
 
 def test_without_measure_every_file_is_unchanged(measured):
-    """Without --measure, the summary is the golden text and criteria.json has 0.10.1's keys. With it, the 8 tables,
-    the 8 plots and the 4 data files keep their bytes."""
+    """Without --measure, the summary is the golden text and criteria.json has 0.10.1's keys, with 0.12.0's data_set
+    and criteria. With it, the 8 tables, the 8 plots, the timelines and the 4 data files keep their bytes."""
     plain, folder = measured['plain'], measured['folder']
-    assert masked(measured['plain_out']) == SUMMARY.format(
-        version=__version__, plots=plots_line('Plots: 8 written in plots/, with their tables in tables/'))
+    assert masked(measured['plain_out']) == SUMMARY.format(version=__version__, plots=plots_line(DRAWN))
     criteria = json.loads((plain / 'criteria.json').read_text())
-    assert list(criteria) == ['package_version', 'run_id', 'given', 'resolved', 'identity', 'plots', 'data']
+    assert list(criteria) == ['package_version', 'run_id', 'data_set', 'given', 'resolved', 'identity', 'plots',
+                              'data', 'criteria']
     assert list(criteria['given']) == ['modalities', 'visits_from', 'visits_to', 'no_plots', 'no_data', 'roots_given']
     before, after = digest(plain), digest(folder)
     kept = [name for name in before if name not in ('summary.txt', 'criteria.json')]
-    assert len(kept) == 8 + 4 + (8 if plots.available() else 0)
+    assert len(kept) == 8 + 4 + (10 if plots.available() else 0)
     assert {name: after[name] for name in kept} == {name: before[name] for name in kept}
 
 
@@ -469,7 +469,7 @@ def test_summarize_with_a_measure(measured):
     key, with the file's SHA-256 and counts and neither its name nor its path."""
     out, folder = measured['out'], measured['folder']
     assert '\n\n' + MEASURE_BLOCK in out
-    assert plots_line('Plots: 10 written in plots/, with their tables in tables/\n') in out
+    assert plots_line('Plots: 12 written in plots/ (timelines.pdf: 1 page), with their tables in tables/\n') in out
     timeline = 'and the measure timeline (1 page) in data/ (subject IDs, dates and measure values; share ' \
                'summary.txt, plots/ and tables/ only)\n'
     if plots.available():
@@ -518,9 +518,9 @@ def test_summarize_with_a_measure(measured):
     for name in ('outside_scores', 'score files', str(measured['base']), measured['base'].as_posix()):
         assert name not in text, name
     if plots.available():
-        assert not [p for p in (folder / 'plots').iterdir() if 'timeline' in p.name]
+        assert not [p for p in (folder / 'plots').iterdir() if p.name.startswith('measure_timeline')]
         stems = {p.stem for p in (folder / 'plots').iterdir()}
-        assert len(stems) == 10 and {'measure_pairs', 'measure_spans'} <= stems
+        assert len(stems) == 12 and {'measure_pairs', 'measure_spans', 'timelines', 'timelines_p1'} <= stems
 
 
 def data_csv(folder, name):
@@ -631,8 +631,8 @@ def test_measure_plots_are_skipped_when_no_subject_has_a_test(measured, tmp_path
     path.write_text('Subject ID,Visit Date,Score\nX01,2016-01-01,7\nX02,2016-02-01,8\n')
     code, out, _ = quiet(measured['project'], '--measure', path, *COLUMNS)
     assert code == 0
-    assert plots_line('Plots: 8 written in plots/, with their tables in tables/; skipped: Score pairs (no subject '
-                      'has a test); Score spans (no subject has a test)\n') in out
+    assert plots_line('Plots: 10 written in plots/ (timelines.pdf: 1 page), with their tables in tables/; skipped: '
+                      'Score pairs (no subject has a test); Score spans (no subject has a test)\n') in out
     if plots.available():
         assert 'measure timeline not drawn (no subject has a test)\n' in out
     folder = folders(measured['project'])[-1]

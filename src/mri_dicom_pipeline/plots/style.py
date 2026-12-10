@@ -33,6 +33,12 @@ BAR_PX = 24  # the thickest bar, in pixels
 SUBTITLE_WIDTH = 150  # characters per subtitle line
 
 
+def pale(color, share=0.35):
+    """A colour mixed with the surface, share of it kept (0.12.0): the timelines' cell for a 2D-only modality."""
+    rgb = [int(color[k:k + 2], 16) for k in (1, 3, 5)]
+    return "#" + "".join(f"{round(255 - (255 - c) * share):02x}" for c in rgb)
+
+
 def rc():
     return {"font.family": [FONT], "font.sans-serif": [FONT], "font.size": 9, "text.parse_math": False,
             "axes.edgecolor": AXIS, "axes.linewidth": 0.8, "axes.labelcolor": INK2, "axes.labelsize": 9,

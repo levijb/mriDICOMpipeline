@@ -10,12 +10,25 @@ do; summary.txt, criteria.json, plots/ and tables/ stay counts only.
 - scans.csv: every NIfTI volume of the described visits, with select's identity and header facts
   (selection.command.volume_facts, so the columns it shares with selection_volumes.csv agree), whether summarize
   counts it and its quality bin. No series description, and no token of one.
-- subjects.csv: every subject with a described visit: its visits, the first and the last, their span; per scan set,
-  its visits with the set and their span.
+- subjects.csv: every subject with a described visit: its row number (the timelines' "row N", 0.12.0), its visits,
+  the first and the last, their span; per scan set, its visits with the set and their span.
+
+A select folder (0.12.0, summarize --output-root) writes the same files where they mean something:
+- visits.csv: every visit of selection.csv, whether it is counted (inside the dates and not waiting for conversion),
+  and every modality's outcome; its quality columns describe the chosen scan.
+- scans.csv: one row per modality select chose or kept, per counted visit, from selection.csv, with the volume
+  columns from selection_volumes.csv when it matches (summarize.derivative), and select's outcome, deciding rule,
+  reasons and candidate.
+- subjects.csv: every subject in scope (a visit inside the dates, ready or not), with its visits not ready and
+  excluded.
+- no pipeline_sessions.csv: a select folder has no pipeline state.
+
+With criteria (0.12.0), visits.csv gains each visit's status and chain membership, subjects.csv the cohort command's
+subject fields, and qualifying_subjects.csv lists the subjects who qualify now, in the column select --subjects reads.
 
 Where select writes the same fact, the column has select's name and select's format (selection.command.fmt). Nothing
 here reads a header: the rows come from what summarize has already read. Rows are in a fixed order (subject, visit,
-then session and series number), so the same project gives the same bytes.
+then session and series number, or modality on a select folder), so the same project gives the same bytes.
 """
 
 from __future__ import annotations
@@ -33,6 +46,9 @@ FOLDER = "data"
 # The reason of a ready session whose visit waits for another of its sessions: the visit is described only when
 # every session of it is ready (select's rule, 7.2).
 WAITING = "other_session_not_ready"
+# The reason of a session with no subject ID or no label in the state: it belongs to no visit (0.12.0).
+NOT_IDENTIFIED = "not_identified"
+QUALIFYING = "qualifying_subjects.csv"
 
 
 def set_column(name):
@@ -51,10 +67,39 @@ HEADER_FACTS = ["image_type", "mr_acq", "tr_ms", "te_ms", "ti_ms", "flip_deg", "
                 "gap_mm", "n_slices", "n_volumes", "b_max", "n_dirs", "pe_dir", "contrast_phase", "contrast_evidence",
                 "manufacturer", "model", "field_t", "software"]
 SCAN_FIELDS = ["subject_id", "session", "visit", *SCAN_FACTS, "counted", "quality", "source", *HEADER_FACTS]
-SUBJECT_FIELDS = ["subject_id", "visits", "first_visit", "last_visit", "span_days", "span_years",
+SUBJECT_FIELDS = ["row", "subject_id", "visits", "first_visit", "last_visit", "span_days", "span_years",
                   *[f"{column}_{part}" for column in SET_COLUMNS for part in ("visits", "span_days")]]
 FILES = (("pipeline_sessions.csv", SESSION_FIELDS), ("visits.csv", VISIT_FIELDS), ("scans.csv", SCAN_FIELDS),
          ("subjects.csv", SUBJECT_FIELDS))
+# A select folder's columns (0.12.0): derivative-only, and with criteria.
+OUTCOME_FIELDS = [f"outcome_{m}" for m in MODALITY_ORDER]
+DERIVATIVE_SCAN_FIELDS = SCAN_FIELDS + ["outcome", "decided_by", "reasons", "candidate_id"]
+VISIT_CRITERIA = {"master": ["status", "missing", "in_chain"],
+                  "derivative": ["status", "missing", "review", "in_chain", "in_chain_after_review"]}
+SUBJECT_COUNTS = ["visits_not_ready", "visits_excluded"]
+SUBJECT_CRITERIA = {"master": ["visits_qualifying", "qualifies", "chain", "chain_visits", "chain_span_days",
+                               "chain_span_years", "reason"],
+                    "derivative": ["visits_qualifying", "visits_pending", "qualifies", "qualifies_after_review",
+                                   "chain", "chain_visits", "chain_span_days", "chain_span_years",
+                                   "chain_after_review", "reason"]}
+
+
+def visit_fields(kind, criteria):
+    fields = VISIT_FIELDS[:4] + (["counted"] if kind == "derivative" else []) + VISIT_FIELDS[4:]
+    if kind == "derivative":
+        fields = fields[:-len(SET_COLUMNS)] + OUTCOME_FIELDS + SET_COLUMNS
+    return fields + (VISIT_CRITERIA[kind] if criteria else [])
+
+
+def subject_fields(kind, criteria):
+    return SUBJECT_FIELDS + (SUBJECT_COUNTS if kind == "derivative" else []) + \
+        (SUBJECT_CRITERIA[kind] if criteria else [])
+
+
+def files(kind, criteria):
+    """The data/ files a run writes, in order."""
+    names = (["pipeline_sessions.csv"] if kind == "master" else []) + ["visits.csv", "scans.csv", "subjects.csv"]
+    return names + ([QUALIFYING] if criteria else [])
 
 
 def _text(row, fields):
@@ -93,7 +138,7 @@ def session_rows(state, seen):
     in the visits' order; a session of no visit (no subject or label) follows them."""
     issues = state.data["issues"]
     named = {key for key, *_ in seen}
-    rest = [(key, entry, None, False, "", False) for key, entry in sorted(state.data["sessions"].items())
+    rest = [(key, entry, None, False, NOT_IDENTIFIED, False) for key, entry in sorted(state.data["sessions"].items())
             if key not in named]
     rows = []
     for key, entry, day, described, reason, outside in [*seen, *rest]:
@@ -107,55 +152,108 @@ def session_rows(state, seen):
     return rows
 
 
-def visit_rows(visits):
-    """visits.csv: the described visits, by subject and date."""
+def visit_rows(visits, kind="master", criteria=False, skipped=None):
+    """visits.csv. visits: every visit record of the data set (the master's described visits; every visit of a
+    select folder), by subject and date. visit_number and days_since_first count the subject's visits in scope (inside
+    the dates, ready or not); a visit that is not counted has no scanner, modalities or units. skipped: the scan sets
+    a select folder can't see, whose columns stay empty."""
+    skipped = skipped or {}
     days = {}
     for v in visits:
-        days.setdefault(v["subject"], []).append(v["day"])
+        if v.get("status") != "outside_dates":
+            days.setdefault(v["subject"], []).append(v["day"])
+    fields = visit_fields(kind, criteria)
     rows = []
     for v in sorted(visits, key=lambda v: (v["subject"], v["day"])):
-        own = sorted(days[v["subject"]])
-        sets = visit_sets(v)
+        counted = v.get("counted", True)
         row = {"subject_id": v["subject"], "session": v["session"], "visit": _day(v["day"]), "sessions": v["sessions"],
-               "visit_number": own.index(v["day"]) + 1, "days_since_first": v["day"] - own[0], "year": v["year"],
-               "scanner": v["scanner"], "field_t": v["field"], "manufacturer": v["maker"],
-               "modalities": [m for m in MODALITY_ORDER if v["modalities"].get(m)]}
-        for m in MODALITY_ORDER:
-            found = v["modalities"].get(m) or []
-            row[f"n_{m}"] = len(found)
-            row[f"quality_{m}"] = best_quality(u["quality"] for u in found) if found else ""
-        for (name, _, _), column in zip(SCAN_SETS, SET_COLUMNS):
-            row[column] = name in sets
-        rows.append(_text(row, VISIT_FIELDS))
+               "counted": counted, "year": v["year"]}
+        if v["subject"] in days and v.get("status") != "outside_dates":
+            own = sorted(days[v["subject"]])
+            row.update(visit_number=own.index(v["day"]) + 1, days_since_first=v["day"] - own[0])
+        if counted:
+            sets = visit_sets(v)
+            row.update(scanner=v["scanner"], field_t=v["field"], manufacturer=v["maker"],
+                       modalities=[m for m in MODALITY_ORDER if v["modalities"].get(m)])
+            for m in MODALITY_ORDER:
+                found = v["modalities"].get(m) or []
+                row[f"n_{m}"] = len(found)
+                row[f"quality_{m}"] = best_quality(u["quality"] for u in found) if found else ""
+            for (name, _, _), column in zip(SCAN_SETS, SET_COLUMNS):
+                row[column] = None if name in skipped else name in sets
+        for m, outcome in (v.get("outcomes") or {}).items():
+            row[f"outcome_{m}"] = outcome
+        if criteria:
+            c = v.get("criteria") or {"status": v.get("status")}
+            row.update({k: c.get(k) for k in VISIT_CRITERIA[kind]})
+        rows.append(_text(row, fields))
     return rows
 
 
-def subject_rows(visits):
-    """subjects.csv: every subject with a described visit."""
-    days = {}
-    for v in visits:
-        days.setdefault(v["subject"], []).append(v["day"])
-    sets = scan_set_days(visits)
+def subject_rows(scope, kind="master", criteria=False, skipped=None):
+    """subjects.csv: every subject in scope, in the order of scope (by subject): its row number, its counted visits
+    (the first, the last and their span), its visits with each scan set, and on a select folder its visits not ready
+    and excluded; with criteria, the cohort command's subject fields."""
+    skipped = skipped or {}
+    counted = [v for s in scope for v in s["visits"] if v.get("counted", True)]
+    sets = scan_set_days(counted)
+    fields = subject_fields(kind, criteria)
     rows = []
-    for subject in sorted(days):
-        own = sorted(days[subject])
-        row = {"subject_id": subject, "visits": len(own), "first_visit": _day(own[0]), "last_visit": _day(own[-1]),
-               "span_days": own[-1] - own[0], "span_years": years(own[-1] - own[0])}
+    for row_number, s in enumerate(scope, 1):
+        subject = s["subject_id"]
+        own = sorted(v["day"] for v in s["visits"] if v.get("counted", True))
+        row = {"row": row_number, "subject_id": subject, "visits": len(own),
+               "visits_not_ready": sum(v.get("status") == "not_ready" for v in s["visits"]),
+               "visits_excluded": sum(v.get("status") == "excluded" for v in s["visits"])}
+        if own:
+            row.update(first_visit=_day(own[0]), last_visit=_day(own[-1]), span_days=own[-1] - own[0],
+                       span_years=years(own[-1] - own[0]))
         for (name, _, _), column in zip(SCAN_SETS, SET_COLUMNS):
+            if name in skipped:
+                continue
             found = sets[name].get(subject, [])
             row[f"{column}_visits"] = len(found)
             row[f"{column}_span_days"] = found[-1] - found[0] if found else None
-        rows.append(_text(row, SUBJECT_FIELDS))
+        if criteria:
+            row.update({k: s[k] for k in SUBJECT_CRITERIA[kind]})
+        rows.append(_text(row, fields))
     return rows
 
 
-def write(folder, state, seen, visits):
-    """data/ in the summary folder being built: the four files."""
+def qualifying_rows(scope, column):
+    """qualifying_subjects.csv: the subjects who qualify now, sorted, in the column select --subjects reads."""
+    return [{column: subject} for subject in sorted(s["subject_id"] for s in scope if s["qualifies"])]
+
+
+def write(folder, state, seen, visits, kind="master", scope=None, criteria=False, column="subject_id",
+          skipped=None):
+    """data/ in the summary folder being built. visits: every visit record of the data set; scope: the subjects in
+    scope ({subject_id, visits}), by subject. Returns the names written."""
     out = folder / FOLDER
     out.mkdir()
-    built = {"pipeline_sessions.csv": session_rows(state, seen), "visits.csv": visit_rows(visits),
-             "scans.csv": [r for v in sorted(visits, key=lambda v: (v["subject"], v["day"])) for r in v["scans"]],
-             "subjects.csv": subject_rows(visits)}
-    for name, fields in FILES:
-        reports.write_csv(out / name, built[name], fields)
-    return [name for name, _ in FILES]
+    if scope is None:
+        scope = scope_of(visits)
+    built = {"visits.csv": (visit_rows(visits, kind, criteria, skipped), visit_fields(kind, criteria)),
+             "scans.csv": ([r for v in sorted(visits, key=lambda v: (v["subject"], v["day"])) for r in v["scans"]],
+                           SCAN_FIELDS if kind == "master" else DERIVATIVE_SCAN_FIELDS),
+             "subjects.csv": (subject_rows(scope, kind, criteria, skipped), subject_fields(kind, criteria))}
+    if kind == "master":
+        built["pipeline_sessions.csv"] = (session_rows(state, seen), SESSION_FIELDS)
+    if criteria:
+        built[QUALIFYING] = (qualifying_rows(scope, column), [column])
+    names = files(kind, criteria)
+    for name in names:
+        rows, fields = built[name]
+        reports.write_csv(out / name, rows, fields)
+    return names
+
+
+def scope_of(visits):
+    """The subjects in scope, by subject: [{subject_id, visits (in date order)}] of every record not outside the
+    dates. On the master data, every described visit is in scope; on a select folder, a visit waiting for conversion
+    is too (the cohort command's scope)."""
+    found = {}
+    for v in sorted(visits, key=lambda v: (v["subject"], v["day"])):
+        if v.get("status") != "outside_dates":
+            found.setdefault(v["subject"], []).append(v)
+    return [{"subject_id": subject, "visits": own} for subject, own in sorted(found.items())]
