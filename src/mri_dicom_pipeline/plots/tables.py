@@ -333,7 +333,8 @@ def measure_spans_words(s):
 def measure_pairs(m, head, scope, skip=""):
     """One figure per scan set (0.12.0), its three panels: the funnel (every subject, then those with 1+ to 5+ visits
     with the set; 0.13.0: visits only, the windows panel has the tests), the span from the earlier visit to the later
-    at the main window, and the subjects who qualify at each window, the given ones marked."""
+    at the main window, and the subjects who qualify at each window, the main window marked (0.13.1: only it;
+    the funnel no longer shows the other given windows)."""
     s = m["settings"]
     found = []
     for c in m["sets"]:
@@ -345,7 +346,7 @@ def measure_pairs(m, head, scope, skip=""):
         data = {"panel": "panel", "bin": "bin", "share_y": False,
                 "titles": {"funnel": "Subjects by visits with the scans", "span":f"Span at {s['main']} d, earlier "
                            "to later visit", "windows": f"At other windows, {MEASURE_SIDE_SHORT[s['side']]}"},
-                "marked": {"windows": [f"{w} d" for w in s["windows"]]}}
+                "marked": {"windows": [f"{s['main']} d"]}}
         found.append(Plot(f"measure_pairs_{c['key']}", "grouped_steps", f"{s['name']} pairs",
                           f"{s['name']} and {c['name']}: two MRI visits and a test near the later",
                           subtitle(head, f"{measure_rule(s)} · {scope}"),

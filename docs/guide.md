@@ -1369,7 +1369,7 @@ minimum spans. It holds counts only, under `--measure-name`.
   * the span from the earlier visit to the later one, at the main window
     (under 1, 1-2, 2-5 and 5+ years);
   * those who qualify at 30, 60, 90, 180 and 365 days and at every given
-    window, the given windows shaded.
+    window, the main window shaded and labelled `main`.
 * `measure_spans_<N>y`, one per minimum span (`measure_spans_3y`,
   `measure_spans_5y`): first, two visits with the set at least the span
   apart, with no test needed; then those who also qualify at each window;

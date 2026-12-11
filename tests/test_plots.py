@@ -603,8 +603,8 @@ FUNNEL_BINS = ['all subjects', '1+ visits w/ scan set', '2+ visits w/ scan set',
 def test_measure_plots_draw_exactly_their_tables():
     """0.11.0, split in 0.12.0: one measure_pairs figure per set, in its colour, and one measure_spans figure per
     minimum span, with a bar for each set in every step. Each panel's tick labels are its bins (joined back from
-    their lines), each bar's label is its height, each set has its colour, and the given windows are marked in
-    bold."""
+    their lines), each bar's label is its height, each set has its colour, and the main window is marked in
+    bold and labelled 'main' (0.13.1: the main window only)."""
     pytest.importorskip('matplotlib')
     from matplotlib.colors import to_hex
     from mri_dicom_pipeline.plots import style
@@ -626,13 +626,14 @@ def test_measure_plots_draw_exactly_their_tables():
             assert [t.get_text().replace('\n', ' ') for t in ax.get_xticklabels()] == bins
             drawn_bars = [b for b in bars(fig) if b.axes is ax]
             assert [str(int(b.get_height())) for b in drawn_bars] == [t.get_text() for t in ax.texts
-                                                                       if t.get_text() != 'given']
+                                                                       if t.get_text() != 'main']
             assert [to_hex(b.get_facecolor()) for b in drawn_bars] == [style.SET_COLORS[s] for s in sets
                                                                        for _ in bins]
             marked = d['marked'].get(panel, [])
             assert [t.get_text() for t in ax.get_xticklabels() if t.get_fontweight() == 'bold'] == marked
-            assert sum(t.get_text() == 'given' for t in ax.texts) == len(marked)
-    assert pairs.data['marked'] == {'windows': ['90 d', '180 d']}
+            assert sum(t.get_text() == 'main' for t in ax.texts) == len(marked)
+    assert pairs.data['marked'] == {'windows': ['90 d']}
+    assert not [t for t in style.figure_text(drawn(pairs)) if t == 'given']
     texts = style.figure_text(drawn(pairs))
     assert pairs.title in texts and 'Scans at both visits:' in texts
     assert found[-1].title == 'score: two MRI visits at least 5 years apart and a test near the later'
@@ -868,7 +869,7 @@ def test_a_study_spanning_years_is_drawn_in_one_figure_per_plot():
 def test_the_measure_funnel_shows_visits_only():
     """0.13.0: the first panel of each measure_pairs figure is all subjects, then 1+ to 5+ visits with the set, in
     that order, each bar its count from summarize.measure.counts, and no test bar; it is titled "Subjects by visits
-    with the scans". The windows panel still has every window, the given ones marked. No text overlaps another."""
+    with the scans". The windows panel still has every window, the main one marked. No text overlaps another."""
     pytest.importorskip('matplotlib')
     from mri_dicom_pipeline.summarize import measure
     from test_measure import matched, random_study

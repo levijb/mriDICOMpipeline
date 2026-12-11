@@ -326,7 +326,7 @@ COUNT_PT, LABEL_ROOM_PX = 7.5, 4  # count labels; the least space between two of
 def grouped_steps(plot):
     """Panels of grouped columns (0.11.0, summarize --measure): in every bin of a panel one column per set, side by
     side, with its count, zeros included. plot.data names the panel and bin columns and gives the panel titles, the
-    marked bins (shaded, labelled 'given', in bold) and whether the panels share the y axis; a panel is as wide as
+    marked bins (shaded, labelled 'main', in bold) and whether the panels share the y axis; a panel is as wide as
     its bins. The legend band names each set in its colour (style.SET_COLORS).
 
     No text overlaps another: the tick labels and panel titles wrap between words to their room, and the counts stand
@@ -388,7 +388,7 @@ def grouped_steps(plot):
         for b in d["marked"].get(name, ()):
             k = bins.index(b)
             ax.axvspan(k - 0.46, k + 0.46, color="#f1f1f1", lw=0, zorder=0, gid="marked")
-            ax.text(k, top_y * 0.985, "given", ha="center", va="top", fontsize=COUNT_PT, color=INK2)
+            ax.text(k, top_y * 0.985, "main", ha="center", va="top", fontsize=COUNT_PT, color=INK2)
         for k, g in enumerate(groups):
             rows = [r for r in here if r["set"] == g]
             xs = [bins.index(r[d["bin"]]) + (k - (len(groups) - 1) / 2) * step for r in rows]
