@@ -707,6 +707,53 @@ published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
 
+## Upgrading to 0.14.0
+
+0.14.0 brings selection rules revision 6: the 3D T1 tiers take slices up to
+1.5 mm. `prepare` and `convert` are unchanged. Install it and run the usual
+commands:
+
+* `prepare` and `convert` do nothing new, and `select` reads no DICOM header
+  again: the rules use the sizes already in the header cache.
+* The next `select --publish` republishes every visit once, because each
+  visit's `selection.json` now names `selector_version` `0.14.0+rules6`.
+  Only the visits whose decisions change get other files; every other visit
+  keeps its images and sidecars, and only its reports, manifest and receipt
+  are rewritten. A profile that sets no tiers of its own (such as one with
+  only a name, a version and `repeat_policy`) takes the new limits, so its
+  `profile_sha256` changes too; one that sets its own T1 tiers keeps them.
+* Decisions that change, and why: many scanners make 3D T1s with pixels
+  under 1 mm and slices of about 1.4 mm (often 0.94 x 0.94 x 1.40 mm).
+  Revision 5 took 3D T1 slices up to 1.3 mm only, so these were in the
+  `any` tier, below every 2D T1. Now they are in the 3D tiers:
+  * A T1 or T1_POST chosen as `selected_fallback` in tier `any` is
+    `selected`, in `3d_ir_gre` (T1_POST: `3d`); the scan is the same. A 3D
+    gradient-echo T1 without an inversion pulse moves to `3d_gre` and stays
+    `selected_fallback`.
+  * Where a 2D T1 or T1_POST was chosen over such a scan, the 3D scan is
+    now chosen, `selected`, and the folder's image changes.
+  * Within a tier the finer scan still wins: a 1.0 mm 3D T1 before a
+    1.4 mm one (`decided_by` `native`).
+  * A choice that waited for review because such scans tied in `any` may
+    now be decided by the tier. A few visits may go to review instead: two
+    copies of one 3D T1 that now lead the ranking are compared, and copies
+    that differ go to review (`duplicate_copies_differ`).
+* Overrides keep their meaning: they name scans, not tiers. A `choose` still
+  selects its scan (its `tier` column may now read `3d_ir_gre`), and an
+  `exclude` still leaves its scan out, though the rules may now pick another
+  of the remaining scans. A review still open may now be decided by the
+  rules: its row in `selection.csv` reads `selected` or `selected_fallback`
+  with a `decided_by` such as `tier`, its folder gets the image, and a new
+  review sheet no longer lists it. Make a new sheet after this run; a line
+  of an older sheet still applies, as an override, if you apply it.
+* `summarize` has a new quality bin, `3D <=1.5 mm`, between `3D <=1.3 mm`
+  and `3D coarser`: in `summary.txt`, the `scan_quality` and `chain_quality`
+  plots and tables, and `data/visits.csv`. Scans of 1.31 to 1.5 mm that were
+  `3D coarser` are in it. Scripts that read the bins need the new name.
+* Before publishing, run `select` without `--publish` into a new folder
+  (`--output-root`) and compare its `selection.csv` with the current one, so
+  that every changed decision is seen before the files change.
+
 ## Upgrading to 0.12.0
 
 0.12.0 folds `cohort` into `summarize`: `summarize --output-root DIR`

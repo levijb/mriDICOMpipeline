@@ -535,6 +535,14 @@ Selected/Subjects/S001/20260725/
   grid), diffusion directions and b-value, phase images and echo count.
   Scans below the consensus tier (a 2D T1, a 5 mm FLAIR) are selected as
   `selected_fallback` unless `--no-fallback` is given.
+* **A 3D T1 is in the 3D tiers** (T1 and T1_POST alike) when its native
+  pixels are at most 1.3 mm and its slices at most 1.5 mm (1.3 mm before
+  0.14.0), so a 0.94 x 0.94 x 1.4 mm T1 ranks above any 2D T1 and is
+  `selected`. A 3D T1 with larger pixels or thicker slices ranks below the
+  2D T1s, as a fallback. Within a tier the finer scan wins: each counts as
+  its largest native side, and anything finer than 1.1 mm as 1.1 mm. A 3D
+  gradient-echo T1 without an inversion pulse ranks below the
+  inversion-prepared ones (MPRAGE, BRAVO, TFE) and, for T1, is a fallback.
 * **Nothing is guessed.** Repeats of one protocol, scanner products (ADC,
   minIP, processed SWI, QSM) that cannot be tied to a unique source among the
   scans present, and missing evidence that could
@@ -833,8 +841,9 @@ are converted.
   least one volume. As in `select`, a derived reslice is not an acquisition,
   and an SWI phase-only acquisition is not an SWI.
 * **Its quality** is the best bin among those acquisitions, by the largest
-  native voxel side: `3D <=1.0 mm`, `3D <=1.3 mm`, `3D coarser`, `2D` or
-  `unknown`. This describes what the visit holds; it chooses no scan. The
+  native voxel side: `3D <=1.0 mm`, `3D <=1.3 mm`, `3D <=1.5 mm` (since
+  0.14.0), `3D coarser`, `2D` or `unknown`; each limit belongs to its bin.
+  This describes what the visit holds; it chooses no scan. The
   side is read from the size `select` writes in `native_mm` (2 decimals), so
   a scan falls in the same bin on the master data and in a `select` folder,
   and a nominal 1.0 mm scan whose pixel spacing the scanner cut short is
@@ -979,7 +988,8 @@ numbers in `tables/`:
   modality of the bar 2D only; and no 3D T1 (a 2D T1, or an unknown
   acquisition type, which counts as 2D). The T1 bar has two parts. A bar's
   first two parts are the visits with its scan set.
-* `scan_quality`: per listed modality, its visits split by quality bin.
+* `scan_quality`: per listed modality, its visits split by quality bin,
+  the four 3D bins from dark to light blue.
 * `protocols`: per listed modality, each sequence family's share of its
   units; past 5 families, the rest are "other". A `selection.csv` from
   before 0.8.0 has no family column, and the plot is skipped.
