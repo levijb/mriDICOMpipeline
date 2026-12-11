@@ -159,24 +159,26 @@ def _identifiers(selected, project):
 
 def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     """summarize, on the master data and (0.12.0) on a select folder with criteria, run again in this process with
-    every root option absolute: the text of every artist of every figure, collected before it is saved (titles, tick
-    labels, legends, annotations), and every table, summary.txt, criteria.json and the console text hold no subject
-    ID, no visit date and no path. The IDs and dates are in data/ (0.10.1) only, which holds no path of the project
-    either."""
+    every root option absolute: the text of every artist of every figure saved outside data/, collected before it is
+    saved (titles, tick labels, legends, annotations), and every table, summary.txt, criteria.json and the console
+    text hold no subject ID, no visit date and no path. The IDs and dates are in data/ (0.10.1) only, which holds no
+    path of the project either; since 0.12.1 data/ also holds a copy of the subject timelines labelled with the IDs."""
     pytest.importorskip("matplotlib")
     from matplotlib.text import Text
     from mri_dicom_pipeline import runner
     from mri_dicom_pipeline.plots import style
     project, selected, _bids_root, steps = sentinel_run
-    texts = []
+    texts, data_texts = [], []
     png, pdf = style.save_png, style.save_pdf
 
-    def collect(fig):
+    def collect(fig, path):
         fig.canvas.draw()
-        texts.extend(t.get_text() for t in fig.findobj(Text))
+        found = data_texts if os.path.basename(os.path.dirname(str(path))) == "data" else texts
+        found.extend(t.get_text() for t in fig.findobj(Text))
 
-    monkeypatch.setattr(style, "save_png", lambda fig, path: (collect(fig), png(fig, path)))
-    monkeypatch.setattr(style, "save_pdf", lambda figures, path: ([collect(f) for f in figures], pdf(figures, path)))
+    monkeypatch.setattr(style, "save_png", lambda fig, path: (collect(fig, path), png(fig, path)))
+    monkeypatch.setattr(style, "save_pdf", lambda figures, path: ([collect(f, path) for f in figures],
+                                                                  pdf(figures, path)))
     reports = os.path.join(project.root, "Reports")
     summaries, selected_summaries = os.path.join(os.path.dirname(project.root), "summaries"), \
         os.path.join(selected, "summary")
@@ -208,15 +210,20 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     hits = {name: sorted(n for n in needles if n in text) for name, text in corpus.items()}
     assert not {name: found for name, found in hits.items() if found}
     # data/ holds the subject IDs and visit dates, as the guide says, and no path of the project.
-    assert sorted(os.listdir(data)) == ["pipeline_sessions.csv", "scans.csv", "subjects.csv", "visits.csv"]
+    assert sorted(os.listdir(data)) == ["pipeline_sessions.csv", "scans.csv", "subjects.csv", "timelines.pdf",
+                                        "timelines_p1.png", "visits.csv"]
     held = ""
     for name in sorted(os.listdir(data)):
-        with open(os.path.join(data, name), encoding="utf-8") as f:
-            held += f.read()
+        if name.endswith(".csv"):
+            with open(os.path.join(data, name), encoding="utf-8") as f:
+                held += f.read()
     with open(os.path.join(selected, "selection.csv"), newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     ids = {r["subject_id"] for r in rows} | {f"{r['session'][:4]}-{r['session'][4:6]}-{r['session'][6:]}" for r in rows}
     assert ids and not [n for n in ids if n not in held]
+    # The copies of the timelines in data/ (0.12.1), on both data sets, show the subject IDs and no path.
+    assert {r["subject_id"] for r in rows} <= set(data_texts)
+    assert not [n for n in needles if (os.sep in n or "/" in n) and any(n in t for t in data_texts)]
     roots = {n for n in needles if os.sep in n or "/" in n}
     assert roots and not [n for n in roots if n in held]
 
@@ -270,8 +277,11 @@ def test_measure_values_ids_dates_and_file_name_stay_in_data(sentinel_run, monke
     for sub in ("plots", "tables"):
         # The subject timelines (0.12.0) are in plots/; the measure timeline, which shows dates, never is.
         assert not [n for n in os.listdir(os.path.join(summary, sub)) if n.startswith("measure_timeline")], sub
+    # A figure is saved into the folder while it is built (.building_<name>), so data/ is found by its name; the
+    # measure timeline and (0.12.1) the copy of the subject timelines are saved there, with the subject IDs.
+    assert {os.path.basename(os.path.normpath(where)) for where, _ in saved} == {"plots", "data"}
     corpus = {"console": captured.out + captured.err,
-              "figures": "\n".join(t for where, texts in saved if os.path.normpath(where) != os.path.normpath(data)
+              "figures": "\n".join(t for where, texts in saved if os.path.basename(os.path.normpath(where)) != "data"
                                    for t in texts)}
     assert len(corpus["figures"]) > 100
     for dirpath, _dirs, names in os.walk(summary):

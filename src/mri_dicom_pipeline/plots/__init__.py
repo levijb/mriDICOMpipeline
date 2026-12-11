@@ -4,6 +4,9 @@ installed (pip install "mri-dicom-pipeline[plots]"), and one CSV table per plot,
 tables.py computes every table with no matplotlib; draw.py and timelines.py draw from those tables only, and
 style.py holds the look. matplotlib is imported only to draw, so both commands run without it: they write their text
 and tables, say "plots skipped: install mri-dicom-pipeline[plots]", and exit 0.
+
+Nothing here writes a subject ID to plots/ or tables/. The figures with IDs, a copy of the subject timelines (0.12.1,
+write_data_timelines) and the measure timeline (measure_timeline.py), go to summarize's data/ folder only.
 """
 
 from __future__ import annotations
@@ -100,3 +103,13 @@ def write(folder, found, how):
                 continue
             fig = draw.DRAW[plot.kind](plot)
             style.save_png(fig, out / f"{plot.name}.png")
+
+
+def write_data_timelines(folder, found):
+    """The subject timelines again, each lane labelled with its subject ID (0.12.1): data/timelines.pdf and
+    data/timelines_p1.png. folder is data/, which holds the IDs; plots/timelines.pdf keeps "row N". summarize calls
+    it only when plots/timelines.pdf is drawn too. Returns the number of pages."""
+    from . import style, timelines
+    plot = next(p for p in found if p.kind == "timelines" and not p.skip)
+    with style.context():
+        return timelines.write(plot, folder, ids=True)

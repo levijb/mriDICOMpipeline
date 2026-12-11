@@ -320,7 +320,8 @@ def lanes():
         group = tables.GROUPS[row % len(tables.GROUPS)]
         chain_ = (0.0, round(follow * 0.8, 2)) if group == 'qualifies' else None
         after = (0.0, follow) if group in ('qualifies', 'after review') else None
-        found.append({'row': row, 'group': group, 'follow': follow, 'chain': chain_, 'after': after,
+        found.append({'row': row, 'subject': f'P{row:03d}', 'group': group, 'follow': follow, 'chain': chain_,
+                      'after': after,
                       'visits': [{'x': 0.0, 'not_ready': False, 'cells': ['filled', 'outline']},
                                  {'x': follow, 'not_ready': row % 3 == 0, 'cells': ['empty', 'filled']}]})
     return found
@@ -481,6 +482,101 @@ def test_a_short_timeline_page_is_only_as_tall_as_its_lanes(tmp_path):
     from test_summarize import png_chunks
     ihdr = png_chunks(folder / 'timelines_p1.png')[0][1]
     assert int.from_bytes(ihdr[:4], 'big') == 1500 and abs(int.from_bytes(ihdr[4:8], 'big') - one[1] * 150) < 1
+
+
+LONG_ID = 'SITE-A_PROJECT-XYZ_0001-BASELN'  # 30 characters, as the IDs SAFE_ID allows
+
+
+def lane_boxes(fig, labels):
+    """In pixels: the axes, each lane label's box (by its text) and the left edge of the leftmost timeline cell."""
+    from matplotlib.collections import PatchCollection
+    fig.canvas.draw()
+    renderer, ax = fig.canvas.get_renderer(), fig.axes[0]
+    boxes = {t.get_text(): t.get_window_extent(renderer) for t in ax.texts if t.get_text() in labels}
+    cells = min(path.get_extents(c.get_transform()).x0 for c in ax.collections if isinstance(c, PatchCollection)
+                for path in c.get_paths())
+    return ax.get_window_extent(renderer), boxes, cells
+
+
+def test_the_data_copy_of_the_timelines_is_labelled_with_subject_ids(tmp_path):
+    """0.12.1: data/'s copy labels each lane with its subject ID, and its note names plots/timelines.pdf as the copy
+    to share. With short IDs its pages are plots/'s but for the labels and the note: the same size, the same axes,
+    every other text the same. A 30-character ID is drawn whole and inside the page: the left margin grows to fit it,
+    the same on the full page of 30 lanes and on the short last page of 5, so the lanes line up; no label overlaps a
+    cell, and no text another."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import style, timelines
+    plot = next(p for p in all_plots() if p.kind == 'timelines')  # 35 lanes: a page of 30, then one of 5
+    lanes_ = plot.data['lanes']
+    rows = [f"row {lane['row']}" for lane in lanes_]
+    notes = ('"row N" is the subject\'s row in subjects.csv',
+             'Lanes are labelled by subject ID; plots/timelines.pdf is the shareable copy, with row numbers')
+    with style.context():
+        for k, (first, last) in enumerate(((0, 30), (30, 35))):
+            plain, copy = timelines.page(plot, k), timelines.page(plot, k, ids=True)
+            ids = [lane['subject'] for lane in lanes_[first:last]]
+            plain_texts, copy_texts = style.figure_text(plain), style.figure_text(copy)
+            assert [t for t in copy_texts if t in ids] == ids and not [t for t in copy_texts if t.startswith('row ')]
+            assert notes[1] in copy_texts and notes[0] not in copy_texts and notes[0] in plain_texts
+            assert [t for t in copy_texts if t not in ids and t != notes[1]] == [
+                t for t in plain_texts if t not in rows and t != notes[0]]
+            assert tuple(copy.get_size_inches()) == tuple(plain.get_size_inches())
+            assert copy.axes[0].get_position().bounds == plain.axes[0].get_position().bounds
+            assert copy.axes[0].get_position().x0 == timelines.LEFT
+        lanes_[6]['subject'] = LONG_ID
+        assert len(LONG_ID) == 30
+        every = [lane['subject'] for lane in lanes_]
+        pages = [timelines.page(plot, k, ids=True) for k in (0, 1)]
+        assert pages[0].get_figheight() == 11 and pages[1].get_figheight() < 11 / 2
+        lefts = {fig.axes[0].get_position().x0 for fig in pages}
+        assert len(lefts) == 1 and lefts.pop() > timelines.LEFT + 0.05
+        for k, fig in enumerate(pages):
+            axes, boxes, cells = lane_boxes(fig, every)
+            assert sorted(boxes) == sorted(every[k * 30:(k + 1) * 30])
+            assert all(box.x1 < axes.x0 < cells for box in boxes.values())
+            assert_texts_clear(fig, f'data copy, page {k + 1}')
+        _, boxes, _ = lane_boxes(pages[0], [LONG_ID])
+        assert abs(boxes[LONG_ID].x0 - timelines.LABEL_PAD * 1500) < 1.5  # whole, from the title's left edge
+        assert timelines.write(plot, tmp_path, ids=True) == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['timelines.pdf', 'timelines_p1.png']
+
+
+def test_a_long_subject_id_widens_the_measure_timelines_left_margin():
+    """0.12.1: the measure timeline's rows are labelled with subject IDs. A 30-character ID is drawn whole, inside the
+    page and left of the rows, and both pages of 151 subjects get the same left margin; the right margin (each row's
+    other sets, the groups' brackets and names) keeps its place on the page, and no text overlaps another."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import measure_timeline, style
+    from mri_dicom_pipeline.summarize import measure
+    from test_measure import matched, random_study
+    visits, rows = random_study(15, subjects=151)
+    data = measure.timeline(matched(visits, rows))
+
+    def right_margin(fig):
+        """The pixel x of each text and bracket right of the rows: the other sets, the groups' brackets and names."""
+        fig.canvas.draw()
+        ax = fig.axes[0]
+        return [t.get_window_extent().x0 for t in ax.texts] + [
+            ax.transAxes.transform((line.get_xdata()[0], 0))[0] for line in ax.lines
+            if len(line.get_xdata()) == 2 and 1 < line.get_xdata()[0] < 1.5]
+
+    def same_place(a, b):
+        return len(a) == len(b) > 10 and all(abs(x - y) < 0.01 for x, y in zip(a, b))
+
+    with style.context():
+        short = measure_timeline.page(data, 0)
+        assert short.axes[0].get_position().x0 == measure_timeline.LEFT
+        data['lanes'][3]['subject'] = LONG_ID
+        pages = [measure_timeline.page(data, k) for k in (0, 1)]
+        lefts = {fig.axes[0].get_position().x0 for fig in pages}
+        assert len(lefts) == 1 and lefts.pop() > measure_timeline.LEFT + 0.05
+        assert same_place(right_margin(pages[0]), right_margin(short))
+        ax = pages[0].axes[0]
+        label = next(t for t in ax.get_yticklabels() if t.get_text() == LONG_ID)
+        box, axes = label.get_window_extent(), ax.get_window_extent()
+        assert pages[0].bbox.x0 <= box.x0 and box.x1 < axes.x0
+        assert abs(box.x0 - measure_timeline.LABEL_PAD * 1500) < 1.5
+        assert_texts_clear(pages[0], 'measure timeline, a long ID')
 
 
 def test_two_runs_write_the_same_bytes_and_the_pdf_has_no_creation_date(tmp_path):
@@ -692,7 +788,9 @@ def test_the_measure_timeline_pages_at_150_rows(tmp_path):
     for k, fig in enumerate(pages):
         lanes = data['lanes'][k * 150:(k + 1) * 150]
         ax = fig.axes[0]
-        assert [t.get_text() for t in ax.get_yticklabels()] == [f"row {lane['row']}" for lane in lanes]
+        assert [t.get_text() for t in ax.get_yticklabels()] == [lane['subject'] for lane in lanes]  # 0.12.1
+        assert 'Rows are labelled by subject ID, in the order of measure_subjects.csv' in [t.get_text()
+                                                                                           for t in fig.texts]
         counted = {line.get_label(): len(line.get_xdata()) for line in ax.lines if line.get_label() in keys}
         expected = {key: sum(icon == key for lane in lanes for _, icon in lane['visits']) for key in keys}
         expected['test'] = sum(not p for lane in lanes for _, p in lane['tests'])

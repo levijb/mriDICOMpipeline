@@ -45,7 +45,8 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # read select's reports; the steps moved out of _run (visits_in_state, read_visit, merge_visit, analyze_visit) are
 # unchanged; and so does 0.10.1, which changes only how the plots and the summary text show what was counted, and
 # 0.11.0, which adds summarize --measure and changes nothing select reads or writes, and 0.12.0, which folds cohort
-# into summarize: it reads select's reports as cohort did and writes summary/ beside them, which .bidsignore lists.
+# into summarize: it reads select's reports as cohort did and writes summary/ beside them, which .bidsignore lists;
+# and 0.12.1, which draws a copy of summarize's timelines into its data/ folder, labelled with the subject IDs.
 SELECTION_RELEASE = "0.6.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [

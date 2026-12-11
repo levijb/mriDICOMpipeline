@@ -2,7 +2,8 @@
 analyses and plots need no new run.
 
 Unlike the rest of the summary folder, these files hold subject IDs, visit dates and NIfTI paths, as select's reports
-do; summary.txt, criteria.json, plots/ and tables/ stay counts only.
+do; summary.txt, criteria.json, plots/ and tables/ stay counts only. Since 0.12.1 data/ also holds a copy of the
+subject timelines with each lane labelled by its subject ID (drawn by plots.write_data_timelines, not here).
 
 - pipeline_sessions.csv: every session of the pipeline state, described or not, and why not.
 - visits.csv: every described visit: its scanner, and per modality its units and best quality bin; per scan set,
@@ -10,8 +11,8 @@ do; summary.txt, criteria.json, plots/ and tables/ stay counts only.
 - scans.csv: every NIfTI volume of the described visits, with select's identity and header facts
   (selection.command.volume_facts, so the columns it shares with selection_volumes.csv agree), whether summarize
   counts it and its quality bin. No series description, and no token of one.
-- subjects.csv: every subject with a described visit: its row number (the timelines' "row N", 0.12.0), its visits,
-  the first and the last, their span; per scan set, its visits with the set and their span.
+- subjects.csv: every subject with a described visit: its row number (the "row N" of plots/timelines.pdf, 0.12.0), its
+  visits, the first and the last, their span; per scan set, its visits with the set and their span.
 
 A select folder (0.12.0, summarize --output-root) writes the same files where they mean something:
 - visits.csv: every visit of selection.csv, whether it is counted (inside the dates and not waiting for conversion),

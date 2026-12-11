@@ -573,7 +573,8 @@ def test_rows(result):
 
 
 def subject_rows(result):
-    """measure_subjects.csv: one row per described subject, in timeline order ("row N" is its row)."""
+    """measure_subjects.csv: one row per described subject, in timeline order: row is its row of the timeline,
+    which 0.12.1 labels with its subject ID."""
     s = result["settings"]
     out = []
     for record in result["subjects"]:
@@ -600,7 +601,7 @@ def timeline(result):
     """The measure timeline's lanes, in row order: visits (day, icon: the first set in group_order the visit has,
     'other' for a T1 or FLAIR with no given set, or None, not drawn), tests (day, paired), the pair at the main window
     of the subject's group set (earlier day, later day), and the modalities its other qualifying sets add (extras).
-    Days, so it is drawn only into data/."""
+    Days and (0.12.1) each row's subject ID, its label, so it is drawn only into data/."""
     s = result["settings"]
     order = group_order(s["sets"])
     lanes = []
@@ -612,7 +613,7 @@ def timeline(result):
             visits.append((v["day"], keys[0] if keys else "other" if other else None))
         group = record["group"]
         p = record["sets"][group]["picks"][s["main"]] if group else None
-        lanes.append({"row": record["row"], "group": group, "visits": visits,
+        lanes.append({"row": record["row"], "subject": record["subject"], "group": group, "visits": visits,
                       "tests": [(t[0], p is not None and t == p["test"]) for t in record["tests"]],
                       "pair": (record["sets"][group]["days"][0], p["later"]) if p else None,
                       "extras": [ADDED[k] for k in record["extras"] if k in ADDED]})

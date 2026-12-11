@@ -1,6 +1,10 @@
 """The subject timelines (0.10.0 in cohort; summarize's since 0.12.0): one lane per subject in scope, 30 lanes per
-page, in one multi-page PDF, with page 1 also as a PNG. A lane is labelled "row N", the subject's row in
+page, in one multi-page PDF, with page 1 also as a PNG. In plots/ a lane is labelled "row N", the subject's row in
 data/subjects.csv, never its ID; x is years since the subject's first visit in scope. Called inside style.context().
+
+Since 0.12.1 summarize draws the same pages into data/ too (ids=True): each lane is labelled with its subject ID, the
+left margin grows to fit the widest ID, the same on every page, and the note names plots/timelines.pdf as the copy to
+share. data/ holds the IDs already; plots/ never does.
 
 The legend follows the data set (plot.data["kind"]): on the master data a cell is full for a 3D acquisition, pale
 when the modality's acquisitions are all 2D, light gray for none; a select folder adds the outline (waiting for
@@ -25,6 +29,12 @@ NOTE_IN = 0.22  # the note's baseline, above the bottom of the page
 CELL_HEIGHT = 0.17  # of a lane
 CELL_GAP = 0.02
 CELL_WIDTH = 0.013  # of the x range
+LEFT, RIGHT = 0.085, 0.84  # the axes' edges, figure fractions: LEFT holds "row N"; data/'s copy may need more
+X_FROM, X_TO, LABEL_X = -0.03, 1.02, -0.04  # the x limits and each lane label's right end, as shares of x_max
+LABEL_PAD = 0.012  # the widest lane label's room from the page's left edge: the title's
+FILES = ("timelines.pdf", "timelines_p1.png")
+NOTES = {False: "\"row N\" is the subject's row in subjects.csv",
+         True: "Lanes are labelled by subject ID; plots/timelines.pdf is the shareable copy, with row numbers"}
 CELL_WORDS = {
     "master": "filled = a 3D acquisition (any, for a modality that is never 3D)    pale = 2D acquisitions only    "
               "light gray = none",
@@ -34,6 +44,27 @@ CELL_WORDS = {
 
 def page_count(plot):
     return -(-len(plot.data["lanes"]) // LANES)
+
+
+def lane_label(lane, ids):
+    return lane["subject"] if ids else f"row {lane['row']}"
+
+
+def label_left(plot, ids):
+    """The axes' left edge, a figure fraction: LEFT, or for the subject IDs (0.12.1) enough for the widest ID among
+    all the lanes, measured at the labels' 8 pt, so that every page has the same and the lanes line up across pages.
+    An ID is never cut. A label's right end sits (X_FROM - LABEL_X) / (X_TO - X_FROM) of the axes' width left of
+    the axes, which is where its room is found: left >= LABEL_PAD + widest + gap * (RIGHT - left)."""
+    if not ids:
+        return LEFT
+    fig = style.figure(1.0)  # widths are figure fractions; the width is WIDTH_IN at any height
+    probe = fig.text(0, 0, "", fontsize=8)
+    widest = 0.0
+    for text in {lane_label(lane, True) for lane in plot.data["lanes"]}:
+        probe.set_text(text)
+        widest = max(widest, style.text_width(fig, probe))
+    gap = (X_FROM - LABEL_X) / (X_TO - X_FROM)
+    return max(LEFT, (LABEL_PAD + widest + gap * RIGHT) / (1 + gap))
 
 
 def _legend(fig, top, plotted, kind, criteria):
@@ -68,8 +99,9 @@ def page_height(subtitle, lanes):
     return above + lane * (lanes + 0.2) + BOTTOM_IN
 
 
-def page(plot, k):
-    """Page k (from 0) of the timelines, as a figure."""
+def page(plot, k, ids=False, left=None):
+    """Page k (from 0) of the timelines, as a figure: its lanes labelled "row N", or with ids their subject IDs (the
+    copy in data/). left: the axes' left edge, label_left's when None."""
     from matplotlib.collections import LineCollection, PatchCollection
     from matplotlib.patches import Rectangle
     data = plot.data
@@ -95,9 +127,10 @@ def page(plot, k):
     height = fig.get_figheight()
     top = style.header(fig, f"Subject timelines: page {k + 1} of {pages}", subtitle)
     bottom = _legend(fig, top, plotted, kind, criteria)
-    fig.subplots_adjust(left=0.085, right=0.84, top=style.y_at(fig, bottom + GAP_IN), bottom=BOTTOM_IN / height)
+    left = label_left(plot, ids) if left is None else left
+    fig.subplots_adjust(left=left, right=RIGHT, top=style.y_at(fig, bottom + GAP_IN), bottom=BOTTOM_IN / height)
     ax = fig.add_subplot()
-    ax.set_xlim(-0.03 * x_max, x_max * 1.02)
+    ax.set_xlim(X_FROM * x_max, x_max * X_TO)
     ax.set_ylim(0.4, rows + 0.6)
     width = CELL_WIDTH * x_max
     stack = len(plotted) * CELL_HEIGHT + (len(plotted) - 1) * CELL_GAP
@@ -118,7 +151,7 @@ def page(plot, k):
                 cy = y + stack / 2 - j * (CELL_HEIGHT + CELL_GAP) - CELL_HEIGHT
                 cell = (Rectangle((visit["x"] - width / 2, cy), width, CELL_HEIGHT), style.SLOTS[j])
                 {"filled": filled, "outline": outlined, "pale": pale}.get(state, empty).append(cell)
-        ax.text(-0.04 * x_max, y, f"row {lane['row']}", ha="right", va="center", fontsize=8, color=INK2)
+        ax.text(LABEL_X * x_max, y, lane_label(lane, ids), ha="right", va="center", fontsize=8, color=INK2)
         if not criteria:
             n = sum(not visit["not_ready"] for visit in lane["visits"])
             label = f"{n} visit{'' if n == 1 else 's'} · {lane['follow']:.1f} y"
@@ -152,14 +185,15 @@ def page(plot, k):
     ax.set_xticks(range(0, x_max + 1, 1 if x_max <= 12 else 2))
     ax.set_xlabel("years since the subject's first visit")
     style.hgrid(ax, "x")
-    fig.text(0.988, NOTE_IN / height, "\"row N\" is the subject's row in subjects.csv", fontsize=8, color=INK2,
-             ha="right")
+    fig.text(0.988, NOTE_IN / height, NOTES[ids], fontsize=8, color=INK2, ha="right")
     return fig
 
 
-def write(plot, folder):
-    """plots/timelines.pdf, every page, and plots/timelines_p1.png. Returns the number of pages."""
-    pages = [page(plot, k) for k in range(page_count(plot))]
-    style.save_pdf(pages, folder / "timelines.pdf")
-    style.save_png(pages[0], folder / "timelines_p1.png")
+def write(plot, folder, ids=False):
+    """plots/timelines.pdf, every page, and plots/timelines_p1.png; with ids (0.12.1) the same pages labelled with
+    the subject IDs, for data/. Returns the number of pages."""
+    left = label_left(plot, ids)
+    pages = [page(plot, k, ids, left) for k in range(page_count(plot))]
+    style.save_pdf(pages, folder / FILES[0])
+    style.save_png(pages[0], folder / FILES[1])
     return len(pages)
