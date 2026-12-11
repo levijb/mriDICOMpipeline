@@ -219,7 +219,9 @@ def test_contrast_row_shows_the_timeline_in_minutes(project, tmp_path, converter
         assert all(cell['attrs'].get('bgcolor') == (pages.MARKER_COLOUR if marked else None) for cell in row)
     t1_line = next(line for line in lines if DESCRIPTION in line)
     assert 'T1 A' in t1_line and 'post' not in t1_line
-    assert '100500' not in page and not re.search(r'\b\d{1,2}:\d{2}\b', page)  # minutes, never clock times
+    # Minutes, never clock times. The page names its sheet, whose folder name holds the time the sheet was made, so
+    # that name is left out of the search for the series' acquisition time.
+    assert '100500' not in page.replace(folder.name, '') and not re.search(r'\b\d{1,2}:\d{2}\b', page)
     assert 'the T1 may be postcontrast' in page
 
 

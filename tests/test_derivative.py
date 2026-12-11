@@ -1208,9 +1208,9 @@ def test_every_count_follows_from_the_data_files_of_a_select_folder(project, cap
 
 def test_ids_and_dates_of_a_select_folder_stay_in_data(project, monkeypatch, capsys):
     """With and without criteria: the subject IDs and visit dates of selection.csv are in data/, and nowhere else in
-    the folder, in no text of a figure and not on the console."""
+    the folder (a PNG in every chunk but its compressed pixels), in no text of a figure and not on the console."""
     pytest.importorskip('matplotlib')
-    from test_summarize import text_artists
+    from test_summarize import searchable_bytes, text_artists
     rows = six_study(project)
     needles = {r['subject_id'] for r in rows} | {r['session'] for r in rows} | {
         f"{r['session'][:4]}-{r['session'][4:6]}-{r['session'][6:]}" for r in rows}
@@ -1225,7 +1225,7 @@ def test_ids_and_dates_of_a_select_folder_stay_in_data(project, monkeypatch, cap
                    'figures': '\n'.join(text for _, texts in found for text, _ in texts)}
         for path in folder.rglob('*'):
             if path.is_file() and path.relative_to(folder).parts[0] != 'data':
-                outside[path.relative_to(folder).as_posix()] = path.read_bytes().decode('utf-8', 'replace')
+                outside[path.relative_to(folder).as_posix()] = searchable_bytes(path).decode('utf-8', 'replace')
         assert len(found) > 5
         assert {name: sorted(n for n in needles if n in text) for name, text in outside.items()
                 if any(n in text for n in needles)} == {}
@@ -1347,7 +1347,8 @@ def test_measure_on_a_select_folder(project, tmp_path, capsys):
     write_selection(project, rows)
     write_record(project, '--modalities', 'T1,FLAIR', n_rows=len(rows))
     path = tmp_path / 'tests.csv'
-    path.write_text('subject_id,date,score\nA,2019-01-20,50\n')
+    # A value no summary can hold by chance: the Wrote line's folder name holds the run's date and time.
+    path.write_text('subject_id,date,score\nA,2019-01-20,98765.25\n')
     columns = ('--measure', path, '--measure-column', 'score', '--measure-name', 'Score')
     assert summarize(project, *columns, '--no-plots') == 0
     out = capsys.readouterr().out
@@ -1357,7 +1358,7 @@ def test_measure_on_a_select_folder(project, tmp_path, capsys):
     assert 'Score and 3D T1 + FLAIR + SWI' not in out
     folder = only_folder(project)
     assert json.loads((folder / 'criteria.json').read_text())['measure']['resolved']['sets'] == ['t1', 't1_flair']
-    assert '50' not in (folder / 'summary.txt').read_text(encoding='utf-8')
+    assert '98765.25' not in (folder / 'summary.txt').read_text(encoding='utf-8')
     assert summarize(project, *columns, '--measure-sets', 't1,t1_flair_swi') == 2
     assert '--measure-sets: select did not list SWI, so t1_flair_swi can\'t be counted' in capsys.readouterr().err
     assert len(folders(project)) == 1

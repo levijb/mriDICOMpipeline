@@ -323,6 +323,15 @@ def png_chunks(path):
     return chunks
 
 
+def searchable_bytes(path):
+    """A file's bytes, for a search for identifying text. A PNG's IDAT chunks are left out: they hold its compressed
+    pixels, where text exists only as drawn pixels (the figures' text is searched before saving, through
+    text_artists), and where a short ID can occur by chance in the compressed bytes."""
+    if path.suffix.lower() != '.png':
+        return path.read_bytes()
+    return b''.join(kind + data for kind, data in png_chunks(path) if kind != b'IDAT')
+
+
 def text_artists(monkeypatch):
     """Wraps the PNG and PDF writers: before each save, the text and font of every text artist of the figure."""
     from matplotlib.text import Text
@@ -940,7 +949,8 @@ def test_no_data_leaves_data_out_and_the_date_window_limits_the_rows(project, tm
 def test_subject_ids_and_visit_dates_are_in_data_and_nowhere_else(project, tmp_path, converter, monkeypatch,
                                                                   capsys):
     """The study's subject IDs, session labels and visit dates (YYYYMMDD and YYYY-MM-DD) are in data/, and in no
-    other file of the folder, in no text of a plot and not on the console."""
+    other file of the folder (a PNG in every chunk but its compressed pixels), in no text of a plot and not on the
+    console."""
     pytest.importorskip('matplotlib')
     build_study(project, tmp_path, converter)
     found = text_artists(monkeypatch)
@@ -954,7 +964,7 @@ def test_subject_ids_and_visit_dates_are_in_data_and_nowhere_else(project, tmp_p
                'figures': '\n'.join(text for _, texts in found for text, _ in texts)}
     for path in folder.rglob('*'):
         if path.is_file() and path.relative_to(folder).parts[0] != 'data':
-            outside[path.relative_to(folder).as_posix()] = path.read_bytes().decode('utf-8', 'replace')
+            outside[path.relative_to(folder).as_posix()] = searchable_bytes(path).decode('utf-8', 'replace')
     # The console, the figures' text, summary.txt and criteria.json, every plot and every table.
     assert len(outside) == 2 + 2 + len(PLOT_FILES) + len(STUDY_PLOTS)
     assert {name: sorted(n for n in needles if n in text) for name, text in outside.items()
