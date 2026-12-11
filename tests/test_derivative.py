@@ -766,12 +766,14 @@ def three_thousand_visits(project):
 
 
 def test_three_thousand_visits_take_seconds(project, capsys):
-    """The 3,000 visits with no plots, their data/ files included; and one subject with 1,000 visits."""
+    """The 3,000 visits with no plots, their data/ files included; and one subject with 1,000 visits. The summary
+    takes about 1 s alone and up to 10 s in CI's parallel coverage run, beside three other workers; its bound leaves
+    room for that, and still fails a run that takes minutes."""
     three_thousand_visits(project)
     started = time.monotonic()
     assert summarize(project, '--require', 'T1', '--min-visits', 2, '--min-interval', '9m', '--max-interval', '15m',
                      '--no-plots') == 0
-    assert time.monotonic() - started < 10
+    assert time.monotonic() - started < 30
     assert '1000 qualify now' in capsys.readouterr().out
     days = sorted(random.Random(1).sample(range(40000), 1000))
     started = time.monotonic()
