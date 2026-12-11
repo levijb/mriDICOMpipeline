@@ -10,6 +10,8 @@ import ast
 import json
 import math
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -686,3 +688,28 @@ def test_r4_or_03_header_reader_reproduces_catalog_facts(tmp_path, header_reader
         if diffs:
             problems[series["uid_series"]] = diffs
     assert not problems, json.dumps(problems, indent=1, default=str)
+
+
+# ---------------------------------------------------------------------------- evidence records under pytest -n
+
+APPENDER = r"""
+import sys
+from helpers import e2e
+worker, count = sys.argv[1], int(sys.argv[2])
+for k in range(count):
+    e2e.record("parallel", {"worker": worker, "k": k, "pad": "x" * 200})
+"""
+
+
+def test_evidence_records_from_parallel_workers_stay_whole(tmp_path):
+    """e2e.record from four processes at once, as pytest -n's workers may write to R4_EVIDENCE_DIR: every record
+    is in the file once, on a line of its own."""
+    paths = [HERE] + [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
+    env = dict(os.environ, R4_EVIDENCE_DIR=str(tmp_path), PYTHONPATH=os.pathsep.join(paths))
+    procs = [subprocess.Popen([sys.executable, "-c", APPENDER, str(w), "200"], env=env, cwd=HERE) for w in range(4)]
+    assert [p.wait(timeout=300) for p in procs] == [0, 0, 0, 0]
+    with open(tmp_path / "parallel.jsonl", encoding="utf-8", newline="") as f:
+        lines = f.read().split("\n")
+    assert lines[-1] == ""
+    records = [json.loads(line) for line in lines[:-1]]
+    assert sorted((r["worker"], r["k"]) for r in records) == sorted((str(w), k) for w in range(4) for k in range(200))

@@ -25,14 +25,17 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8,<10"]
+# pytest-xdist runs the suite in parallel: python -m pytest -n auto --dist loadfile (tests/README.md).
+test = ["pytest>=8,<10", "pytest-xdist>=3.6,<4"]
 # setuptools 77 writes Metadata-Version 2.4. twine 5.1 rejects it (its pinned pkginfo is
 # too old); twine 6.1 reads metadata through packaging and checks it reliably.
-dev = ["pytest>=8,<10", "build>=1,<2", "twine>=6.1,<7"]
+dev = ["pytest>=8,<10", "pytest-xdist>=3.6,<4", "build>=1,<2", "twine>=6.1,<7"]
 # Acceptance-suite oracles and tools (round 4 spec D-6), pinned to the versions recorded at Gate G0.
 # PyBIDS, the BIDS validator and pip-audit stay out: on Python 3.15 PyBIDS pulls in docopt
 # built from source and a wrapt pre-release, which must not enter the gating test job.
-acceptance = ["nibabel==5.5.0", "hypothesis==6.170.17", "coverage==7.17.5"]
+# pytest-cov measures the parallel workers in CI; since 7.0 it measures no child process of a test, as
+# coverage run did not.
+acceptance = ["nibabel==5.5.0", "hypothesis==6.170.17", "coverage==7.17.5", "pytest-cov==7.1.0"]
 # The plots of summarize (0.10.0). Without it summarize writes its text and tables and draws nothing.
 plots = ["matplotlib>=3.8,<4"]
 

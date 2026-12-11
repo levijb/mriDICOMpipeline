@@ -24,10 +24,33 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      # The plots extra (0.10.0) for the plot tests of summarize.
+      # The plots extra (0.10.0) for the plot tests of summarize; the test extra brings pytest-xdist, the acceptance
+      # extra pytest-cov.
       - run: python -m pip install -e ".[test,acceptance,plots]"
-      # Branch coverage is reported, with no failure threshold (round 4 spec D-6).
-      - run: python -m coverage run --branch -m pytest
+      # In parallel, each file on one worker (tests/README.md). Branch coverage of every worker, combined, is reported
+      # with no failure threshold (round 4 spec D-6). Every skipped test is listed, and the 50 slowest.
+      - run: python -m pytest -n auto --dist loadfile --cov --cov-branch --cov-report= -rs --no-fold-skipped --durations=50
+      - run: python -m coverage report
+
+  test-serial:
+    # Temporary, for the test-speed comparison: the suite serially, as the test job ran it before.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.11', '3.12', '3.13', '3.14', '3.15']
+    env:
+      HYPOTHESIS_PROFILE: ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[test,acceptance,plots]"
+      - run: python -m coverage run --branch -m pytest -rs --no-fold-skipped --durations=50
       - run: python -m coverage report
 
   no-plots:
