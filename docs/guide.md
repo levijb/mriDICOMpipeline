@@ -898,7 +898,7 @@ file is outside the project.
 | `--visits-from DATE`, `--visits-to DATE` | Describe only the visits in this range, inclusive (`YYYYMMDD` or `YYYY-MM-DD`); the others are counted as outside the dates, and on the master data their headers are not read |
 | `--require`, `--min-visits`, `--min-interval`, `--max-interval`, `--min-span` | The criteria across visits (below) |
 | `--no-plots` | Write the text and the tables; draw nothing |
-| `--no-data` | Leave out `data/`, the CSV files with subject IDs and visit dates (below), the subject list included; the folder then holds counts only |
+| `--no-data` | Leave out `data/`, the CSV files with subject IDs and visit dates (below), the subject list and the copy of the timelines labelled with subject IDs included; the folder then holds counts only |
 | `--measure CSV` and its options | Match an outside test to the visits (see "Matching an outside measure" below) |
 | `--dry-run` | Print the summary; write nothing (no cache entry, no folder, no history row) and take no lock |
 
@@ -950,8 +950,10 @@ criteria). Then:
 
 It ends with the `Plots:` line, the `Data:` line, a line that names the new
 folder, and with criteria a publish line (below). The `Data:` line reads
-`Data: 4 CSV files in data/ (subject IDs and visit dates; share summary.txt, plots/ and tables/ only)`
-on the master data, or `Data: not written (--no-data)`. A `select` folder's
+`Data: 4 CSV files and the subject timelines (1 page) in data/ (subject IDs and visit dates; share summary.txt, plots/ and tables/ only)`
+on the master data, or `Data: not written (--no-data)`. When the timelines
+are not drawn in `data/`, it counts the CSV files only and says why, for
+example `...; subject timelines not drawn (--no-plots)`. A `select` folder's
 says that it writes no `pipeline_sessions.csv`, and why `scans.csv` lacks the
 volume facts when it does. With criteria it counts `qualifying_subjects.csv`
 too, and with `--measure` the measure's files (below).
@@ -1004,7 +1006,9 @@ numbers in `tables/`:
 
   Each lane is labelled `row N`, its row in `data/subjects.csv`, never the
   ID, and ends with its visits and follow-up, or with criteria its result.
-  The last page, or the only one, is only as tall as its lanes need.
+  The last page, or the only one, is only as tall as its lanes need. The
+  same pages are drawn into `data/` with each lane labelled by its subject
+  ID (below).
 
 With criteria, eight more (below); with `--measure`, one per scan set and
 one per minimum span (see "Matching an outside measure" below).
@@ -1026,6 +1030,7 @@ In `summary/<date_time>/`:
 | `tables/*.csv` | One table per plot, with exactly the numbers the plot draws; written also with `--no-plots` or without matplotlib |
 | `plots/*.png`, `plots/timelines.pdf` | The plots |
 | `data/*.csv` | The rows behind the counts, with subject IDs and visit dates (below); left out with `--no-data` |
+| `data/timelines.pdf`, `data/timelines_p1.png` | The subject timelines again, each lane labelled with its subject ID (below); drawn when `plots/timelines.pdf` is, and left out with `--no-data` |
 | `data/measure_*` | With `--measure`: the matched tests, every subject's pairs, and the measure timeline at calendar dates (below) |
 
 **The data files** in `data/` hold the rows behind every count, so that
@@ -1056,12 +1061,14 @@ for them.
 | `pipeline_sessions.csv` | Session in the pipeline state, described or not (master data only) | `subject_id`; `session` (its label, such as `20160415_2`); `visit` (`YYYY-MM-DD`); `prepared` (its status in the state: `ready` once prepared); `conversion` (for a ready session: `converted`, `partial`, `failed`, `not converted` or `output modified`) and `accepted_partial`; `described`; `reason`, when it is not described, in the summary's terms (`not_converted`, `output_modified`, `needs_conversion`, `extraction_invalid`, `recovery_open`, `accepted_partial`, `metadata_read_failed`, `undated`), or `other_session_not_ready` when it is ready but another session of its visit is not, or `not_identified` when the state gives it no subject ID or no label, so it belongs to no visit; `outside_dates` |
 | `visits.csv` | Described visit (master data), or visit of `selection.csv` | `subject_id`; `session` (as `select` names the visit: its date, which same-day sessions share); `visit`; `sessions`; on a `select` folder `counted` (inside the dates and evaluated by `select`); `visit_number` (1 for the subject's first visit in scope) and `days_since_first`; `year`; `scanner`, `field_t` and `manufacturer` (the most common among its series, or chosen scans); `modalities`; for each modality `n_<modality>` (its units, as the summary counts them: acquisitions, volumes for the derived maps and kept roles, or chosen scans) and `quality_<modality>` (their best bin; empty when the visit has none); on a `select` folder `outcome_<modality>` (`select`'s outcome; empty when `select` did not list it); per scan set `set_3d_t1`, `set_3d_t1_flair`, `set_3d_t1_flair_t2`, `set_3d_t1_flair_swi`, `set_3d_t1_flair_dwi` and `set_3d_t1_flair_qsm` (empty for a set a `select` folder can't see); with criteria `status`, `missing` and `in_chain`, and on a `select` folder `review` and `in_chain_after_review` (below). A visit that is not counted has no scanner, modalities or units |
 | `scans.csv` | NIfTI volume of a described visit (master data), or modality `select` chose or kept, per counted visit | `subject_id`, `session`, `visit`; `volume_id`, `series_number`, `role`, `family`, `kind`, `part`, `acquisition_id`; `counted` (whether the summary counts it: the first-echo magnitude volume of an acquisition, or a volume of a derived map or kept role; always true in a `select` folder) and `quality` (its bin); `source` (the NIfTI file, relative to `Niftis/`); `select`'s header facts: `image_type`, `mr_acq`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `orientation`, `grid_mm`, `native_mm`, `gap_mm`, `n_slices`, `n_volumes`, `b_max`, `n_dirs`, `pe_dir`, `contrast_phase`, `contrast_evidence`, `manufacturer`, `model`, `field_t`, `software`; on a `select` folder `outcome`, `decided_by`, `reasons` and `candidate_id`. In a `select` folder the volume columns (`volume_id` to `acquisition_id`, `image_type`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `grid_mm`, `gap_mm`, `n_slices`, `n_volumes`, `pe_dir`) come from `selection_volumes.csv`, and are empty without it, or for a `kept_all` modality, whose volumes are in `selection_volumes.csv` with fate `kept`. No series description |
-| `subjects.csv` | Subject in scope | `row` (the timelines' `row N`), `subject_id`, `visits` (counted), `first_visit`, `last_visit`, `span_days`, `span_years`; per scan set `<set>_visits` and `<set>_span_days` (from its first visit with the set to its last; empty without one, or for a set a `select` folder can't see); on a `select` folder `visits_not_ready` and `visits_excluded`; with criteria the subject's result (below) |
+| `subjects.csv` | Subject in scope | `row` (each lane's `row N` in `plots/timelines.pdf`), `subject_id`, `visits` (counted), `first_visit`, `last_visit`, `span_days`, `span_years`; per scan set `<set>_visits` and `<set>_span_days` (from its first visit with the set to its last; empty without one, or for a set a `select` folder can't see); on a `select` folder `visits_not_ready` and `visits_excluded`; with criteria the subject's result (below) |
 | `qualifying_subjects.csv` | Subject who qualifies now (with criteria only) | One column, the one `select --publish --subjects` reads: the run record's `--subject-column` in a `select` folder, else `subject_id` |
+| `timelines.pdf`, `timelines_p1.png` | Lane: subject in scope | Not a table: the pages of `plots/timelines.pdf`, in the same order and split, with each lane labelled by its subject ID instead of `row N`. The left margin grows to fit the longest ID, the same on every page. Drawn only when `plots/timelines.pdf` is: not with `--no-plots`, without the `plots` extra, or when no subject is in scope. `plots/timelines.pdf` is the copy to share |
 
-`subjects.csv`'s `row` is the timelines' row; the measure timeline numbers
-its own rows, in `measure_subjects.csv` (below). Join the two files on
-`subject_id`.
+`subjects.csv`'s `row` is the label of each lane in `plots/timelines.pdf`
+only: `data/timelines.pdf` and the measure timeline label their lanes and
+rows with the subject ID. `measure_subjects.csv` has a `row` of its own,
+its timeline's order (below). Join the two files on `subject_id`.
 
 #### Criteria across visits
 
@@ -1359,8 +1366,9 @@ a test or no subject has two visits with a set.
     match, find its `file_row` in your own file.
 * `measure_subjects.csv`: one row per described subject, in the timeline's
   order.
-  * `row` (the timeline's `row N`; `subjects.csv`'s `row` numbers the
-    subject timelines, in their own order), `subject_id`, `group` (the first
+  * `row` (the subject's row of the timeline, from the top; `subjects.csv`'s
+    `row` numbers the lanes of `plots/timelines.pdf`, in their own order),
+    `subject_id`, `group` (the first
     set the subject qualifies with at the main window, in the order
     `t1_flair`, `t1`, then the other given sets; or `none`), `visits` and
     `tests`.
@@ -1379,9 +1387,10 @@ a test or no subject has two visits with a set.
     which is the number of rows.
 * `measure_timeline_p1.png` (one per page) and `measure_timeline.pdf` (every
   page): the timeline.
-  * **Rows:** one per described subject, up to 150 a page, labelled
-    `row N`, which is `measure_subjects.csv`'s `row`. They are grouped by
-    `group`, then by first visit. Every set that adds a modality is inside
+  * **Rows:** one per described subject, up to 150 a page, labelled with
+    the subject ID, in the order of `measure_subjects.csv`'s `row`; the left
+    margin grows to fit the longest ID, the same on every page. They are
+    grouped by `group`, then by first visit. Every set that adds a modality is inside
     `3D T1 + FLAIR`, so with it given the groups are `3D T1 + FLAIR`,
     `3D T1` and no set; a row's label names the other sets the subject also
     qualifies with (`+T2 +SWI`).
@@ -1397,8 +1406,9 @@ a test or no subject has two visits with a set.
     `--no-plots`.
 
 The `Data:` line then reads, for example,
-`Data: 6 CSV files and the measure timeline (1 page) in data/ (subject IDs, dates and measure values; share summary.txt, plots/ and tables/ only)`,
-or says why the timeline was not drawn.
+`Data: 6 CSV files, the subject timelines (1 page) and the measure timeline (1 page) in data/ (subject IDs, dates and measure values; share summary.txt, plots/ and tables/ only)`,
+or says why a timeline was not drawn, once for both when the reason is the
+same: `...; subject and measure timelines not drawn (--no-plots)`.
 
 **`criteria.json`** records the measure options as given and as resolved,
 the column names, and the file's SHA-256, encoding, separator and counts:
@@ -1448,7 +1458,9 @@ pipeline does not de-identify any of them:
   their CSVs; delete the ones you no longer need. With
   `summarize --measure`, it also holds the measure's tests (subject IDs,
   dates and values, for the subjects of the summary only) and the measure
-  timeline, which shows visits and tests at calendar dates.
+  timeline, which shows visits and tests at calendar dates. Since 0.12.1 it
+  also holds a copy of the subject timelines with each lane labelled by its
+  subject ID, and the measure timeline labels its rows with the IDs.
   `summarize --no-data` leaves it out.
 * summary folders (`Reports/summary/<date_time>/`, `summary/<date_time>/` in
   a `select` output folder, or the `--summary-root` folder) apart from their
@@ -1456,8 +1468,8 @@ pipeline does not de-identify any of them:
   subject ID, no visit date and no path,
   apart from the `--visits-from` and `--visits-to` dates as typed. Calendar time is the
   year, time across visits is years since a subject's first visit or a gap in
-  months, and a timeline lane is a row number, which `subjects.csv` maps to a
-  subject ID.
+  months, and a timeline lane in `plots/` is a row number, which
+  `subjects.csv` maps to a subject ID.
   `selection_run.json` holds `select`'s options and the names of the files it
   read (relative to the project, or by base name), and no subject ID.
 
@@ -1488,8 +1500,8 @@ No timestamped report folder is created, apart from the review sheets that
 | Selected/selection.csv | One row per session and modality: the selection outcome and why (in the `--output-root` folder) |
 | Selected/selection_volumes.csv | One row per converted volume: its role, acquisition, fate and folder |
 | Selected/selection_run.json | How the `select` run that wrote `selection.csv` ran: its options, scope and counts, and the SHA-256 of that `selection.csv` (read by `summarize --output-root`) |
-| Selected/summary/<date_time>/ | A `summarize --output-root` run on that folder: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds subject IDs and visit dates, and with criteria `qualifying_subjects.csv`; the rest holds counts only |
-| Reports/summary/<date_time>/ | A `summarize` run on the master data: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds subject IDs and visit dates, with criteria `qualifying_subjects.csv`, and with `--measure` the measure's tests and its timeline; the rest holds counts only |
+| Selected/summary/<date_time>/ | A `summarize --output-root` run on that folder: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds subject IDs and visit dates, a copy of the timelines labelled with the IDs, and with criteria `qualifying_subjects.csv`; the rest holds counts only |
+| Reports/summary/<date_time>/ | A `summarize` run on the master data: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds subject IDs and visit dates, a copy of the timelines labelled with the IDs, with criteria `qualifying_subjects.csv`, and with `--measure` the measure's tests and its timeline; the rest holds counts only |
 | Reports/.selection_cache | Normalized header facts per session for `select` and `summarize`; safe to delete |
 | Reports/review/<date_time>/ | A review sheet (`review`): a page per open choice, `decisions.csv` to fill in, `sheet.json` for `--apply`, `review.log`; private |
 
