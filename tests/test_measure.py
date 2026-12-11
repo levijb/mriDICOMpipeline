@@ -22,8 +22,9 @@ from mri_dicom_pipeline.summarize import measure
 from support import archive_objects, call, fake_converter_script
 
 from test_selection import FLAIR, SWI, T1
-from test_summarize import (DRAWN, NO_SIZE, SUMMARY, SWI_PHASE_ONLY, T1_SE, THICK, build_study, digest, exam,
-                            folders, history, masked, plots_line, study_project, summarize, table)
+from test_summarize import (DATA_DRAWN, DATA_MISSING, DRAWN, NO_SIZE, SUMMARY, SWI_PHASE_ONLY, T1_SE, THICK,
+                            build_study, data_line, digest, exam, folders, history, masked, plots_line,
+                            study_project, summarize, table)
 
 
 @pytest.fixture(autouse=True)
@@ -492,16 +493,18 @@ def measured(tmp_path_factory):
 
 def test_without_measure_every_file_is_unchanged(measured):
     """Without --measure, the summary is the golden text and criteria.json has 0.10.1's keys, with 0.12.0's data_set
-    and criteria. With it, the 7 study tables, their 7 plots, the timelines and the 4 data files keep their bytes."""
+    and criteria. With it, the 7 study tables, their 7 plots, the timelines (in plots/ and, 0.12.1, in data/) and the
+    4 data files keep their bytes."""
     plain, folder = measured['plain'], measured['folder']
-    assert masked(measured['plain_out']) == SUMMARY.format(version=__version__, plots=plots_line(DRAWN))
+    assert masked(measured['plain_out']) == SUMMARY.format(version=__version__, plots=plots_line(DRAWN),
+                                                           data=data_line(DATA_DRAWN, DATA_MISSING))
     criteria = json.loads((plain / 'criteria.json').read_text())
     assert list(criteria) == ['package_version', 'run_id', 'data_set', 'given', 'resolved', 'identity', 'plots',
                               'data', 'criteria']
     assert list(criteria['given']) == ['modalities', 'visits_from', 'visits_to', 'no_plots', 'no_data', 'roots_given']
     before, after = digest(plain), digest(folder)
     kept = [name for name in before if name not in ('summary.txt', 'criteria.json')]
-    assert len(kept) == 7 + 4 + (9 if plots.available() else 0)
+    assert len(kept) == 7 + 4 + (9 + 2 if plots.available() else 0)
     assert {name: after[name] for name in kept} == {name: before[name] for name in kept}
 
 
@@ -511,13 +514,13 @@ def test_summarize_with_a_measure(measured):
     out, folder = measured['out'], measured['folder']
     assert '\n\n' + MEASURE_BLOCK in out
     assert plots_line('Plots: 17 written in plots/ (timelines.pdf: 1 page), with their tables in tables/\n') in out
-    timeline = 'and the measure timeline (1 page) in data/ (subject IDs, dates and measure values; share ' \
-               'summary.txt, plots/ and tables/ only)\n'
+    timeline = 'the subject timelines (1 page) and the measure timeline (1 page) in data/ (subject IDs, dates and ' \
+               'measure values; share summary.txt, plots/ and tables/ only)\n'
     if plots.available():
-        assert 'Data: 6 CSV files ' + timeline in out
+        assert 'Data: 6 CSV files, ' + timeline in out
     else:
         assert 'Data: 6 CSV files in data/ (subject IDs, dates and measure values; share summary.txt, plots/ and ' \
-               'tables/ only); measure timeline not drawn (install mri-dicom-pipeline[plots])\n' in out
+               'tables/ only); subject and measure timelines not drawn (install mri-dicom-pipeline[plots])\n' in out
     assert (folder / 'summary.txt').read_text(encoding='utf-8') == out
     pairs = {key: table(folder, f'measure_pairs_{key}') for key in SET_KEYS}
     assert all(list(rows[0]) == ['set', 'panel', 'bin', 'subjects'] and len(rows) == 14 for rows in pairs.values())
@@ -556,7 +559,9 @@ def test_summarize_with_a_measure(measured):
                                 'unreadable_dates': 1, 'duplicates': 1, 'duplicates_differing': 1, 'subjects': 4,
                                 'matched_subjects': 2, 'unmatched_subjects': 2, 'described_without_test': 0}
     files = json.loads(text)['data']['files']
-    assert files[4:] == ['data/measure_tests.csv', 'data/measure_subjects.csv'] + (
+    timelines = 2 if plots.available() else 0  # 0.12.1: the subject timelines' copy, after the 4 data files
+    assert files[4:4 + timelines] == ['data/timelines.pdf', 'data/timelines_p1.png'][:timelines]
+    assert files[4 + timelines:] == ['data/measure_tests.csv', 'data/measure_subjects.csv'] + (
         ['data/measure_timeline.pdf', 'data/measure_timeline_p1.png'] if plots.available() else [])
     assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(f.split('/')[1] for f in files)
     for name in ('outside_scores', 'score files', str(measured['base']), measured['base'].as_posix()):
@@ -664,7 +669,7 @@ def test_no_data_dry_run_and_no_plots_with_a_measure(measured, monkeypatch):
         code, out, _ = quiet(project, *args, '--measure', path, *COLUMNS)
         assert code == 0
         assert f'Data: 6 CSV files in data/ (subject IDs, dates and measure values; share summary.txt, plots/ and ' \
-               f'tables/ only); measure timeline not drawn ({reason})\n' in out
+               f'tables/ only); subject and measure timelines not drawn ({reason})\n' in out
         folder = folders(project)[-1]
         assert not (folder / 'plots').exists()
         assert {f'measure_pairs_{key}.csv' for key in SET_KEYS} | {'measure_spans_3y.csv', 'measure_spans_5y.csv'} <= \

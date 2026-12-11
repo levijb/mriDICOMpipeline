@@ -1,8 +1,10 @@
 """The measure timeline (0.11.0, summarize --measure): one row per described subject, with its MRI visits and its
 tests at their calendar dates. It shows dates, so summarize draws it into data/ only, beside measure_subjects.csv,
-whose row column is its "row N" (summarize.measure.timeline builds its lanes). Up to ROWS rows a page, one PNG per
-page and one PDF of every page; the last page, or the only one, is only as tall as its rows. Called inside
-style.context(); matplotlib is imported inside the functions only.
+whose row column is its row order (summarize.measure.timeline builds its lanes). Since 0.12.1 each row is labelled
+with its subject ID, no longer "row N", and the left margin grows to fit the widest ID, the same on every page, while
+the right margin keeps its place. Up to ROWS rows a page, one PNG per page and one PDF of every page; the last page,
+or the only one, is only as tall as its rows. Called inside style.context(); matplotlib is imported inside the
+functions only.
 
 Since 0.12.0 the six scan sets don't nest: subjects are grouped by the first set they qualify with in
 measure.group_order, a visit's circle is the first set in that order it has, and each row's label names the other
@@ -26,6 +28,12 @@ YEARS_IN = 0.42  # the year labels above the rows
 BOTTOM_IN = 0.62
 MRI_DY, TEST_DY = 0.2, -0.22  # within a row: MRI visits above its middle, tests below, so both show when close
 OTHER_MRI = "#8c8c8c"
+LEFT, RIGHT = 0.07, 0.69  # the axes' edges, figure fractions; LEFT grows for a long subject ID (0.12.1)
+LABEL_PT, TICK_PAD = 7, 6  # the rows' labels: their size, and their gap from the axes, in points
+LABEL_PAD = 0.012  # the widest row label's room from the page's left edge: the title's
+# Right of the rows, as shares of the axes' width at LEFT: each row's other sets, and each group's bracket and name.
+EXTRAS_AT, BRACKET_AT, GROUP_AT = 1.006, 1.21, 1.222
+NOTE = "Rows are labelled by subject ID, in the order of measure_subjects.csv"
 
 
 def page_count(rows):
@@ -69,9 +77,28 @@ def _range(lanes):
     return lo, hi
 
 
-def page(data, k):
+def label_left(lanes):
+    """The axes' left edge, a figure fraction: LEFT, or more when the widest subject ID among all the rows needs it
+    (0.12.1), measured at the labels' LABEL_PT; the same on every page. An ID is never cut."""
+    fig = style.figure(1.0)  # widths are figure fractions; the width is WIDTH_IN at any height
+    probe = fig.text(0, 0, "", fontsize=LABEL_PT)
+    widest = 0.0
+    for text in {lane["subject"] for lane in lanes}:
+        probe.set_text(text)
+        widest = max(widest, style.text_width(fig, probe))
+    return max(LEFT, LABEL_PAD + widest + TICK_PAD / 72 / style.WIDTH_IN)
+
+
+def margin_at(at, left):
+    """A place right of the rows, given as a share of the axes' width at LEFT, as a share of the axes' width at left:
+    the right margin keeps its place on the page when a long ID widens the left one."""
+    return at if left == LEFT else (LEFT + at * (RIGHT - LEFT) - left) / (RIGHT - left)
+
+
+def page(data, k, left=None):
     """Page k (from 0) of the timeline, as a figure. Each series of marks is labelled with its key and each pair
-    collection 'pair <set>', so what is drawn can be counted back."""
+    collection 'pair <set>', so what is drawn can be counted back. left: the axes' left edge, label_left's when
+    None."""
     from matplotlib.collections import LineCollection
     from matplotlib.transforms import blended_transform_factory
     every, sets, name = data["lanes"], data["sets"], data["name"]
@@ -108,12 +135,15 @@ def page(data, k):
                       + [(f"pair, {MEASURE_SET_NAMES[key]}", "line",
                           dict(color=style.SET_COLORS[MEASURE_SET_NAMES[key]], lw=1.2)) for key in leads],
                       f"{name}:")
-    fig.subplots_adjust(left=0.07, right=0.69, top=style.y_at(fig, axes_top), bottom=BOTTOM_IN / height)
+    left = label_left(every) if left is None else left
+    fig.subplots_adjust(left=left, right=RIGHT, top=style.y_at(fig, axes_top), bottom=BOTTOM_IN / height)
     ax = fig.add_subplot()
     lo, hi = _range(every)
     ax.set_xlim(lo, hi)
     ax.set_ylim(0.3, n + 0.7)
     points = {key: ([], []) for key in mark}
+    margin = blended_transform_factory(ax.transAxes, ax.transData)
+    extras_x, bracket_x, group_x = (margin_at(at, left) for at in (EXTRAS_AT, BRACKET_AT, GROUP_AT))
     pairs = {key: [] for key in sets}
     for i, lane in enumerate(lanes):
         y = n - i
@@ -131,8 +161,8 @@ def page(data, k):
             earlier, later = lane["pair"]
             pairs[lane["group"]].append([(year_x(earlier), y + MRI_DY), (year_x(later), y + MRI_DY)])
         if lane.get("extras"):
-            ax.text(1.006, y, " ".join(f"+{m}" for m in lane["extras"]), va="center", ha="left", fontsize=6.5,
-                    color=INK2, transform=blended_transform_factory(ax.transAxes, ax.transData), clip_on=False)
+            ax.text(extras_x, y, " ".join(f"+{m}" for m in lane["extras"]), va="center", ha="left", fontsize=6.5,
+                    color=INK2, transform=margin, clip_on=False)
     for key in sets:
         ax.add_collection(LineCollection(pairs[key], colors=style.SET_COLORS[MEASURE_SET_NAMES[key]], linewidths=1.2,
                                          zorder=2, label=f"pair {key}"))
@@ -140,7 +170,6 @@ def page(data, k):
         xs, ys = points[key]
         ax.plot(xs, ys, ls="none", clip_on=False, zorder=3 + z, label=key, **mark[key])
     # Each group's part of the page: a separator above it, and its name and size in the right margin.
-    margin = blended_transform_factory(ax.transAxes, ax.transData)
     start = 0
     while start < n:
         g = lanes[start]["group"]
@@ -151,12 +180,13 @@ def page(data, k):
         if start:
             ax.axhline(upper, color=INK2, lw=0.7, zorder=8)
         # Right of the rows' labels (0.12.0: up to four sets, "+T2 +SWI +DWI +QSM").
-        ax.plot([1.21, 1.21], [upper - 0.15, lower + 0.15], color=INK2, lw=0.8, transform=margin, clip_on=False)
-        ax.text(1.222, (upper + lower) / 2, group_label(g, sizes[g]), va="center", ha="left", fontsize=8.5, color=INK,
-                transform=margin)
+        ax.plot([bracket_x, bracket_x], [upper - 0.15, lower + 0.15], color=INK2, lw=0.8, transform=margin,
+                clip_on=False)
+        ax.text(group_x, (upper + lower) / 2, group_label(g, sizes[g]), va="center", ha="left", fontsize=8.5,
+                color=INK, transform=margin)
         start = end
-    ax.set_yticks([n - i for i in range(n)], [f"row {lane['row']}" for lane in lanes], fontsize=7, color=INK2)
-    ax.tick_params(axis="y", length=0, pad=6)
+    ax.set_yticks([n - i for i in range(n)], [lane["subject"] for lane in lanes], fontsize=LABEL_PT, color=INK2)
+    ax.tick_params(axis="y", length=0, pad=TICK_PAD)
     ax.spines["left"].set_visible(False)
     years = list(range(math.ceil(lo), math.floor(hi) + 1))
     step = 1 if len(years) <= 18 else 2
@@ -165,14 +195,14 @@ def page(data, k):
     ax.tick_params(axis="x", top=True, labeltop=True)
     ax.spines["top"].set_visible(True)
     style.hgrid(ax, "x")
-    fig.text(0.988, 0.2 / height, "\"row N\" is the subject's row in measure_subjects.csv", fontsize=8, color=INK2,
-             ha="right")
+    fig.text(0.988, 0.2 / height, NOTE, fontsize=8, color=INK2, ha="right")
     return fig
 
 
 def write(data, folder):
     """measure_timeline.pdf, every page, and measure_timeline_p<k>.png for each page. Returns the number of pages."""
-    pages = [page(data, k) for k in range(page_count(len(data["lanes"])))]
+    left = label_left(data["lanes"])
+    pages = [page(data, k, left) for k in range(page_count(len(data["lanes"])))]
     style.save_pdf(pages, folder / "measure_timeline.pdf")
     for k, fig in enumerate(pages, 1):
         style.save_png(fig, folder / f"measure_timeline_p{k}.png")

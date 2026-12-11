@@ -199,8 +199,9 @@ Result
                   9-10 y: 0, 10+ y: 0
 
 {plots}
-Data: 4 CSV files in data/ (subject IDs and visit dates; share summary.txt, plots/ and tables/ only); \
-pipeline_sessions.csv is written for the master data only; scans.csv lacks the volume facts (no selection_volumes.csv)
+Data: 4 CSV files{timelines} in data/ (subject IDs and visit dates; share summary.txt, plots/ and tables/ only)\
+{not_drawn}; pipeline_sessions.csv is written for the master data only; scans.csv lacks the volume facts (no \
+selection_volumes.csv)
 Wrote summary/<name>/ in the output root.
 To publish: mri-dicom-pipeline select --publish --output-root NEW_ROOT --modalities T1 --3d-only --max-voxel-mm 1.2 \
 --complete-only --subjects OUTPUT_ROOT/summary/<name>/data/qualifying_subjects.csv
@@ -221,6 +222,10 @@ CRITERIA_TABLES = ('overview', 'funnel', 'sensitivity', 'qualifying_gaps', 'chai
 # timelines, and the 8 plots of the criteria; without matplotlib (the no-plots CI job), the skip line instead.
 SIX_PLOTS = 'Plots: 17 written in plots/ (timelines.pdf: 1 page), with their tables in tables/' \
     if plots.available() else plots.SKIPPED
+# 0.12.1: the Data line names the copy of the timelines in data/, or says why it is not drawn.
+SIX_DATA = {'timelines': ' and the subject timelines (1 page)', 'not_drawn': ''} if plots.available() else \
+    {'timelines': '', 'not_drawn': '; subject timelines not drawn (install mri-dicom-pipeline[plots])'}
+DATA_TIMELINES = ['timelines.pdf', 'timelines_p1.png']
 
 
 # ---- cohort is summarize now --------------------------------------------------------------------------------------
@@ -302,11 +307,15 @@ def test_the_six_subject_study(project, capsys):
     six_study(project)
     assert summarize(project, *SIX_ARGS) == 0
     out = capsys.readouterr().out
-    assert masked(out) == SIX_SUMMARY.replace('\\\n', '').format(version=__version__, plots=SIX_PLOTS)
+    assert masked(out) == SIX_SUMMARY.replace('\\\n', '').format(version=__version__, plots=SIX_PLOTS, **SIX_DATA)
     folder = only_folder(project)
     assert masked((folder / 'summary.txt').read_text(encoding='utf-8')) == masked(out)
-    assert sorted(p.name for p in (folder / 'data').iterdir()) == ['qualifying_subjects.csv', 'scans.csv',
-                                                                   'subjects.csv', 'visits.csv']
+    assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(
+        ['qualifying_subjects.csv', 'scans.csv', 'subjects.csv', 'visits.csv'] +
+        (DATA_TIMELINES if plots.available() else []))
+    assert json.loads((folder / 'criteria.json').read_text())['data']['files'] == [
+        'data/visits.csv', 'data/scans.csv', 'data/subjects.csv', 'data/qualifying_subjects.csv'] + (
+        [f'data/{name}' for name in DATA_TIMELINES] if plots.available() else [])
     subjects = {r['subject_id']: r for r in table(folder / 'data/subjects.csv')}
     assert list(table(folder / 'data/subjects.csv')[0]) == SUBJECT_COLUMNS + CRITERIA_SUBJECT_COLUMNS
     assert [r['row'] for r in subjects.values()] == ['1', '2', '3', '4', '5', '6']
@@ -745,7 +754,8 @@ def test_criteria_json_holds_no_path(project, tmp_path, capsys):
     assert criteria['selection_volumes_csv'] == {'read': False, 'rows': 0, 'matches': None}
     assert criteria['run_record']['matches'] and criteria['run_record']['scope']['modalities'] == ['T1']
     assert criteria['data'] == {'written': True, 'files': ['data/visits.csv', 'data/scans.csv', 'data/subjects.csv',
-                                                          'data/qualifying_subjects.csv']}
+                                                          'data/qualifying_subjects.csv'] + (
+        [f'data/{name}' for name in DATA_TIMELINES] if plots.available() else [])}  # 0.12.1: the timelines' copy
     for path in (p for p in folder.rglob('*') if p.is_file()):  # the plots, their tables and data/ too
         data = path.read_bytes()
         for root in (tmp_path, project):
@@ -783,7 +793,9 @@ def test_three_thousand_visits_take_seconds(project, capsys):
 
 def test_the_plots_of_three_thousand_visits_take_less_than_two_minutes(project, capsys):
     """Measured at 7 s alone and 26 s inside the full suite for cohort's plots (34 timeline pages); the bound leaves
-    room for slower machines and CI's coverage run. Every subject qualifies, so the timelines hold the same lanes."""
+    room for slower machines and CI's coverage run. Every subject qualifies, so the timelines hold the same lanes.
+    0.12.1 draws the 34 pages twice, in plots/ and with the subject IDs in data/, writing each PDF taking most of the
+    time: the test went from 15 s to 32 s alone on a laptop; CI's parallel coverage run took 12 s to 35 s before."""
     pytest.importorskip('matplotlib')
     three_thousand_visits(project)
     started = time.monotonic()
@@ -811,8 +823,9 @@ def png_size(path):
     return int.from_bytes(ihdr[:4], 'big'), int.from_bytes(ihdr[4:8], 'big')
 
 
-def lane_labels(found, name):
-    return [t for figure, texts in found if figure == name for t, _ in texts if t.startswith('row ')]
+def lane_labels(found, name, ids=()):
+    """A timelines page's lane labels: "row N", or the subject IDs given (data/'s copy, 0.12.1)."""
+    return [t for figure, texts in found if figure == name for t, _ in texts if t.startswith('row ') or t in ids]
 
 
 def test_the_six_subject_study_plots(project, monkeypatch, capsys):
@@ -832,6 +845,13 @@ def test_the_six_subject_study_plots(project, monkeypatch, capsys):
     assert sorted(p.stem for p in (folder / 'tables').iterdir()) == sorted(STUDY_TABLES + CRITERIA_TABLES)
     assert pdf_pages(folder / 'plots/timelines.pdf') == 1
     assert lane_labels(found, 'timelines.pdf page 1') == ['row 1', 'row 5', 'row 3', 'row 2', 'row 6', 'row 4']
+    # 0.12.1: data/'s copy, the same page labelled with the subject IDs of those rows.
+    ids = [f'S10{k}' for k in range(6)]
+    assert lane_labels(found, 'data/timelines.pdf page 1', ids) == ['S100', 'S104', 'S102', 'S101', 'S105', 'S103']
+    assert lane_labels(found, 'data/timelines_p1.png', ids) == lane_labels(found, 'data/timelines.pdf page 1', ids)
+    assert pdf_pages(folder / 'data/timelines.pdf') == 1
+    assert pdf_page_sizes(folder / 'data/timelines.pdf') == pdf_page_sizes(folder / 'plots/timelines.pdf')
+    assert png_size(folder / 'data/timelines_p1.png') == png_size(folder / 'plots/timelines_p1.png')
     page = '\n'.join(t for name, texts in found if name == 'timelines.pdf page 1' for t, _ in texts)
     assert 'lanes 1-6 of 6: 2 subjects who qualify now, then 1 who could after review, then 3 who do not' in page
     assert 'intervals' in page.split('\n') and 'too few visits' in page.split('\n')
@@ -855,13 +875,16 @@ def test_the_six_subject_study_plots(project, monkeypatch, capsys):
         ('with each gap 9m to 15m', '2'), ('qualify now', '2'), ('up to, after review', '3')]
     assert [tuple(r.values()) for r in table(folder / 'tables/chain_quality.csv') if r['visits'] != '0'] == [
         ('T1', '3D <=1.0 mm', '5', '100.0')]  # S100's chain is its three visits, S104's its last two
-    texts = [t for _, figure in found for t, _ in figure]
+    texts = [t for name, figure in found if not name.startswith('data/') for t, _ in figure]
     joined = '\n'.join(texts)
     assert 'select: T1 only; 3D only, native voxels <= 1.2 mm; profile multimodal v1; all subjects; reports only' in \
         joined
     assert 'counted: a select folder: the scans select chose or kept, one per modality and visit; pending reviews ' \
            'apart' in joined
     assert '"row N" is the subject\'s row in subjects.csv' in texts
+    copy = [t for name, figure in found if name == 'data/timelines.pdf page 1' for t, _ in figure]
+    assert 'Lanes are labelled by subject ID; plots/timelines.pdf is the shareable copy, with row numbers' in copy
+    assert '"row N" is the subject\'s row in subjects.csv' not in copy
 
 
 def test_thirty_five_subjects_take_two_timeline_pages(project, monkeypatch, capsys):
@@ -889,6 +912,14 @@ def test_thirty_five_subjects_take_two_timeline_pages(project, monkeypatch, caps
     order = [f'row {s + 1}' for s in range(35) if s not in after] + [f'row {s + 1}' for s in after]
     assert lane_labels(found, 'timelines.pdf page 1') == order[:30] == lane_labels(found, 'timelines_p1.png')
     assert lane_labels(found, 'timelines.pdf page 2') == order[30:]
+    # 0.12.1: data/'s copy, the same two pages labelled with the subject IDs; nothing says "row N".
+    ids = [f'S{s:03d}' for s in range(35)]
+    by_id = [f'S{s:03d}' for s in range(35) if s not in after] + [f'S{s:03d}' for s in after]
+    assert lane_labels(found, 'data/timelines.pdf page 1', ids) == by_id[:30] == lane_labels(
+        found, 'data/timelines_p1.png', ids)
+    assert lane_labels(found, 'data/timelines.pdf page 2', ids) == by_id[30:]
+    assert pdf_page_sizes(folder / 'data/timelines.pdf') == pdf_page_sizes(folder / 'plots/timelines.pdf')
+    assert not [t for name, texts in found if name.startswith('data/') for t, _ in texts if t.startswith('row ')]
     page_two = [t for name, texts in found if name == 'timelines.pdf page 2' for t, _ in texts]
     assert 'Subject timelines: page 2 of 2' in page_two
     assert any(t.startswith('lanes 31-35 of 35: 30 subjects who qualify now, then 5 who could after review;')
@@ -959,12 +990,17 @@ def test_without_matplotlib_the_tables_are_written(project, monkeypatch, capsys)
     monkeypatch.setitem(sys.modules, 'matplotlib', None)
     assert summarize(project, *SIX_ARGS) == 0
     out = capsys.readouterr().out
-    assert 'plots skipped: install mri-dicom-pipeline[plots]\nData: 4 CSV files' in out
+    assert 'plots skipped: install mri-dicom-pipeline[plots]\nData: 4 CSV files in data/' in out
+    assert 'only); subject timelines not drawn (install mri-dicom-pipeline[plots]); pipeline_sessions.csv' in out
     folder = only_folder(project)
     assert not (folder / 'plots').exists() and sorted(p.stem for p in (folder / 'tables').iterdir()) == \
         sorted(STUDY_TABLES + CRITERIA_TABLES)
+    assert not [p for p in (folder / 'data').iterdir() if not p.name.endswith('.csv')]
     assert summarize(project, *SIX_ARGS, '--no-plots') == 0
-    assert 'Plots: not drawn (--no-plots); their tables are in tables/\nData: ' in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert 'Plots: not drawn (--no-plots); their tables are in tables/\nData: 4 CSV files in data/' in out
+    assert 'only); subject timelines not drawn (--no-plots); pipeline_sessions.csv' in out
+    assert not [p for p in (folders(project)[-1] / 'data').iterdir() if not p.name.endswith('.csv')]
     assert summarize(project, *SIX_ARGS, '--dry-run') == 0
     assert 'Plots: not drawn (dry run)\nData: not written (dry run)\nDry run: nothing was written' in \
         capsys.readouterr().out
@@ -1223,15 +1259,20 @@ def test_ids_and_dates_of_a_select_folder_stay_in_data(project, monkeypatch, cap
         assert summarize(project, *args) == 0
         captured = capsys.readouterr()
         (folder,) = set(folders(project)) - before
+        # 0.12.1: data/ has a copy of the timelines labelled with the IDs; every other figure is saved into plots/.
+        assert sorted({name.split('/')[0] for name, _ in found if '/' in name}) == ['data']
         outside = {'console': captured.out + captured.err,
-                   'figures': '\n'.join(text for _, texts in found for text, _ in texts)}
+                   'figures': '\n'.join(text for name, texts in found if not name.startswith('data/')
+                                        for text, _ in texts)}
         for path in folder.rglob('*'):
             if path.is_file() and path.relative_to(folder).parts[0] != 'data':
                 outside[path.relative_to(folder).as_posix()] = searchable_bytes(path).decode('utf-8', 'replace')
         assert len(found) > 5
         assert {name: sorted(n for n in needles if n in text) for name, text in outside.items()
                 if any(n in text for n in needles)} == {}
-        inside = '\n'.join(path.read_text(encoding='utf-8') for path in (folder / 'data').iterdir())
+        assert {r['subject_id'] for r in rows} <= {text for name, texts in found if name.startswith('data/')
+                                                   for text, _ in texts}
+        inside = '\n'.join(path.read_text(encoding='utf-8') for path in (folder / 'data').glob('*.csv'))
         assert sorted(n for n in needles if n not in inside and '-' in n) == []
         assert {r['subject_id'] for r in rows} <= {n for n in needles if n in inside}
         monkeypatch.undo()

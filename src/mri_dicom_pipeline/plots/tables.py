@@ -453,7 +453,8 @@ def chain_plots(visits, listed, head, scope, skip, has_family=True, chosen=False
 
 
 # ---- the plots across visits (summarize.longitudinal; the cohort command's until 0.11.0) ----------------------------
-# A lane is one subject in scope: {"row": its data/subjects.csv row, "group": a GROUPS name ("" without criteria),
+# A lane is one subject in scope: {"row": its data/subjects.csv row, "subject": its ID (0.12.1; read only to draw
+# data/timelines.pdf: no table and no plot of plots/ reads it), "group": a GROUPS name ("" without criteria),
 # "follow": years from the first to the last visit in scope, "chain": (from, to) years of the qualifying chain or None,
 # "after": the same for the chain after review (None on the master data), "visits": [{"x": years, "not_ready": bool,
 # "cells": [filled|pale|outline|empty per modality]}]}.

@@ -1,7 +1,9 @@
 """summarize's plots across visits (0.12.0; the cohort command's, 0.10.0): the subject timelines of every subject in
 scope, and with criteria the overview, the funnel, the sensitivity plot, the qualifying gaps and the plots of the
 chain visits. Lanes are subjects.csv row numbers and time is years since a subject's first visit in scope: no subject
-ID and no visit date reaches a plot or a table.
+ID and no visit date reaches a plot or a table. Each lane also carries its subject ID ("subject", 0.12.1) for the copy
+of the timelines that summarize draws into data/ (plots.write_data_timelines); nothing that writes plots/ or tables/
+reads it.
 
 A timeline cell, on the master data: full colour when the visit has a 3D acquisition of the modality (any acquisition
 or volume for a modality that is never 3D, such as DWI or ADC), a pale fill when every one is 2D, light gray for none.
@@ -37,7 +39,8 @@ def cell(v, m, kind):
 
 
 def lanes(scope, plotted, kind, criteria_on):
-    """One lane per subject in scope, in subjects.csv order: row is the subject's subjects.csv row, from 1."""
+    """One lane per subject in scope, in subjects.csv order: row is the subject's subjects.csv row, from 1; subject
+    its ID, for data/timelines.pdf only."""
     found = []
     for row, s in enumerate(scope, 1):
         visits = s["visits"]
@@ -58,8 +61,8 @@ def lanes(scope, plotted, kind, criteria_on):
             group, chain, after = "", None, None
         drawn = [{"x": x(v["day"]), "not_ready": v["status"] == "not_ready",
                   "cells": [cell(v, m, kind) for m in plotted]} for v in visits]
-        found.append({"row": row, "group": group, "follow": x(visits[-1]["day"]), "chain": chain, "after": after,
-                      "visits": drawn})
+        found.append({"row": row, "subject": s["subject_id"], "group": group, "follow": x(visits[-1]["day"]),
+                      "chain": chain, "after": after, "visits": drawn})
     return found
 
 
