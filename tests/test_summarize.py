@@ -17,7 +17,7 @@ import pytest
 
 from mri_dicom_pipeline import __version__, plots, runner
 from mri_dicom_pipeline.selection import metadata as selection_metadata
-from support import archive_objects, call, child_env
+from support import archive_objects, call, child_env, fake_converter_script
 
 from test_selection import DWI, FLAIR, SWI, T1, select, series
 
@@ -102,6 +102,27 @@ def only_folder(project):
     found = folders(project)
     assert len(found) == 1, found
     return found[0]
+
+
+def new_folder(project, before):
+    """The one summary folder a run added to the folders in before."""
+    added = set(folders(project)) - before
+    assert len(added) == 1, added
+    return added.pop()
+
+
+@pytest.fixture(scope='module')
+def shared_study(tmp_path_factory):
+    """build_study's project, built once for the tests that only read it. Each finds its summary folder as the
+    one it added (new_folder). None counts run history rows, needs a cold header cache or changes the project:
+    the tests that do build their own."""
+    base = tmp_path_factory.mktemp('shared_study')
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv('FAKE_CONVERTER_DIMS', '1')
+        project = base / 'project'
+        project.mkdir()
+        build_study(project, base, fake_converter_script(base / 'fake_converter.py'))
+    return project
 
 
 def table(folder, name):
@@ -293,7 +314,7 @@ def test_a_later_select_reuses_the_cache(project, tmp_path, converter, monkeypat
     """select accepts the header cache entries summarize wrote as its own: it reads every visit from them and opens
     no DICOM file, and a cold select writes the same bytes."""
     build_study(project, tmp_path, converter)
-    assert summarize(project) == 0
+    assert summarize(project, '--no-plots') == 0
     cache = project / 'Reports/.selection_cache'
     written = digest(cache)
     assert len(written) == 5  # one entry per converted session
@@ -357,16 +378,17 @@ def text_artists(monkeypatch):
     return found
 
 
-def test_every_plot_is_written_for_a_normal_study(project, tmp_path, converter, monkeypatch, capsys):
+def test_every_plot_is_written_for_a_normal_study(shared_study, monkeypatch, capsys):
     pytest.importorskip('matplotlib')
-    build_study(project, tmp_path, converter)
+    project = shared_study
+    before = set(folders(project))
     found = text_artists(monkeypatch)
     assert summarize(project, '--modalities', 'all') == 0
     out = capsys.readouterr().out
     assert 'modalities: every modality present: T1, T1_POST, FLAIR and DWI (--modalities all; LOCALIZER left out ' \
            'unless named)' in out
     assert 'T1_POST, 1 visit (25%)' in out and 'DWI, 1 visit (25%)' in out
-    folder = only_folder(project)
+    folder = new_folder(project, before)
     assert sorted(p.name for p in (folder / 'plots').iterdir()) == sorted(PLOT_FILES)
     assert sorted(p.name for p in (folder / 'tables').iterdir()) == sorted(f'{name}.csv' for name in STUDY_PLOTS)
     for path in (folder / 'plots').glob('*.png'):
@@ -412,28 +434,30 @@ def test_empty_data_skips_every_plot(tmp_path, converter, capsys):
         [n for n in STUDY_PLOTS if n != 'gaps'] + ['timelines', 'timelines_p1'])
 
 
-def test_without_matplotlib_the_text_and_tables_are_written(project, tmp_path, converter, monkeypatch, capsys):
-    build_study(project, tmp_path, converter)
+def test_without_matplotlib_the_text_and_tables_are_written(shared_study, monkeypatch, capsys):
+    project = shared_study
+    before = set(folders(project))
     monkeypatch.setitem(sys.modules, 'matplotlib', None)  # any import of matplotlib fails
     capsys.readouterr()
     assert summarize(project) == 0
     out = capsys.readouterr().out
     assert 'plots skipped: install mri-dicom-pipeline[plots]\n' in out
-    folder = only_folder(project)
+    folder = new_folder(project, before)
     assert 'plots skipped: install mri-dicom-pipeline[plots]\n' in (folder / 'summary.txt').read_text(encoding='utf-8')
     assert sorted(p.stem for p in (folder / 'tables').iterdir()) == sorted(STUDY_PLOTS)
     assert not (folder / 'plots').exists()
     assert json.loads((folder / 'criteria.json').read_text())['plots'] == {'how': 'missing', 'matplotlib': None}
 
 
-def test_no_plots_draws_nothing(project, tmp_path, converter, monkeypatch, capsys):
-    build_study(project, tmp_path, converter)
+def test_no_plots_draws_nothing(shared_study, monkeypatch, capsys):
+    project = shared_study
+    before = set(folders(project))
     monkeypatch.setitem(sys.modules, 'matplotlib', None)
     capsys.readouterr()
     assert summarize(project, '--no-plots') == 0
     out = capsys.readouterr().out
     assert 'Plots: not drawn (--no-plots); their tables are in tables/\n' in out and 'plots skipped' not in out
-    folder = only_folder(project)
+    folder = new_folder(project, before)
     assert sorted(p.name for p in folder.iterdir()) == ['criteria.json', 'data', 'summary.txt', 'tables']
     assert len(list((folder / 'tables').iterdir())) == len(STUDY_PLOTS)
 
@@ -845,7 +869,7 @@ def test_the_data_files_hold_every_session_visit_scan_and_subject(project, tmp_p
     assert evaluated == {(r['subject_id'], r['session'], r['sessions']) for r in visits}
 
 
-def test_every_count_of_the_summary_follows_from_the_data_files(project, tmp_path, converter, capsys):
+def test_every_count_of_the_summary_follows_from_the_data_files(shared_study, capsys):
     """The summary's numbers, rebuilt from visits.csv and subjects.csv (and the protocols from the counted rows of
     scans.csv), are the tables' numbers: visits each, first to last, the modality combinations' parts (0.12.0),
     quality bins, scanners per year, protocols, scan sets and gaps; and the Visits block's modalities line."""
@@ -853,9 +877,10 @@ def test_every_count_of_the_summary_follows_from_the_data_files(project, tmp_pat
     from mri_dicom_pipeline.describe import (FOLLOW_LABELS, MODALITY_ORDER, QUALITY_BINS, VISIT_BINS, follow_bin,
                                              visits_bin)
     from mri_dicom_pipeline.plots.tables import gap_rows
-    build_study(project, tmp_path, converter)
+    project = shared_study
+    before = set(folders(project))
     assert summarize(project, '--modalities', 'all', '--no-plots') == 0
-    folder = only_folder(project)
+    folder = new_folder(project, before)
     found = data_rows(folder)
     visits, scans, subjects = found['visits.csv'], found['scans.csv'], found['subjects.csv']
     listed = ['T1', 'T1_POST', 'FLAIR', 'DWI']
@@ -911,17 +936,18 @@ def test_every_count_of_the_summary_follows_from_the_data_files(project, tmp_pat
         (str(r['from_months']), str(r['gaps'])) for r in gap_rows(gaps)]
 
 
-def test_no_data_leaves_data_out_and_the_date_window_limits_the_rows(project, tmp_path, converter, capsys):
+def test_no_data_leaves_data_out_and_the_date_window_limits_the_rows(shared_study, capsys):
     """--no-data writes no data/ and says so. A repeated run gives identical data/ files. With --visits-from
     and --visits-to, visits.csv, scans.csv and subjects.csv keep only what lies between the dates, while
     pipeline_sessions.csv lists all six sessions and flags the two before and after; S003's session lies between
     them and is still not converted."""
-    build_study(project, tmp_path, converter)
+    project = shared_study
+    before = set(folders(project))
     capsys.readouterr()
     assert summarize(project, '--no-plots', '--no-data') == 0
     out = capsys.readouterr().out
     assert '\nData: not written (--no-data)\nWrote Reports/summary/' in out and 'data/' not in out
-    folder = only_folder(project)
+    folder = new_folder(project, before)
     assert sorted(p.name for p in folder.iterdir()) == ['criteria.json', 'summary.txt', 'tables']
     criteria = json.loads((folder / 'criteria.json').read_text())
     assert criteria['given']['no_data'] is True and criteria['data'] == {'written': False, 'files': []}
@@ -946,18 +972,18 @@ def test_no_data_leaves_data_out_and_the_date_window_limits_the_rows(project, tm
                                                 ('S002', '1', '2017-01-01', '2017-01-01', '0')]
 
 
-def test_subject_ids_and_visit_dates_are_in_data_and_nowhere_else(project, tmp_path, converter, monkeypatch,
-                                                                  capsys):
+def test_subject_ids_and_visit_dates_are_in_data_and_nowhere_else(shared_study, monkeypatch, capsys):
     """The study's subject IDs, session labels and visit dates (YYYYMMDD and YYYY-MM-DD) are in data/, and in no
     other file of the folder (a PNG in every chunk but its compressed pixels), in no text of a plot and not on the
     console."""
     pytest.importorskip('matplotlib')
-    build_study(project, tmp_path, converter)
+    project = shared_study
+    before = set(folders(project))
     found = text_artists(monkeypatch)
     capsys.readouterr()
     assert summarize(project, '--modalities', 'all') == 0
     captured = capsys.readouterr()
-    folder = only_folder(project)
+    folder = new_folder(project, before)
     needles = {s for s, _ in SESSIONS} | {d for _, d in SESSIONS} | {f'{d[:4]}-{d[4:6]}-{d[6:]}' for _, d in SESSIONS}
     needles.add('20160415_2')
     outside = {'console': captured.out + captured.err,
@@ -987,12 +1013,13 @@ Result
 """
 
 
-def test_criteria_on_the_master_data(project, tmp_path, converter, monkeypatch, capsys):
+def test_criteria_on_the_master_data(shared_study, monkeypatch, capsys):
     """--require T1,FLAIR --min-visits 2 on the study: S001's visits of 2015 and 2016 have an acquisition of T1 and of
     FLAIR (the 2016 FLAIR is 2D, which counts), its 2018 visit lacks FLAIR, S002 has none: S001 qualifies, 402 days
     apart, and S002 has no qualifying visit. Nothing is pending on the master data, so nothing says "after review":
     not the text, the funnel, the overview or the timelines."""
-    build_study(project, tmp_path, converter)
+    project = shared_study
+    before = set(folders(project))
     found = text_artists(monkeypatch) if plots.available() else []
     capsys.readouterr()
     assert summarize(project, '--require', 'T1,FLAIR', '--min-visits', 2) == 0
@@ -1005,7 +1032,7 @@ def test_criteria_on_the_master_data(project, tmp_path, converter, monkeypatch, 
     assert out.rstrip().endswith('To publish: mri-dicom-pipeline select --publish with your select options and '
                                  '--subjects REPORT_ROOT/summary/' + out.rstrip().split('REPORT_ROOT/summary/')[1])
     assert '/data/qualifying_subjects.csv (these counts are of acquisitions: select still chooses each scan' in out
-    folder = only_folder(project)
+    folder = new_folder(project, before)
     assert [(r['step'], r['subjects']) for r in table(folder, 'funnel')] == [
         ('subjects in scope', '2'), ('with a qualifying visit', '1'), ('with 2+ qualifying visits', '1'),
         ('qualify now', '1')]
@@ -1048,17 +1075,18 @@ def test_criteria_on_the_master_data(project, tmp_path, converter, monkeypatch, 
         in out
 
 
-def test_every_count_of_the_criteria_follows_from_the_data_files(project, tmp_path, converter, capsys):
+def test_every_count_of_the_criteria_follows_from_the_data_files(shared_study, capsys):
     """The master's Result block, funnel, chain spans and qualifying gaps, rebuilt from visits.csv and subjects.csv."""
     from collections import Counter
     from datetime import date
     from mri_dicom_pipeline.describe import FOLLOW_LABELS, follow_bin
     from mri_dicom_pipeline.plots.tables import gap_rows
-    build_study(project, tmp_path, converter)
+    project = shared_study
+    before = set(folders(project))
     capsys.readouterr()
     assert summarize(project, '--require', 'T1', '--min-visits', 2, '--max-interval', '2y', '--no-plots') == 0
     out = capsys.readouterr().out
-    folder = only_folder(project)
+    folder = new_folder(project, before)
     rows = data_rows(folder)
     visits, subjects = rows['visits.csv'], rows['subjects.csv']
     status = Counter(r['status'] for r in visits)

@@ -251,7 +251,7 @@ def test_week_bounds_through_the_command(project, capsys):
             row('S2', label(start), 'selected'), row('S2', label(start + timedelta(days=41)), 'selected')]
     write_selection(project, rows)
     write_record(project, '--modalities', 'T1')
-    assert summarize(project, '--min-visits', 2, '--min-interval', '6w') == 0
+    assert summarize(project, '--min-visits', 2, '--min-interval', '6w', '--no-plots') == 0
     found = {r['subject_id']: r for r in table(only_folder(project) / 'data/subjects.csv')}
     assert found['S1']['qualifies'] == 'true' and found['S1']['chain_span_days'] == '42'
     assert found['S2']['qualifies'] == 'false' and found['S2']['reason'] == 'intervals'
@@ -265,11 +265,11 @@ def test_years_across_leap_years(project):
     write_selection(project, rows)
     write_record(project, '--modalities', 'T1')
     assert (day('20240301') - day('20230301')).days == 366 and (day('20250301') - day('20200301')).days == 1826
-    assert summarize(project, '--min-visits', 2, '--min-interval', '1y', '--max-interval', '1y') == 0
+    assert summarize(project, '--min-visits', 2, '--min-interval', '1y', '--max-interval', '1y', '--no-plots') == 0
     first = only_folder(project)
     found = {r['subject_id']: r['qualifies'] for r in table(first / 'data/subjects.csv')}
     assert found == {'L1': 'true', 'N1': 'true', 'F1': 'true', 'Y5': 'false', 'Z5': 'false'}
-    assert summarize(project, '--min-visits', 2, '--min-span', '5y') == 0
+    assert summarize(project, '--min-visits', 2, '--min-span', '5y', '--no-plots') == 0
     second = next(p for p in folders(project) if p != first)
     found = {r['subject_id']: r['qualifies'] for r in table(second / 'data/subjects.csv')}
     assert found == {'L1': 'false', 'N1': 'false', 'F1': 'false', 'Y5': 'true', 'Z5': 'true'}
@@ -282,7 +282,7 @@ def test_month_bounds(project):
     rows = [row(s, label(start + timedelta(days=d)), 'selected') for s, g in gaps.items() for d in (0, g)]
     write_selection(project, rows)
     write_record(project, '--modalities', 'T1')
-    assert summarize(project, '--min-visits', 2, '--min-interval', '9m', '--max-interval', '15m') == 0
+    assert summarize(project, '--min-visits', 2, '--min-interval', '9m', '--max-interval', '15m', '--no-plots') == 0
     found = {r['subject_id']: r['qualifies'] for r in table(only_folder(project) / 'data/subjects.csv')}
     assert found == {'A': 'true', 'B': 'false', 'C': 'true', 'D': 'false'}
 
@@ -342,7 +342,7 @@ def test_the_six_subject_study(project, capsys):
 
 def test_without_criteria_the_result_and_the_subject_list_are_left_out(project, capsys):
     six_study(project)
-    assert summarize(project) == 0
+    assert summarize(project, '--no-plots') == 0
     out = capsys.readouterr().out
     assert '\ncriteria: none (--require, --min-visits, --min-interval, --max-interval or --min-span add the chains, ' \
            'the result and the subject list)\n' in out
@@ -378,7 +378,7 @@ def test_pending_not_ready_excluded_and_outside_dates(project, capsys):
     rows += visit_rows('D', '20120101', {'T1': 'selected', 'FLAIR': 'selected'})             # outside the dates
     write_selection(project, rows)
     write_record(project, '--modalities', 'T1,FLAIR')
-    assert summarize(project, '--min-visits', 2, '--visits-from', '2015-01-01') == 0
+    assert summarize(project, '--min-visits', 2, '--visits-from', '2015-01-01', '--no-plots') == 0
     out = capsys.readouterr().out
     folder = only_folder(project)
     status = {(v['subject_id'], v['session']): v for v in table(folder / 'data/visits.csv')}
@@ -405,7 +405,7 @@ def test_pending_not_ready_excluded_and_outside_dates(project, capsys):
     assert status[('B', '20160301')]['quality_T1'] == 'unknown' and status[('B', '20160301')]['n_T1'] == '1'
     # With nothing required (select listed every modality), the scanner review is still pending.
     write_record(project)
-    assert summarize(project, '--min-visits', 1) == 0
+    assert summarize(project, '--min-visits', 1, '--no-plots') == 0
     latest = max(folders(project))
     status = {(v['subject_id'], v['session']): v['status'] for v in table(latest / 'data/visits.csv')}
     assert status[('C', '20160501')] == 'pending' and status[('A', '20180112')] == 'qualifying'
@@ -421,13 +421,13 @@ def test_a_modality_select_did_not_list_is_refused(project, capsys):
     (project / 'Selected' / selection.RUN_RECORD).unlink()
     assert summarize(project, '--require', 'FLAIR,T1') == 2
     assert 'select did not list FLAIR' in capsys.readouterr().err and not folders(project)
-    assert summarize(project, '--require', 't1') == 0
+    assert summarize(project, '--require', 't1', '--no-plots') == 0
 
 
 def test_selection_csv_without_a_run_record(project, capsys):
     """A selection.csv from 0.8.0: warned, nothing required by default, the file's time."""
     write_selection(project, [row('S1', '20160101', 'no_eligible_candidate'), row('S1', '20170101', 'missing')])
-    assert summarize(project, '--min-visits', 2) == 0
+    assert summarize(project, '--min-visits', 2, '--no-plots') == 0
     out = capsys.readouterr().out
     assert out.startswith('WARNING: no run record (selection_run.json)')
     assert 'selection.csv: file time ' in out and 'select: options unknown (no run record)' in out
@@ -443,7 +443,7 @@ def test_a_record_that_does_not_match_is_ignored(project, capsys):
     six_study(project)
     with (project / 'Selected/selection.csv').open('ab') as f:
         f.write(b'\r\n')  # one more byte, the same rows
-    assert summarize(project, *SIX_ARGS) == 0
+    assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     out = capsys.readouterr().out
     assert out.startswith('WARNING: the run record does not match selection.csv (its SHA-256 differs)')
     assert 'select: options unknown (no run record)' in out and 'no modality required' in out
@@ -455,7 +455,7 @@ def test_a_record_that_does_not_match_is_ignored(project, capsys):
 def test_an_unreadable_record_is_ignored(project, capsys):
     six_study(project)
     (project / 'Selected' / selection.RUN_RECORD).write_text('{not json')
-    assert summarize(project, *SIX_ARGS) == 0
+    assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     assert capsys.readouterr().out.startswith('WARNING: the run record (selection_run.json) cannot be read')
 
 
@@ -523,12 +523,12 @@ def test_bad_options_are_refused(project, capsys, args, message):
 def test_a_summary_root_outside_the_select_folder(project, tmp_path, capsys):
     six_study(project)
     shared = tmp_path / 'shared summaries'
-    assert summarize(project, *SIX_ARGS, '--summary-root', shared) == 0
+    assert summarize(project, *SIX_ARGS, '--summary-root', shared, '--no-plots') == 0
     out = capsys.readouterr().out
     assert re.search(r'\nWrote \d{8}_\d{6}/ in the --summary-root folder\.\n', out)
     assert '--subjects SUMMARY_ROOT/' in out and str(tmp_path) not in out
     assert len(list(shared.iterdir())) == 1 and not (project / 'Selected/summary').exists()
-    assert summarize(project, '--summary-root', project / 'Selected/summary') == 0
+    assert summarize(project, '--summary-root', project / 'Selected/summary', '--no-plots') == 0
     assert len(folders(project)) == 1
 
 
@@ -536,12 +536,12 @@ def test_a_summary_root_outside_the_select_folder(project, tmp_path, capsys):
 
 def test_session_scope_and_a_stopped_select_are_warned(project, capsys):
     six_study(project, '--session', 'S100/20150301', '--session', 'S101/20150407')
-    assert summarize(project, *SIX_ARGS) == 0
+    assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     assert 'WARNING: select was limited to 2 sessions (--session)' in capsys.readouterr().out
     rows = six_rows()
     write_selection(project, rows)
     write_record(project, '--modalities', 'T1', complete=False)
-    assert summarize(project, *SIX_ARGS) == 0
+    assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     assert 'WARNING: select was stopped before it finished' in capsys.readouterr().out
 
 
@@ -561,16 +561,16 @@ def test_later_prepare_or_convert_work_is_warned(project, capsys):
     later, earlier = (stamp + timedelta(hours=1)).strftime('%Y%m%d_%H%M%S'), \
         (stamp - timedelta(days=1)).strftime('%Y%m%d_%H%M%S')
     (project / 'Reports').mkdir()
-    assert summarize(project, *SIX_ARGS) == 0
+    assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     out = capsys.readouterr().out
     assert 'since select: prepare and convert not checked (no run history); overrides file unchanged' in out
     history(project, (later + '_aaaaaaaa', 'convert', 0), (earlier + '_bbbbbbbb', 'prepare', 5),
             (later + '_cccccccc', 'select', 9))
-    assert summarize(project, *SIX_ARGS) == 0
+    assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     out = capsys.readouterr().out
     assert 'WARNING' not in out and 'since select: no prepare or convert work; overrides file unchanged' in out
     history(project, (later + '_aaaaaaaa', 'convert', 3), (later + '_dddddddd', 'prepare', 1))
-    assert summarize(project, *SIX_ARGS) == 0
+    assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     out = capsys.readouterr().out
     assert out.startswith('WARNING: prepare or convert did work after this select (2 runs in the run history)')
     assert 'since select: 2 prepare or convert runs did work' in out
@@ -592,7 +592,7 @@ def test_a_changed_overrides_file_is_warned(project, tmp_path, capsys):
         overrides.unlink(missing_ok=True)
         if after is not None:
             overrides.write_text(after)
-        assert summarize(project, *SIX_ARGS) == 0
+        assert summarize(project, *SIX_ARGS, '--no-plots') == 0
         out = capsys.readouterr().out
         if before == after:
             assert 'overrides file unchanged' in out and 'WARNING' not in out, (before, after)
@@ -603,7 +603,7 @@ def test_a_changed_overrides_file_is_warned(project, tmp_path, capsys):
     outside = tmp_path / 'decisions_elsewhere.csv'
     outside.write_text(header)
     six_study(project, '--overrides', outside)
-    assert summarize(project, *SIX_ARGS) == 0
+    assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     assert 'overrides file not checked (outside the project)' in capsys.readouterr().out
 
 
@@ -666,7 +666,7 @@ def test_a_selection_csv_replaced_while_it_is_read_stops_the_run(project, monkey
 
 def test_the_subject_list_takes_selects_subject_column(project, capsys):
     six_study(project, '--subject-column', 'ID')
-    assert summarize(project, *SIX_ARGS) == 0
+    assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     path = only_folder(project) / 'data/qualifying_subjects.csv'
     assert path.read_text(encoding='utf-8').splitlines()[0] == 'ID'
     assert selection.load_subjects(path, 'ID') == {'S100', 'S104'}
@@ -675,12 +675,12 @@ def test_the_subject_list_takes_selects_subject_column(project, capsys):
 
 def test_nobody_qualifying_has_nothing_to_publish(project, capsys):
     six_study(project)
-    assert summarize(project, '--min-visits', 4) == 0
+    assert summarize(project, '--min-visits', 4, '--no-plots') == 0
     out = capsys.readouterr().out
     assert out.rstrip().endswith('Nothing to publish: no subject qualifies now.') and 'To publish' not in out
     path = only_folder(project) / 'data/qualifying_subjects.csv'
     assert path.read_text(encoding='utf-8').splitlines() == ['subject_id']
-    assert summarize(project, *SIX_ARGS, '--no-data') == 0
+    assert summarize(project, *SIX_ARGS, '--no-data', '--no-plots') == 0
     out = capsys.readouterr().out
     assert out.rstrip().endswith('Nothing to publish from this run: --no-data left out '
                                  'data/qualifying_subjects.csv.')
@@ -697,7 +697,7 @@ def test_the_publish_command_repeats_every_option_that_affects_a_decision(projec
     six_study(project, '--profile', profile, '--overrides', decisions, '--subject-column', 'ID', '--bids',
               '--field-strength', '1.5,3', '--manufacturer', 'ge', '--isotropic', '--no-fallback',
               '--min-directions', 30)
-    assert summarize(project, *SIX_ARGS) == 0
+    assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     out = capsys.readouterr().out
     command = out.rstrip().splitlines()[-1]
     assert command.startswith('To publish: mri-dicom-pipeline select --publish --output-root NEW_ROOT --bids '
@@ -716,12 +716,12 @@ def test_the_publish_command_repeats_every_option_that_affects_a_decision(projec
     (elsewhere / 't1.json').write_text(profile.read_text())
     (elsewhere / 'decisions.csv').write_text(decisions.read_text())
     six_study(project, '--profile', elsewhere / 't1.json', '--overrides', elsewhere / 'decisions.csv')
-    assert summarize(project, *SIX_ARGS) == 0
+    assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     command = capsys.readouterr().out.rstrip().splitlines()[-1]
     assert '--profile PROFILE_FILE --overrides OVERRIDES_FILE --modalities T1 ' in command
     assert str(tmp_path) not in command and '--bids' not in command and '--subject-column' not in command
     six_study(project, '--overrides', project / 'selection_overrides.csv')
-    assert summarize(project, *SIX_ARGS) == 0
+    assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     assert '--overrides' not in capsys.readouterr().out
 
 
@@ -1031,7 +1031,7 @@ def test_the_scan_sets_of_a_select_folder_with_and_without_swi(project, capsys):
     alone = [r for r in rows if r['role'] == 'T1']
     write_selection(project, alone)
     write_record(project, '--modalities', 'T1', n_rows=len(alone))
-    assert summarize(project) == 0
+    assert summarize(project, '--no-plots') == 0
     out = capsys.readouterr().out
     assert '\n3D T1 at one visit, 1 of 2 subjects (50%), 2 visits\n' in out
     assert '\n3D T1 + FLAIR at one visit: skipped (select did not list FLAIR)\n' in out
@@ -1283,7 +1283,7 @@ def test_select_then_summarize_then_publish_the_qualifying_subjects(project, tmp
     assert sorted(p.name for p in (explore / 'Subjects').iterdir()) == ['S001']
     assert tree_digest(explore / 'summary') == summary_files
     # Nobody qualifying.
-    assert summarize(project, '--min-visits', 2, '--min-interval', '1y', output=explore) == 0
+    assert summarize(project, '--min-visits', 2, '--min-interval', '1y', '--no-plots', output=explore) == 0
     assert 'Nothing to publish: no subject qualifies now.' in capsys.readouterr().out
     # A BIDS root made by a reports-only select --bids, then published into with the subject list.
     bids_root = tmp_path / 'BIDS'
