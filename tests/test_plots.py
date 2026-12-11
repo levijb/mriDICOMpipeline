@@ -29,13 +29,23 @@ def visit(subject, day, modalities, scanner='GE 3 T', quality='3D <=1.0 mm', acq
 
 
 def test_quality_bins_and_their_limits():
+    """The largest native side bins a 3D scan; each limit is inclusive, within the tolerance. 0.14.0 adds 3D <=1.5 mm
+    between <=1.3 and coarser, so 1.31 mm, coarser before, is <=1.5 mm."""
     q = describe.quality_bin
+    assert describe.QUALITY_BINS == ('3D <=1.0 mm', '3D <=1.3 mm', '3D <=1.5 mm', '3D coarser', '2D', 'unknown')
+    assert describe.QUALITY_LIMITS_MM == (1.0, 1.3, 1.5)
     assert q('3D', 1.0) == q('3D', 1.0000005) == q('3D', 0.5) == '3D <=1.0 mm'
     assert q('3D', 1.00001) == q('3D', 1.3) == q('3D', 1.3000005) == '3D <=1.3 mm'
-    assert q('3D', 1.31) == q('3D', 6.0) == '3D coarser'
-    assert q('2D', 0.5) == q('2D', 9.0) == q('2D', None) == '2D'
+    assert q('3D', 1.30001) == q('3D', 1.31) == q('3D', 1.4) == q('3D', 1.5) == q('3D', 1.5000005) == '3D <=1.5 mm'
+    assert q('3D', 1.50001) == q('3D', 1.51) == q('3D', 6.0) == '3D coarser'
+    assert q('3D', describe.largest_side('0.94x0.94x1.40')) == '3D <=1.5 mm'
+    assert q('3D', describe.largest_side('1.12x1.12x1.50')) == '3D <=1.5 mm'
+    assert q('3D', describe.largest_side('0.94x0.94x1.60')) == '3D coarser'
+    assert q('2D', 0.5) == q('2D', 1.4) == q('2D', 9.0) == q('2D', None) == '2D'
     assert q(None, 1.0) == q('', 1.0) == q('3D', None) == 'unknown'
     assert describe.best_quality(['2D', 'unknown', '3D coarser']) == '3D coarser'
+    assert describe.best_quality(['3D coarser', '3D <=1.5 mm', '2D']) == '3D <=1.5 mm'
+    assert describe.best_quality(['3D <=1.5 mm', '3D <=1.3 mm']) == '3D <=1.3 mm'
     assert describe.best_quality([]) == 'unknown'
     assert describe.largest_side('0.94x0.94x1.20') == 1.2 and describe.largest_side('') is None
     assert describe.largest_side('1x1') is None
@@ -734,6 +744,63 @@ def real_scale_study(seed=12, subjects=130):
                                scanner=rng.choice(['GE 3 T', 'SIEMENS 3 T', 'GE 1.5 T', 'PHILIPS 3 T'])))
             day += rng.randint(30, 700)
     return visits
+
+
+def quality_study(seed=21):
+    """real_scale_study's visits with a size bin drawn for each 3D acquisition, so every quality bin fills (0.14.0)."""
+    rng = random.Random(seed)
+    sizes = {'3D': ['3D <=1.0 mm', '3D <=1.3 mm', '3D <=1.5 mm', '3D coarser'], '2D': ['2D'], '': ['unknown']}
+    visits = real_scale_study()
+    for v in visits:
+        for found in v['modalities'].values():
+            for u in found:
+                u['quality'] = rng.choice(sizes[u['acq']])
+    return visits
+
+
+def contrast_ratio(a, b):
+    """WCAG contrast of two hex colours."""
+    def luminance(color):
+        c = [int(color[k:k + 2], 16) / 255 for k in (1, 3, 5)]
+        c = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    high, low = sorted((luminance(a), luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_the_scan_quality_plot_shows_the_six_bins_at_the_real_scale():
+    """0.14.0: scan_quality at the real study's scale (about 1,000 visits) with every bin filled. A segment per
+    nonzero row, in QUALITY_BINS order and in its bin's colour: the blue ramp from dark to light for the four 3D bins,
+    3D <=1.5 mm in step 350 between <=1.3 (450) and coarser (250). The legend names the six bins in order, each beside
+    a key of its colour. Each share label wears its bin's text colour: ink on the new bin, at 6:1 or more; no text
+    overlaps another or leaves the figure."""
+    pytest.importorskip('matplotlib')
+    from matplotlib.colors import to_hex
+    from matplotlib.patches import Rectangle
+    from mri_dicom_pipeline.plots import style
+    assert [style.QUALITY_COLORS[b] for b in describe.QUALITY_BINS] == [
+        '#0f4a96', '#257de0', '#519ced', '#84b9f3', '#c9c9c9', '#ececec']
+    assert style.QUALITY_TEXT['3D <=1.5 mm'] == style.INK
+    assert contrast_ratio(style.QUALITY_TEXT['3D <=1.5 mm'], style.QUALITY_COLORS['3D <=1.5 mm']) >= 6
+    assert all(contrast_ratio(style.QUALITY_TEXT[b], style.QUALITY_COLORS[b]) >= 4 for b in describe.QUALITY_BINS)
+    visits = quality_study()
+    assert 800 < len(visits) < 1300
+    plot = tables.quality(visits, ['T1', 'T2', 'FLAIR', 'DWI', 'SWI', 'QSM'], ['included: All data'], 'scope')
+    assert [r['bin'] for r in plot.rows] == list(describe.QUALITY_BINS) * 6
+    assert all(r['visits'] >= 10 for r in plot.rows if r['modality'] == 'T1')  # every bin of T1 filled
+    fig = drawn(plot)
+    shown = [r for r in plot.rows if r['percent']]
+    segments = bars(fig)
+    assert [round(b.get_width(), 6) for b in segments] == [r['percent'] for r in shown]
+    assert [to_hex(b.get_facecolor()) for b in segments] == [style.QUALITY_COLORS[r['bin']] for r in shown]
+    assert [t.get_text() for t in fig.texts if t.get_text() in describe.QUALITY_BINS] == list(describe.QUALITY_BINS)
+    keys = [to_hex(p.get_facecolor()) for p in fig.patches if isinstance(p, Rectangle)]
+    assert keys == [style.QUALITY_COLORS[b] for b in describe.QUALITY_BINS]
+    labelled = [r for r in shown if r['percent'] >= 7]
+    labels = [t for ax in fig.axes for t in ax.texts if t.get_text().endswith('%')]
+    assert [to_hex(t.get_color()) for t in labels] == [style.QUALITY_TEXT[r['bin']] for r in labelled]
+    assert sum(r['bin'] == '3D <=1.5 mm' for r in labelled) >= 3
+    assert_texts_clear(fig, plot.name)
 
 
 def test_changed_plot_texts_never_overlap():

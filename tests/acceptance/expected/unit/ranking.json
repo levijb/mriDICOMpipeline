@@ -40,7 +40,37 @@
      1.31
     ],
     "gap": 0.0,
-    "tier": "any"
+    "tier": "3d_ir_gre",
+    "outcome_if_winner": "selected",
+    "work": "rules revision 6 (0.14.0): slices up to 1.5 mm; 'any' under revision 5's 1.3 mm"
+   },
+   {
+    "id": "T03A",
+    "role": "T1",
+    "family": "T1_3D_IRGRE",
+    "native": [
+     0.94,
+     0.94,
+     1.4
+    ],
+    "gap": 0.0,
+    "tier": "3d_ir_gre",
+    "outcome_if_winner": "selected",
+    "work": "rules revision 6: the most common slice-limited real T1, in-plane under 1.3 and a 1.4 mm slice"
+   },
+   {
+    "id": "T03B",
+    "role": "T1",
+    "family": "T1_3D_IRGRE",
+    "native": [
+     1.0,
+     1.0,
+     1.51
+    ],
+    "gap": 0.0,
+    "tier": "any",
+    "outcome_if_winner": "selected_fallback",
+    "work": "slice 1.51 > 1.5 (rules revision 6)"
    },
    {
     "id": "T04",
@@ -64,8 +94,21 @@
      1.5
     ],
     "gap": 0.0,
+    "tier": "3d_gre",
+    "work": "rules revision 6 (0.14.0): a 1.5 mm slice is at the limit, which is inclusive; 'any' under revision 5"
+   },
+   {
+    "id": "T05B",
+    "role": "T1",
+    "family": "T1_3D_GRE",
+    "native": [
+     1.0,
+     1.0,
+     1.51
+    ],
+    "gap": 0.0,
     "tier": "any",
-    "work": "10.1 case 18: a coarse 3D T1 lands in 'any'"
+    "work": "10.1 case 18: a coarse 3D T1 lands in 'any' (past 1.5 mm since rules revision 6)"
    },
    {
     "id": "T06",
@@ -114,6 +157,47 @@
     ],
     "gap": 0.0,
     "tier": "3d"
+   },
+   {
+    "id": "T09A",
+    "role": "T1_POST",
+    "family": "T1_3D_IRGRE",
+    "native": [
+     0.94,
+     0.94,
+     1.4
+    ],
+    "gap": 0.0,
+    "tier": "3d",
+    "outcome_if_winner": "selected",
+    "work": "rules revision 6: T1_POST's 3d tier takes slices up to 1.5 mm, as T1's 3D tiers do"
+   },
+   {
+    "id": "T09B",
+    "role": "T1_POST",
+    "family": "T1_3D_GRE",
+    "native": [
+     1.0,
+     1.0,
+     1.5
+    ],
+    "gap": 0.0,
+    "tier": "3d",
+    "work": "at the new slice limit (inclusive)"
+   },
+   {
+    "id": "T09C",
+    "role": "T1_POST",
+    "family": "T1_3D_IRGRE",
+    "native": [
+     1.0,
+     1.0,
+     1.51
+    ],
+    "gap": 0.0,
+    "tier": "any",
+    "outcome_if_winner": "selected_fallback",
+    "work": "slice 1.51 > 1.5 (rules revision 6)"
    },
    {
     "id": "T10",

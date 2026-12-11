@@ -19,8 +19,9 @@ from .identity import KEPT_ROLES, LABEL_FAMILIES, close, family_role, native_sam
 # a duplicate tie is selected when the copies hold the same image (duplicate_policy lower_series). 5: fewer review
 # choices on real data (2026-12-05): rule 5 times against acquired series only, with usable series numbers, and by
 # time alone behind a gap and a naming condition; label and family pairs that agree; label-scoped fallback
-# families; MPRAGE TR 3000 ms.
-RULES_REVISION = 5
+# families; MPRAGE TR 3000 ms. 6: 3D T1 slices up to 1.5 mm (2026-12-11): the T1 tiers 3d_ir_gre and 3d_gre and the
+# T1_POST tier 3d take slices up to 1.5 mm, as FLAIR's and T2's 3D tiers do; their in-plane limit stays 1.3 mm.
+RULES_REVISION = 6
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
 REPORT_ROLES = ("LOCALIZER", "T1", "T1_POST", "T2", "FLAIR", "DWI", "ADC", "EADC", "SWI", "SWI_MINIP", "QSM", "GRE",
@@ -58,14 +59,14 @@ DEFAULT_PROFILE = {
         "LOCALIZER": {"reduce": False}, "MRA": {"reduce": False}, "MRV": {"reduce": False},
         "PERFUSION": {"reduce": False}, "ADC": {}, "EADC": {}, "SWI_MINIP": {},
         "T1": dict(_STRUCTURAL, tiers=[
-            {"name": "3d_ir_gre", "families": ["T1_3D_IRGRE"], "max_in_plane_mm": 1.3, "max_slice_mm": 1.3},
-            {"name": "3d_gre", "families": ["T1_3D_GRE"], "max_in_plane_mm": 1.3, "max_slice_mm": 1.3, "fallback": True},
+            {"name": "3d_ir_gre", "families": ["T1_3D_IRGRE"], "max_in_plane_mm": 1.3, "max_slice_mm": 1.5},
+            {"name": "3d_gre", "families": ["T1_3D_GRE"], "max_in_plane_mm": 1.3, "max_slice_mm": 1.5, "fallback": True},
             {"name": "2d", "families": ["T1_2D_SE", "T1_2D_IR"], "max_in_plane_mm": 1.3, "max_slice_mm": 6.0,
              "orientation": AXES, "fallback": True},
             {"name": "any", "families": ["T1_3D_IRGRE", "T1_3D_GRE", "T1_2D_SE", "T1_2D_IR", "T1_3D_TSE", "T1_2D_GRE"],
              "orientation": AXES, "fallback": True}]),
         "T1_POST": dict(_STRUCTURAL, contrast="post", tiers=[
-            {"name": "3d", "families": ["T1_3D_IRGRE", "T1_3D_GRE"], "max_in_plane_mm": 1.3, "max_slice_mm": 1.3},
+            {"name": "3d", "families": ["T1_3D_IRGRE", "T1_3D_GRE"], "max_in_plane_mm": 1.3, "max_slice_mm": 1.5},
             {"name": "2d", "families": ["T1_2D_SE", "T1_2D_IR"], "max_in_plane_mm": 1.3, "max_slice_mm": 6.0,
              "orientation": AXES, "fallback": True},
             {"name": "any", "families": ["T1_3D_IRGRE", "T1_3D_GRE", "T1_2D_SE", "T1_2D_IR", "T1_3D_TSE", "T1_2D_GRE"],

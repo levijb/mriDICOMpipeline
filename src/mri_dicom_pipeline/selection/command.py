@@ -48,8 +48,9 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # into summarize: it reads select's reports as cohort did and writes summary/ beside them, which .bidsignore lists;
 # and 0.12.1, which draws a copy of summarize's timelines into its data/ folder, labelled with the subject IDs; and
 # 0.13.0, which changes only how summarize's plots look and adds a timeline per scan set, and 0.13.1, which
-# marks only the main window in the measure plots.
-SELECTION_RELEASE = "0.6.0"
+# marks only the main window in the measure plots. 0.14.0: rules revision 6 (3D T1 slices up to 1.5 mm), so every
+# visit is republished once.
+SELECTION_RELEASE = "0.14.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",

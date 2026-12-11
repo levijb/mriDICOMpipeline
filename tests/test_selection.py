@@ -111,6 +111,16 @@ def digest(root, skip=()):
 
 
 RECORD = (selection.RUN_RECORD,)
+# The files a republish rewrites when no decision changes: the reports, the manifests and the receipts (and the run
+# record, RECORD). 0.14.0 (rules revision 6) republishes once every visit that 0.6.0 to 0.13.1 published; every
+# image, sidecar, gradient file and BIDS dataset file keeps its bytes.
+REPUBLISHED = ('selection.csv', 'selection_volumes.csv', 'selection.json', '.selection.json',
+               '.pipeline_complete.json', '.inventory.json')
+
+
+def kept(found):
+    """A digest without the files a republish rewrites."""
+    return {p: h for p, h in found.items() if p.rsplit('/', 1)[-1] not in REPUBLISHED}
 
 
 def test_select_reports_and_publishes_one_acquisition_per_folder(project, tmp_path, converter):
@@ -742,7 +752,7 @@ def test_select_writes_a_run_record_that_nothing_reads(project, tmp_path, conver
     assert record['selection_csv'] == {'file': 'selection.csv', 'rows': 2,
                                        'sha256': hashlib.sha256((out / 'selection.csv').read_bytes()).hexdigest()}
     assert (record['format'], record['kind'], record['package_version'], record['selector_version']) == \
-        (1, 'select_run', __version__, '0.6.0+rules5')
+        (1, 'select_run', __version__, '0.14.0+rules6')
     assert (record['complete'], record['publish'], record['layout']) == (True, True, 'selected')
     assert record['scope'] == {'modalities': ['FLAIR', 'T1'], 'sessions': None,
                                'subjects': {'file': 'lists/ids.csv', 'in_project': True, 'ids': 1}}
@@ -847,10 +857,11 @@ def test_selector_version_does_not_follow_the_package_version():
     into summarize and lists summary/ in .bidsignore, a dataset file, no decision, report or receipt. 0.12.1 draws a
     copy of summarize's timelines into its data/ folder, labelled with the subject IDs, and keeps it too, and so does
     0.13.0, which changes only how summarize's plots look and adds a timeline per scan set, and 0.13.1, which
-    marks only the main window in the measure plots."""
-    assert __version__ == '0.13.1'
-    assert selection.SELECTION_RELEASE == '0.6.0'
-    assert selection.SELECTOR_VERSION == '0.6.0+rules5'
+    marks only the main window in the measure plots. 0.14.0 brings rules revision 6 (3D T1 slices up to 1.5 mm), so
+    it is 0.14.0+rules6, and every visit is republished once."""
+    assert __version__ == '0.14.0'
+    assert selection.SELECTION_RELEASE == '0.14.0'
+    assert selection.SELECTOR_VERSION == '0.14.0+rules6'
 
 
 def old_release(tmp_path, commit, release):
@@ -888,8 +899,8 @@ def run_release(env, tmp_path, phase, project, *extra):
 
 def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(project, tmp_path, converter,
                                                                           monkeypatch, capsys):
-    """After the 0.3.0 release prepared, converted and published (both layouts), 0.6.0 hashes no ZIP and converts
-    no session. Its manifests name 0.6.0+rules5, so each visit is republished once: every image, sidecar, gradient
+    """After the 0.3.0 release prepared, converted and published (both layouts), 0.14.0 hashes no ZIP and converts
+    no session. Its manifests name 0.14.0+rules6, so each visit is republished once: every image, sidecar, gradient
     file and BIDS dataset file keeps its bytes (apart from .bidsignore, which gains two lines in 0.9.0), and the T1
     reslice that 0.3.0 copied into T1/ is gone. The next run reports every visit unchanged; only the run record
     (0.9.0) is rewritten."""
@@ -912,7 +923,7 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
     monkeypatch.setattr(fsutil, 'sha256', lambda *args, **kwargs: hashed.append(args[0]) or original(*args, **kwargs))
     assert call(project, 'prepare') == 0
     assert hashed == []
-    monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.6.0 converted a session again'))
+    monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.14.0 converted a session'))
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
     log_path = project / 'Reports/pipeline.log'
     seen = len(log_path.read_text(encoding='utf-8'))
@@ -930,7 +941,7 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
         now = {p: h for p, h in republished[root].items() if p.rsplit('/', 1)[-1] not in rewritten}
         assert now == kept
     manifest = json.loads((project / 'Selected/Subjects/S001/20260725/selection.json').read_text())
-    assert manifest['selector_version'] == '0.6.0+rules5'
+    assert manifest['selector_version'] == '0.14.0+rules6'
     seen = len(log_path.read_text(encoding='utf-8'))
     for layout in ((), ('--bids',)):
         assert select(project, tmp_path, *layout, '--publish') == 0
@@ -943,7 +954,8 @@ def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(pro
                                                                             monkeypatch, capsys):
     """0.7.0 left two copies of prepared sessions in Uploads/, cached as duplicates: the same archive, and the same
     objects in another archive. 0.8.0 sets both aside in DUPLICATES/ from its cache, reading no ZIP, and converts
-    and republishes nothing: SELECTOR_VERSION is unchanged."""
+    nothing. 0.8.0 to 0.13.1 republished nothing (SELECTOR_VERSION 0.6.0+rules5); 0.14.0 (0.14.0+rules6) republishes
+    each visit once with the same images, and then nothing."""
     env = old_release(tmp_path, RELEASE_0_7_0, '0.7.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -979,16 +991,22 @@ def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(pro
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
     seen = len(log_path.read_text(encoding='utf-8'))
     assert select(project, tmp_path, '--publish') == 0
+    assert 'published=2 unchanged=0 ' in log_path.read_text(encoding='utf-8')[seen:]
+    republished = digest(project / 'Selected', RECORD)
+    assert set(republished) == set(published) and kept(republished) == kept(published) and republished != published
+    seen = len(log_path.read_text(encoding='utf-8'))
+    assert select(project, tmp_path, '--publish') == 0
     assert 'published=0 unchanged=2 ' in log_path.read_text(encoding='utf-8')[seen:]
-    assert digest(project / 'Selected', RECORD) == published
+    assert digest(project / 'Selected', RECORD) == republished
 
 
 def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(project, tmp_path, converter,
                                                                         monkeypatch, capsys):
     """After 0.8.0 prepared, converted and published (both layouts), summarize --output-root (cohort in 0.9.0 to
     0.11.0) reads the selection.csv that 0.8.0 wrote, warning that it has no run record and requiring nothing. The
-    new release then hashes and extracts no ZIP, converts nothing and republishes nothing: each root keeps every file,
-    apart from the new run record and the three lines .bidsignore gains (selection_run.json, cohort/ and summary/)."""
+    new release then hashes and extracts no ZIP and converts nothing, and republishes each visit once (0.14.0+rules6):
+    each root keeps every image, sidecar and dataset file, apart from the new run record and the three lines
+    .bidsignore gains (selection_run.json, cohort/ and summary/). The next run republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_8_0, '0.8.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -1015,10 +1033,16 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
     seen = len(log_path.read_text(encoding='utf-8'))
     for layout in ((), ('--bids',)):
         assert select(project, tmp_path, *layout, '--publish') == 0
-    assert log_path.read_text(encoding='utf-8')[seen:].count('published=0 unchanged=2 ') == 2
+    assert log_path.read_text(encoding='utf-8')[seen:].count('published=2 unchanged=0 ') == 2
     now = {root: {p: h for p, h in digest(project / root, RECORD + ('.bidsignore',)).items()
                   if not p.startswith('summary/')} for root in ('Selected', 'BIDS')}
-    assert now == {root: {p: h for p, h in found.items() if p != '.bidsignore'} for root, found in published.items()}
+    before = {root: {p: h for p, h in found.items() if p != '.bidsignore'} for root, found in published.items()}
+    assert {root: set(found) for root, found in now.items()} == {root: set(found) for root, found in before.items()}
+    assert {root: kept(found) for root, found in now.items()} == {root: kept(found) for root, found in before.items()}
+    seen = len(log_path.read_text(encoding='utf-8'))
+    for layout in ((), ('--bids',)):
+        assert select(project, tmp_path, *layout, '--publish') == 0
+    assert log_path.read_text(encoding='utf-8')[seen:].count('published=0 unchanged=2 ') == 2
     assert all((project / root / selection.RUN_RECORD).is_file() for root in ('Selected', 'BIDS'))
     lines = set((project / 'BIDS/.bidsignore').read_text(encoding='utf-8').splitlines())
     assert {'selection_run.json', 'cohort/', 'summary/'} <= lines
@@ -1032,10 +1056,12 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
 
 
 def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeypatch, capsys):
-    """After 0.9.0 prepared, converted and published (both layouts), 0.10.0 hashes and extracts no ZIP, converts
-    nothing and republishes nothing; summarize reads every visit from 0.9.0's header cache, opening no DICOM file;
-    summarize --output-root reads 0.9.0's selection.csv and run record with no warning, and writes its plots. Of the
-    published files, only .bidsignore changes: it gains summary/ (0.12.0)."""
+    """After 0.9.0 prepared, converted and published (both layouts), 0.10.0 hashes and extracts no ZIP and converts
+    nothing; summarize reads every visit from 0.9.0's header cache, opening no DICOM file; summarize --output-root
+    reads 0.9.0's selection.csv and run record with no warning, and writes its plots. 0.10.0 to 0.13.1 republished
+    nothing; 0.14.0 (0.14.0+rules6) republishes each visit once, still from the header cache, and of the published
+    files only the reports, manifests and receipts change, and .bidsignore, which gains summary/ (0.12.0). The next
+    run republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_9_0, '0.9.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -1070,11 +1096,17 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
     for layout in (('--bids',), ()):
         assert select(project, tmp_path, *layout, '--publish') == 0
     log = log_path.read_text(encoding='utf-8')[seen:]
-    assert log.count('evaluated=2 cached=2 ') == 2 and log.count('published=0 unchanged=2 ') == 2
+    assert log.count('evaluated=2 cached=2 ') == 2 and log.count('published=2 unchanged=0 ') == 2
     now = {root: {p: h for p, h in digest(project / root, RECORD).items() if not p.startswith('summary/')}
            for root in ('Selected', 'BIDS')}
-    assert {p: h for p, h in now['BIDS'].items() if p != '.bidsignore'} == {
-        p: h for p, h in published['BIDS'].items() if p != '.bidsignore'}
-    assert now['Selected'] == published['Selected']
+    assert {root: set(found) for root, found in now.items()} == {root: set(found) for root, found in published.items()}
+    assert {p: h for p, h in kept(now['BIDS']).items() if p != '.bidsignore'} == {
+        p: h for p, h in kept(published['BIDS']).items() if p != '.bidsignore'}
+    assert kept(now['Selected']) == kept(published['Selected'])
+    seen = len(log_path.read_text(encoding='utf-8'))
+    for layout in (('--bids',), ()):
+        assert select(project, tmp_path, *layout, '--publish') == 0
+    log = log_path.read_text(encoding='utf-8')[seen:]
+    assert log.count('evaluated=2 cached=2 ') == 2 and log.count('published=0 unchanged=2 ') == 2
     lines = (project / 'BIDS/.bidsignore').read_text(encoding='utf-8').splitlines()
     assert 'summary/' in lines and lines.index('summary/') == lines.index('cohort/') + 1

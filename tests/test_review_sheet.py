@@ -750,4 +750,4 @@ def test_review_leaves_every_published_visit_unchanged(project, tmp_path, conver
     assert 'unchanged=1' in capsys.readouterr().out
     assert digest(project / 'Selected/Subjects') == published
     receipt = json.loads((project / 'Selected/Subjects/S001/20260725/.pipeline_complete.json').read_text())
-    assert receipt['provenance']['selector_version'] == '0.6.0+rules5' != __version__
+    assert receipt['provenance']['selector_version'] == '0.14.0+rules6' != __version__

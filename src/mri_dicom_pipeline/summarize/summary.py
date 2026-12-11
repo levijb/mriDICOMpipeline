@@ -133,7 +133,7 @@ def _modality(m, facts, n_visits, chosen=False, has_family=True):
     shown[0] = f"{units_text(total, m, chosen)}: {shown[0]}"  # the total stays with the first family
     protocols = _wrapped("protocols", shown) if has_family else [line("protocols", "no family column in selection.csv")]
     return ["", f"{m}, {plural(n, 'visit')}{share}",
-            line("quality", bins_text(facts["quality"], QUALITY_BINS)),
+            *_wrapped("quality", bins_items(facts["quality"], QUALITY_BINS)),
             *_wrapped("field strength", ranked_items(facts["field"])),
             *_wrapped("manufacturer", ranked_items(facts["maker"])),
             *protocols]
