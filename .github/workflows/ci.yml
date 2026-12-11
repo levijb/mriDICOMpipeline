@@ -32,27 +32,6 @@ jobs:
       - run: python -m pytest -n auto --dist loadfile --cov --cov-branch --cov-report= -rs --no-fold-skipped --durations=50
       - run: python -m coverage report
 
-  test-serial:
-    # Temporary, for the test-speed comparison: the suite serially, as the test job ran it before.
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ['3.11', '3.12', '3.13', '3.14', '3.15']
-    env:
-      HYPOTHESIS_PROFILE: ci
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python -m pip install -e ".[test,acceptance,plots]"
-      - run: python -m coverage run --branch -m pytest -rs --no-fold-skipped --durations=50
-      - run: python -m coverage report
-
   no-plots:
     # summarize, on the master data and a select folder, without matplotlib: it writes its text and tables, says
     # "plots skipped", and exits 0.
