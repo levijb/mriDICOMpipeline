@@ -142,7 +142,8 @@ def six_study(project, *select_args):
 
 
 # The cohort command's summary of 0.9.0-0.11.0, now summarize's: its counts are the same, its Chosen T1 scans block is
-# the T1 block (3D 13 is the quality bins' 3D; <=1.0 mm 11 and <=1.3 mm 2), and its Subjects block the Visits block.
+# the T1 block (3D 13 is the quality bins' 3D; <=1.0 mm 11 and <=1.3 mm 2; 0.14.0 adds <=1.5 mm, 0), and its Subjects
+# block the Visits block.
 SIX_SUMMARY = """\
 mri-dicom-pipeline summarize {version}
 included: select's choices: the scans select chose or kept, one per modality and visit; pending reviews apart
@@ -167,7 +168,7 @@ Visits, 15 of 6 subjects
   modalities      T1 13
 
 T1, 13 visits (87%)
-  quality         3D <=1.0 mm: 11, 3D <=1.3 mm: 2, 3D coarser: 0, 2D: 0, unknown: 0
+  quality         3D <=1.0 mm: 11, 3D <=1.3 mm: 2, 3D <=1.5 mm: 0, 3D coarser: 0, 2D: 0, unknown: 0
   field strength  3 T 11, 1.5 T 2
   manufacturer    SIEMENS 8, GE 5
   protocols       13 chosen scans: unknown 100%
@@ -1412,11 +1413,13 @@ def test_a_scan_has_the_same_size_bin_in_the_master_data_and_a_select_folder(tmp
     bins that text, agrees. S001: a nominal 1.0 mm 3D T1, PixelSpacing 0.4688 (0.46875 to 4 places), 512 rows, matrix
     240: 1.0001 mm computed, 1.00 written, so <=1.0 mm in both. S002: a 3D T1 that lacks InPlanePhaseEncodingDirection,
     its pixels 1.2 by 1.0 mm: the options are 1.25 x 1.20 and 1.00 x 1.50 mm, select writes the first, so <=1.3 mm in
-    both."""
+    both (select keeps it in any: its other reading's 1.50 mm is past the 3D tiers' 1.3 mm in-plane limit). 0.14.0:
+    S003, a 3D T1 of 0.94x0.94x1.40 mm, is <=1.5 mm in both, and select takes it in 3d_ir_gre (selected, no fallback
+    since rules revision 6); S004's, 0.94x0.94x1.60 mm, is coarser in both, and in any."""
     from support import archive_objects, call, mr_series
     from test_selection import COMMON
     from test_summarize import exam as study_exam, study_project
-    project = study_project(tmp_path, 'sizes', [('S001', '20150105', None), ('S002', '20150105', None)])
+    project = study_project(tmp_path, 'sizes', [(s, '20150105', None) for s in ('S001', 'S002', 'S003', 'S004')])
     frame = generate_uid()
     truncated = dict(COMMON, FrameOfReferenceUID=frame, AcquisitionTime='100500', SeriesTime='100500',
                      StudyDate='20150105', **T1, PixelSpacing=[0.4688, 0.4688], AcquisitionMatrix=[240, 0, 0, 240])
@@ -1426,22 +1429,31 @@ def test_a_scan_has_the_same_size_bin_in_the_master_data_and_a_select_folder(tmp
     archive_objects(project, 'S002_20150105.zip', study_exam(tmp_path, '20150105', [
         (3, 'SAG 3D T1', '100500', dict(T1, PixelSpacing=[1.2, 1.0], AcquisitionMatrix=[0, 10, 8, 0],
                                         InPlanePhaseEncodingDirection=None), None)]))
+    for subject, thick in (('S003', 1.4), ('S004', 1.6)):  # 10 rows of 0.9375 mm pixels from a matrix of 10
+        archive_objects(project, f'{subject}_20150105.zip', study_exam(tmp_path, '20150105', [
+            (3, 'SAG 3D T1', '100500', dict(T1, PixelSpacing=[0.9375, 0.9375], SliceThickness=thick),
+             [k * thick for k in range(10)])]))
     assert call(project, 'prepare') == 0
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
     assert runner.main('summarize', ['--project-root', str(project), '--no-plots']) == 0
     master = next((project / 'Reports/summary').iterdir())
     summarized = {r['bin']: r['visits'] for r in table(master / 'tables/scan_quality.csv') if r['modality'] == 'T1'}
     assert select(project, tmp_path) == 0
-    chosen = sorted(r['native_mm'] for r in table(project / 'Selected/selection.csv') if r['role'] == 'T1')
-    assert chosen == ['1.00x1.00x1.00', '1.25x1.20x1.00']
+    chosen = sorted((r['native_mm'], r['tier'], r['outcome']) for r in table(project / 'Selected/selection.csv')
+                    if r['role'] == 'T1')
+    assert chosen == [('0.94x0.94x1.40', '3d_ir_gre', 'selected'), ('0.94x0.94x1.60', 'any', 'selected_fallback'),
+                      ('1.00x1.00x1.00', '3d_ir_gre', 'selected'), ('1.25x1.20x1.00', 'any', 'selected_fallback')]
     capsys.readouterr()
     assert summarize(project, '--modalities', 'T1', '--no-plots') == 0
-    assert '  quality         3D <=1.0 mm: 1, 3D <=1.3 mm: 1, 3D coarser: 0, 2D: 0, unknown: 0\n' in \
+    assert '  quality         3D <=1.0 mm: 1, 3D <=1.3 mm: 1, 3D <=1.5 mm: 1, 3D coarser: 1, 2D: 0, unknown: 0\n' in \
         capsys.readouterr().out
     derived = {r['bin']: r['visits'] for r in table(only_folder(project) / 'tables/scan_quality.csv')
                if r['modality'] == 'T1'}
     assert summarized == derived
-    assert {b: n for b, n in summarized.items() if n != '0'} == {'3D <=1.0 mm': '1', '3D <=1.3 mm': '1'}
+    assert {b: n for b, n in summarized.items() if n != '0'} == {'3D <=1.0 mm': '1', '3D <=1.3 mm': '1',
+                                                                 '3D <=1.5 mm': '1', '3D coarser': '1'}
+    visits = {r['subject_id']: r['quality_T1'] for r in table(only_folder(project) / 'data/visits.csv')}
+    assert visits == {'S001': '3D <=1.0 mm', 'S002': '3D <=1.3 mm', 'S003': '3D <=1.5 mm', 'S004': '3D coarser'}
 
 
 def test_measure_on_a_select_folder(project, tmp_path, capsys):

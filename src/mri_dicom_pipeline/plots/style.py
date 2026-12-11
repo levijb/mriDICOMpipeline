@@ -5,9 +5,9 @@ are matplotlib.figure.Figure objects on an Agg canvas: no pyplot, no matplotlib.
 untouched, and every plot is drawn inside matplotlib.rc_context(rc()).
 
 The palette was checked with the dataviz skill's validator: slots 1-4 pass as adjacent pairs (stacked scanners,
-timeline cells), slots 1-3 pass as all pairs (the sensitivity lines, which cross), and the 650/450/250 ramp passes as
-an ordered scale (quality bins). Orange, aqua and yellow sit below 3:1 on white, so every plot that uses them has a
-legend or direct labels, and its table in tables/ is the table view.
+timeline cells), slots 1-3 pass as all pairs (the sensitivity lines, which cross), and the 650/450/350/250 ramp
+passes as an ordered scale (quality bins; step 350 joined in 0.14.0). Orange, aqua and yellow sit below 3:1 on white,
+so every plot that uses them has a legend or direct labels, and its table in tables/ is the table view.
 """
 
 from __future__ import annotations
@@ -19,12 +19,14 @@ from .. import describe
 INK, INK2, GRID, AXIS, SURFACE = "#191919", "#666666", "#e7e7e7", "#c2c2c2", "#ffffff"
 SLOTS = ("#257de0", "#f47230", "#00b894", "#f2a600")  # categorical slots 1-4: blue, orange, aqua, yellow
 BLUE, ORANGE = SLOTS[0], SLOTS[1]
-RAMP_650, RAMP_450, RAMP_250 = "#0f4a96", "#257de0", "#84b9f3"
+RAMP_650, RAMP_450, RAMP_350, RAMP_250 = "#0f4a96", "#257de0", "#519ced", "#84b9f3"
 TWO_D, UNKNOWN_FILL = "#c9c9c9", "#ececec"
 OTHER, MISSING = "#b3b3b3", "#f1f1f1"
-QUALITY_COLORS = dict(zip(describe.QUALITY_BINS, (RAMP_650, RAMP_450, RAMP_250, TWO_D, UNKNOWN_FILL)))
-# Text on each quality fill: white on the two dark ramp steps, ink elsewhere.
-QUALITY_TEXT = dict(zip(describe.QUALITY_BINS, (SURFACE, SURFACE, INK, INK, INK)))
+# The 3D bins take the ramp from dark to light (0.14.0: step 350 for 3D <=1.5 mm, between <=1.3 and coarser; the
+# four steps pass the validator as an ordinal ramp, with every adjacent lightness gap at least 0.06).
+QUALITY_COLORS = dict(zip(describe.QUALITY_BINS, (RAMP_650, RAMP_450, RAMP_350, RAMP_250, TWO_D, UNKNOWN_FILL)))
+# Text on each quality fill: white on the two dark ramp steps, ink elsewhere (ink on step 350 is 6.1:1, white 2.9:1).
+QUALITY_TEXT = dict(zip(describe.QUALITY_BINS, (SURFACE, SURFACE, INK, INK, INK, INK)))
 # The six scan sets (0.12.0), by name, in their order (plots.tables.SCAN_SETS). Six colours side by side are past the
 # four validated slots, so the reference palette's slots 5 and 6 (magenta, green) join, in an order that passes the
 # dataviz validator as adjacent pairs in light mode (all six inside the lightness band, chroma floor; adjacent CVD and

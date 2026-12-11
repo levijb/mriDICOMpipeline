@@ -26,9 +26,11 @@ FOLLOW_LABELS = ("1 visit", "<1 y") + tuple(f"{k}-{k + 1} y" for k in range(1, 1
 # is floor(N x 365.25) days, so 1, 2 and 5 years are 365, 730 and 1826 days.
 SPAN_LIMITS = tuple(math.floor(years * 365.25 + 1e-9) for years in (1, 2, 5))
 FOLLOW_LIMITS = tuple(math.floor(years * 365.25 + 1e-9) for years in range(1, 11))
-# A visit's modality falls into the best of these bins among its acquisitions, in this order (unknown last).
-QUALITY_BINS = ("3D <=1.0 mm", "3D <=1.3 mm", "3D coarser", "2D", "unknown")
-QUALITY_LIMITS_MM = (1.0, 1.3)
+# A visit's modality falls into the best of these bins among its acquisitions, in this order (unknown last). 0.14.0
+# adds 3D <=1.5 mm, a largest native side over 1.3 and up to 1.5 mm: mostly pixels under 1 mm with slices of 1.4 to
+# 1.5 mm, which select's 3D T1 tiers take since rules revision 6.
+QUALITY_BINS = ("3D <=1.0 mm", "3D <=1.3 mm", "3D <=1.5 mm", "3D coarser", "2D", "unknown")
+QUALITY_LIMITS_MM = (1.0, 1.3, 1.5)
 # The sizes binned are select's 2-decimal native_mm texts (identity.native_text) in both summarize and cohort, so
 # the tolerance only absorbs float noise in the comparison.
 LIMIT_TOLERANCE_MM = 1e-6

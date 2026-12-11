@@ -445,7 +445,8 @@ def test_census_session_d_2d_fallbacks_and_3d_only():
 
 
 def test_coarse_3d_t1_falls_back_to_the_any_tier():
-    _, decisions, _, _ = decide([vol(ge_t1(thick_mm=1.5), "T1")])
+    """Past the 3D tiers' slice limit (1.5 mm since rules revision 6, 1.3 mm before, when this test used 1.5)."""
+    _, decisions, _, _ = decide([vol(ge_t1(thick_mm=1.6, step_mm=1.6), "T1")])
     assert (decisions["T1"]["outcome"], decisions["T1"]["tier"][1]["name"]) == ("selected_fallback", "any")
 
 
@@ -1210,3 +1211,185 @@ def test_label_scoped_families_reach_the_fallback_tier_only():
     session, decisions, *_ = decide([vol(cube, "FLAIR"), vol(flair_2d, "FLAIR")])
     assert by_series(session, "cube")[0].family == "FLAIR_3D_LOWTI"
     assert decisions["FLAIR"]["candidate_id"] == by_series(session, "fl2d")[0].acq.id
+
+
+# ---- rules revision 6 (0.14.0): 3D T1 slices up to 1.5 mm ----------------------------------------------------
+
+THREE_D_T1_TIERS = ("3d_ir_gre", "3d_gre", "3d")
+GRE_T1 = dict(seq_var=["SP"], scan_opt=[], tr_ms=25.0, te_ms=4.0, ti_ms=None, flip_deg=25.0)  # T1_3D_GRE
+
+
+def sized(in_plane, slice_mm):
+    """Header fields for a native voxel of in_plane x in_plane x slice_mm mm: 256 pixels from a 256 matrix."""
+    return dict(rows=256, cols=256, pixel_mm=[in_plane, in_plane], acq_matrix=[0, 256, 256, 0], thick_mm=slice_mm,
+                step_mm=slice_mm)
+
+
+def t1_at(key="t1s", number=4, in_plane=0.9375, slice_mm=1.4, **kw):
+    """A 3D IR-GRE T1 of in_plane x in_plane x slice_mm mm. The default, 0.94x0.94x1.40 as select writes it, is the
+    commonest slice-limited real 3D T1."""
+    fields = dict(sized(in_plane, slice_mm), acq_rel_s=600.0)
+    fields.update(kw)
+    return ge_t1(key, number, **fields)
+
+
+def se_t1(key="se", number=6, **kw):
+    """A 2D spin-echo T1 of 1.0x1.0x5.0 mm, axial."""
+    fields = dict(mr_acq="2D", scan_seq=["SE"], seq_var=[], scan_opt=[], tr_ms=500.0, te_ms=10.0, ti_ms=None,
+                  flip_deg=90.0, orientation="AX", n_positions=28, pos_min=-70.0, pos_max=65.0, extent_mm=140.0,
+                  acq_rel_s=900.0, **sized(1.0, 5.0))
+    fields.update(kw)
+    return rec(key, number, **fields)
+
+
+def revision_5(role):
+    """A role's default tiers as rules revision 5 had them: the 3D T1 tiers took slices up to 1.3 mm."""
+    tiers = copy.deepcopy(sr.DEFAULT_PROFILE["roles"][role]["tiers"])
+    for tier in tiers:
+        if tier["name"] in THREE_D_T1_TIERS:
+            tier["max_slice_mm"] = 1.3
+    return tiers
+
+
+REVISION_5 = sr.load_profile({"roles": {role: {"tiers": revision_5(role)} for role in ("T1", "T1_POST")}})
+
+
+def test_revision_6_changes_only_the_3d_t1_slice_limits():
+    """The T1 tiers 3d_ir_gre and 3d_gre and the T1_POST tier 3d take slices up to 1.5 mm; their in-plane limit stays
+    1.3 mm. Put back to 1.3, the default profile is revision 5's byte for byte (its SHA-256 as 0.13.1 had it)."""
+    assert sr.RULES_REVISION == 6
+    roles = sr.DEFAULT_PROFILE["roles"]
+    assert {(role, t["name"]): (t.get("max_in_plane_mm"), t.get("max_slice_mm")) for role in ("T1", "T1_POST")
+            for t in roles[role]["tiers"]} == {
+        ("T1", "3d_ir_gre"): (1.3, 1.5), ("T1", "3d_gre"): (1.3, 1.5), ("T1", "2d"): (1.3, 6.0),
+        ("T1", "any"): (None, None), ("T1_POST", "3d"): (1.3, 1.5), ("T1_POST", "2d"): (1.3, 6.0),
+        ("T1_POST", "any"): (None, None)}
+    old = copy.deepcopy(sr.DEFAULT_PROFILE)
+    for role in ("T1", "T1_POST"):
+        old["roles"][role]["tiers"] = revision_5(role)
+    assert sr.profile_sha256(old) == "a690340a7b123787d96fb32d898ed2629cde96aeadddcd24e230e314f3f58e04"
+
+
+def test_t1_3d_tiers_take_slices_up_to_1_5_mm():
+    """Slices of 1.4 and 1.5 mm (the limit inclusive) put an IR-GRE T1 with 0.94 mm pixels into 3d_ir_gre, where it
+    is selected outright; 1.6 mm slices leave it in any. Pixels of 1.4 mm with 1.0 mm slices stay out of the 3D tiers,
+    whose in-plane limit is still 1.3 mm. A T1_3D_GRE follows the same limits in 3d_gre, a fallback tier."""
+    assert si.native_text(si.native_sampling(t1_at())) == "0.94x0.94x1.40"
+    assert si.native_text(si.native_sampling(t1_at(in_plane=1.4, slice_mm=1.0))) == "1.40x1.40x1.00"
+    # (scan, family, tier, outcome, tier under revision 5)
+    cases = [(t1_at(), "T1_3D_IRGRE", "3d_ir_gre", "selected", "any"),
+             (t1_at(slice_mm=1.5), "T1_3D_IRGRE", "3d_ir_gre", "selected", "any"),
+             (t1_at(slice_mm=1.6), "T1_3D_IRGRE", "any", "selected_fallback", "any"),
+             (t1_at(in_plane=1.4, slice_mm=1.0), "T1_3D_IRGRE", "any", "selected_fallback", "any"),
+             (t1_at(**GRE_T1), "T1_3D_GRE", "3d_gre", "selected_fallback", "any"),
+             (t1_at(slice_mm=1.6, **GRE_T1), "T1_3D_GRE", "any", "selected_fallback", "any"),
+             (t1_at(in_plane=1.4, slice_mm=1.0, **GRE_T1), "T1_3D_GRE", "any", "selected_fallback", "any")]
+    for scan, family, tier, outcome, before in cases:
+        session, decisions, _, info = decide([vol(scan, "T1")])
+        d = decisions["T1"]
+        assert (session.acquisitions[0].family, d["outcome"], d["tier"][1]["name"]) == (family, outcome, tier), scan
+        assert info[d["candidate_id"]]["reasons"] == []
+        _, decisions, _, _ = decide([vol(scan, "T1")], profile=REVISION_5)
+        assert decisions["T1"]["tier"][1]["name"] == before
+
+
+def test_t1_post_3d_tier_takes_slices_up_to_1_5_mm():
+    """The same limits in T1_POST's 3d tier, for both 3D T1 families; and a 1.40 mm 3D T1 after contrast outranks a
+    2D T1 after contrast by tier, selected."""
+    cases = [(t1_at(), "3d", "selected"), (t1_at(slice_mm=1.5, **GRE_T1), "3d", "selected"),
+             (t1_at(slice_mm=1.6), "any", "selected_fallback"),
+             (t1_at(in_plane=1.4, slice_mm=1.0), "any", "selected_fallback")]
+    for scan, tier, outcome in cases:
+        post = dict(scan, desc_phase="post", desc_tokens=["POST", "SAGITTAL", "T1"])
+        session, decisions, _, _ = decide([vol(post, "T1")])
+        d = decisions["T1_POST"]
+        assert (session.acquisitions[0].role, d["outcome"], d["tier"][1]["name"]) == ("T1_POST", outcome, tier), scan
+    scans = [vol(dict(t1_at(), desc_phase="post"), "T1"), vol(se_t1(desc_phase="post"), "T1")]
+    session, decisions, _, info = decide(scans)
+    d, three, two = decisions["T1_POST"], acq_of(session, "t1s"), acq_of(session, "se")
+    assert (d["outcome"], d["decided_by"], d["candidate_id"], d["tier"][1]["name"]) == ("selected", "tier", three, "3d")
+    assert info[two]["tier"][1]["name"] == "2d"
+    _, decisions, _, _ = decide(scans, profile=REVISION_5)
+    assert (decisions["T1_POST"]["outcome"], decisions["T1_POST"]["candidate_id"]) == ("selected_fallback", two)
+
+
+def test_the_finer_3d_t1_wins_inside_the_tier():
+    """A 1.0 mm isotropic IR-GRE T1 and a 0.94x0.94x1.40 one are both in 3d_ir_gre. T1 ranks on tier, orientation,
+    native, gap and variant: the tier ties; orientation is 0 for both, as the 3D tiers list no orientation order;
+    native is each scan's largest native side raised to the T1 cap of 1.1 mm, so 1.1 against 1.4, and the 1.0 mm scan
+    wins, decided_by native, in either order."""
+    fine, thick = ge_t1(), t1_at()
+    for order in ((fine, thick), (thick, fine)):
+        session, decisions, _, info = decide([vol(r, "T1") for r in order])
+        d, a, b = decisions["T1"], acq_of(session, "t1"), acq_of(session, "t1s")
+        assert (d["outcome"], d["decided_by"], d["candidate_id"], d["runner_up"]) == ("selected", "native", a, b)
+        assert [info[x]["tier"][1]["name"] for x in (a, b)] == ["3d_ir_gre", "3d_ir_gre"]
+        assert (info[a]["rank"], info[b]["rank"]) == (1, 2)
+    acqs = {x.id: x for x in session.acquisitions}
+    rp = sr.DEFAULT_PROFILE["roles"]["T1"]
+    assert sr.RANKING["T1"] == ("tier", "orientation", "native", "gap", "variant")
+    assert [sr.component(n, acqs[a], info[a]["tier"], rp) for n in sr.RANKING["T1"]] == [0, 0, 1.1, 0, (3, 0)]
+    assert [sr.component(n, acqs[b], info[b]["tier"], rp) for n in sr.RANKING["T1"]] == [0, 0, 1.4, 0, (3, 0)]
+    # Tier comes first: a 1.40 mm IR-GRE in 3d_ir_gre outranks a 1.0 mm T1_3D_GRE in 3d_gre, as a 1.3 mm one did.
+    session, decisions, _, _ = decide([vol(ge_t1(**GRE_T1), "T1"), vol(thick, "T1")])
+    assert (decisions["T1"]["decided_by"], decisions["T1"]["candidate_id"]) == ("tier", acq_of(session, "t1s"))
+
+
+def test_a_3d_t1_with_1_4_mm_slices_ranks_above_a_2d_t1():
+    """Tier decides between an IR-GRE T1 of 0.94 mm pixels and 1.4 mm slices (3d_ir_gre) and a 2D spin-echo T1 of
+    1.0 mm pixels and 5 mm slices (2d): the 3D scan wins, selected outright. Under revision 5's limits, which a profile
+    with its own tiers keeps, the 3D scan sits in any, below the 2D one, which then wins as a fallback."""
+    scans = [vol(t1_at(), "T1"), vol(se_t1(), "T1")]
+    session, decisions, _, info = decide(scans)
+    d, three, two = decisions["T1"], acq_of(session, "t1s"), acq_of(session, "se")
+    assert [a.family for a in session.acquisitions if a.id == two] == ["T1_2D_SE"]
+    assert (d["outcome"], d["decided_by"], d["candidate_id"], d["runner_up"], d["tier"][1]["name"]) == \
+        ("selected", "tier", three, two, "3d_ir_gre")
+    assert info[two]["tier"][1]["name"] == "2d"
+    _, decisions, _, info = decide(scans, profile=REVISION_5)
+    d = decisions["T1"]
+    assert (d["outcome"], d["decided_by"], d["candidate_id"], d["tier"][1]["name"]) == \
+        ("selected_fallback", "tier", two, "2d")
+    assert info[three]["tier"][1]["name"] == "any"
+
+
+def test_profiles_without_their_own_tiers_take_the_new_limits():
+    """A profile file that sets no tiers inherits the default ones, so slices up to 1.5 mm: one with only a name, a
+    version and repeat_policy, and one that sets other keys of T1 and T1_POST. A profile that sets a role's tiers keeps
+    them, and only that role's."""
+    default = sr.DEFAULT_PROFILE["roles"]
+    for data in ({"name": "my_study", "version": 1, "repeat_policy": "later"},
+                 {"roles": {"T1": {"min_extent_mm": None}, "T1_POST": {"require": {"isotropic": True}}}}):
+        profile = sr.load_profile(data)
+        assert all(profile["roles"][r]["tiers"] == default[r]["tiers"] for r in ("T1", "T1_POST")), data
+        _, decisions, _, _ = decide([vol(t1_at(), "T1"), vol(se_t1(), "T1")], profile=profile)
+        assert decisions["T1"]["tier"][1]["name"] == "3d_ir_gre"
+    own = sr.load_profile({"name": "own", "roles": {"T1": {"tiers": revision_5("T1")}}})
+    assert own["roles"]["T1"]["tiers"] == revision_5("T1")
+    assert own["roles"]["T1_POST"]["tiers"] == default["T1_POST"]["tiers"]
+    _, decisions, _, _ = decide([vol(t1_at(), "T1"), vol(se_t1(), "T1")], profile=own)
+    assert decisions["T1"]["tier"][1]["name"] == "2d"
+
+
+def test_overrides_keep_their_meaning_and_a_tie_in_review_is_now_decided():
+    """Overrides name candidates, never tiers. At a visit with a 1.40 mm 3D T1 and a 2D T1: choose the 2D T1 still
+    selects it (the 3D T1 is now the rules' recommendation); exclude the 3D T1 leaves the 2D T1, a fallback. And a
+    1.40 mm IR-GRE T1 with a T1_3D_GRE of the same size, both in any under revision 5, tied (review_required,
+    unresolved_tie); now in 3d_ir_gre and 3d_gre, the IR-GRE wins by tier."""
+    scans = [vol(t1_at(), "T1"), vol(se_t1(), "T1")]
+    session, *_ = decide(scans)
+    three, two = acq_of(session, "t1s"), acq_of(session, "se")
+    _, decisions, _, _ = decide(scans, overrides={"T1": {"choose": two, "none": False, "exclude": set()}})
+    d = decisions["T1"]
+    assert (d["outcome"], d["decided_by"], d["candidate_id"], d["rule_recommendation"], d["tier"][1]["name"]) == \
+        ("selected", "override", two, three, "2d")
+    _, decisions, _, _ = decide(scans, overrides={"T1": {"choose": None, "none": False, "exclude": {three}}})
+    d = decisions["T1"]
+    assert (d["outcome"], d["decided_by"], d["candidate_id"]) == ("selected_fallback", "only_eligible", two)
+    tie = [vol(t1_at(), "T1"), vol(t1_at("gre", 8, acq_rel_s=900.0, **GRE_T1), "T1")]
+    _, decisions, _, _ = decide(tie, profile=REVISION_5)
+    assert (decisions["T1"]["outcome"], decisions["T1"]["reasons"]) == ("review_required", ["unresolved_tie"])
+    session, decisions, _, _ = decide(tie)
+    d = decisions["T1"]
+    assert (d["outcome"], d["decided_by"], d["candidate_id"], d["tier"][1]["name"]) == \
+        ("selected", "tier", acq_of(session, "t1s"), "3d_ir_gre")

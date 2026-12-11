@@ -56,8 +56,9 @@ def exam(tmp_path, day, scans):
 def build_study(project, tmp_path, converter):
     """S001: a 3D T1 (and its reformat) with a 3D FLAIR; a visit of two sessions on one day, a 3D T1 in the
     morning and a 2D FLAIR and a post-contrast 3D T1 in the afternoon; a 2D T1 SE alone, on a 1.5 T GE scanner.
-    S002: a coarse 3D T1 (1.5 mm) and a DWI on a 1.5 T SIEMENS scanner. S003: prepared, never converted. Then one
-    ZIP in each of HELD_FOR_REVIEW, CORRUPTED_FILE and DUPLICATES, placed directly."""
+    S002: a 1.5 mm 3D T1 (pixels and slices; 3D <=1.5 mm since 0.14.0) and a DWI on a 1.5 T SIEMENS scanner. S003:
+    prepared, never converted. Then one ZIP in each of HELD_FOR_REVIEW, CORRUPTED_FILE and DUPLICATES, placed
+    directly."""
     (project / 'sessions.csv').write_text('subject_id,scan_date\n' + ''.join(
         f'{s},{d[4:6]}/{d[6:]}/{d[:4]}\n' for s, d in SESSIONS))
     zips = {
@@ -203,7 +204,7 @@ Visits, 4 of 2 subjects
   modalities      T1 4, T1_POST 1, FLAIR 2, DWI 1, LOCALIZER 2
 
 T1, 4 visits (100%)
-  quality         3D <=1.0 mm: 2, 3D <=1.3 mm: 0, 3D coarser: 1, 2D: 1, unknown: 0
+  quality         3D <=1.0 mm: 2, 3D <=1.3 mm: 0, 3D <=1.5 mm: 1, 3D coarser: 0, 2D: 1, unknown: 0
   field strength  1.5 T 2, 3 T 2
   manufacturer    GE 3, SIEMENS 1
   protocols       4 acquisitions: T1_3D_IRGRE 75%, T1_2D_SE 25%
@@ -211,13 +212,13 @@ T1, 4 visits (100%)
 T2, 0 visits
 
 FLAIR, 2 visits (50%)
-  quality         3D <=1.0 mm: 1, 3D <=1.3 mm: 0, 3D coarser: 0, 2D: 1, unknown: 0
+  quality         3D <=1.0 mm: 1, 3D <=1.3 mm: 0, 3D <=1.5 mm: 0, 3D coarser: 0, 2D: 1, unknown: 0
   field strength  3 T 2
   manufacturer    GE 2
   protocols       2 acquisitions: FLAIR_2D 50%, FLAIR_3D 50%
 
 DWI, 1 visit (25%)
-  quality         3D <=1.0 mm: 0, 3D <=1.3 mm: 0, 3D coarser: 0, 2D: 1, unknown: 0
+  quality         3D <=1.0 mm: 0, 3D <=1.3 mm: 0, 3D <=1.5 mm: 0, 3D coarser: 0, 2D: 1, unknown: 0
   field strength  1.5 T 1
   manufacturer    SIEMENS 1
   protocols       1 acquisition: DWI_TENSOR 100%
@@ -268,8 +269,9 @@ def test_summarize_a_project_where_select_never_ran(project, tmp_path, converter
     2018-05-20, 1167 days, so 2-5 y; S002 0 days, <1 y. One visit a year, 2015 to 2018.
 
     T1, every visit: the 1 mm 3D T1 of 2015 (its reformat is derived, no acquisition) and of the 2016 morning, both
-    3D <=1.0 mm and T1_3D_IRGRE on GE 3 T; the 2D T1 SE of 2018 on GE 1.5 T; S002's 1.5 mm 3D T1 (3D coarser,
-    T1_3D_IRGRE) on SIEMENS 1.5 T. The post-contrast T1 of the 2016 afternoon is a T1_POST, through identity alone.
+    3D <=1.0 mm and T1_3D_IRGRE on GE 3 T; the 2D T1 SE of 2018 on GE 1.5 T; S002's 1.5 mm 3D T1 (3D <=1.5 mm,
+    3D coarser before 0.14.0; T1_3D_IRGRE) on SIEMENS 1.5 T. The post-contrast T1 of the 2016 afternoon is a
+    T1_POST, through identity alone.
     FLAIR: the 3D FLAIR of 2015 (3D <=1.0 mm) and the 2D FLAIR of 2016, both GE 3 T. The visits' scanners: GE 3 T
     twice, GE 1.5 T and SIEMENS 1.5 T once each. The upload folders hold one ZIP each.
 
@@ -299,7 +301,7 @@ def test_summarize_a_project_where_select_never_ran(project, tmp_path, converter
         ('T1 + FLAIR', 't1_flair', '3D T1, another only 2D', '1', '25.0')]
     assert len(table(folder, 'modality_combinations')) == 2 + 5 * 3
     assert [(r['modality'], r['bin'], r['visits']) for r in table(folder, 'scan_quality') if r['visits'] != '0'] == [
-        ('T1', '3D <=1.0 mm', '2'), ('T1', '3D coarser', '1'), ('T1', '2D', '1'), ('FLAIR', '3D <=1.0 mm', '1'),
+        ('T1', '3D <=1.0 mm', '2'), ('T1', '3D <=1.5 mm', '1'), ('T1', '2D', '1'), ('FLAIR', '3D <=1.0 mm', '1'),
         ('FLAIR', '2D', '1'), ('DWI', '2D', '1')]
     assert [tuple(r.values()) for r in table(folder, 'protocols')] == [
         ('T1', 'T1_3D_IRGRE', '3', '75.0'), ('T1', 'T1_2D_SE', '1', '25.0'), ('FLAIR', 'FLAIR_2D', '1', '50.0'),
@@ -429,7 +431,7 @@ def test_every_plot_is_written_for_a_normal_study(shared_study, monkeypatch, cap
     assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(DATA_FILES + DATA_TIMELINES)
     fonts = {font for _, texts in found for _, font in texts}
     assert fonts == {'DejaVu Sans'}
-    assert [r['modality'] for r in table(folder, 'scan_quality')][::5] == ['T1', 'T1_POST', 'FLAIR', 'DWI']
+    assert [r['modality'] for r in table(folder, 'scan_quality')][::6] == ['T1', 'T1_POST', 'FLAIR', 'DWI']  # 6 bins
 
 
 def test_empty_data_skips_every_plot(tmp_path, converter, capsys):
