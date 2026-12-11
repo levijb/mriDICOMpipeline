@@ -6,12 +6,14 @@ style.py holds the look. matplotlib is imported only to draw, so both commands r
 and tables, say "plots skipped: install mri-dicom-pipeline[plots]", and exit 0.
 
 Nothing here writes a subject ID to plots/ or tables/. The figures with IDs, a copy of the subject timelines (0.12.1,
-write_data_timelines) and the measure timeline (measure_timeline.py), go to summarize's data/ folder only.
+write_data_timelines; since 0.13.0 of each scan set's too) and the measure timeline (measure_timeline.py), go to
+summarize's data/ folder only.
 """
 
 from __future__ import annotations
 
 from .. import reports
+from ..describe import join_words, plural
 from . import tables  # noqa: F401  (plots.tables is the commands' entry to the tables)
 
 SKIPPED = "plots skipped: install mri-dicom-pipeline[plots]"
@@ -48,17 +50,40 @@ def _files(plot):
     return 2 if plot.kind == "timelines" else 1
 
 
+def _set_timelines(names):
+    """'3D T1 + FLAIR + QSM timeline', '3D T1 + FLAIR + T2 and 3D T1 + FLAIR + QSM timelines'."""
+    return f"{join_words(names)} timeline{'' if len(names) == 1 else 's'}"
+
+
 def _skips(found):
     """'gaps (no subject has two visits); the cohort's scans (no subject qualifies now)': plots with one label and
-    one reason are named once."""
+    one reason are named once. The scan sets' timelines (0.13.0) skipped for one reason are named together, where the
+    first of them is: '3D T1 + FLAIR + SWI and 3D T1 + FLAIR + QSM timelines (no subject has a visit with the set)';
+    all six as 'the scan sets' timelines'."""
     groups = {}
     for plot in found:
-        groups.setdefault((plot.label, plot.skip), None)
-    return "; ".join(f"{label} ({reason})" for label, reason in groups)
+        if plot.data.get("set"):
+            groups.setdefault(("set", plot.skip), []).append(plot.data["set"])
+        else:
+            groups.setdefault((plot.label, plot.skip), None)
+    parts = []
+    for (label, reason), names in groups.items():
+        if names is None:
+            parts.append(f"{label} ({reason})")
+        else:
+            words = "the scan sets' timelines" if len(names) == len(tables.SCAN_SETS) else _set_timelines(names)
+            parts.append(f"{words} ({reason})")
+    return "; ".join(parts)
+
+
+def timeline_words(pdfs, pages):
+    """'1 PDF, 1 page', '7 PDFs, 31 pages': the timelines drawn (0.13.0)."""
+    return f"{plural(pdfs, 'PDF')}, {plural(pages, 'page')}"
 
 
 def summary_line(found, how, notes=(), pages=0):
-    """The summary's Plots line."""
+    """The summary's Plots line. pages: the timelines' pages, every PDF's (0.13.0: '(timelines: 7 PDFs, 31 pages)',
+    where 0.12.1 said '(timelines.pdf: 34 pages)')."""
     notes = "".join(f"; {note}" for note in notes)
     if how == "dry_run":
         return "Plots: not drawn (dry run)" + notes
@@ -71,14 +96,25 @@ def summary_line(found, how, notes=(), pages=0):
     skips = f"; skipped: {_skips(skipped)}" if skipped else ""
     if not drawn:
         return f"Plots: none drawn, their tables are in tables/{skips}{notes}"
-    pdf = f" (timelines.pdf: {pages} page{'' if pages == 1 else 's'})" if pages else ""
+    pdf = f" (timelines: {timeline_words(timeline_pdfs(found), pages)})" if pages else ""
     n = sum(_files(p) for p in drawn)
     return f"Plots: {n} written in plots/{pdf}, with their tables in tables/{skips}{notes}"
+
+
+def timeline_pdfs(found):
+    """The timelines drawn: timelines.pdf and each scan set's (0.13.0)."""
+    return sum(p.kind == "timelines" and not p.skip for p in found)
 
 
 def timeline_pages(found):
     from .timelines import page_count
     return sum(page_count(p) for p in found if p.kind == "timelines" and not p.skip)
+
+
+def timeline_files(found):
+    """Every timelines file drawn, in plots/ and again in data/: each PDF, then its first page (0.13.0)."""
+    from .timelines import files
+    return [name for p in found if p.kind == "timelines" and not p.skip for name in files(p)]
 
 
 def write(folder, found, how):
@@ -107,9 +143,10 @@ def write(folder, found, how):
 
 def write_data_timelines(folder, found):
     """The subject timelines again, each lane labelled with its subject ID (0.12.1): data/timelines.pdf and
-    data/timelines_p1.png. folder is data/, which holds the IDs; plots/timelines.pdf keeps "row N". summarize calls
-    it only when plots/timelines.pdf is drawn too. Returns the number of pages."""
+    data/timelines_p1.png, and since 0.13.0 each scan set's drawn into plots/, data/timelines_<key>.pdf and its first
+    page. folder is data/, which holds the IDs; plots/ keeps "row N". summarize calls it only when plots/timelines.pdf
+    is drawn too. Returns the number of pages."""
     from . import style, timelines
-    plot = next(p for p in found if p.kind == "timelines" and not p.skip)
     with style.context():
-        return timelines.write(plot, folder, ids=True)
+        return sum(timelines.write(plot, folder, ids=True) for plot in found
+                   if plot.kind == "timelines" and not plot.skip)

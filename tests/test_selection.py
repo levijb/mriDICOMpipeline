@@ -845,8 +845,9 @@ def test_selector_version_does_not_follow_the_package_version():
     own function, and the plots, and keeps it too, and so does 0.10.1, which changes only how they are shown, and
     0.11.0, which adds summarize --measure and changes nothing select reads or writes, and 0.12.0, which folds cohort
     into summarize and lists summary/ in .bidsignore, a dataset file, no decision, report or receipt. 0.12.1 draws a
-    copy of summarize's timelines into its data/ folder, labelled with the subject IDs, and keeps it too."""
-    assert __version__ == '0.12.1'
+    copy of summarize's timelines into its data/ folder, labelled with the subject IDs, and keeps it too, and so does
+    0.13.0, which changes only how summarize's plots look and adds a timeline per scan set."""
+    assert __version__ == '0.13.0'
     assert selection.SELECTION_RELEASE == '0.6.0'
     assert selection.SELECTOR_VERSION == '0.6.0+rules5'
 

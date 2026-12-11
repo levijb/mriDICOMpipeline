@@ -15,7 +15,7 @@ The folder is built as .building_<name> and renamed when complete. Like the cons
 subject ID, no visit date and no path; apart from its data/ subfolder (0.10.1, left out with --no-data), whose CSV
 files hold the rows behind the counts, with subject IDs, visit dates and NIfTI paths (summarize.data), and which
 since 0.12.1 holds a copy of the subject timelines with each lane labelled by its subject ID, drawn whenever
-plots/timelines.pdf is (plots.write_data_timelines).
+plots/timelines.pdf is (plots.write_data_timelines); since 0.13.0 also a copy of each scan set's timeline drawn.
 
 With criteria (0.12.0: --require, --min-visits, --min-interval, --max-interval and --min-span, the cohort command's),
 the run also finds each subject's qualifying chain (summarize.criteria), draws the cohort command's plots
@@ -36,7 +36,7 @@ import time
 
 from .. import __version__, fsutil, plots, recovery, reports
 from ..describe import MODALITY_ORDER, join_words, plural
-from ..plots import tables, timelines
+from ..plots import tables
 from ..selection import command, rules
 from ..state import State, refuse_moved_project
 from . import criteria, data, derivative, longitudinal, measure, study, summary
@@ -189,11 +189,12 @@ def _window(cfg):
 
 
 def _data_line(cfg, timeline=None, kind="master", on=False, note="", subjects=None):
-    """The summary's Data line (0.10.1). subjects (0.12.1) is (pages drawn, why not drawn) of the subject timelines
-    in data/, and with --measure (0.11.0) timeline is the same of the measure timeline: the line counts the CSV files,
-    names each timeline drawn with its pages, and says why one is not drawn, once for both when the reason is the
-    same; with --measure it says that data/ also holds measure values. A select folder (0.12.0) writes no
-    pipeline_sessions.csv, and its line says so, and why scans.csv lacks the volume facts."""
+    """The summary's Data line (0.10.1). subjects (0.12.1) is (pages drawn, why not drawn, PDFs drawn) of the subject
+    timelines in data/ (0.13.0: timelines.pdf and each scan set's: '(7 PDFs, 31 pages)'), and with --measure (0.11.0)
+    timeline is (pages, why not drawn) of the measure timeline: the line counts the CSV files, names each timeline
+    drawn with its pages, and says why one is not drawn, once for both when the reason is the same; with --measure it
+    says that data/ also holds measure values. A select folder (0.12.0) writes no pipeline_sessions.csv, and its line
+    says so, and why scans.csv lacks the volume facts."""
     if cfg.dry_run:
         return "Data: not written (dry run)"
     if cfg.no_data:
@@ -203,15 +204,20 @@ def _data_line(cfg, timeline=None, kind="master", on=False, note="", subjects=No
     tail += f"; {note}" if note else ""
     figures = [("subject", subjects), ("measure", timeline)]
     figures = [(name, facts) for name, facts in figures if facts is not None]
-    what = [f"{n} CSV files"] + [f"the {_timeline_words([name])} ({plural(pages, 'page')})"
-                                 for name, (pages, _) in figures if pages]
+    what = [f"{n} CSV files"] + [f"the {_timeline_words([name])} ({_pages_text(name, facts)})"
+                                 for name, facts in figures if facts[0]]
     reasons = {}
-    for name, (pages, reason) in figures:
+    for name, (pages, reason, *_) in figures:
         if not pages:
             reasons.setdefault(reason, []).append(name)
     not_drawn = "".join(f"; {_timeline_words(names)} not drawn ({reason})" for reason, names in reasons.items())
     held = "subject IDs and visit dates" if timeline is None else "subject IDs, dates and measure values"
     return f"Data: {join_words(what)} in data/ ({held}; share summary.txt, plots/ and tables/ only){not_drawn}{tail}"
+
+
+def _pages_text(name, facts):
+    """'7 PDFs, 31 pages' for the subject timelines (0.13.0), '2 pages' for the measure timeline."""
+    return plots.timeline_words(facts[2], facts[0]) if name == "subject" else plural(facts[0], "page")
 
 
 def _timeline_words(names):
@@ -222,14 +228,14 @@ def _timeline_words(names):
 
 
 def _subject_timelines(how, found):
-    """(pages, why not drawn) of the subject timelines in data/ (0.12.1): drawn exactly when plots/timelines.pdf is,
-    with as many pages."""
+    """(pages, why not drawn, PDFs) of the subject timelines in data/ (0.12.1): drawn exactly when plots/timelines.pdf
+    is, with as many pages, and since 0.13.0 with each scan set's drawn into plots/."""
     if how == "no_plots":
-        return 0, "--no-plots"
+        return 0, "--no-plots", 0
     if how == "missing":
-        return 0, "install mri-dicom-pipeline[plots]"
+        return 0, "install mri-dicom-pipeline[plots]", 0
     skip = next(p.skip for p in found if p.kind == "timelines")
-    return (0, skip) if skip else (plots.timeline_pages(found), "")
+    return (0, skip, 0) if skip else (plots.timeline_pages(found), "", plots.timeline_pdfs(found))
 
 
 def _timeline(cfg, how, m):
@@ -396,7 +402,7 @@ def _finish(cfg, stopper, ds, extra, keys, row):
         return 0
     files = [f"{data.FOLDER}/{name}" for name in data.files(kind, on)]
     if subject_timelines[0]:
-        files += [f"{data.FOLDER}/{name}" for name in timelines.FILES]
+        files += [f"{data.FOLDER}/{name}" for name in plots.timeline_files(found_plots)]
     record = {"package_version": __version__, "run_id": cfg.run_id, "data_set": kind,
               "given": {"modalities": cfg.modalities, "visits_from": cfg.visits_from, "visits_to": cfg.visits_to,
                         "no_plots": cfg.no_plots, "no_data": cfg.no_data, "roots_given": cfg.given_roots},

@@ -309,7 +309,10 @@ def scan_sets(visits, head, scope, name="scan_sets", title="Subjects with each s
 
 MEASURE_SIDE_WORDS = {"either": "before or after it", "before": "on or before it", "after": "on or after it"}
 MEASURE_SIDE_SHORT = {"either": "before or after", "before": "test on or before", "after": "test on or after"}
-FUNNEL_WORDS = ("all subjects", "1+ visits w/ scan set", "2+ visits w/ scan set")  # the owner's words
+# The funnel's bars, the owner's words: all subjects, then 1+ to 5+ visits with the set (0.13.0: 3+ to 5+ join, and
+# the test windows leave the funnel for the windows panel, which has them all).
+FUNNEL_WORDS = ("all subjects",) + tuple(f"{n}+ visits w/ scan set" for n in range(1, 6))
+FUNNEL_KEYS = ("subjects",) + tuple(f"visits_{n}plus" for n in range(1, 6))
 
 
 def _years_text(years):
@@ -328,20 +331,19 @@ def measure_spans_words(s):
 
 
 def measure_pairs(m, head, scope, skip=""):
-    """One figure per scan set (0.12.0), its three panels: the funnel (every subject, those with 1+ and 2+ visits with
-    the set, then those who qualify at each window, widest first), the span from the earlier visit to the later at the
-    main window, and the subjects who qualify at other windows, the given ones marked."""
+    """One figure per scan set (0.12.0), its three panels: the funnel (every subject, then those with 1+ to 5+ visits
+    with the set; 0.13.0: visits only, the windows panel has the tests), the span from the earlier visit to the later
+    at the main window, and the subjects who qualify at each window, the given ones marked."""
     s = m["settings"]
     found = []
     for c in m["sets"]:
-        steps = list(zip(FUNNEL_WORDS, (c["subjects"], c["visits_1plus"], c["visits_2plus"])))
-        steps += [(f"test within {w} d", c["windows"][w]) for w in s["widest"]]
+        steps = [(word, c[key]) for word, key in zip(FUNNEL_WORDS, FUNNEL_KEYS)]
         rows = [{"set": c["name"], "panel": "funnel", "bin": b, "subjects": n} for b, n in steps]
         rows += [{"set": c["name"], "panel": "span", "bin": b, "subjects": c["spans"][b]} for b in SPAN_LABELS]
         rows += [{"set": c["name"], "panel": "windows", "bin": f"{w} d", "subjects": c["windows"][w]}
                  for w in s["sensitivity"]]
         data = {"panel": "panel", "bin": "bin", "share_y": False,
-                "titles": {"funnel": "Visits with the scans, then a test", "span": f"Span at {s['main']} d, earlier "
+                "titles": {"funnel": "Subjects by visits with the scans", "span":f"Span at {s['main']} d, earlier "
                            "to later visit", "windows": f"At other windows, {MEASURE_SIDE_SHORT[s['side']]}"},
                 "marked": {"windows": [f"{w} d" for w in s["windows"]]}}
         found.append(Plot(f"measure_pairs_{c['key']}", "grouped_steps", f"{s['name']} pairs",
@@ -457,7 +459,9 @@ def chain_plots(visits, listed, head, scope, skip, has_family=True, chosen=False
 # data/timelines.pdf: no table and no plot of plots/ reads it), "group": a GROUPS name ("" without criteria),
 # "follow": years from the first to the last visit in scope, "chain": (from, to) years of the qualifying chain or None,
 # "after": the same for the chain after review (None on the master data), "visits": [{"x": years, "not_ready": bool,
-# "cells": [filled|pale|outline|empty per modality]}]}.
+# "cells": [filled|hollow|review|none per modality]}]} (0.13.0: hollow, review and none were pale, outline and empty).
+# A scan set's timeline (0.13.0) has a lane per subject with at least one visit with the set, which also carries
+# "set_visits", its visits with the set, and "set_span", years from the first to the last.
 
 def _span(lane):
     for key in ("chain", "after"):
@@ -578,3 +582,23 @@ def timelines(lanes, plotted, head, window_words, kind="derivative", criteria=Tr
             "head": list(head), "window": window_words, "kind": kind, "criteria": criteria}
     return Plot("timelines", "timelines", "timelines", "Subject timelines", "", None, [],
                 "" if drawn else "no subject in scope", data)
+
+
+SET_TIMELINE_SKIP = "no subject has a visit with the set"
+# A select folder's set with a modality select did not list: one reason for every such set, so the Plots line names
+# them together; the set's summary block names the modalities.
+SET_TIMELINE_UNLISTED = "select did not list every modality of the set"
+
+
+def set_timeline(key, lanes, head, kind, x_max, skip=""):
+    """A scan set's subject timelines (0.13.0), timelines_<key>.pdf: the lanes of the subjects with at least one visit
+    with the set, in subjects.csv order, every visit of theirs with the set's modalities as cells; no chain lines and
+    no groups, with or without criteria; x_max: timelines.pdf's, so the timelines compare. skip: a select folder's
+    reason for a set with a modality select did not list (SET_TIMELINE_UNLISTED); else it is skipped when no subject
+    has a visit with it."""
+    _, name, others, scans = next(s for s in SCAN_SETS if s[0] == key)
+    drawn = sorted(lanes, key=lambda lane: lane["row"])
+    data = {"lanes": drawn, "plotted": ["T1", *others], "x_max": x_max, "now": 0, "after": 0, "rest": 0,
+            "head": list(head), "window": "", "kind": kind, "criteria": False, "set": name, "scans": scans}
+    return Plot(f"timelines_{key}", "timelines", f"{name} timeline", f"Subject timelines, {name}", "", None, [],
+                skip or ("" if drawn else SET_TIMELINE_SKIP), data)

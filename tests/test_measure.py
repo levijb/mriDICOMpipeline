@@ -22,9 +22,9 @@ from mri_dicom_pipeline.summarize import measure
 from support import archive_objects, call, fake_converter_script
 
 from test_selection import FLAIR, SWI, T1
-from test_summarize import (DATA_DRAWN, DATA_MISSING, DRAWN, NO_SIZE, SUMMARY, SWI_PHASE_ONLY, T1_SE, THICK,
-                            build_study, data_line, digest, exam, folders, history, masked, plots_line,
-                            study_project, summarize, table)
+from test_summarize import (DATA_DRAWN, DATA_MISSING, DATA_TIMELINES, DRAWN, NO_SIZE, SET_SKIPS, SUMMARY,
+                            SWI_PHASE_ONLY, T1_SE, THICK, build_study, data_line, digest, exam, folders, history,
+                            masked, plots_line, study_project, summarize, table)
 
 
 @pytest.fixture(autouse=True)
@@ -249,6 +249,11 @@ def test_brute_force_agrees_on_every_combination():
         for c in m['sets']:
             w = c['windows']
             assert w[0] <= w[1] <= w[30] <= w[60] <= w[90] <= w[180] <= w[365] <= c['visits_2plus'] <= c['visits_1plus']
+            # 0.13.0: 3+, 4+ and 5+ visits with the set, each a subject's visits with it counted against the step.
+            steps = [c[f'visits_{n}plus'] for n in range(1, 6)]
+            assert steps == sorted(steps, reverse=True) and steps == [
+                sum(len([v for v in by_subject[r['subject']] if brute_has(v, c['key'])]) >= n
+                    for r in result['subjects']) for n in range(1, 6)]
             for ms in c['min_spans']:
                 assert ms['windows'][90] <= ms['windows'][180] <= ms['pair']
             assert [ms['pair'] for ms in c['min_spans']] == sorted((ms['pair'] for ms in c['min_spans']), reverse=True)
@@ -504,7 +509,8 @@ def test_without_measure_every_file_is_unchanged(measured):
     assert list(criteria['given']) == ['modalities', 'visits_from', 'visits_to', 'no_plots', 'no_data', 'roots_given']
     before, after = digest(plain), digest(folder)
     kept = [name for name in before if name not in ('summary.txt', 'criteria.json')]
-    assert len(kept) == 7 + 4 + (9 + 2 if plots.available() else 0)
+    # 0.13.0: with the timelines of 3D T1 and 3D T1 + FLAIR, in plots/ and data/.
+    assert len(kept) == 7 + 4 + (13 + 6 if plots.available() else 0)
     assert {name: after[name] for name in kept} == {name: before[name] for name in kept}
 
 
@@ -513,9 +519,10 @@ def test_summarize_with_a_measure(measured):
     key, with the file's SHA-256 and counts and neither its name nor its path."""
     out, folder = measured['out'], measured['folder']
     assert '\n\n' + MEASURE_BLOCK in out
-    assert plots_line('Plots: 17 written in plots/ (timelines.pdf: 1 page), with their tables in tables/\n') in out
-    timeline = 'the subject timelines (1 page) and the measure timeline (1 page) in data/ (subject IDs, dates and ' \
-               'measure values; share summary.txt, plots/ and tables/ only)\n'
+    assert plots_line(f'Plots: 21 written in plots/ (timelines: 3 PDFs, 3 pages), with their tables in tables/'
+                      f'{SET_SKIPS}\n') in out
+    timeline = 'the subject timelines (3 PDFs, 3 pages) and the measure timeline (1 page) in data/ (subject IDs, ' \
+               'dates and measure values; share summary.txt, plots/ and tables/ only)\n'
     if plots.available():
         assert 'Data: 6 CSV files, ' + timeline in out
     else:
@@ -523,17 +530,17 @@ def test_summarize_with_a_measure(measured):
                'tables/ only); subject and measure timelines not drawn (install mri-dicom-pipeline[plots])\n' in out
     assert (folder / 'summary.txt').read_text(encoding='utf-8') == out
     pairs = {key: table(folder, f'measure_pairs_{key}') for key in SET_KEYS}
-    assert all(list(rows[0]) == ['set', 'panel', 'bin', 'subjects'] and len(rows) == 14 for rows in pairs.values())
+    # 0.13.0: the funnel is all subjects and 1+ to 5+ visits with the set, no test window: 6 + 4 + 5 rows.
+    assert all(list(rows[0]) == ['set', 'panel', 'bin', 'subjects'] and len(rows) == 15 for rows in pairs.values())
+    assert [r['bin'] for r in pairs['t1'] if r['panel'] == 'funnel'] == ['all subjects'] + [
+        f'{n}+ visits w/ scan set' for n in range(1, 6)]
     assert [(r['set'], r['panel'], r['bin'], r['subjects']) for key in SET_KEYS for r in pairs[key]
             if r['subjects'] != '0'] == [
         ('3D T1', 'funnel', 'all subjects', '2'), ('3D T1', 'funnel', '1+ visits w/ scan set', '2'),
-        ('3D T1', 'funnel', '2+ visits w/ scan set', '1'), ('3D T1', 'funnel', 'test within 180 d', '1'),
-        ('3D T1', 'funnel', 'test within 90 d', '1'), ('3D T1', 'span', '1-2 y', '1'),
+        ('3D T1', 'funnel', '2+ visits w/ scan set', '1'), ('3D T1', 'span', '1-2 y', '1'),
         *[('3D T1', 'windows', f'{w} d', '1') for w in (30, 60, 90, 180, 365)],
         ('3D T1 + FLAIR', 'funnel', 'all subjects', '2'), ('3D T1 + FLAIR', 'funnel', '1+ visits w/ scan set', '1'),
-        ('3D T1 + FLAIR', 'funnel', '2+ visits w/ scan set', '1'),
-        ('3D T1 + FLAIR', 'funnel', 'test within 180 d', '1'),
-        ('3D T1 + FLAIR', 'funnel', 'test within 90 d', '1'), ('3D T1 + FLAIR', 'span', '1-2 y', '1'),
+        ('3D T1 + FLAIR', 'funnel', '2+ visits w/ scan set', '1'), ('3D T1 + FLAIR', 'span', '1-2 y', '1'),
         *[('3D T1 + FLAIR', 'windows', f'{w} d', '1') for w in (30, 60, 90, 180, 365)],
         *[(name, 'funnel', 'all subjects', '2') for name in ('3D T1 + FLAIR + T2', '3D T1 + FLAIR + SWI',
                                                               '3D T1 + FLAIR + DWI', '3D T1 + FLAIR + QSM')]]
@@ -559,8 +566,8 @@ def test_summarize_with_a_measure(measured):
                                 'unreadable_dates': 1, 'duplicates': 1, 'duplicates_differing': 1, 'subjects': 4,
                                 'matched_subjects': 2, 'unmatched_subjects': 2, 'described_without_test': 0}
     files = json.loads(text)['data']['files']
-    timelines = 2 if plots.available() else 0  # 0.12.1: the subject timelines' copy, after the 4 data files
-    assert files[4:4 + timelines] == ['data/timelines.pdf', 'data/timelines_p1.png'][:timelines]
+    timelines = 6 if plots.available() else 0  # 0.12.1: the subject timelines' copy, after the 4 data files
+    assert files[4:4 + timelines] == [f'data/{name}' for name in DATA_TIMELINES][:timelines]  # 0.13.0: and the sets'
     assert files[4 + timelines:] == ['data/measure_tests.csv', 'data/measure_subjects.csv'] + (
         ['data/measure_timeline.pdf', 'data/measure_timeline_p1.png'] if plots.available() else [])
     assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(f.split('/')[1] for f in files)
@@ -569,8 +576,9 @@ def test_summarize_with_a_measure(measured):
     if plots.available():
         assert not [p for p in (folder / 'plots').iterdir() if p.name.startswith('measure_timeline')]
         stems = {p.stem for p in (folder / 'plots').iterdir()}
-        assert len(stems) == 7 + 6 + 2 + 2 and {'measure_pairs_t1', 'measure_pairs_t1_flair_qsm', 'measure_spans_3y',
-                                                'measure_spans_5y', 'timelines', 'timelines_p1'} <= stems
+        assert len(stems) == 7 + 6 + 2 + 2 + 4 and {'measure_pairs_t1', 'measure_pairs_t1_flair_qsm',
+                                                    'measure_spans_3y', 'measure_spans_5y', 'timelines',
+                                                    'timelines_p1', 'timelines_t1', 'timelines_t1_flair_p1'} <= stems
 
 
 def data_csv(folder, name):
@@ -615,8 +623,12 @@ def test_every_bar_is_rebuilt_from_measure_subjects_csv(measured):
         column = f'{key}_ge{years}y' if r['step'].startswith('2 visits') else \
             f"{key}_ge{years}y_w{r['step'].split()[-2]}"
         assert r['subjects'] == total(column), r
-    # 5 columns, then per set 4, per set and window 6, and per set 17 flags: 5 + 6 x (4 + 2 x 6 + 17).
-    assert list(subjects[0])[-1] == 't1_flair_qsm_ge5y_w90' and len(subjects[0]) == 203
+    # 5 columns, then per set 4, per set and window 6, and per set 20 flags (0.13.0: 3+, 4+ and 5+ visits joined the
+    # 17): 5 + 6 x (4 + 2 x 6 + 20).
+    assert list(subjects[0])[-1] == 't1_flair_qsm_ge5y_w90' and len(subjects[0]) == 221
+    assert [c for c in subjects[0] if c.startswith('t1_visits_')] == [f't1_visits_{n}plus' for n in range(1, 6)]
+    assert {k: s001[k] for k in ('t1_visits_2plus', 't1_visits_3plus', 't1_flair_visits_2plus')} == {
+        't1_visits_2plus': 'true', 't1_visits_3plus': 'false', 't1_flair_visits_2plus': 'true'}
 
 
 def test_measure_tests_csv_says_why_each_row_counts(measured):
@@ -684,8 +696,9 @@ def test_measure_plots_are_skipped_when_no_subject_has_a_test(measured, tmp_path
     path.write_text('Subject ID,Visit Date,Score\nX01,2016-01-01,7\nX02,2016-02-01,8\n')
     code, out, _ = quiet(measured['project'], '--measure', path, *COLUMNS)
     assert code == 0
-    assert plots_line('Plots: 9 written in plots/ (timelines.pdf: 1 page), with their tables in tables/; skipped: '
-                      'Score pairs (no subject has a test); Score spans (no subject has a test)\n') in out
+    assert plots_line('Plots: 13 written in plots/ (timelines: 3 PDFs, 3 pages), with their tables in tables/; '
+                      'skipped: Score pairs (no subject has a test); Score spans (no subject has a test); '
+                      f'{SET_SKIPS[len("; skipped: "):]}\n') in out
     if plots.available():
         assert 'measure timeline not drawn (no subject has a test)\n' in out
     folder = folders(measured['project'])[-1]
