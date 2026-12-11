@@ -21,6 +21,7 @@ Nothing here computes an expected value; every expected value comes from the cat
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import hashlib
 import json
@@ -614,14 +615,39 @@ def evidence_dir():
     return path
 
 
+@contextlib.contextmanager
+def _locked(f):
+    """An exclusive lock on an open file, held for one append. Under pytest -n, several workers append to the same
+    evidence file; on Windows an append is a seek to the end and then a write, so two of them can overwrite each
+    other's line. Every writer locks the file's first byte (Windows) or the whole file (POSIX) first."""
+    if os.name == "nt":
+        import msvcrt
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)  # retries for up to 10 s
+        try:
+            yield
+        finally:
+            f.seek(0)  # flushes the line first
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            f.flush()
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 def record(name, item):
     """Append one JSON line to <R4_EVIDENCE_DIR>/<name>.jsonl (no identifying values: catalog IDs,
-    requirement IDs and technical fields only)."""
+    requirement IDs and technical fields only), under a lock (_locked)."""
     path = evidence_dir()
     if not path:
         return
-    with open(os.path.join(path, name + ".jsonl"), "a", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(item, sort_keys=True, default=str) + "\n")
+    line = (json.dumps(item, sort_keys=True, default=str) + "\n").encode("utf-8")
+    with open(os.path.join(path, name + ".jsonl"), "ab") as f, _locked(f):
+        f.write(line)
 
 
 def python():

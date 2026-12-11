@@ -654,7 +654,7 @@ def test_no_data_dry_run_and_no_plots_with_a_measure(measured, monkeypatch):
         'Plots: not drawn (dry run)\nData: not written (dry run)\nDry run: nothing was written; run without --dry-run '
         'to write the folder.\n')
     assert digest(project) == before
-    code, out, _ = quiet(project, '--no-data', '--measure', path, *COLUMNS)
+    code, out, _ = quiet(project, '--no-data', '--no-plots', '--measure', path, *COLUMNS)
     assert code == 0 and 'Data: not written (--no-data)\n' in out
     folder = folders(project)[-1]
     assert not (folder / 'data').exists()

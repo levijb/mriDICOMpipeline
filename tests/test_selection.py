@@ -1020,7 +1020,7 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
     lines = set((project / 'BIDS/.bidsignore').read_text(encoding='utf-8').splitlines())
     assert {'selection_run.json', 'cohort/', 'summary/'} <= lines
     capsys.readouterr()
-    assert runner.main('summarize', [*selected, '--min-visits', '1']) == 0
+    assert runner.main('summarize', [*selected, '--min-visits', '1', '--no-plots']) == 0
     assert 'WARNING' not in capsys.readouterr().out
     # The criteria plots, from the selection.csv 0.8.0 wrote (the first run above).
     first = sorted((project / 'Selected/summary').iterdir())[0]

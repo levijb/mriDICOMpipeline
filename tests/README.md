@@ -2,6 +2,27 @@
 
 `python -m pytest` runs both suites. Install the extras first: `python -m pip install -e ".[test,acceptance]"`.
 
+## Running in parallel
+
+| Command | What it does |
+|---|---|
+| `python -m pytest` | one process, test after test |
+| `python -m pytest -n auto --dist loadfile` | one worker per CPU (pytest-xdist, in the `test` and `dev` extras) |
+| `python -m pytest -n 4 --dist loadfile` | four workers |
+| add `--cov --cov-branch`, then `python -m coverage report` | branch coverage of every worker, combined (pytest-cov, in the `acceptance` extra) |
+
+- `--dist loadfile` runs each file on one worker, so a module's shared fixture is built once. Without it the run is
+  still correct, only slower.
+- CI runs the whole suite with `-n auto --dist loadfile`, on every push, and lists every skipped test and the 50
+  slowest.
+- On a machine you are also working on, give a number of workers rather than `auto`: at most `-n 4`.
+- Keep `-n` out of `PYTEST_ADDOPTS`: `acceptance/test_regression.py` runs pytest inside pytest, and the inner runs
+  would inherit it.
+
+**While you change something,** run the test files you changed, serially or with `-n 4`, and let CI run the rest.
+Run the whole suite locally only in the foreground, with nothing else heavy running, and wait for it. A run that
+competes with other work in the background can take several times as long.
+
 ## tests/ — the original suite
 
 Written with the package: synthetic DICOM ZIPs (`support.py`) and a simulated converter, covering
