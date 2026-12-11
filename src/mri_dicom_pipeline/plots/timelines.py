@@ -1,45 +1,74 @@
-"""The subject timelines (0.10.0 in cohort; summarize's since 0.12.0): one lane per subject in scope, 30 lanes per
-page, in one multi-page PDF, with page 1 also as a PNG. In plots/ a lane is labelled "row N", the subject's row in
+"""The subject timelines (0.10.0 in cohort; summarize's since 0.12.0): one lane per subject, 30 lanes per page, in one
+multi-page PDF, with page 1 also as a PNG. In plots/ a lane is labelled "row N", the subject's row in
 data/subjects.csv, never its ID; x is years since the subject's first visit in scope. Called inside style.context().
 
 Since 0.12.1 summarize draws the same pages into data/ too (ids=True): each lane is labelled with its subject ID, the
-left margin grows to fit the widest ID, the same on every page, and the note names plots/timelines.pdf as the copy to
+left margin grows to fit the widest ID, the same on every page, and the note names the plots/ PDF as the copy to
 share. data/ holds the IDs already; plots/ never does.
 
-The legend follows the data set (plot.data["kind"]): on the master data a cell is full for a 3D acquisition, pale
-when the modality's acquisitions are all 2D, light gray for none; a select folder adds the outline (waiting for
-review) and the circle (not converted yet). The lines (chain, chain after review, follow-up) come with criteria only,
-and the chain after review on a select folder only.
+Since 0.13.0 there is a timeline per scan set too (plot.data["set"]; plots.tables.set_timelines): timelines_<key>.pdf,
+whose lanes are only the subjects with at least one visit with the set, whose cells are the set's modalities, with
+no chain lines and no groups, and whose lane labels at the right give the visits with the set and the span from the
+first to the last. Its x axis is timelines.pdf's, so the timelines compare.
+
+The cells (0.13.0). Every box has the same outer size on the page: a filled or gray box has no edge, and a hollow box
+is drawn inside the same outline, its line included (HOLLOW_PT). On the master data a box is filled in the modality's
+colour for a 3D acquisition (any acquisition, for a modality that is never 3D) and hollow (white, with an outline in
+the modality's colour) when every acquisition is 2D; a modality with none gets no box. On a select folder: filled
+for a chosen or kept scan, hollow for a chosen 2D scan, gray for one waiting for review, no box when missing or not
+eligible, and a circle for a visit not converted yet. The legend shows, for each modality top to bottom, its name
+and its own symbols (cell_keys). The lines (chain, chain after review, follow-up) come with criteria only, and the
+chain after review on a select folder only.
 
 A full page is PAGE_IN tall. The last page, or the only one, is only as tall as its lanes need (0.10.1): its header,
-legends, lane height and x axis are those of a full page, and every page has the same width.
+legends, lane height and x axis are those of a full page, and every page has the same width. Since 0.13.0 the legends
+take only the lines they need, and the axes' right edge leaves room for the widest right label (fit): the same on
+every page of one PDF.
 """
 
 from __future__ import annotations
 
 from . import style
-from .style import AXIS, INK, INK2, MISSING, SURFACE
+from .style import AXIS, INK, INK2, OTHER, SURFACE
+from .tables import THREE_D
 
 LANES = 30
 PAGE_IN = 11.0
-LEGEND_IN = 0.84  # the legends under the header
+LEGEND_LINE_IN = 0.24  # a line of the legends under the header: the cells' keys on one or two, then the lines'
 GAP_IN = 0.1  # between the legends and the lanes
 BOTTOM_IN = 0.77  # under the lanes: the x axis and its label
 NOTE_IN = 0.22  # the note's baseline, above the bottom of the page
 CELL_HEIGHT = 0.17  # of a lane
 CELL_GAP = 0.02
 CELL_WIDTH = 0.013  # of the x range
-LEFT, RIGHT = 0.085, 0.84  # the axes' edges, figure fractions: LEFT holds "row N"; data/'s copy may need more
+LEFT, RIGHT = 0.085, 0.84  # the axes' edges, figure fractions: LEFT holds "row N"; data/'s copy may need more, and
+# RIGHT is less when the lanes' right labels need it (a scan set's)
 X_FROM, X_TO, LABEL_X = -0.03, 1.02, -0.04  # the x limits and each lane label's right end, as shares of x_max
-LABEL_PAD = 0.012  # the widest lane label's room from the page's left edge: the title's
-FILES = ("timelines.pdf", "timelines_p1.png")
-NOTES = {False: "\"row N\" is the subject's row in subjects.csv",
-         True: "Lanes are labelled by subject ID; plots/timelines.pdf is the shareable copy, with row numbers"}
-CELL_WORDS = {
-    "master": "filled = a 3D acquisition (any, for a modality that is never 3D)    pale = 2D acquisitions only    "
-              "light gray = none",
-    "derivative": "filled = selected, fallback or kept    pale = selected, 2D    outline = waiting for review    "
-                  "light gray = missing or not eligible    circle = not converted yet"}
+RIGHT_X = 1.04  # each lane's right label's left end, as a share of x_max
+LABEL_PAD = 0.012  # the widest lane label's room from the page's left edge: the title's; and the right label's
+# A select folder's box for a scan waiting for review (0.13.0). The brief named the light gray that "none" used
+# (style.MISSING, #f1f1f1); at a cell's size it can't be told from the page, so it is style.OTHER's mid gray.
+REVIEW = OTHER
+HOLLOW_PT = 1.0  # a hollow box's outline, drawn inside the box's outer size
+KEY_IN = 0.11  # a legend key's side
+CELL_WORDS = {"master": {"filled": "3D", "hollow": "2D only", "never_3d": "acquired"},
+              "derivative": {"filled": "selected", "hollow": "selected, 2D", "never_3d": "selected"}}
+EXTRA_KEYS = (("review", REVIEW, "waiting for review"), ("circle", INK2, "not converted yet"))
+
+
+def files(plot):
+    """The PDF and its first page: timelines.pdf and timelines_p1.png; timelines_<key>.pdf and timelines_<key>_p1.png
+    for a scan set's (0.13.0)."""
+    return f"{plot.name}.pdf", f"{plot.name}_p1.png"
+
+
+FILES = ("timelines.pdf", "timelines_p1.png")  # the subject timelines' files
+
+
+def note(plot, ids):
+    if ids:
+        return f"Lanes are labelled by subject ID; plots/{files(plot)[0]} is the shareable copy, with row numbers"
+    return "\"row N\" is the subject's row in subjects.csv"
 
 
 def page_count(plot):
@@ -50,6 +79,46 @@ def lane_label(lane, ids):
     return lane["subject"] if ids else f"row {lane['row']}"
 
 
+def _widest(texts):
+    """The widest of these texts at the lane labels' 8 pt, as a figure fraction (the width is WIDTH_IN at any
+    height)."""
+    fig = style.figure(1.0)
+    probe = fig.text(0, 0, "", fontsize=8)
+    widest = 0.0
+    for text in set(texts):
+        probe.set_text(text)
+        widest = max(widest, style.text_width(fig, probe))
+    return widest
+
+
+def label_right(plot, left):
+    """The axes' right edge, a figure fraction (0.13.0): RIGHT, or less when the widest of the lanes' right labels
+    (a scan set's '15 visits with the set · 12.3 y') would run past the page; the same on every page. A right label
+    starts (RIGHT_X - X_FROM) / (X_TO - X_FROM) of the axes' width right of its left edge."""
+    widest = _widest(_right_label(plot.data, lane) for lane in plot.data["lanes"])
+    share = (RIGHT_X - X_FROM) / (X_TO - X_FROM)
+    return min(RIGHT, left + (1 - LABEL_PAD - widest - left) / share)
+
+
+def legend_lines(plotted, kind):
+    """How many lines the cells' keys take, one or two (0.13.0), measured as _cells_legend lays them out."""
+    return _cells_legend(style.figure(PAGE_IN), 0, plotted, kind)
+
+
+def legend_height(lines, criteria):
+    """The inches of the legends under the header: the cells' keys, and with criteria a line of the lines' keys."""
+    return 0.12 + LEGEND_LINE_IN * (lines - 1) + (LEGEND_LINE_IN + 0.06 if criteria else 0) + 0.18
+
+
+def fit(plot, ids):
+    """What every page of one PDF shares: the axes' left and right edges and the legend's height."""
+    left = label_left(plot, ids)
+    criteria = plot.data.get("criteria", True) and not plot.data.get("set")
+    return {"left": left, "right": label_right(plot, left),
+            "legend": legend_height(legend_lines(plot.data["plotted"], plot.data.get("kind", "derivative")),
+                                    criteria)}
+
+
 def label_left(plot, ids):
     """The axes' left edge, a figure fraction: LEFT, or for the subject IDs (0.12.1) enough for the widest ID among
     all the lanes, measured at the labels' 8 pt, so that every page has the same and the lanes line up across pages.
@@ -57,85 +126,192 @@ def label_left(plot, ids):
     the axes, which is where its room is found: left >= LABEL_PAD + widest + gap * (RIGHT - left)."""
     if not ids:
         return LEFT
-    fig = style.figure(1.0)  # widths are figure fractions; the width is WIDTH_IN at any height
-    probe = fig.text(0, 0, "", fontsize=8)
-    widest = 0.0
-    for text in {lane_label(lane, True) for lane in plot.data["lanes"]}:
-        probe.set_text(text)
-        widest = max(widest, style.text_width(fig, probe))
+    widest = _widest(lane_label(lane, True) for lane in plot.data["lanes"])
     gap = (X_FROM - LABEL_X) / (X_TO - X_FROM)
     return max(LEFT, (LABEL_PAD + widest + gap * RIGHT) / (1 + gap))
 
 
-def _legend(fig, top, plotted, kind, criteria):
+def cell_keys(plotted, kind):
+    """The cells' legend (0.13.0): [(modality or None, [(state, colour, words)])], one group per plotted modality, top
+    to bottom: filled and hollow for a modality that can be 3D, filled alone for one that never is. A select folder
+    ends with the review box and the not-converted circle, once. Nothing for no box."""
+    words = CELL_WORDS[kind]
+    groups = []
+    for j, m in enumerate(plotted):
+        color = style.SLOTS[j]
+        keys = [("filled", color, words["filled"]), ("hollow", color, words["hollow"])] if m in THREE_D \
+            else [("filled", color, words["never_3d"])]
+        groups.append((m, keys))
+    if kind == "derivative":
+        groups.append((None, list(EXTRA_KEYS)))
+    return groups
+
+
+def _key(fig, x, y, state, color):
+    """A cell's key with its left edge at x and its middle at y (figure fractions), KEY_IN on each side, outline
+    included."""
     from matplotlib.lines import Line2D
-    keys = [(style.SLOTS[i], m, "box") for i, m in enumerate(plotted)]
-    style.legend_band(fig, top, keys, lead="Cells, top to bottom:")
-    fig.text(0.012, style.y_at(fig, top + 0.38), CELL_WORDS[kind], fontsize=8, color=INK2, va="center")
+    from matplotlib.patches import Rectangle
+    w, h = KEY_IN / style.WIDTH_IN, KEY_IN / fig.get_figheight()
+    if state == "circle":
+        fig.lines.append(Line2D([x + w / 2], [y], transform=fig.transFigure, ls="none", marker="o", ms=7,
+                                mfc=SURFACE, mec=color, mew=1, figure=fig))
+        return
+    if state == "hollow":  # the outline's outer edge on the key's
+        dx, dy = HOLLOW_PT / 144 / style.WIDTH_IN, HOLLOW_PT / 144 / fig.get_figheight()
+        patch = Rectangle((x + dx, y - h / 2 + dy), w - 2 * dx, h - 2 * dy, fc=SURFACE, ec=color, lw=HOLLOW_PT)
+    else:
+        patch = Rectangle((x, y - h / 2), w, h, fc=color, lw=0)
+    patch.set(transform=fig.transFigure, figure=fig, joinstyle="miter")
+    fig.patches.append(patch)
+
+
+def _cells_legend(fig, top, plotted, kind):
+    """The cells' keys under the header, top inches from the top: "Cells, top to bottom:", then each group of
+    cell_keys; a group that would run past the right edge starts a new line under the first. Returns the lines."""
+    y = style.y_at(fig, top + 0.12)
+    lead = fig.text(0.012, y, "Cells, top to bottom:", fontsize=8.5, color=INK, va="center", weight="bold")
+    indent = 0.012 + style.text_width(fig, lead) + 0.012
+    x, line = indent, 0
+    key_w = KEY_IN / style.WIDTH_IN
+    for name, keys in cell_keys(plotted, kind):
+        texts = []
+        if name:
+            texts.append(fig.text(0, 0, name, fontsize=8.5, color=INK, va="center", weight="bold"))
+        texts += [fig.text(0, 0, words, fontsize=8.5, color=INK, va="center") for _, _, words in keys]
+        widths = [style.text_width(fig, t) for t in texts]
+        width = sum(widths) + len(keys) * (key_w + 0.005) + (len(texts) - 1) * 0.012
+        if x > indent and x + width > 0.988:
+            line += 1
+            x, y = indent, style.y_at(fig, top + 0.12 + LEGEND_LINE_IN * line)
+        k = 0
+        if name:
+            texts[0].set_position((x, y))
+            x += widths[0] + 0.012
+            k = 1
+        for (state, color, _), text, w in zip(keys, texts[k:], widths[k:]):
+            _key(fig, x, y, state, color)
+            x += key_w + 0.005
+            text.set_position((x, y))
+            x += w + 0.012
+        x += 0.018  # between groups
+    return line + 1
+
+
+def _legend(fig, top, plotted, kind, criteria):
+    """The legends under the header: the cells' keys, then with criteria the lines'. Returns their bottom, in inches
+    from the top."""
+    from matplotlib.lines import Line2D
+    lines = _cells_legend(fig, top, plotted, kind)
     if not criteria:
-        return top + LEGEND_IN
-    y = style.y_at(fig, top + 0.66)
+        return top + legend_height(lines, False)
+    y = style.y_at(fig, top + 0.12 + LEGEND_LINE_IN * lines + 0.06)
     t = fig.text(0.012, y, "Lines:", fontsize=8.5, color=INK, va="center", weight="bold")
     x = 0.012 + style.text_width(fig, t) + 0.012
-    lines = [("-", INK, 2.6, "qualifying chain")]
+    keys = [("-", INK, 2.6, "qualifying chain")]
     if kind == "derivative":
-        lines.append(((0, (1.2, 1.2)), INK, 2.6, "chain once reviews are done (up to)"))
-    lines.append(("-", AXIS, 1.0, "follow-up"))
-    for style_, color, width, text in lines:
+        keys.append(((0, (1.2, 1.2)), INK, 2.6, "chain once reviews are done (up to)"))
+    keys.append(("-", AXIS, 1.0, "follow-up"))
+    for style_, color, width, text in keys:
         fig.lines.append(Line2D([x, x + 0.03], [y, y], transform=fig.transFigure, color=color, lw=width, ls=style_,
                                 figure=fig))
         label = fig.text(x + 0.036, y, text, fontsize=8, color=INK2, va="center")
         x += 0.036 + style.text_width(fig, label) + 0.025
-    return top + LEGEND_IN
+    return top + legend_height(lines, True)
 
 
-def page_height(subtitle, lanes):
-    """A page's height in inches: PAGE_IN for a full page, else the header and legends, the lanes at a full page's
-    lane height, and the x axis."""
+def page_height(subtitle, lanes, legend):
+    """A page's height in inches: PAGE_IN for a full page, else the header and legends (legend inches), the lanes at a
+    full page's lane height, and the x axis."""
     if lanes == LANES:
         return PAGE_IN
-    above = style.header_height(subtitle) + LEGEND_IN + GAP_IN
+    above = style.header_height(subtitle) + legend + GAP_IN
     lane = (PAGE_IN - above - BOTTOM_IN) / (LANES + 0.2)
     return above + lane * (lanes + 0.2) + BOTTOM_IN
 
 
-def page(plot, k, ids=False, left=None):
-    """Page k (from 0) of the timelines, as a figure: its lanes labelled "row N", or with ids their subject IDs (the
-    copy in data/). left: the axes' left edge, label_left's when None."""
-    from matplotlib.collections import LineCollection, PatchCollection
+def _who(data):
+    """Which subjects the lanes are, for the subtitle."""
+    if data.get("set"):
+        return f"the subjects with at least one visit with {data['set']} ({data['scans']}), in subjects.csv order"
+    if not data.get("criteria", True):
+        return "every subject in scope, in subjects.csv order"
+    who = f"{data['now']} subjects who qualify now" if data["now"] != 1 else "1 subject who qualifies now"
+    if data["after"]:
+        who += f", then {data['after']} who could after review"
+    if data.get("rest"):
+        who += f", then {data['rest']} who {'does' if data['rest'] == 1 else 'do'} not"
+    return who
+
+
+def _right_label(data, lane):
+    if data.get("set"):  # 0.13.0: as the scan_sets plot counts them
+        n = lane["set_visits"]
+        return f"{n} visit{'' if n == 1 else 's'} with the set · {lane['set_span']:.1f} y"
+    if not data.get("criteria", True):
+        n = sum(not visit["not_ready"] for visit in lane["visits"])
+        return f"{n} visit{'' if n == 1 else 's'} · {lane['follow']:.1f} y"
+    if lane["chain"]:
+        return f"qualifies · {lane['chain'][1] - lane['chain'][0]:.1f} y"
+    if lane["group"] == "after review":
+        return f"after review · up to {lane['after'][1] - lane['after'][0]:.1f} y"
+    return lane["group"]
+
+
+def _cells(ax, fig, boxes, width):
+    """Every box as one collection per state, none with a per-cell edge but the hollow boxes' outline, which is drawn
+    inside the box (0.13.0): every box has the same outer size. boxes: {state: [(x middle, bottom, colour)]}."""
+    from matplotlib.collections import PatchCollection
     from matplotlib.patches import Rectangle
+    position = ax.get_position()
+    (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+    dx = HOLLOW_PT / 2 / (position.width * style.WIDTH_IN * 72 / (x1 - x0))  # half the outline, in data units
+    dy = HOLLOW_PT / 2 / (position.height * fig.get_figheight() * 72 / (y1 - y0))
+    if boxes["filled"]:
+        ax.add_collection(PatchCollection(
+            [Rectangle((x - width / 2, y), width, CELL_HEIGHT) for x, y, _ in boxes["filled"]],
+            facecolors=[color for *_, color in boxes["filled"]], linewidths=0, zorder=3, gid="filled"))
+    if boxes["review"]:
+        ax.add_collection(PatchCollection(
+            [Rectangle((x - width / 2, y), width, CELL_HEIGHT) for x, y, _ in boxes["review"]],
+            facecolors=REVIEW, linewidths=0, zorder=3, gid="review"))
+    if boxes["hollow"]:
+        ax.add_collection(PatchCollection(
+            [Rectangle((x - width / 2 + dx, y + dy), width - 2 * dx, CELL_HEIGHT - 2 * dy)
+             for x, y, _ in boxes["hollow"]], facecolors=SURFACE, edgecolors=[color for *_, color in boxes["hollow"]],
+            linewidths=HOLLOW_PT, joinstyle="miter", zorder=3, gid="hollow"))
+
+
+def page(plot, k, ids=False, shared=None):
+    """Page k (from 0) of the timelines, as a figure: its lanes labelled "row N", or with ids their subject IDs (the
+    copy in data/). shared: what every page shares (fit), found when None."""
+    from matplotlib.collections import LineCollection
     data = plot.data
     lanes = data["lanes"][k * LANES:(k + 1) * LANES]
     plotted, x_max = data["plotted"], data["x_max"]
     total, pages = len(data["lanes"]), page_count(plot)
     first, last = k * LANES + 1, k * LANES + len(lanes)
-    kind, criteria = data.get("kind", "derivative"), data.get("criteria", True)
-    if criteria:
-        who = f"{data['now']} subjects who qualify now" if data["now"] != 1 else "1 subject who qualifies now"
-        if data["after"]:
-            who += f", then {data['after']} who could after review"
-        if data.get("rest"):
-            who += f", then {data['rest']} who {'does' if data['rest'] == 1 else 'do'} not"
-    else:
-        who = "every subject in scope, in subjects.csv order"
-    numbers = f"lanes {first}-{last} of {total}: {who}; x is years since the subject's first visit"
+    kind, criteria = data.get("kind", "derivative"), data.get("criteria", True) and not data.get("set")
+    numbers = f"lanes {first}-{last} of {total}: {_who(data)}; x is years since the subject's first visit"
     if data["window"]:
         numbers += f"; {data['window']}"
     subtitle = "\n".join(data["head"] + [numbers])
     rows = len(lanes)
-    fig = style.figure(page_height(subtitle, rows))
+    shared = shared or fit(plot, ids)
+    fig = style.figure(page_height(subtitle, rows, shared["legend"]))
     height = fig.get_figheight()
-    top = style.header(fig, f"Subject timelines: page {k + 1} of {pages}", subtitle)
+    title = f"Subject timelines, {data['set']}" if data.get("set") else "Subject timelines"
+    top = style.header(fig, f"{title}: page {k + 1} of {pages}", subtitle)
     bottom = _legend(fig, top, plotted, kind, criteria)
-    left = label_left(plot, ids) if left is None else left
-    fig.subplots_adjust(left=left, right=RIGHT, top=style.y_at(fig, bottom + GAP_IN), bottom=BOTTOM_IN / height)
+    fig.subplots_adjust(left=shared["left"], right=shared["right"], top=style.y_at(fig, bottom + GAP_IN),
+                        bottom=BOTTOM_IN / height)
     ax = fig.add_subplot()
     ax.set_xlim(X_FROM * x_max, x_max * X_TO)
     ax.set_ylim(0.4, rows + 0.6)
     width = CELL_WIDTH * x_max
     stack = len(plotted) * CELL_HEIGHT + (len(plotted) - 1) * CELL_GAP
-    follow, after, chain, filled, outlined, empty, pale = [], [], [], [], [], [], []
-    circles = []
+    follow, after, chain, circles = [], [], [], []
+    boxes = {"filled": [], "hollow": [], "review": []}
     for i, lane in enumerate(lanes):
         y = rows - i
         follow.append([(0, y), (max(lane["follow"], 0.004 * x_max), y)])
@@ -148,35 +324,18 @@ def page(plot, k, ids=False, left=None):
                 circles.append((visit["x"], y))
                 continue
             for j, state in enumerate(visit["cells"]):
-                cy = y + stack / 2 - j * (CELL_HEIGHT + CELL_GAP) - CELL_HEIGHT
-                cell = (Rectangle((visit["x"] - width / 2, cy), width, CELL_HEIGHT), style.SLOTS[j])
-                {"filled": filled, "outline": outlined, "pale": pale}.get(state, empty).append(cell)
+                if state in boxes:  # "none": no box
+                    cy = y + stack / 2 - j * (CELL_HEIGHT + CELL_GAP) - CELL_HEIGHT
+                    boxes[state].append((visit["x"], cy, style.SLOTS[j]))
         ax.text(LABEL_X * x_max, y, lane_label(lane, ids), ha="right", va="center", fontsize=8, color=INK2)
-        if not criteria:
-            n = sum(not visit["not_ready"] for visit in lane["visits"])
-            label = f"{n} visit{'' if n == 1 else 's'} · {lane['follow']:.1f} y"
-        elif lane["chain"]:
-            label = f"qualifies · {lane['chain'][1] - lane['chain'][0]:.1f} y"
-        elif lane["group"] == "after review":
-            label = f"after review · up to {lane['after'][1] - lane['after'][0]:.1f} y"
-        else:
-            label = lane["group"]
-        ax.text(x_max * 1.04, y, label, ha="left", va="center", fontsize=8, color=INK2, clip_on=False)
+        ax.text(x_max * RIGHT_X, y, _right_label(data, lane), ha="left", va="center", fontsize=8, color=INK2,
+                clip_on=False)
     ax.add_collection(LineCollection(follow, colors=AXIS, linewidths=1, zorder=1))
-    ax.add_collection(LineCollection(after, colors=INK, linewidths=2.6, linestyles=[(0, (1.2, 1.2))], zorder=2))
-    ax.add_collection(LineCollection(chain, colors=INK, linewidths=2.6, capstyle="round", zorder=2))
-    if empty:
-        ax.add_collection(PatchCollection([c for c, _ in empty], facecolors=MISSING, edgecolors=SURFACE,
-                                          linewidths=1, zorder=3))
-    if filled:
-        ax.add_collection(PatchCollection([c for c, _ in filled], facecolors=[color for _, color in filled],
-                                          edgecolors=SURFACE, linewidths=1, zorder=3))
-    if pale:
-        ax.add_collection(PatchCollection([c for c, _ in pale], facecolors=[style.pale(color) for _, color in pale],
-                                          edgecolors=[color for _, color in pale], linewidths=1.0, zorder=3))
-    if outlined:
-        ax.add_collection(PatchCollection([c for c, _ in outlined], facecolors=SURFACE,
-                                          edgecolors=[color for _, color in outlined], linewidths=1.4, zorder=3))
+    if after:
+        ax.add_collection(LineCollection(after, colors=INK, linewidths=2.6, linestyles=[(0, (1.2, 1.2))], zorder=2))
+    if chain:
+        ax.add_collection(LineCollection(chain, colors=INK, linewidths=2.6, capstyle="round", zorder=2))
+    _cells(ax, fig, boxes, width)
     if circles:
         ax.plot([x for x, _ in circles], [y for _, y in circles], "o", ms=7, mfc=SURFACE, mec=INK2, mew=1,
                 ls="none", zorder=4)
@@ -185,15 +344,16 @@ def page(plot, k, ids=False, left=None):
     ax.set_xticks(range(0, x_max + 1, 1 if x_max <= 12 else 2))
     ax.set_xlabel("years since the subject's first visit")
     style.hgrid(ax, "x")
-    fig.text(0.988, NOTE_IN / height, NOTES[ids], fontsize=8, color=INK2, ha="right")
+    fig.text(0.988, NOTE_IN / height, note(plot, ids), fontsize=8, color=INK2, ha="right")
     return fig
 
 
 def write(plot, folder, ids=False):
-    """plots/timelines.pdf, every page, and plots/timelines_p1.png; with ids (0.12.1) the same pages labelled with
-    the subject IDs, for data/. Returns the number of pages."""
-    left = label_left(plot, ids)
-    pages = [page(plot, k, ids, left) for k in range(page_count(plot))]
-    style.save_pdf(pages, folder / FILES[0])
-    style.save_png(pages[0], folder / FILES[1])
+    """<name>.pdf, every page, and <name>_p1.png (files) in folder: plots/, or with ids (0.12.1) the same pages
+    labelled with the subject IDs, for data/. Returns the number of pages."""
+    shared = fit(plot, ids)
+    pages = [page(plot, k, ids, shared) for k in range(page_count(plot))]
+    pdf, png = files(plot)
+    style.save_pdf(pages, folder / pdf)
+    style.save_png(pages[0], folder / png)
     return len(pages)

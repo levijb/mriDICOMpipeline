@@ -4,7 +4,7 @@ log.
 
 Since 0.12.0 it describes either data set. The master data's blocks are 0.10.1's; a select folder's add the cohort
 command's Availability block and drop the pipeline status; with criteria, both end with the Result block. The
-header's counted line says what was counted.
+header's included line (0.13.0; the counted line before) says what was counted.
 """
 
 from __future__ import annotations
@@ -15,9 +15,11 @@ from ..describe import (FOLLOW_LABELS, LABEL, MODALITY_ORDER, QUALITY_BINS, SPAN
                         bins_text, join_words, line, number, plural, ranked_items, share_text, wrap_items)
 from ..plots.tables import SCAN_SETS, SET_NAMES, measure_rule, units_text
 
-MASTER_COUNTED = "counted: master data: every converted visit and every acquisition; each visit's best scan for quality"
-DERIVATIVE_COUNTED = "counted: a select folder: the scans select chose or kept, one per modality and visit; pending " \
-                     "reviews apart"
+# The header line (0.13.0: "included", the owner's word, was "counted"), in summary.txt, the console and every plot's
+# subtitle.
+MASTER_COUNTED = "included: All data: every converted visit and every acquisition; each visit's best scan for quality"
+DERIVATIVE_COUNTED = "included: select's choices: the scans select chose or kept, one per modality and visit; " \
+                     "pending reviews apart"
 STATUS_WORDS = (("qualifying", "qualifying"), ("pending", "pending review"), ("not_qualifying", "not qualifying"),
                 ("not_ready", "not ready"), ("excluded", "excluded"))
 MASTER_STATUS_WORDS = (("qualifying", "qualifying"), ("not_qualifying", "not qualifying"))

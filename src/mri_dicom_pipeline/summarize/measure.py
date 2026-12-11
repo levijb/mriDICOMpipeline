@@ -52,7 +52,8 @@ MOST = 4  # windows, and minimum spans: every panel stays readable
 NAME_MOST = 40
 OUTCOMES = ("blank_value", "no_subject_id", "unreadable_date", "duplicate")
 SPAN_FLAGS = dict(zip(SPAN_LABELS, ("under_1y", "1_2y", "2_5y", "5y_plus")))
-FILES = ("measure_tests.csv", "measure_subjects.csv")
+VISIT_STEPS = (1, 2, 3, 4, 5)  # the funnel's bars after all subjects: 1+ to 5+ visits with the set (0.13.0)
+FILES =("measure_tests.csv", "measure_subjects.csv")
 UNICODE_TEXT = "the --measure file is not text saved as UTF-8 or Windows-1252 (Excel's \"Unicode Text\" is UTF-16): " \
                "save it as CSV"
 
@@ -372,8 +373,8 @@ def flags(record, s):
     out = {}
     for key in s["sets"]:
         days, picks = record["sets"][key]["days"], record["sets"][key]["picks"]
-        out[f"{key}_visits_1plus"] = len(days) >= 1
-        out[f"{key}_visits_2plus"] = len(days) >= 2
+        for n in VISIT_STEPS:  # 1+ to 5+ visits with the set (0.13.0: 3+, 4+ and 5+ join)
+            out[f"{key}_visits_{n}plus"] = len(days) >= n
         for w in s["sensitivity"]:
             out[f"{key}_w{w}"] = picks[w] is not None
         main = picks[s["main"]]
@@ -483,7 +484,7 @@ def counts(result):
     sets = []
     for key in s["sets"]:
         sets.append({"key": key, "name": MEASURE_SET_NAMES[key], "subjects": len(records),
-                     "visits_1plus": sums[f"{key}_visits_1plus"], "visits_2plus": sums[f"{key}_visits_2plus"],
+                     **{f"visits_{n}plus": sums[f"{key}_visits_{n}plus"] for n in VISIT_STEPS},
                      "windows": {w: sums[f"{key}_w{w}"] for w in s["sensitivity"]},
                      "spans": {label: sums[f"{key}_span_{flag}"] for label, flag in SPAN_FLAGS.items()},
                      "min_spans": [{"years": y, "days": d, "pair": sums[f"{key}_ge{number(y)}y"],

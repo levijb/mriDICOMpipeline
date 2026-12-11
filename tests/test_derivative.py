@@ -145,7 +145,7 @@ def six_study(project, *select_args):
 # the T1 block (3D 13 is the quality bins' 3D; <=1.0 mm 11 and <=1.3 mm 2), and its Subjects block the Visits block.
 SIX_SUMMARY = """\
 mri-dicom-pipeline summarize {version}
-counted: a select folder: the scans select chose or kept, one per modality and visit; pending reviews apart
+included: select's choices: the scans select chose or kept, one per modality and visit; pending reviews apart
 scope: every visit in selection.csv
 selection.csv: written <time> by select {version}; 6 subjects, 16 visits
 since select: not checked (no Reports folder in the project root: run summarize from the project folder, or give \
@@ -219,13 +219,16 @@ STUDY_TABLES = ('modality_combinations', 'scan_quality', 'protocols', 'scanners_
 CRITERIA_TABLES = ('overview', 'funnel', 'sensitivity', 'qualifying_gaps', 'chain_modality_combinations',
                    'chain_quality', 'chain_protocols', 'chain_scanners_by_year')
 # The six-subject study's plots: the 7 study plots (select listed T1 only: 3D T1 is the one scan set counted), the
-# timelines, and the 8 plots of the criteria; without matplotlib (the no-plots CI job), the skip line instead.
-SIX_PLOTS = 'Plots: 17 written in plots/ (timelines.pdf: 1 page), with their tables in tables/' \
+# timelines, 3D T1's timeline (0.13.0; the five other sets' are skipped, named together), and the 8 plots of the
+# criteria; without matplotlib (the no-plots CI job), the skip line instead.
+SIX_SET_SKIPS = '; skipped: 3D T1 + FLAIR, 3D T1 + FLAIR + T2, 3D T1 + FLAIR + SWI, 3D T1 + FLAIR + DWI and 3D T1 + ' \
+    'FLAIR + QSM timelines (select did not list every modality of the set)'
+SIX_PLOTS = f'Plots: 19 written in plots/ (timelines: 2 PDFs, 2 pages), with their tables in tables/{SIX_SET_SKIPS}' \
     if plots.available() else plots.SKIPPED
-# 0.12.1: the Data line names the copy of the timelines in data/, or says why it is not drawn.
-SIX_DATA = {'timelines': ' and the subject timelines (1 page)', 'not_drawn': ''} if plots.available() else \
-    {'timelines': '', 'not_drawn': '; subject timelines not drawn (install mri-dicom-pipeline[plots])'}
-DATA_TIMELINES = ['timelines.pdf', 'timelines_p1.png']
+# 0.12.1: the Data line names the copy of the timelines in data/, or says why it is not drawn; 0.13.0 with 3D T1's.
+SIX_DATA = {'timelines': ' and the subject timelines (2 PDFs, 2 pages)', 'not_drawn': ''} if plots.available() \
+    else {'timelines': '', 'not_drawn': '; subject timelines not drawn (install mri-dicom-pipeline[plots])'}
+DATA_TIMELINES = ['timelines.pdf', 'timelines_p1.png', 'timelines_t1.pdf', 'timelines_t1_p1.png']
 
 
 # ---- cohort is summarize now --------------------------------------------------------------------------------------
@@ -764,13 +767,15 @@ def test_criteria_json_holds_no_path(project, tmp_path, capsys):
 
 
 def three_thousand_visits(project):
-    """1,000 subjects with 3 visits, every modality listed (45,000 rows)."""
+    """1,000 subjects with 3 visits, every modality listed (45,000 rows); a T1 selected at every visit, 3D for every
+    tenth subject and 2D for the others (0.13.0), so 3D T1's timeline has 100 lanes, and no other set has any."""
     rows = []
     for s in range(1000):
         for k in range(3):
             session = label(date(2015, 1, 1) + timedelta(days=(s % 300) + 400 * k))
             rows += visit_rows(f'S{s:04d}', session, {role: 'selected' if role == 'T1' else 'missing'
-                                                      for role in rules.REPORT_ROLES})
+                                                      for role in rules.REPORT_ROLES},
+                               acq='3D' if s % 10 == 0 else '2D')
     write_selection(project, rows)
     write_record(project)
 
@@ -795,14 +800,20 @@ def test_the_plots_of_three_thousand_visits_take_less_than_two_minutes(project, 
     """Measured at 7 s alone and 26 s inside the full suite for cohort's plots (34 timeline pages); the bound leaves
     room for slower machines and CI's coverage run. Every subject qualifies, so the timelines hold the same lanes.
     0.12.1 draws the 34 pages twice, in plots/ and with the subject IDs in data/, writing each PDF taking most of the
-    time: the test went from 15 s to 32 s alone on a laptop; CI's parallel coverage run took 12 s to 35 s before."""
+    time: the test went from 15 s to 32 s alone on a laptop; CI's parallel coverage run took 12 s to 49 s. 0.13.0
+    adds a timeline per scan set, and writing a page costs its lanes' labels, not its cells: with every subject's
+    3D T1, 3D T1's timeline was 34 more pages twice, and the test took 85 s beside three other workers on a laptop.
+    So every tenth subject has a 3D T1 (three_thousand_visits): the timelines keep their 34 pages, and 3D T1's has 4,
+    in plots/ and in data/; the other sets have no subject. It took 28 s alone on the same laptop."""
     pytest.importorskip('matplotlib')
     three_thousand_visits(project)
     started = time.monotonic()
     assert summarize(project, '--require', 'T1', '--min-visits', 2, '--min-interval', '9m', '--max-interval',
                      '15m') == 0
     assert time.monotonic() - started < 120
-    assert 'Plots: 17 written in plots/ (timelines.pdf: 34 pages)' in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert 'Plots: 19 written in plots/ (timelines: 2 PDFs, 38 pages)' in out
+    assert 'the subject timelines (2 PDFs, 38 pages) in data/' in out
 
 
 # ---- the plots ---------------------------------------------------------------------------------------------------
@@ -829,9 +840,10 @@ def lane_labels(found, name, ids=()):
 
 
 def test_the_six_subject_study_plots(project, monkeypatch, capsys):
-    """17 files: the 7 study plots, the timelines of every subject (grouped by result: S100 and S104 qualify, rows 1
-    and 5, then S102 after review, row 3, then S101 and S105 by their intervals, then S103 with too few visits), the
-    overview, funnel, sensitivity and qualifying gaps, and the 4 plots of the chain visits."""
+    """19 files: the 7 study plots, the timelines of every subject (grouped by result: S100 and S104 qualify, rows 1
+    and 5, then S102 after review, row 3, then S101 and S105 by their intervals, then S103 with too few visits), 3D
+    T1's timeline (0.13.0), the overview, funnel, sensitivity and qualifying gaps, and the 4 plots of the chain
+    visits."""
     pytest.importorskip('matplotlib')
     from test_summarize import text_artists
     found = text_artists(monkeypatch)
@@ -841,7 +853,7 @@ def test_the_six_subject_study_plots(project, monkeypatch, capsys):
     assert sorted(p.name for p in folder.iterdir()) == ['criteria.json', 'data', 'plots', 'summary.txt', 'tables']
     drawn = list(STUDY_TABLES + CRITERIA_TABLES)
     assert sorted(p.name for p in (folder / 'plots').iterdir()) == sorted(
-        [f'{name}.png' for name in drawn] + ['timelines.pdf', 'timelines_p1.png'])
+        [f'{name}.png' for name in drawn] + DATA_TIMELINES)
     assert sorted(p.stem for p in (folder / 'tables').iterdir()) == sorted(STUDY_TABLES + CRITERIA_TABLES)
     assert pdf_pages(folder / 'plots/timelines.pdf') == 1
     assert lane_labels(found, 'timelines.pdf page 1') == ['row 1', 'row 5', 'row 3', 'row 2', 'row 6', 'row 4']
@@ -879,8 +891,8 @@ def test_the_six_subject_study_plots(project, monkeypatch, capsys):
     joined = '\n'.join(texts)
     assert 'select: T1 only; 3D only, native voxels <= 1.2 mm; profile multimodal v1; all subjects; reports only' in \
         joined
-    assert 'counted: a select folder: the scans select chose or kept, one per modality and visit; pending reviews ' \
-           'apart' in joined
+    assert "included: select's choices: the scans select chose or kept, one per modality and visit; pending " \
+           'reviews apart' in joined and 'counted: a select folder' not in joined
     assert '"row N" is the subject\'s row in subjects.csv' in texts
     copy = [t for name, figure in found if name == 'data/timelines.pdf page 1' for t, _ in figure]
     assert 'Lanes are labelled by subject ID; plots/timelines.pdf is the shareable copy, with row numbers' in copy
@@ -926,14 +938,64 @@ def test_thirty_five_subjects_take_two_timeline_pages(project, monkeypatch, caps
                for t in '\n'.join(page_two).split('\n'))
 
 
+def test_a_select_folders_timeline_per_scan_set(project, monkeypatch, capsys):
+    """0.13.0: on the six-subject study (select listed T1 only), 3D T1's timeline: every subject has a visit with a
+    selected 3D T1, so its 6 lanes are rows 1 to 6 in subjects.csv order, not grouped, with no chain line; each lane's
+    label its visits with the set and their span. Its boxes, from the drawn patches: the 13 visits with a selected 3D T1
+    filled, S102's scan waiting for review a gray box, S103's visit with no eligible candidate no box, and S104's
+    visit not converted yet a circle. Its legend: selected, selected, 2D, waiting for review and not converted yet. The
+    five other sets' timelines are skipped, select having listed T1 only. In data/ the same, labelled by subject ID."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import style, timelines
+    from test_plots import timeline_boxes
+    from test_summarize import text_artists
+    found = text_artists(monkeypatch)
+    saved, pdf = {}, style.save_pdf
+
+    def keep(figures, path):
+        saved[f'{Path(path).parent.name}/{Path(path).name}'] = figures
+        pdf(figures, path)
+
+    monkeypatch.setattr(style, 'save_pdf', keep)
+    six_study(project)
+    assert summarize(project, *SIX_ARGS) == 0
+    out = capsys.readouterr().out
+    assert SIX_PLOTS + '\n' in out and 'the subject timelines (2 PDFs, 2 pages)' in out
+    folder = only_folder(project)
+    assert sorted(p.name for p in (folder / 'plots').iterdir() if p.name.startswith('timelines')) == sorted(
+        DATA_TIMELINES)
+    page = [t for name, texts in found if name == 'timelines_t1.pdf page 1' for t, _ in texts]
+    assert 'Subject timelines, 3D T1: page 1 of 1' in page
+    assert [t for t in page if t.startswith('row ')] == [f'row {k}' for k in range(1, 7)]
+    assert [t for t in page if 'with the set ·' in t] == [
+        '3 visits with the set · 2.0 y', '2 visits with the set · 0.5 y', '1 visit with the set · 0.0 y',
+        '1 visit with the set · 0.0 y', '3 visits with the set · 1.4 y', '3 visits with the set · 6.0 y']
+    legend = ['T1', 'selected', 'selected, 2D', 'waiting for review', 'not converted yet']
+    assert [t for t in page if t in legend] == legend
+    assert not {'Lines:', 'qualifying chain', 'chain once reviews are done (up to)'} & set(page)
+    assert "select: T1 only; 3D only, native voxels <= 1.2 mm; profile multimodal v1; all subjects; reports only" in \
+        '\n'.join(page)
+    (fig,) = saved['plots/timelines_t1.pdf']
+    boxes = timeline_boxes(fig)
+    assert {state: len(found_) for state, found_ in boxes.items()} == {'filled': 13, 'review': 1}
+    assert {face for *_, face, _ in boxes['review']} == {timelines.REVIEW}
+    circles = [line for line in fig.axes[0].get_lines() if line.get_marker() == 'o']
+    assert sum(len(line.get_xdata()) for line in circles) == 1
+    copy = [t for name, texts in found if name == 'data/timelines_t1.pdf page 1' for t, _ in texts]
+    assert [t for t in copy if t.startswith('S10')] == [f'S10{k}' for k in range(6)]
+    assert 'Lanes are labelled by subject ID; plots/timelines_t1.pdf is the shareable copy, with row numbers' in copy
+    assert json.loads((folder / 'criteria.json').read_text())['data']['files'][-4:] == [
+        f'data/{name}' for name in DATA_TIMELINES]
+
+
 def test_nobody_qualifying_skips_the_chain_plots(project, capsys):
     """The timelines still show every subject; the plots of the chain visits are skipped."""
     pytest.importorskip('matplotlib')
     six_study(project)
     assert summarize(project, '--min-visits', 2, '--min-interval', '7y') == 0  # S105's longest gap is 6.0 years
     out = capsys.readouterr().out
-    assert "Plots: 13 written in plots/ (timelines.pdf: 1 page), with their tables in tables/; skipped: the " \
-           "chains' scans (no subject qualifies now)\n" in out
+    assert f"Plots: 15 written in plots/ (timelines: 2 PDFs, 2 pages), with their tables in tables/{SIX_SET_SKIPS}; " \
+           "the chains' scans (no subject qualifies now)\n" in out
     folder = only_folder(project)
     assert not [p for p in (folder / 'plots').iterdir() if p.stem.startswith('chain_')]
     assert (folder / 'tables/chain_quality.csv').read_text(encoding='utf-8').count('\n') == 1
@@ -1019,8 +1081,10 @@ def test_a_selection_csv_from_before_the_family_column(project, monkeypatch, cap
     assert 'family' not in (out / 'selection.csv').read_text(encoding='utf-8').splitlines()[0]
     assert summarize(project, '--require', 'T1', *SIX_ARGS) == 0
     text = capsys.readouterr().out
-    assert "skipped: protocols (selection.csv has no family column); the chains' protocols (selection.csv has no " \
-           "family column)" in text
+    # 0.13.0: the scan sets' timelines come between, in the order of the plots; select listed T1 alone, by its rows.
+    assert "skipped: protocols (selection.csv has no family column); 3D T1 + FLAIR, 3D T1 + FLAIR + T2, 3D T1 + " \
+           "FLAIR + SWI, 3D T1 + FLAIR + DWI and 3D T1 + FLAIR + QSM timelines (select did not list every modality " \
+           "of the set); the chains' protocols (selection.csv has no family column)" in text
     assert '  protocols       no family column in selection.csv\n' in text
     folder = only_folder(project)
     assert not (folder / 'plots/chain_protocols.png').exists() and (folder / 'plots/chain_quality.png').exists()

@@ -53,6 +53,18 @@ def sparse_ticks(ax, labels, fontsize=8.5):
     ax.set_xticks(range(n), [b if k in shown else "" for k, b in enumerate(labels)], fontsize=fontsize)
 
 
+def upper_year(label):
+    """A first-to-last bin's drawn label (0.13.0): its upper year, so '1-2 y' reads '2 y' and '<1 y' '1 y'; '1 visit'
+    and '10+ y' stay. The tables keep the bin names."""
+    if label.startswith("<"):
+        return label[1:]
+    _, dash, high = label.partition("-")
+    return high if dash else label
+
+
+FOLLOW_TITLE = "years between first and last visit"  # the first-to-last panels' title (0.13.0)
+
+
 COMBINATION_COLORS = dict(zip(COMBINATION_PARTS, (RAMP_650, RAMP_250, TWO_D)))
 COMBINATION_TEXT = dict(zip(COMBINATION_PARTS, (SURFACE, INK, INK)))
 
@@ -193,7 +205,7 @@ def two_panels(plot):
     height = fig.get_figheight()
     grid = fig.add_gridspec(1, len(panels), left=LEFT, right=RIGHT, top=style.y_at(fig, top + 0.45),
                             bottom=0.5 / height, wspace=0.25)
-    titles = {"visits each": "visits per subject", "first to last": "first to last visit"}
+    titles = {"visits each": "visits per subject", "first to last": FOLLOW_TITLE}
     for i, name in enumerate(panels):
         ax = fig.add_subplot(grid[0, i])
         rows = [r for r in plot.rows if r["panel"] == name]
@@ -204,7 +216,8 @@ def two_panels(plot):
         for x, c in zip(xs, counts):
             ax.annotate(str(c), (x, c), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
                         fontsize=7.5, color=INK)
-        sparse_ticks(ax, _numbers(rows, "bin"))
+        bins = _numbers(rows, "bin")
+        sparse_ticks(ax, [upper_year(b) for b in bins] if name == "first to last" else bins)
         ax.set_ylim(0, max(counts) * 1.18 if max(counts) else 1)
         ax.set_title(titles.get(name, name), fontsize=9.5, color=INK, loc="left")
         if i == 0:
@@ -248,7 +261,7 @@ def set_rows(plot):
     style.counts(ax)
     for i, name in enumerate(sets):
         for j, (panel, bins, words) in enumerate((("visits each", each_bins, "visits with the set, per subject"),
-                                                   ("first to last", span_bins, "first to last visit with the set"))):
+                                                   ("first to last", span_bins, f"{FOLLOW_TITLE} with the set"))):
             ax = fig.add_subplot(grid[1 + i, j])
             here = [r for r in rows if r["set"] == name and r["panel"] == panel]
             counts = _numbers(here, "subjects")
@@ -258,7 +271,7 @@ def set_rows(plot):
             for x, c in enumerate(counts):
                 ax.annotate(str(c), (x, c), xytext=(0, 2), textcoords="offset points", ha="center", va="bottom",
                             fontsize=7, color=INK)
-            sparse_ticks(ax, bins, fontsize=8)
+            sparse_ticks(ax, [upper_year(b) for b in bins] if panel == "first to last" else bins, fontsize=8)
             ax.set_ylim(0, max(counts) * 1.3 if max(counts) else 1)
             ax.set_title(f"{name}: {words}", fontsize=9, color=INK, loc="left")
             if j == 0:
