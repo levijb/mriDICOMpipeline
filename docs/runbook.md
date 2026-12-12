@@ -707,6 +707,36 @@ published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
 
+## Upgrading to 0.15.0
+
+0.15.0 changes only `summarize`. Install it and run the usual commands:
+
+* `prepare`, `convert` and `select` are unchanged, and nothing is
+  republished: each visit's `selection.json` still names `selector_version`
+  `0.14.0+rules6`.
+* `summarize` has a seventh scan set, `3D T1 + FLAIR + T1_POST` (key
+  `t1_flair_t1post`): a 3D pre-contrast T1, a FLAIR and a T1_POST at one
+  visit, 2D or 3D. It gets everything the other sets get: a block in
+  `summary.txt`, a row of the `scan_sets` plot, a bar of
+  `modality_combinations`, its timeline `timelines_t1_flair_t1post.pdf`,
+  and with `--measure` a `measure_pairs_t1_flair_t1post` plot and a bar in
+  each step of the `measure_spans` plots. `--measure-sets` now defaults to
+  all seven.
+* `T1_POST` joins the default modalities: `summary.txt` gets a `T1_POST`
+  block after `T1`, and `scan_quality` and `protocols` a `T1_POST` row. On a
+  `select` folder whose `select` did not list `T1_POST`, the block and the
+  set are left out, with the reason.
+* A new timeline, `timelines_modalities.pdf`, shows T1, FLAIR, T2, DWI, SWI,
+  QSM and T1_POST at every visit, one lane per subject, 18 lanes a page. On
+  a `select` folder it is drawn only when `select` listed all seven. The
+  `Plots:` and `Data:` lines count it as one more PDF.
+* Scripts that read `data/subjects.csv`, `data/visits.csv`,
+  `data/measure_*.csv` or `tables/` get the new set's columns and rows, at
+  the end of the set columns: `set_3d_t1_flair_t1_post`,
+  `set_3d_t1_flair_t1_post_visits` and `_span_days`, `t1_flair_t1post_*`,
+  and the `3D T1 + FLAIR + T1_POST` rows. The other columns keep their names
+  and order.
+
 ## Upgrading to 0.14.0
 
 0.14.0 brings selection rules revision 6: the 3D T1 tiers take slices up to
