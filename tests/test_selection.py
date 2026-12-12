@@ -858,8 +858,9 @@ def test_selector_version_does_not_follow_the_package_version():
     copy of summarize's timelines into its data/ folder, labelled with the subject IDs, and keeps it too, and so does
     0.13.0, which changes only how summarize's plots look and adds a timeline per scan set, and 0.13.1, which
     marks only the main window in the measure plots. 0.14.0 brings rules revision 6 (3D T1 slices up to 1.5 mm), so
-    it is 0.14.0+rules6, and every visit is republished once."""
-    assert __version__ == '0.14.0'
+    it is 0.14.0+rules6, and every visit is republished once. 0.15.0 changes only summarize (a scan set with T1_POST,
+    T1_POST among its default modalities, a timeline of seven modalities) and keeps 0.14.0+rules6."""
+    assert __version__ == '0.15.0'
     assert selection.SELECTION_RELEASE == '0.14.0'
     assert selection.SELECTOR_VERSION == '0.14.0+rules6'
 

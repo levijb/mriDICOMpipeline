@@ -5,9 +5,10 @@ are matplotlib.figure.Figure objects on an Agg canvas: no pyplot, no matplotlib.
 untouched, and every plot is drawn inside matplotlib.rc_context(rc()).
 
 The palette was checked with the dataviz skill's validator: slots 1-4 pass as adjacent pairs (stacked scanners,
-timeline cells), slots 1-3 pass as all pairs (the sensitivity lines, which cross), and the 650/450/350/250 ramp
-passes as an ordered scale (quality bins; step 350 joined in 0.14.0). Orange, aqua and yellow sit below 3:1 on white,
-so every plot that uses them has a legend or direct labels, and its table in tables/ is the table view.
+timeline cells; 0.15.0: the seven cells of CELL_COLORS too), slots 1-3 pass as all pairs (the sensitivity lines, which
+cross), and the 650/450/350/250 ramp passes as an ordered scale (quality bins; step 350 joined in 0.14.0). Orange, aqua
+and yellow sit below 3:1 on white, so every plot that uses them has a legend or direct labels, and its table in
+tables/ is the table view.
 """
 
 from __future__ import annotations
@@ -27,13 +28,26 @@ OTHER, MISSING = "#b3b3b3", "#f1f1f1"
 QUALITY_COLORS = dict(zip(describe.QUALITY_BINS, (RAMP_650, RAMP_450, RAMP_350, RAMP_250, TWO_D, UNKNOWN_FILL)))
 # Text on each quality fill: white on the two dark ramp steps, ink elsewhere (ink on step 350 is 6.1:1, white 2.9:1).
 QUALITY_TEXT = dict(zip(describe.QUALITY_BINS, (SURFACE, SURFACE, INK, INK, INK, INK)))
-# The six scan sets (0.12.0), by name, in their order (plots.tables.SCAN_SETS). Six colours side by side are past the
+MAGENTA, GREEN, VIOLET = "#ee7fac", "#008a17", "#6a4ce2"  # the reference palette's categorical slots 5, 6 and 7
+# The scan sets (0.12.0), by name, in their order (plots.tables.SCAN_SETS). Six colours side by side are past the
 # four validated slots, so the reference palette's slots 5 and 6 (magenta, green) join, in an order that passes the
 # dataviz validator as adjacent pairs in light mode (all six inside the lightness band, chroma floor; adjacent CVD and
 # normal-vision separation). 96 of the 720 orders pass, none of them keeping 0.11.0's three set colours; this one keeps
 # blue for 3D T1 + FLAIR, the set read most. Every plot that uses them names each set in text and has its table.
+# 0.15.0: the seventh set, 3D T1 + FLAIR + T1_POST, takes the palette's next slot, 7 (violet), after QSM's green; the
+# six keep theirs. All seven in this order pass the validator as adjacent pairs in light mode: inside the lightness
+# band, chroma floor, worst adjacent CVD dE 11.8 (aqua and yellow, protan, as before), worst adjacent normal-vision dE
+# 20.5 (magenta and yellow); green and violet: CVD dE 29.9 (deutan), normal 37.4. Violet is 5.6:1 on white.
 SET_COLORS = {"3D T1": "#f47230", "3D T1 + FLAIR": "#257de0", "3D T1 + FLAIR + T2": "#00b894",
-              "3D T1 + FLAIR + SWI": "#f2a600", "3D T1 + FLAIR + DWI": "#ee7fac", "3D T1 + FLAIR + QSM": "#008a17"}
+              "3D T1 + FLAIR + SWI": "#f2a600", "3D T1 + FLAIR + DWI": MAGENTA, "3D T1 + FLAIR + QSM": GREEN,
+              "3D T1 + FLAIR + T1_POST": VIOLET}
+# The timeline cells' colours, top to bottom (0.15.0): the four SLOTS, then magenta, green and violet, for the seven
+# cells of timelines_modalities.pdf; the other timelines draw at most four cells and keep the SLOTS. The seven pass
+# the validator as adjacent pairs, as above. SLOTS itself stays four: draw.py's sensitivity plot zips over it and the
+# scanners plot indexes it. Against the review box's gray (OTHER), normal-vision dE is 14.8 (magenta) to 31.5
+# (violet); under CVD aqua (protan 4.4) and magenta (deutan 2.9) come close to it, and the gray box is drawn on a
+# select folder only, at a row that names its modality.
+CELL_COLORS = SLOTS + (MAGENTA, GREEN, VIOLET)
 FONT = "DejaVu Sans"  # ships with matplotlib, so every machine draws the same glyphs
 WIDTH_IN, DPI = 10.0, 150  # PNG files are 1,500 px wide
 BAR_PX = 24  # the thickest bar, in pixels

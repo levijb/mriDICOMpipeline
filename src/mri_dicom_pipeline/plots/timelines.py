@@ -24,6 +24,13 @@ A full page is PAGE_IN tall. The last page, or the only one, is only as tall as 
 legends, lane height and x axis are those of a full page, and every page has the same width. Since 0.13.0 the legends
 take only the lines they need, and the axes' right edge leaves room for the widest right label (fit): the same on
 every page of one PDF.
+
+Since 0.15.0 there is also a timeline with seven modalities (plots.tables.modality_timeline):
+timelines_modalities.pdf, timelines.pdf's lanes without criteria, each visit with seven cells. Two settings of a plot
+make room for them, both read from plot.data and absent from every other timeline, which draws as before: its lanes a
+page (lanes_per_page: 18, not LANES) and the outer size of its boxes (boxes_like: timelines.pdf's Plot, whose boxes'
+width, height and gap in inches it takes, as a full page of timelines.pdf draws them). The cells take their colours from
+style.CELL_COLORS, whose first four are style.SLOTS.
 """
 
 from __future__ import annotations
@@ -71,8 +78,13 @@ def note(plot, ids):
     return "\"row N\" is the subject's row in subjects.csv"
 
 
+def per_page(plot):
+    """A plot's lanes a page: LANES, or its own setting (0.15.0: the seven-modality timeline's 18)."""
+    return plot.data.get("lanes_per_page", LANES)
+
+
 def page_count(plot):
-    return -(-len(plot.data["lanes"]) // LANES)
+    return -(-len(plot.data["lanes"]) // per_page(plot))
 
 
 def lane_label(lane, ids):
@@ -111,12 +123,26 @@ def legend_height(lines, criteria):
 
 
 def fit(plot, ids):
-    """What every page of one PDF shares: the axes' left and right edges and the legend's height."""
+    """What every page of one PDF shares: the axes' left and right edges, the legend's height and (0.15.0) the boxes'
+    size in inches when the plot takes another's (boxes_like), else None."""
     left = label_left(plot, ids)
     criteria = plot.data.get("criteria", True) and not plot.data.get("set")
+    like = plot.data.get("boxes_like")
     return {"left": left, "right": label_right(plot, left),
             "legend": legend_height(legend_lines(plot.data["plotted"], plot.data.get("kind", "derivative")),
-                                    criteria)}
+                                    criteria),
+            "box": box_inches(like, ids) if like is not None else None}
+
+
+def box_inches(plot, ids):
+    """(width, height, gap) of a timeline's boxes, in inches, as a full page of it draws them (0.15.0): CELL_WIDTH of
+    its x range, and CELL_HEIGHT and CELL_GAP of a full page's lane, the lane found from page 1's header and legends.
+    The same with ids, whose left margin may be wider."""
+    shared = fit(plot, ids)
+    above = style.header_height(_subtitle(plot, 0)) + shared["legend"] + GAP_IN
+    lane = (PAGE_IN - above - BOTTOM_IN) / (per_page(plot) + 0.2)
+    width = CELL_WIDTH / (X_TO - X_FROM) * (shared["right"] - shared["left"]) * style.WIDTH_IN
+    return width, CELL_HEIGHT * lane, CELL_GAP * lane
 
 
 def label_left(plot, ids):
@@ -138,7 +164,7 @@ def cell_keys(plotted, kind):
     words = CELL_WORDS[kind]
     groups = []
     for j, m in enumerate(plotted):
-        color = style.SLOTS[j]
+        color = style.CELL_COLORS[j]
         keys = [("filled", color, words["filled"]), ("hollow", color, words["hollow"])] if m in THREE_D \
             else [("filled", color, words["never_3d"])]
         groups.append((m, keys))
@@ -220,13 +246,13 @@ def _legend(fig, top, plotted, kind, criteria):
     return top + legend_height(lines, True)
 
 
-def page_height(subtitle, lanes, legend):
-    """A page's height in inches: PAGE_IN for a full page, else the header and legends (legend inches), the lanes at a
-    full page's lane height, and the x axis."""
-    if lanes == LANES:
+def page_height(subtitle, lanes, legend, full=LANES):
+    """A page's height in inches: PAGE_IN for a full page (full lanes), else the header and legends (legend inches),
+    the lanes at a full page's lane height, and the x axis."""
+    if lanes == full:
         return PAGE_IN
     above = style.header_height(subtitle) + legend + GAP_IN
-    lane = (PAGE_IN - above - BOTTOM_IN) / (LANES + 0.2)
+    lane = (PAGE_IN - above - BOTTOM_IN) / (full + 0.2)
     return above + lane * (lanes + 0.2) + BOTTOM_IN
 
 
@@ -258,9 +284,21 @@ def _right_label(data, lane):
     return lane["group"]
 
 
-def _cells(ax, fig, boxes, width):
+def _subtitle(plot, k):
+    """Page k's subtitle: the head lines, then which lanes the page holds and who they are."""
+    data = plot.data
+    per, total = per_page(plot), len(data["lanes"])
+    first, last = k * per + 1, k * per + len(data["lanes"][k * per:(k + 1) * per])
+    numbers = f"lanes {first}-{last} of {total}: {_who(data)}; x is years since the subject's first visit"
+    if data["window"]:
+        numbers += f"; {data['window']}"
+    return "\n".join(data["head"] + [numbers])
+
+
+def _cells(ax, fig, boxes, width, height):
     """Every box as one collection per state, none with a per-cell edge but the hollow boxes' outline, which is drawn
-    inside the box (0.13.0): every box has the same outer size. boxes: {state: [(x middle, bottom, colour)]}."""
+    inside the box (0.13.0): every box has the same outer size. boxes: {state: [(x middle, bottom, colour)]}; width
+    and height: a box's, in data units."""
     from matplotlib.collections import PatchCollection
     from matplotlib.patches import Rectangle
     position = ax.get_position()
@@ -269,15 +307,15 @@ def _cells(ax, fig, boxes, width):
     dy = HOLLOW_PT / 2 / (position.height * fig.get_figheight() * 72 / (y1 - y0))
     if boxes["filled"]:
         ax.add_collection(PatchCollection(
-            [Rectangle((x - width / 2, y), width, CELL_HEIGHT) for x, y, _ in boxes["filled"]],
+            [Rectangle((x - width / 2, y), width, height) for x, y, _ in boxes["filled"]],
             facecolors=[color for *_, color in boxes["filled"]], linewidths=0, zorder=3, gid="filled"))
     if boxes["review"]:
         ax.add_collection(PatchCollection(
-            [Rectangle((x - width / 2, y), width, CELL_HEIGHT) for x, y, _ in boxes["review"]],
+            [Rectangle((x - width / 2, y), width, height) for x, y, _ in boxes["review"]],
             facecolors=REVIEW, linewidths=0, zorder=3, gid="review"))
     if boxes["hollow"]:
         ax.add_collection(PatchCollection(
-            [Rectangle((x - width / 2 + dx, y + dy), width - 2 * dx, CELL_HEIGHT - 2 * dy)
+            [Rectangle((x - width / 2 + dx, y + dy), width - 2 * dx, height - 2 * dy)
              for x, y, _ in boxes["hollow"]], facecolors=SURFACE, edgecolors=[color for *_, color in boxes["hollow"]],
             linewidths=HOLLOW_PT, joinstyle="miter", zorder=3, gid="hollow"))
 
@@ -287,29 +325,31 @@ def page(plot, k, ids=False, shared=None):
     copy in data/). shared: what every page shares (fit), found when None."""
     from matplotlib.collections import LineCollection
     data = plot.data
-    lanes = data["lanes"][k * LANES:(k + 1) * LANES]
+    per = per_page(plot)
+    lanes = data["lanes"][k * per:(k + 1) * per]
     plotted, x_max = data["plotted"], data["x_max"]
-    total, pages = len(data["lanes"]), page_count(plot)
-    first, last = k * LANES + 1, k * LANES + len(lanes)
+    pages = page_count(plot)
     kind, criteria = data.get("kind", "derivative"), data.get("criteria", True) and not data.get("set")
-    numbers = f"lanes {first}-{last} of {total}: {_who(data)}; x is years since the subject's first visit"
-    if data["window"]:
-        numbers += f"; {data['window']}"
-    subtitle = "\n".join(data["head"] + [numbers])
+    subtitle = _subtitle(plot, k)
     rows = len(lanes)
     shared = shared or fit(plot, ids)
-    fig = style.figure(page_height(subtitle, rows, shared["legend"]))
+    fig = style.figure(page_height(subtitle, rows, shared["legend"], per))
     height = fig.get_figheight()
-    title = f"Subject timelines, {data['set']}" if data.get("set") else "Subject timelines"
-    top = style.header(fig, f"{title}: page {k + 1} of {pages}", subtitle)
+    top = style.header(fig, f"{plot.title}: page {k + 1} of {pages}", subtitle)
     bottom = _legend(fig, top, plotted, kind, criteria)
     fig.subplots_adjust(left=shared["left"], right=shared["right"], top=style.y_at(fig, bottom + GAP_IN),
                         bottom=BOTTOM_IN / height)
     ax = fig.add_subplot()
     ax.set_xlim(X_FROM * x_max, x_max * X_TO)
     ax.set_ylim(0.4, rows + 0.6)
-    width = CELL_WIDTH * x_max
-    stack = len(plotted) * CELL_HEIGHT + (len(plotted) - 1) * CELL_GAP
+    if shared.get("box") is None:
+        width, cell, gap = CELL_WIDTH * x_max, CELL_HEIGHT, CELL_GAP
+    else:  # another timeline's boxes, in inches (0.15.0), in this page's data units
+        position, (x0, x1) = ax.get_position(), ax.get_xlim()
+        lane_in = position.height * height / (rows + 0.2)
+        box_w, box_h, box_gap = shared["box"]
+        width, cell, gap = box_w / (position.width * style.WIDTH_IN) * (x1 - x0), box_h / lane_in, box_gap / lane_in
+    stack = len(plotted) * cell + (len(plotted) - 1) * gap
     follow, after, chain, circles = [], [], [], []
     boxes = {"filled": [], "hollow": [], "review": []}
     for i, lane in enumerate(lanes):
@@ -325,8 +365,8 @@ def page(plot, k, ids=False, shared=None):
                 continue
             for j, state in enumerate(visit["cells"]):
                 if state in boxes:  # "none": no box
-                    cy = y + stack / 2 - j * (CELL_HEIGHT + CELL_GAP) - CELL_HEIGHT
-                    boxes[state].append((visit["x"], cy, style.SLOTS[j]))
+                    cy = y + stack / 2 - j * (cell + gap) - cell
+                    boxes[state].append((visit["x"], cy, style.CELL_COLORS[j]))
         ax.text(LABEL_X * x_max, y, lane_label(lane, ids), ha="right", va="center", fontsize=8, color=INK2)
         ax.text(x_max * RIGHT_X, y, _right_label(data, lane), ha="left", va="center", fontsize=8, color=INK2,
                 clip_on=False)
@@ -335,7 +375,7 @@ def page(plot, k, ids=False, shared=None):
         ax.add_collection(LineCollection(after, colors=INK, linewidths=2.6, linestyles=[(0, (1.2, 1.2))], zorder=2))
     if chain:
         ax.add_collection(LineCollection(chain, colors=INK, linewidths=2.6, capstyle="round", zorder=2))
-    _cells(ax, fig, boxes, width)
+    _cells(ax, fig, boxes, width, cell)
     if circles:
         ax.plot([x for x, _ in circles], [y for _, y in circles], "o", ms=7, mfc=SURFACE, mec=INK2, mew=1,
                 ls="none", zorder=4)

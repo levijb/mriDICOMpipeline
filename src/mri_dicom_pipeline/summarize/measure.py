@@ -18,8 +18,9 @@ The rule, for one scan set and a window of W days (a gap is the test's day minus
 - a visit's paired test is its nearest near test; of two equally near, the earlier;
 - the earlier visit is the subject's first visit with the set, the later visit its latest visit with the set that
   has a near test; the subject qualifies when the later comes after the earlier. The earlier visit needs no test.
-- since 0.12.0 there are six sets, which don't nest; the timeline groups each subject by the first set it qualifies
-  with in group_order (3D T1 + FLAIR, then 3D T1, then the others), and names the other sets it qualifies with.
+- since 0.12.0 there are six sets (seven since 0.15.0), which don't nest; the timeline groups each subject by the
+  first set it qualifies with in group_order (3D T1 + FLAIR, then 3D T1, then the others), and names the other sets it
+  qualifies with.
   With a minimum span of N years, the later visit must also be floor(N x 365.25) days or more after the earlier.
   The later visit is the latest possible and the earlier the first, so the span is the longest of any such pair.
 """

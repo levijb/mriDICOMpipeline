@@ -90,18 +90,20 @@ def year_range(visits):
     return list(range(min(found), max(found) + 1)) if found else []
 
 
-# The scan sets (0.10.1; six since 0.12.0), in this order everywhere: (key, name, the modalities besides a 3D T1, what
-# the scans may be). A visit has a set when that one visit has a 3D acquisition of T1 (pre-contrast: identity splits
-# off T1_POST) and an acquisition, 2D or 3D, of every other modality of the set (an SWI phase-only acquisition is no
-# SWI unit). The sets that add a modality to 3D T1 + FLAIR are each inside it, and not inside each other.
+# The scan sets (0.10.1; six since 0.12.0, seven since 0.15.0), in this order everywhere: (key, name, the modalities
+# besides a 3D T1, what the scans may be). A visit has a set when that one visit has a 3D acquisition of T1
+# (pre-contrast: identity splits off T1_POST) and an acquisition, 2D or 3D, of every other modality of the set (an SWI
+# phase-only acquisition is no SWI unit). The sets that add a modality to 3D T1 + FLAIR are each inside it, and not
+# inside each other. 3D T1 + FLAIR + T1_POST (0.15.0) is last, so the six keep their order and colours everywhere.
 SCAN_SETS = (("t1", "3D T1", (), "T1 3D"),
              ("t1_flair", "3D T1 + FLAIR", ("FLAIR",), "T1 3D; FLAIR 2D or 3D"),
              ("t1_flair_t2", "3D T1 + FLAIR + T2", ("FLAIR", "T2"), "T1 3D; FLAIR and T2 2D or 3D"),
              ("t1_flair_swi", "3D T1 + FLAIR + SWI", ("FLAIR", "SWI"), "T1 3D; FLAIR and SWI 2D or 3D"),
              ("t1_flair_dwi", "3D T1 + FLAIR + DWI", ("FLAIR", "DWI"), "T1 3D; FLAIR 2D or 3D; DWI"),
-             ("t1_flair_qsm", "3D T1 + FLAIR + QSM", ("FLAIR", "QSM"), "T1 3D; FLAIR and QSM 2D or 3D"))
+             ("t1_flair_qsm", "3D T1 + FLAIR + QSM", ("FLAIR", "QSM"), "T1 3D; FLAIR and QSM 2D or 3D"),
+             ("t1_flair_t1post", "3D T1 + FLAIR + T1_POST", ("FLAIR", "T1_POST"), "T1 3D; FLAIR and T1_POST 2D or 3D"))
 SET_NAMES = {key: name for key, name, _, _ in SCAN_SETS}
-# summarize --measure's sets (0.11.0) are the same six: (key, name, the modalities besides a 3D T1).
+# summarize --measure's sets (0.11.0) are the same seven: (key, name, the modalities besides a 3D T1).
 MEASURE_SETS = tuple((key, name, others) for key, name, others, _ in SCAN_SETS)
 MEASURE_SET_NAMES = SET_NAMES
 THREE_D = frozenset(rules.THREE_D_ROLES)
@@ -166,9 +168,9 @@ def combination_label(others):
 
 def modality_combinations(visits, head, scope, chosen=False, skipped=None, name="modality_combinations",
                           title="Visits with the modalities of each scan set, 3D or 2D"):
-    """Six bars, fixed: the visits with an acquisition (or chosen scan) of every modality of a scan set, each split
-    by combination_part. skipped (a select folder): {set key: why}, for a set with a modality select did not list;
-    its bar is left out and named."""
+    """A bar per scan set, fixed (seven since 0.15.0): the visits with an acquisition (or chosen scan) of every
+    modality of a scan set, each split by combination_part. skipped (a select folder): {set key: why}, for a set with
+    a modality select did not list; its bar is left out and named."""
     skipped = skipped or {}
     rows, left_out = [], []
     for key, set_name, others, _ in SCAN_SETS:
@@ -271,10 +273,10 @@ def visits_follow_up(visits, head, scope, name="visits_follow_up", title="Visits
 
 def scan_sets(visits, head, scope, name="scan_sets", title="Subjects with each scan set at one visit", skipped=None,
               n_subjects=None):
-    """The six sets (0.12.0): one bar per set, its subjects with at least one visit with it; then one row per set, in
-    its colour, with its subjects by visits with the set (1 to 9, then 10+) and by the span from their first such
-    visit to their last (one visit, then one-year bins). skipped (a select folder): {set key: why}, for a set with a
-    modality select did not list; it is left out and named, and the plot is skipped when every set is."""
+    """The scan sets (0.12.0; seven since 0.15.0): one bar per set, its subjects with at least one visit with it; then
+    one row per set, in its colour, with its subjects by visits with the set (1 to 9, then 10+) and by the span from
+    their first such visit to their last (one visit, then one-year bins). skipped (a select folder): {set key: why}, for
+    a set with a modality select did not list; it is left out and named, and the plot is skipped when every set is."""
     skipped = skipped or {}
     counts = scan_set_counts(visits)
     rows = []
@@ -462,7 +464,8 @@ def chain_plots(visits, listed, head, scope, skip, has_family=True, chosen=False
 # "after": the same for the chain after review (None on the master data), "visits": [{"x": years, "not_ready": bool,
 # "cells": [filled|hollow|review|none per modality]}]} (0.13.0: hollow, review and none were pale, outline and empty).
 # A scan set's timeline (0.13.0) has a lane per subject with at least one visit with the set, which also carries
-# "set_visits", its visits with the set, and "set_span", years from the first to the last.
+# "set_visits", its visits with the set, and "set_span", years from the first to the last. The seven-modality timeline
+# (0.15.0) has timelines.pdf's lanes without criteria, each visit with MODALITY_CELLS' cells.
 
 def _span(lane):
     for key in ("chain", "after"):
@@ -603,3 +606,27 @@ def set_timeline(key, lanes, head, kind, x_max, skip=""):
             "head": list(head), "window": "", "kind": kind, "criteria": False, "set": name, "scans": scans}
     return Plot(f"timelines_{key}", "timelines", f"{name} timeline", f"Subject timelines, {name}", "", None, [],
                 skip or ("" if drawn else SET_TIMELINE_SKIP), data)
+
+
+# The seven-modality timeline (0.15.0), timelines_modalities.pdf: its cells, top to bottom. T1, FLAIR and T2 keep the
+# rows and colours they have in the scan sets' timelines (style.CELL_COLORS), and T1_POST is last. Changing the order
+# is a change of this line; the title and the skip reason name the number of cells.
+MODALITY_CELLS = ("T1", "FLAIR", "T2", "DWI", "SWI", "QSM", "T1_POST")
+MODALITY_LANES = 18  # lanes per page: seven cells of the other timelines' size take about four fifths of a lane
+# A select folder's reason when select did not list every one of MODALITY_CELLS.
+MODALITY_TIMELINE_UNLISTED = "select did not list all seven modalities"
+
+
+def modality_timeline(lanes, head, kind, x_max, like, skip=""):
+    """The seven-modality timeline (0.15.0), timelines_modalities.pdf: a lane for every subject in scope, in
+    subjects.csv order, every visit of theirs with MODALITY_CELLS as its cells, drawn as the other timelines draw
+    them; no chain lines and no groups, with or without criteria; each lane's label its visits and span, as
+    timelines.pdf's without criteria. x_max: timelines.pdf's, so the timelines compare. Its settings (plots.timelines):
+    MODALITY_LANES lanes a page, and every box the outer size of like's (timelines.pdf's Plot), in inches. skip: a
+    select folder's reason when select did not list every modality (MODALITY_TIMELINE_UNLISTED)."""
+    drawn = sorted(lanes, key=lambda lane: lane["row"])
+    data = {"lanes": drawn, "plotted": list(MODALITY_CELLS), "x_max": x_max, "now": 0, "after": 0,
+            "rest": len(drawn), "head": list(head), "window": "", "kind": kind, "criteria": False,
+            "lanes_per_page": MODALITY_LANES, "boxes_like": like}
+    return Plot("timelines_modalities", "timelines", "seven-modality timeline", "Subject timelines, seven modalities",
+                "", None, [], skip or ("" if drawn else "no subject in scope"), data)

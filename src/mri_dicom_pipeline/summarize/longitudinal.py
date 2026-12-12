@@ -11,7 +11,9 @@ when it has none. On a select folder: filled for a chosen or kept scan, hollow f
 can be 3D, review (a gray box) when it waits for review, none otherwise; a not-ready visit is a circle.
 
 Since 0.13.0 there is also a timeline per scan set (set_lanes): only the subjects with at least one visit with the
-set, every visit of theirs with the set's modalities as cells, and no chains or groups.
+set, every visit of theirs with the set's modalities as cells, and no chains or groups. Since 0.15.0 also the
+seven-modality timeline: every subject in scope, as timelines.pdf without criteria, each visit with the seven cells of
+plots.tables.MODALITY_CELLS, whatever --modalities lists; on a select folder only when select listed all seven.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from ..selection import rules
 from . import criteria as crit
 from .derivative import PRESENT
 
-MOST = 4  # timeline cells per visit
+MOST = 4  # timeline cells per visit, in timelines.pdf (the seven-modality timeline has its own seven)
 THREE_D = frozenset(rules.THREE_D_ROLES)
 
 
@@ -91,13 +93,14 @@ def lanes(scope, plotted, kind, criteria_on):
     return found
 
 
-def build(cfg, kind, heads, scope, facts, listed, cells, has_family, skipped=None):
-    """The timelines, a timeline per scan set (0.13.0), and with criteria the overview, funnel, sensitivity,
-    qualifying gaps and chain plots, in the order of the Plots line. heads: (the study plots' head lines, with the
-    criteria line added when there are criteria); facts: criteria.result's counts, or None without criteria; listed:
-    the chain plots' modalities; cells: the timeline cells' (the first MOST are drawn); skipped: a select folder's
-    scan sets it can't count, whose timelines are skipped too. A set's timeline has no criteria line: it shows no
-    chain."""
+def build(cfg, kind, heads, scope, facts, listed, cells, has_family, skipped=None, present=None):
+    """The timelines, the seven-modality timeline (0.15.0), a timeline per scan set (0.13.0), and with criteria the
+    overview, funnel, sensitivity, qualifying gaps and chain plots, in the order of the Plots line. heads: (the study
+    plots' head lines, with the criteria line added when there are criteria); facts: criteria.result's counts, or None
+    without criteria; listed: the chain plots' modalities; cells: the timeline cells' (the first MOST are drawn);
+    skipped: a select folder's scan sets it can't count, whose timelines are skipped too; present: the modalities a
+    select folder's select listed (None on the master data), for the seven-modality timeline. The seven-modality and
+    the sets' timelines have no criteria line: they show no chain."""
     plotted = cells[:MOST]
     head, criteria_head = heads
     on = facts is not None
@@ -106,6 +109,9 @@ def build(cfg, kind, heads, scope, facts, listed, cells, has_family, skipped=Non
     found = [tables.timelines(found_lanes, plotted, criteria_head if on else head,
                               crit.window_words(cfg) if on else "", kind, on)]
     x_max = found[0].data["x_max"]
+    unlisted = present is not None and not set(tables.MODALITY_CELLS) <= set(present)
+    found.append(tables.modality_timeline([] if unlisted else lanes(scope, tables.MODALITY_CELLS, kind, False), head,
+                                          kind, x_max, found[0], tables.MODALITY_TIMELINE_UNLISTED if unlisted else ""))
     for key, _, others, _ in tables.SCAN_SETS:
         set_lanes_ = [] if key in skipped else set_lanes(scope, key, ["T1", *others], kind)
         found.append(tables.set_timeline(key, set_lanes_, head, kind, x_max,

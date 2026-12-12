@@ -15,7 +15,8 @@ The folder is built as .building_<name> and renamed when complete. Like the cons
 subject ID, no visit date and no path; apart from its data/ subfolder (0.10.1, left out with --no-data), whose CSV
 files hold the rows behind the counts, with subject IDs, visit dates and NIfTI paths (summarize.data), and which
 since 0.12.1 holds a copy of the subject timelines with each lane labelled by its subject ID, drawn whenever
-plots/timelines.pdf is (plots.write_data_timelines); since 0.13.0 also a copy of each scan set's timeline drawn.
+plots/timelines.pdf is (plots.write_data_timelines); since 0.13.0 also a copy of each scan set's timeline drawn,
+and since 0.15.0 of the seven-modality timeline.
 
 With criteria (0.12.0: --require, --min-visits, --min-interval, --max-interval and --min-span, the cohort command's),
 the run also finds each subject's qualifying chain (summarize.criteria), draws the cohort command's plots
@@ -42,8 +43,9 @@ from ..state import State, refuse_moved_project
 from . import criteria, data, derivative, longitudinal, measure, study, summary
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.summarize")
-# The default modalities (0.12.0): the scan sets' (plots.tables.SCAN_SETS); the timeline cells keep T1 and FLAIR.
-DEFAULT_MODALITIES = ("T1", "FLAIR", "T2", "DWI", "SWI", "QSM")
+# The default modalities (0.12.0): the scan sets' (plots.tables.SCAN_SETS; T1_POST joins with its set in 0.15.0), in
+# describe.MODALITY_ORDER wherever they are listed; the timeline cells keep T1 and FLAIR.
+DEFAULT_MODALITIES = ("T1", "FLAIR", "T2", "DWI", "SWI", "QSM", "T1_POST")
 DEFAULT_CELLS = ("T1", "FLAIR")
 PROGRESS_SECONDS = 30
 
@@ -65,10 +67,11 @@ def read_measure(cfg):
 
 def resolve_modalities(cfg, visits, required=None, present=None):
     """(listed, source, localizer named, left out, cells): the modalities of the per-modality text and plots, and of
-    the timeline cells (at most longitudinal.MOST). The default is T1, FLAIR, T2, DWI, SWI and QSM, joined by the
-    required modalities when the criteria name some (0.12.0); the cells are then the required modalities, else T1
-    and FLAIR. --modalities sets both. present (a select folder): the modalities selection.csv has rows for; one it
-    lacks is left out."""
+    the timeline cells (at most longitudinal.MOST). The default is T1, FLAIR, T2, DWI, SWI, QSM and T1_POST (0.15.0;
+    listed in MODALITY_ORDER, where T1_POST comes after T1), joined by the required modalities when the criteria
+    name some (0.12.0); the cells are then the required modalities, else T1 and FLAIR. --modalities sets both, but
+    not the seven-modality timeline's cells (0.15.0). present (a select folder): the modalities selection.csv has rows
+    for; one it lacks is left out."""
     named = list(cfg.modality_names or ())
     if cfg.modalities_all:
         found = set(present) if present is not None else {m for v in visits for m in v["modalities"]}
@@ -383,7 +386,7 @@ def _finish(cfg, stopper, ds, extra, keys, row):
             timeline = _timeline(cfg, how, m)
     if not cfg.dry_run:
         found_plots += longitudinal.build(cfg, kind, (head, criteria_head), scope, result, listed, cells,
-                                          ds["has_family"], skipped)
+                                          ds["has_family"], skipped, ds["present"])
         subject_timelines = _subject_timelines(how, found_plots)
     facts = {"version": __version__, "kind": kind, "counts": counts, "n_visits": visits,
              "modalities": summary.modalities_line(listed, source, localizer, left_out), "criteria_line": criteria_line,

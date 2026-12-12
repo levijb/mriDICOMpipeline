@@ -100,17 +100,18 @@ def record(subject, day, **acqs):
             'modalities': units(**acqs)}
 
 
-def test_modality_combinations_has_six_fixed_bars_in_three_parts():
+def test_modality_combinations_has_seven_fixed_bars_in_three_parts():
     """0.12.0: a visit counts in every bar whose modalities it has, in one part: all 3D (each modality of the bar that
     can be 3D has a 3D acquisition; DWI never is), 3D T1 with another modality only 2D, or no 3D T1 (2D, or an
-    unknown type). The first two parts of each bar are the visits with its scan set."""
+    unknown type). The first two parts of each bar are the visits with its scan set. 0.15.0 adds T1 + FLAIR + T1_POST,
+    last: f's 2D T1_POST counts there as another only 2D, and e's T1_POST with no T1 counts in no bar."""
     visits = [record('a', 0, T1=['3D'], FLAIR=['3D'], T2=['2D']),         # T1, +FLAIR all 3D; +T2 another only 2D
               record('a', 400, T1=['3D'], FLAIR=['2D', '2D'], DWI=['2D']),  # +FLAIR, +DWI: another only 2D
               record('b', 0, T1=['2D', '3D'], FLAIR=['3D'], DWI=['2D']),    # +DWI all 3D: DWI never 3D
               record('c', 0, T1=['2D'], FLAIR=['3D']),                      # no 3D T1
               record('d', 0, T1=[''], FLAIR=['3D'], SWI=['3D']),            # an unknown type: no 3D T1
               record('e', 0, T1_POST=['3D'], FLAIR=['3D']),                 # no T1 at all
-              record('f', 0, T1=['3D'], FLAIR=['3D'], QSM=['2D'], SWI=['2D'])]
+              record('f', 0, T1=['3D'], FLAIR=['3D'], QSM=['2D'], SWI=['2D'], T1_POST=['2D'])]
     plot = tables.modality_combinations(visits, [], 'scope')
     found = {(r['combination'], r['part']): r['visits'] for r in plot.rows}
     assert found == {
@@ -123,9 +124,12 @@ def test_modality_combinations_has_six_fixed_bars_in_three_parts():
         ('T1 + FLAIR + DWI', 'all 3D'): 1, ('T1 + FLAIR + DWI', '3D T1, another only 2D'): 1,
         ('T1 + FLAIR + DWI', 'no 3D T1'): 0,
         ('T1 + FLAIR + QSM', 'all 3D'): 0, ('T1 + FLAIR + QSM', '3D T1, another only 2D'): 1,
-        ('T1 + FLAIR + QSM', 'no 3D T1'): 0}
+        ('T1 + FLAIR + QSM', 'no 3D T1'): 0,
+        ('T1 + FLAIR + T1_POST', 'all 3D'): 0, ('T1 + FLAIR + T1_POST', '3D T1, another only 2D'): 1,
+        ('T1 + FLAIR + T1_POST', 'no 3D T1'): 0}
     assert list(dict.fromkeys(r['combination'] for r in plot.rows)) == [
-        'T1', 'T1 + FLAIR', 'T1 + FLAIR + T2', 'T1 + FLAIR + SWI', 'T1 + FLAIR + DWI', 'T1 + FLAIR + QSM']
+        'T1', 'T1 + FLAIR', 'T1 + FLAIR + T2', 'T1 + FLAIR + SWI', 'T1 + FLAIR + DWI', 'T1 + FLAIR + QSM',
+        'T1 + FLAIR + T1_POST']
     assert plot.rows[0]['percent'] == round(100 * 4 / 7, 1)
     with_set = {key: sum(key in tables.visit_sets(v) for v in visits) for key, *_ in tables.SCAN_SETS}
     for key, *_ in tables.SCAN_SETS:
@@ -155,10 +159,10 @@ def test_protocols_and_scanners_fold_into_other_with_ties_by_name():
 
 
 def test_scan_sets_count_the_visits_that_have_every_scan():
-    """0.10.1, six sets since 0.12.0. a: 3D T1 and FLAIR once, SWI alone at another visit, a 3D T1 alone 2,000 days
-    after the first: 3D T1 twice (5-6 y), 3D T1 + FLAIR once. b: everything 2D: none. c: a T1_POST with FLAIR and
-    SWI: none. d: a 3D T1 with no size (unknown), FLAIR and SWI, twice 800 days apart: 3D T1, + FLAIR and + SWI, 2
-    visits, 2-3 y. The sets that add a modality don't nest: d has + SWI and not + T2."""
+    """0.10.1, six sets since 0.12.0, seven since 0.15.0. a: 3D T1 and FLAIR once, SWI alone at another visit, a 3D T1
+    alone 2,000 days after the first: 3D T1 twice (5-6 y), 3D T1 + FLAIR once. b: everything 2D: none. c: a T1_POST with
+    FLAIR and SWI: none. d: a 3D T1 with no size (unknown), FLAIR and SWI, twice 800 days apart: 3D T1, + FLAIR and +
+    SWI, 2 visits, 2-3 y. The sets that add a modality don't nest: d has + SWI and not + T2."""
     full = {'T1': ['x'], 'FLAIR': ['y'], 'SWI': ['s']}
     visits = [visit('a', 0, {'T1': ['x'], 'FLAIR': ['y']}), visit('a', 900, {'SWI': ['s']}),
               visit('a', 2000, {'T1': ['x']}), visit('b', 0, full, quality='2D'),
@@ -167,7 +171,8 @@ def test_scan_sets_count_the_visits_that_have_every_scan():
     assert tables.scan_set_days(visits) == {
         't1': {'a': [START, START + 2000], 'd': [START, START + 800]}, 't1_flair': {'a': [START],
                                                                                     'd': [START, START + 800]},
-        't1_flair_t2': {}, 't1_flair_swi': {'d': [START, START + 800]}, 't1_flair_dwi': {}, 't1_flair_qsm': {}}
+        't1_flair_t2': {}, 't1_flair_swi': {'d': [START, START + 800]}, 't1_flair_dwi': {}, 't1_flair_qsm': {},
+        't1_flair_t1post': {}}
     plot = tables.scan_sets(visits, [], 'scope')
     assert [(r['set'], r['panel'], r['bin'], r['subjects']) for r in plot.rows if r['subjects']] == [
         ('3D T1', 'subjects', '', 2), ('3D T1', 'visits each', '2', 2), ('3D T1', 'first to last', '2-3 y', 1),
@@ -177,7 +182,7 @@ def test_scan_sets_count_the_visits_that_have_every_scan():
         ('3D T1 + FLAIR', 'first to last', '2-3 y', 1),
         ('3D T1 + FLAIR + SWI', 'subjects', '', 1), ('3D T1 + FLAIR + SWI', 'visits each', '2', 1),
         ('3D T1 + FLAIR + SWI', 'first to last', '2-3 y', 1)]
-    assert len(plot.rows) == 6 * (1 + 10 + 12)
+    assert len(plot.rows) == 7 * (1 + 10 + 12)
     assert plot.subtitle.startswith('4 subjects; a visit has a set when it has a 3D T1 and an acquisition')
     assert plot.skip == '' and tables.scan_sets(visits[1:2], [], 'scope').skip == 'no visit has a 3D T1'
     skipped = {'t1_flair_swi': 'select did not list SWI'}
@@ -601,11 +606,11 @@ def test_two_runs_write_the_same_bytes_and_the_pdf_has_no_creation_date(tmp_path
               if p.is_file()}
     assert first == second
     assert 'plots/timelines.pdf' in first and b'/CreationDate' not in first['plots/timelines.pdf']
-    assert len([name for name in first if name.endswith('.png')]) == 21
+    assert len([name for name in first if name.endswith('.png')]) == 22  # 0.15.0: measure_pairs_t1_flair_t1post
 
 
-SIX_SETS = ['3D T1', '3D T1 + FLAIR', '3D T1 + FLAIR + T2', '3D T1 + FLAIR + SWI', '3D T1 + FLAIR + DWI',
-            '3D T1 + FLAIR + QSM']
+SEVEN_SETS = ['3D T1', '3D T1 + FLAIR', '3D T1 + FLAIR + T2', '3D T1 + FLAIR + SWI', '3D T1 + FLAIR + DWI',
+              '3D T1 + FLAIR + QSM', '3D T1 + FLAIR + T1_POST']
 FUNNEL_BINS = ['all subjects', '1+ visits w/ scan set', '2+ visits w/ scan set', '3+ visits w/ scan set',
                '4+ visits w/ scan set', '5+ visits w/ scan set']
 
@@ -628,7 +633,7 @@ def test_measure_plots_draw_exactly_their_tables():
         fig = drawn(plot)
         panels = list(dict.fromkeys(r[d['panel']] for r in plot.rows))
         sets = list(dict.fromkeys(r['set'] for r in plot.rows))
-        assert sets == (SIX_SETS if plot.name.startswith('measure_spans') else [SIX_SETS[found.index(plot)]])
+        assert sets == (SEVEN_SETS if plot.name.startswith('measure_spans') else [SEVEN_SETS[found.index(plot)]])
         assert len(fig.axes) == len(panels) == (1 if plot.name.startswith('measure_spans') else 3)
         for ax, panel in zip(fig.axes, panels):
             here = [r for r in plot.rows if r[d['panel']] == panel]
@@ -699,9 +704,10 @@ def assert_texts_clear(fig, where):
 
 def test_measure_plot_texts_never_overlap():
     """0.11.0, every split figure since 0.12.0: drawn three ways: every bar a 3-digit number under the default
-    settings, all six sets; every bar a 4-digit number with as many windows and minimum spans as the options take,
-    all six sets; and a small study. Each drawn text keeps clear of all the others and of the figure's edges. Counts
-    that can't stand side by side are turned upright, every one of the figure; the small study's stay level."""
+    settings, all seven sets (0.15.0; six before); every bar a 4-digit number with as many windows and minimum spans as
+    the options take, all seven sets; and a small study. Each drawn text keeps clear of all the others and of the
+    figure's edges. Counts that can't stand side by side are turned upright, every one of the figure; the small study's
+    stay level."""
     pytest.importorskip('matplotlib')
     from matplotlib.text import Annotation
     cases = {'default, 3 digits': made_up_counts(1, 100, 999),
@@ -709,7 +715,7 @@ def test_measure_plot_texts_never_overlap():
              'small': made_up_counts(3, 1, 99)}
     for case, m in cases.items():
         found = tables.measure_plots(m, [], '9999 visits of 9999 subjects, every converted visit', '')
-        assert len(found) == 6 + len(m['settings']['min_years'])
+        assert len(found) == 7 + len(m['settings']['min_years'])
         for plot in found:
             fig = drawn(plot)
             assert_texts_clear(fig, (case, plot.name))
@@ -718,7 +724,7 @@ def test_measure_plot_texts_never_overlap():
             upright = {t.get_rotation() for t in counts}
             if case == 'small':
                 assert upright == {0.0}, (case, plot.name)
-            elif plot.name.startswith('measure_spans'):  # six sets side by side: no room for level 3-digit counts
+            elif plot.name.startswith('measure_spans'):  # seven sets side by side: no room for level 3-digit counts
                 assert upright == {90.0}, (case, plot.name)
             else:
                 assert len(upright) == 1, (case, plot.name)
@@ -828,7 +834,9 @@ def test_changed_plot_texts_never_overlap():
         assert_texts_clear(drawn(plot), plot.name)
     study, rows = random_study(15, subjects=150)
     data = measure.timeline(matched(study, rows))
-    assert any(lane['extras'] for lane in data['lanes'])
+    # 0.15.0: a row can name five other sets, "+T2 +SWI +DWI +QSM +T1_POST": the axes' right edge moves left for it.
+    assert ['T2', 'SWI', 'DWI', 'QSM', 'T1_POST'] in [lane['extras'] for lane in data['lanes']]
+    assert measure_timeline.label_right(data['lanes']) < measure_timeline.RIGHT
     with style.context():
         fig = measure_timeline.page(data, 0)
         assert_texts_clear(fig, 'measure timeline')
@@ -904,12 +912,24 @@ def test_the_summary_line_names_skipped_plots_once_per_reason():
     assert plots.summary_line([timeline] + sets, 'draw', pages=3) == \
         'Plots: 4 written in plots/ (timelines: 2 PDFs, 3 pages), with their tables in tables/; skipped: 3D T1 + ' \
         'FLAIR timeline (no subject has a visit with the set); 3D T1 + FLAIR + T2, 3D T1 + FLAIR + SWI, 3D T1 + ' \
-        'FLAIR + DWI and 3D T1 + FLAIR + QSM timelines (select did not list every modality of the set)'
+        'FLAIR + DWI, 3D T1 + FLAIR + QSM and 3D T1 + FLAIR + T1_POST timelines (select did not list every modality ' \
+        'of the set)'
     for plot in sets:
         plot.skip = tables.SET_TIMELINE_UNLISTED
     assert plots.summary_line([timeline] + sets, 'draw', pages=2) == \
         "Plots: 2 written in plots/ (timelines: 1 PDF, 2 pages), with their tables in tables/; skipped: the scan " \
         "sets' timelines (select did not list every modality of the set)"
+    # 0.15.0: the seven-modality timeline, right after timelines.pdf: one more PDF, with its pages; skipped, it is
+    # named alone, by its label, before the sets' timelines.
+    modalities = tables.modality_timeline(lanes()[:3], [], 'derivative', 5, timeline)
+    assert plots.summary_line([timeline, modalities] + sets, 'draw', pages=3) == \
+        "Plots: 4 written in plots/ (timelines: 2 PDFs, 3 pages), with their tables in tables/; skipped: the scan " \
+        "sets' timelines (select did not list every modality of the set)"
+    modalities.skip = tables.MODALITY_TIMELINE_UNLISTED
+    assert plots.summary_line([timeline, modalities] + sets, 'draw', pages=2) == \
+        "Plots: 2 written in plots/ (timelines: 1 PDF, 2 pages), with their tables in tables/; skipped: " \
+        "seven-modality timeline (select did not list all seven modalities); the scan sets' timelines (select did " \
+        "not list every modality of the set)"
 
 
 def test_a_study_spanning_years_is_drawn_in_one_figure_per_plot():
@@ -984,7 +1004,7 @@ def test_the_first_to_last_panels_are_labelled_by_their_upper_year():
     assert fig.axes[0].get_title(loc='left') == 'visits per subject'
     assert [t.get_text() for t in fig.axes[0].get_xticklabels()] == visits_shown
     fig = drawn(sets)
-    for i, name in enumerate(SIX_SETS):
+    for i, name in enumerate(SEVEN_SETS):
         each, span = fig.axes[1 + 2 * i], fig.axes[2 + 2 * i]
         assert span.get_title(loc='left') == f'{name}: years between first and last visit with the set'
         assert [t.get_text() for t in span.get_xticklabels()] == shown
@@ -1167,3 +1187,254 @@ def test_a_scan_sets_timeline_shows_its_subjects_with_its_modalities():
         copy = style.figure_text(timelines.page(plot, 0, ids=True))
     assert 'c' in copy and 'Lanes are labelled by subject ID; plots/timelines_t1_flair_qsm.pdf is the shareable ' \
         'copy, with row numbers' in copy
+
+
+# ---- 0.15.0: the seventh scan set, and the timeline with seven modalities --------------------------------------------
+
+def test_the_t1_post_set_needs_a_3d_t1_a_flair_and_a_t1_post():
+    """0.15.0: 3D T1 + FLAIR + T1_POST, the seventh set, last, so the six keep their order: a visit has it with a 3D
+    acquisition of the pre-contrast T1 and an acquisition, 2D or 3D, of FLAIR and of T1_POST; not without FLAIR, not
+    without T1_POST, and not when the only 3D T1 is post-contrast (identity splits it off as T1_POST). It lies inside 3D
+    T1 + FLAIR, so the measure's group order and leads don't change; measure.ADDED gives it T1_POST. Its row in the
+    scan_sets table and plot, its summary block, its columns in data/'s files and its timeline follow."""
+    from mri_dicom_pipeline.summarize import data, longitudinal, measure, summary
+    assert [key for key, *_ in tables.SCAN_SETS] == ['t1', 't1_flair', 't1_flair_t2', 't1_flair_swi', 't1_flair_dwi',
+                                                    't1_flair_qsm', 't1_flair_t1post']
+    assert tables.SCAN_SETS[-1] == ('t1_flair_t1post', '3D T1 + FLAIR + T1_POST', ('FLAIR', 'T1_POST'),
+                                    'T1 3D; FLAIR and T1_POST 2D or 3D')
+    visits = [timeline_record('a', 0, T1=['3D'], FLAIR=['2D'], T1_POST=['2D']),  # a 2D T1_POST
+              timeline_record('a', 500, T1=['3D'], FLAIR=['3D'], T1_POST=['3D']),  # a 3D T1_POST
+              timeline_record('b', 0, T1=['3D'], T1_POST=['3D']),  # no FLAIR
+              timeline_record('b', 400, T1=['3D'], FLAIR=['3D']),  # no T1_POST
+              timeline_record('c', 0, T1_POST=['3D'], FLAIR=['3D']),  # the only 3D T1 is post-contrast
+              timeline_record('c', 300, T1=['2D'], T1_POST=['3D'], FLAIR=['2D'])]  # a 2D T1, a 3D T1_POST
+    assert [tables.visit_sets(v) for v in visits] == [['t1', 't1_flair', 't1_flair_t1post']] * 2 + [
+        ['t1'], ['t1', 't1_flair'], [], []]
+    assert tables.scan_set_days(visits)['t1_flair_t1post'] == {'a': [START, START + 500]}
+    every = measure.settings(argparse_options())['sets']
+    assert every == [key for key, *_ in tables.SCAN_SETS]
+    assert measure.ADDED['t1_flair_t1post'] == 'T1_POST'
+    assert measure.group_order(every) == ['t1_flair', 't1'] + every[2:] and measure.lead_sets(every) == ['t1_flair',
+                                                                                                      't1']
+    plot = tables.scan_sets(visits, [], 'scope')
+    assert [(r['panel'], r['bin'], r['subjects']) for r in plot.rows
+            if r['set'] == '3D T1 + FLAIR + T1_POST' and r['subjects']] == [
+        ('subjects', '', 1), ('visits each', '2', 1), ('first to last', '1-2 y', 1)]
+    counts = dict(tables.scan_set_counts(visits))
+    assert summary._scan_set('t1_flair_t1post', counts['t1_flair_t1post'], 3)[:3] == [
+        '', '3D T1 + FLAIR + T1_POST at one visit, 1 of 3 subjects (33%), 2 visits',
+        '  scans           T1 3D; FLAIR and T1_POST 2D or 3D']
+    assert summary._scan_set('t1_flair_t1post', None, 3, 'select did not list T1_POST') == [
+        '', '3D T1 + FLAIR + T1_POST at one visit: skipped (select did not list T1_POST)']
+    assert data.SET_COLUMNS[-1] == 'set_3d_t1_flair_t1_post' and data.VISIT_FIELDS[-1] == 'set_3d_t1_flair_t1_post'
+    assert data.SUBJECT_FIELDS[-2:] == ['set_3d_t1_flair_t1_post_visits', 'set_3d_t1_flair_t1_post_span_days']
+    found = longitudinal.set_lanes(data.scope_of(visits), 't1_flair_t1post', ['T1', 'FLAIR', 'T1_POST'], 'master')
+    assert [(lane['row'], lane['set_visits'], lane['set_span']) for lane in found] == [(1, 2, 1.37)]
+    assert [v['cells'] for v in found[0]['visits']] == [['filled', 'hollow', 'hollow'], ['filled', 'filled', 'filled']]
+    timeline = tables.set_timeline('t1_flair_t1post', found, ['included: All data'], 'master', 5)
+    assert (timeline.name, timeline.label, timeline.title, timeline.data['plotted'], timeline.skip) == (
+        'timelines_t1_flair_t1post', '3D T1 + FLAIR + T1_POST timeline', 'Subject timelines, 3D T1 + FLAIR + T1_POST',
+        ['T1', 'FLAIR', 'T1_POST'], '')
+
+
+def argparse_options(**given):
+    """summarize's --measure options, all at their defaults but the value column."""
+    from test_measure import options
+    return options(column='score', **given)
+
+
+def seven_cell_records():
+    """Visits for the seven-modality timeline: a has every cell state, b a DWI alone, c no modality of the seven."""
+    return [timeline_record('a', 0, T1=['3D'], FLAIR=['2D'], T2=['2D', '2D'], DWI=['2D'], SWI=['3D'], QSM=['2D', '3D'],
+                            T1_POST=['2D']),
+            timeline_record('a', 400, T1=['2D'], T1_POST=['3D']),
+            timeline_record('b', 30, DWI=['2D']),
+            timeline_record('c', 0, GRE=['3D']),
+            timeline_record('c', 2000, T2=['3D'], FLAIR=['3D'])]
+
+
+def drawn_cells(fig):
+    """A timeline page's boxes by visit, top to bottom: {(lane's y, x): [(state, colour)]}, the colour a filled or
+    review box's face and a hollow box's edge."""
+    from matplotlib.collections import PatchCollection
+    from matplotlib.colors import to_hex
+    found = {}
+    for c in fig.axes[0].collections:
+        if not isinstance(c, PatchCollection):
+            continue
+        faces, edges = c.get_facecolors(), c.get_edgecolors()
+        for k, path in enumerate(c.get_paths()):
+            box = path.get_extents()
+            color = edges[k % len(edges)] if c.get_gid() == 'hollow' else faces[k % len(faces)]
+            middle = (box.y0 + box.y1) / 2
+            found.setdefault((round(middle), round((box.x0 + box.x1) / 2, 4)), []).append(
+                (middle, c.get_gid(), to_hex(color)))
+    return {key: [(state, color) for _, state, color in sorted(boxes, reverse=True)] for key, boxes in found.items()}
+
+
+def test_the_seven_modality_timeline_on_the_master_data():
+    """0.15.0 (summarize.longitudinal.build, plots.tables.modality_timeline): right after timelines.pdf, a lane for
+    every subject in scope, in subjects.csv order and labelled "row N", every visit of theirs with seven cells, top
+    to bottom T1, FLAIR, T2, DWI, SWI, QSM and T1_POST, whatever the timeline cells of timelines.pdf (--modalities
+    doesn't change them). Each cell as the other timelines draw it: filled for 3D (any acquisition, for DWI), hollow for
+    2D only, no box for none; colours style.CELL_COLORS, by row. Its x axis is timelines.pdf's; each lane's label its
+    visits and span, as timelines.pdf's without criteria; no chain line, no group. The legend names the seven, top to
+    bottom, each with its symbols."""
+    from mri_dicom_pipeline.summarize import data, longitudinal
+    assert tables.MODALITY_CELLS == ('T1', 'FLAIR', 'T2', 'DWI', 'SWI', 'QSM', 'T1_POST')
+    scope = data.scope_of(seven_cell_records())
+    found = longitudinal.build(None, 'master', (['included: All data'], ['included: All data']), scope, None,
+                               ['T1', 'FLAIR'], ['T1'], True)
+    assert [p.name for p in found] == ['timelines', 'timelines_modalities'] + [
+        f'timelines_{key}' for key, *_ in tables.SCAN_SETS]
+    plot = found[1]
+    assert (plot.kind, plot.label, plot.title, plot.skip, plot.columns) == (
+        'timelines', 'seven-modality timeline', 'Subject timelines, seven modalities', '', None)
+    assert plot.data['plotted'] == list(tables.MODALITY_CELLS) and found[0].data['plotted'] == ['T1']
+    assert plot.data['x_max'] == found[0].data['x_max'] == 6 and plot.data['lanes_per_page'] == 18
+    assert plot.data['boxes_like'] is found[0] and not plot.data['criteria']
+    cells = [(lane['row'], v['x'], v['cells']) for lane in plot.data['lanes'] for v in lane['visits']]
+    assert cells == [
+        (1, 0.0, ['filled', 'hollow', 'hollow', 'filled', 'filled', 'filled', 'hollow']),
+        (1, 1.1, ['hollow', 'none', 'none', 'none', 'none', 'none', 'filled']),
+        (2, 0.0, ['none', 'none', 'none', 'filled', 'none', 'none', 'none']),
+        (3, 0.0, ['none'] * 7), (3, 5.48, ['none', 'filled', 'filled', 'none', 'none', 'none', 'none'])]
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import style, timelines
+    with style.context():
+        fig = timelines.page(plot, 0)
+        texts = style.figure_text(fig)
+        boxes = drawn_cells(fig)
+        assert_texts_clear(fig, 'seven-modality timeline')
+    assert 'Subject timelines, seven modalities: page 1 of 1' in texts
+    assert [t for t in texts if t.startswith('row ')] == ['row 1', 'row 2', 'row 3']
+    assert [t for t in texts if ' · ' in t] == ['2 visits · 1.1 y', '1 visit · 0.0 y', '2 visits · 5.5 y']
+    assert [t for t in texts if t in tables.MODALITY_CELLS] == list(tables.MODALITY_CELLS)
+    assert not {'Lines:', 'qualifying chain'} & set(texts)
+    assert fig.axes[0].get_xlim() == (timelines.X_FROM * 6, 6 * timelines.X_TO)
+    colours = style.CELL_COLORS
+    expected = {}
+    for lane in plot.data['lanes']:
+        y = len(plot.data['lanes']) - lane['row'] + 1
+        for v in lane['visits']:
+            shown = [(state, colours[j]) for j, state in enumerate(v['cells']) if state != 'none']
+            if shown:
+                expected[(y, v['x'])] = shown
+    assert boxes == expected
+
+
+def seven_cell_lanes(n=40):
+    """n lanes of two visits, each with seven cells in every state (and one with fewer), as summarize builds them; and
+    the same subjects' lanes with timelines.pdf's two cells."""
+    states = ['filled', 'hollow', 'none', 'filled', 'filled', 'hollow', 'filled']
+    seven, two = [], []
+    for row in range(1, n + 1):
+        follow = round(1 + (row * 7 % 11) * 0.9, 2)
+        lane = {'row': row, 'subject': f'P{row:03d}', 'group': '', 'follow': follow, 'chain': None, 'after': None}
+        seven.append(dict(lane, visits=[{'x': 0.0, 'not_ready': False, 'cells': states},
+                                        {'x': follow, 'not_ready': False, 'cells': states[::-1]}]))
+        two.append(dict(lane, visits=[{'x': 0.0, 'not_ready': False, 'cells': states[:2]},
+                                      {'x': follow, 'not_ready': False, 'cells': states[:2]}]))
+    return seven, two
+
+
+def test_the_seven_modality_timeline_has_timelines_pdfs_boxes_at_18_lanes_a_page():
+    """0.15.0: 18 lanes a page, so ceil(n / 18) pages, the last one shorter with a full page's lane height; every
+    other timeline keeps 30. Every box has the outer size of timelines.pdf's, in inches, and the same gap: measured
+    from the drawn patches of both, in plots/ and in data/'s copy with subject IDs. The seven cells of a lane stay
+    inside it: about four fifths of a lane, so lanes keep room between them."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import style, timelines
+    seven, two = seven_cell_lanes()
+    head = ['included: All data']
+    like = tables.timelines(two, ['T1', 'FLAIR'], head, '', 'master', False)
+    plot = tables.modality_timeline(seven, head, 'master', like.data['x_max'], like)
+    assert timelines.per_page(plot) == 18 and timelines.per_page(like) == timelines.LANES == 30
+    assert timelines.page_count(plot) == 3 == -(-40 // 18) and timelines.page_count(like) == 2
+    for ids in (False, True):
+        with style.context():
+            pages = [timelines.page(plot, k, ids) for k in range(3)]
+            reference = timelines.page(like, 0, ids)
+            sizes = {(w, h) for found in timeline_boxes(reference).values() for w, h, *_ in found}
+            assert len(sizes) == 1
+            (width, height), = sizes
+            for k, fig in enumerate(pages):
+                found = timeline_boxes(fig)
+                assert sorted(found) == ['filled', 'hollow']
+                drawn = {(w, h) for boxes in found.values() for w, h, *_ in boxes}
+                assert all(abs(w - width) < 0.01 and abs(h - height) < 0.01 for w, h in drawn), (ids, k, drawn,
+                                                                                                    sizes)
+                ax = fig.axes[0]
+                rows = round(ax.get_ylim()[1] - 0.6)
+                assert rows == (18 if k < 2 else 4)
+                lane_px = ax.get_window_extent().height / (rows + 0.2)
+                stack = [path.get_extents(c.get_transform()) for c in ax.collections
+                         if c.get_gid() in ('filled', 'hollow') for path in c.get_paths()]
+                for lane in range(1, rows + 1):
+                    middle = ax.transData.transform((0, lane))[1]
+                    here = [b for b in stack if abs((b.y0 + b.y1) / 2 - middle) < lane_px / 2]
+                    low, high = min(b.y0 for b in here), max(b.y1 for b in here)
+                    assert middle - lane_px / 2 < low and high < middle + lane_px / 2, (k, lane)
+                    assert 0.7 < (high - low) / lane_px < 0.9, (k, lane, (high - low) / lane_px)
+            heights = [fig.get_figheight() for fig in pages]
+            assert heights[:2] == [timelines.PAGE_IN] * 2 and heights[2] < timelines.PAGE_IN / 2
+            lanes_in = {round(fig.axes[0].get_position().height * fig.get_figheight()
+                              / (fig.axes[0].get_ylim()[1] - fig.axes[0].get_ylim()[0]), 6) for fig in pages}
+            assert len(lanes_in) == 1
+
+
+def test_the_cell_colours_and_the_seventh_set_colour():
+    """0.15.0: the seventh set takes the reference palette's slot 7, violet, after QSM's green; the six keep theirs.
+    The cells take style.CELL_COLORS: the four SLOTS, then magenta, green and violet, seven distinct colours, none of
+    them the review box's gray. SLOTS itself stays four: the sensitivity plot zips over it and the scanners plot
+    indexes it."""
+    from mri_dicom_pipeline.plots import style
+    assert style.SLOTS == ('#257de0', '#f47230', '#00b894', '#f2a600')
+    assert style.SET_COLORS == {'3D T1': '#f47230', '3D T1 + FLAIR': '#257de0', '3D T1 + FLAIR + T2': '#00b894',
+                                '3D T1 + FLAIR + SWI': '#f2a600', '3D T1 + FLAIR + DWI': '#ee7fac',
+                                '3D T1 + FLAIR + QSM': '#008a17', '3D T1 + FLAIR + T1_POST': '#6a4ce2'}
+    assert list(style.SET_COLORS) == [name for _, name, *_ in tables.SCAN_SETS]
+    assert style.CELL_COLORS == ('#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2')
+    assert len(set(style.CELL_COLORS)) == 7 and style.OTHER not in style.CELL_COLORS
+    assert style.SET_COLORS['3D T1 + FLAIR + T1_POST'] == style.CELL_COLORS[6] == style.VIOLET
+    assert contrast_ratio(style.VIOLET, style.SURFACE) > 4.5  # a hollow box's outline on white
+    from mri_dicom_pipeline.plots import measure_timeline
+    keys = [key for key, *_ in tables.SCAN_SETS]
+    assert {key: mark['mfc'] for key, mark in measure_timeline.marks(keys).items() if key in keys} == {
+        key: style.SET_COLORS[name] for key, name, *_ in tables.SCAN_SETS}  # the measure timeline's circles
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import timelines
+    keys = timelines.cell_keys(list(tables.MODALITY_CELLS), 'derivative')
+    assert [name for name, _ in keys] == list(tables.MODALITY_CELLS) + [None]
+    assert [group[0][1] for _, group in keys[:7]] == list(style.CELL_COLORS)
+    assert [len(group) for _, group in keys] == [2, 2, 2, 1, 2, 2, 2, 2]  # DWI is never 3D: no hollow key
+
+
+def test_the_other_timelines_keep_30_lanes_their_boxes_and_colours():
+    """0.15.0 makes lanes a page and the box size settings of the seven-modality timeline only: timelines.pdf and a
+    scan set's timeline keep 30 lanes a page and 0.14.0's boxes, CELL_HEIGHT of a lane tall and CELL_WIDTH of the x
+    range wide, outline included, and the SLOTS colours, the first of CELL_COLORS."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import style, timelines
+    seven, two = seven_cell_lanes(35)
+    head = ['included: All data']
+    timeline = tables.timelines(two, ['T1', 'FLAIR'], head, '', 'master', False)
+    three = [dict(lane, set_visits=2, set_span=lane['follow'],
+                  visits=[dict(v, cells=v['cells'] + ['filled']) for v in lane['visits']]) for lane in two]
+    set_plot = tables.set_timeline('t1_flair_dwi', three, head, 'master', timeline.data['x_max'])
+    for plot, n in ((timeline, 2), (set_plot, 3)):
+        assert timelines.per_page(plot) == 30 and timelines.page_count(plot) == 2
+        assert timelines.fit(plot, False)['box'] is None
+        with style.context():
+            fig = timelines.page(plot, 0)
+            boxes = timeline_boxes(fig)
+        ax = fig.axes[0]
+        box = ax.get_window_extent()
+        (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+        width = round(timelines.CELL_WIDTH * plot.data['x_max'] * box.width / (x1 - x0), 3)
+        height = round(timelines.CELL_HEIGHT * box.height / (y1 - y0), 3)
+        drawn = {(w, h) for found in boxes.values() for w, h, *_ in found}
+        assert all(abs(w - width) < 0.01 and abs(h - height) < 0.01 for w, h in drawn), (plot.name, drawn)
+        assert {face for *_, face, _ in boxes['filled']} == {style.SLOTS[0], *style.SLOTS[2:n]}  # T1, DWI's third
+        assert {edge for *_, edge in boxes['hollow']} == {style.SLOTS[1]}  # FLAIR, 2D only
+        assert fig.get_figheight() == timelines.PAGE_IN and round(y1 - y0, 6) == 30.2

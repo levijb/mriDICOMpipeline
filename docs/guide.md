@@ -904,7 +904,7 @@ file is outside the project.
 | `--report-root DIR` | As for `select`; with `--output-root`, read only for `run_history.csv` |
 | `--dicom-root DIR`, `--nifti-root DIR` | As for `select`; the master data only (refused with `--output-root`) |
 | `--summary-root DIR` | Each run writes a new `<date_time>/` folder in it; default `REPORT_ROOT/summary`, or `DIR/summary` with `--output-root`. With `--output-root` it must lie outside `DIR`, or be `DIR/summary` |
-| `--modalities LIST` | The modalities of the per-modality text and plots, and (the first 4) of the timeline cells, by folder name in any letter case, for example `T1,FLAIR,DWI`; `all` is every modality present apart from `LOCALIZER` (`all,LOCALIZER` includes it). Default: `T1,FLAIR,T2,DWI,SWI,QSM`, the scan sets' modalities, with the required modalities when the criteria name some; the timeline cells are then the required modalities, else `T1,FLAIR`. On a `select` folder, a modality `select` did not list is left out, and the `modalities:` line says so |
+| `--modalities LIST` | The modalities of the per-modality text and plots, and (the first 4) of the cells of `timelines.pdf`, by folder name in any letter case, for example `T1,FLAIR,DWI`; `all` is every modality present apart from `LOCALIZER` (`all,LOCALIZER` includes it). Default: `T1,FLAIR,T2,DWI,SWI,QSM,T1_POST`, the scan sets' modalities, listed in the summary's order (`T1_POST` after `T1`), with the required modalities when the criteria name some; the timeline cells are then the required modalities, else `T1,FLAIR`. It doesn't change the scan sets, or the seven cells of `timelines_modalities.pdf`. On a `select` folder, a modality `select` did not list is left out, and the `modalities:` line says so |
 | `--visits-from DATE`, `--visits-to DATE` | Describe only the visits in this range, inclusive (`YYYYMMDD` or `YYYY-MM-DD`); the others are counted as outside the dates, and on the master data their headers are not read |
 | `--require`, `--min-visits`, `--min-interval`, `--max-interval`, `--min-span` | The criteria across visits (below) |
 | `--no-plots` | Write the text and the tables; draw nothing |
@@ -936,7 +936,7 @@ criteria). Then:
 * per listed modality: the visits that have it, their quality bins, field
   strength and manufacturer, and the sequence families of its units
   (acquisitions, or chosen scans);
-* six scan sets, whatever `--modalities` lists, in this order:
+* seven scan sets, whatever `--modalities` lists, in this order:
 
   | Key | Set |
   |---|---|
@@ -946,11 +946,12 @@ criteria). Then:
   | `t1_flair_swi` | `3D T1 + FLAIR + SWI` |
   | `t1_flair_dwi` | `3D T1 + FLAIR + DWI` |
   | `t1_flair_qsm` | `3D T1 + FLAIR + QSM` |
+  | `t1_flair_t1post` | `3D T1 + FLAIR + T1_POST` |
 
   A visit has a set when that one visit has every scan of it: a 3D
-  pre-contrast T1 (`T1_POST` does not count), and an acquisition (or chosen
-  scan), 2D or 3D, of each other modality (an SWI phase-only acquisition is
-  no SWI). The four sets that add a modality are each inside
+  pre-contrast T1 (`T1_POST` does not count as the T1), and an acquisition
+  (or chosen scan), 2D or 3D, of each other modality (an SWI phase-only
+  acquisition is no SWI). The five sets that add a modality are each inside
   `3D T1 + FLAIR`, which is inside `3D T1`, but not inside one another. For
   each set: the subjects with at least one such visit, and those visits; each
   subject's number of such visits; and the span from its first such visit to
@@ -962,9 +963,9 @@ It ends with the `Plots:` line, the `Data:` line, a line that names the new
 folder, and with criteria a publish line (below). The `Plots:` line counts
 the files drawn in `plots/`, with the timelines' PDFs and their pages, and
 names each plot not drawn with its reason, for example
-`Plots: 19 written in plots/ (timelines: 6 PDFs, 24 pages), with their tables in tables/; skipped: 3D T1 + FLAIR + QSM timeline (no subject has a visit with the set)`.
+`Plots: 23 written in plots/ (timelines: 8 PDFs, 36 pages), with their tables in tables/; skipped: 3D T1 + FLAIR + QSM timeline (no subject has a visit with the set)`.
 The `Data:` line reads
-`Data: 4 CSV files and the subject timelines (6 PDFs, 24 pages) in data/ (subject IDs and visit dates; share summary.txt, plots/ and tables/ only)`
+`Data: 4 CSV files and the subject timelines (8 PDFs, 36 pages) in data/ (subject IDs and visit dates; share summary.txt, plots/ and tables/ only)`
 on the master data, or `Data: not written (--no-data)`. When the timelines
 are not drawn in `data/`, it counts the CSV files only and says why, for
 example `...; subject timelines not drawn (--no-plots)`. A `select` folder's
@@ -977,8 +978,8 @@ too, and with `--measure` the measure's files (below).
 Each run draws its plots into `summary/<date_time>/plots/`, with each plot's
 numbers in `tables/`:
 
-* `modality_combinations`: six bars, one per scan set's modalities (T1;
-  T1 + FLAIR; T1 + FLAIR + T2, + SWI, + DWI and + QSM), whatever
+* `modality_combinations`: seven bars, one per scan set's modalities (T1;
+  T1 + FLAIR; T1 + FLAIR + T2, + SWI, + DWI, + QSM and + T1_POST), whatever
   `--modalities` lists. A visit counts in a bar when it has an acquisition
   (or chosen scan) of every modality of the bar, so a visit with T1, FLAIR
   and T2 counts in the first three bars. Each bar is stacked in three parts:
@@ -1033,9 +1034,22 @@ numbers in `tables/`:
   visits and follow-up, or with criteria its result. The last page, or the
   only one, is only as tall as its lanes need. The same pages are drawn into
   `data/` with each lane labelled by its subject ID (below).
+* `timelines_modalities.pdf`, with page 1 also as
+  `timelines_modalities_p1.png`: the subject timelines with seven modalities,
+  so that every visit's modalities show at once. Its boxes, top to bottom,
+  are T1, FLAIR, T2, DWI, SWI, QSM and T1_POST, whatever `--modalities`
+  lists, each drawn as in `timelines.pdf`, every box the size of
+  `timelines.pdf`'s. One lane per subject in scope, in `subjects.csv` order,
+  18 lanes a page, with no chain line and no group, with criteria or
+  without; each lane ends with its visits and follow-up
+  (`12 visits · 9.4 y`), and x is on the same axis as `timelines.pdf`. On a
+  `select` folder it is drawn only when `select` listed all seven, and
+  otherwise skipped, named in the `Plots:` line as
+  `seven-modality timeline (select did not list all seven modalities)`. It
+  is drawn into `data/` too, labelled by subject ID.
 * `timelines_<key>.pdf`, with page 1 also as `timelines_<key>_p1.png`, one
   per scan set (`t1`, `t1_flair`, `t1_flair_t2`, `t1_flair_swi`,
-  `t1_flair_dwi` and `t1_flair_qsm`): the timelines of the subjects with at
+  `t1_flair_dwi`, `t1_flair_qsm` and `t1_flair_t1post`): the timelines of the subjects with at
   least one visit with the set only, in `subjects.csv` order, each visit of
   theirs with the set's modalities as boxes (T1; T1, FLAIR; T1, FLAIR, T2;
   ...), so a visit with none of them shows no box. x is years since the
@@ -1067,9 +1081,9 @@ In `summary/<date_time>/`:
 | `summary.txt` | The printed summary |
 | `criteria.json` | The data set; the options as given (path options only as given or not) and as resolved; on the master data the identity settings; on a `select` folder the SHA-256 of `selection.csv`, whether `selection_volumes.csv` was read and matched, the run record's scope and profile hash, and the warnings; the criteria; whether plots were drawn and with which matplotlib, and which `data/` files were written |
 | `tables/*.csv` | One table per plot, with exactly the numbers the plot draws; written also with `--no-plots` or without matplotlib |
-| `plots/*.png`, `plots/timelines.pdf`, `plots/timelines_<key>.pdf` | The plots |
+| `plots/*.png`, `plots/timelines.pdf`, `plots/timelines_modalities.pdf`, `plots/timelines_<key>.pdf` | The plots |
 | `data/*.csv` | The rows behind the counts, with subject IDs and visit dates (below); left out with `--no-data` |
-| `data/timelines.pdf`, `data/timelines_p1.png`, `data/timelines_<key>.pdf`, `data/timelines_<key>_p1.png` | The subject timelines again, and each scan set's drawn into `plots/`, each lane labelled with its subject ID (below); drawn when `plots/timelines.pdf` is, and left out with `--no-data` |
+| `data/timelines.pdf`, `data/timelines_p1.png`, `data/timelines_modalities.pdf`, `data/timelines_modalities_p1.png`, `data/timelines_<key>.pdf`, `data/timelines_<key>_p1.png` | The subject timelines again, and the seven-modality timeline and each scan set's drawn into `plots/`, each lane labelled with its subject ID (below); drawn when `plots/timelines.pdf` is, and left out with `--no-data` |
 | `data/measure_*` | With `--measure`: the matched tests, every subject's pairs, and the measure timeline at calendar dates (below) |
 
 **The data files** in `data/` hold the rows behind every count, so that
@@ -1098,14 +1112,14 @@ for them.
 | File | One row per | Columns |
 |---|---|---|
 | `pipeline_sessions.csv` | Session in the pipeline state, described or not (master data only) | `subject_id`; `session` (its label, such as `20160415_2`); `visit` (`YYYY-MM-DD`); `prepared` (its status in the state: `ready` once prepared); `conversion` (for a ready session: `converted`, `partial`, `failed`, `not converted` or `output modified`) and `accepted_partial`; `described`; `reason`, when it is not described, in the summary's terms (`not_converted`, `output_modified`, `needs_conversion`, `extraction_invalid`, `recovery_open`, `accepted_partial`, `metadata_read_failed`, `undated`), or `other_session_not_ready` when it is ready but another session of its visit is not, or `not_identified` when the state gives it no subject ID or no label, so it belongs to no visit; `outside_dates` |
-| `visits.csv` | Described visit (master data), or visit of `selection.csv` | `subject_id`; `session` (as `select` names the visit: its date, which same-day sessions share); `visit`; `sessions`; on a `select` folder `counted` (inside the dates and evaluated by `select`); `visit_number` (1 for the subject's first visit in scope) and `days_since_first`; `year`; `scanner`, `field_t` and `manufacturer` (the most common among its series, or chosen scans); `modalities`; for each modality `n_<modality>` (its units, as the summary counts them: acquisitions, volumes for the derived maps and kept roles, or chosen scans) and `quality_<modality>` (their best bin; empty when the visit has none); on a `select` folder `outcome_<modality>` (`select`'s outcome; empty when `select` did not list it); per scan set `set_3d_t1`, `set_3d_t1_flair`, `set_3d_t1_flair_t2`, `set_3d_t1_flair_swi`, `set_3d_t1_flair_dwi` and `set_3d_t1_flair_qsm` (empty for a set a `select` folder can't see); with criteria `status`, `missing` and `in_chain`, and on a `select` folder `review` and `in_chain_after_review` (below). A visit that is not counted has no scanner, modalities or units |
+| `visits.csv` | Described visit (master data), or visit of `selection.csv` | `subject_id`; `session` (as `select` names the visit: its date, which same-day sessions share); `visit`; `sessions`; on a `select` folder `counted` (inside the dates and evaluated by `select`); `visit_number` (1 for the subject's first visit in scope) and `days_since_first`; `year`; `scanner`, `field_t` and `manufacturer` (the most common among its series, or chosen scans); `modalities`; for each modality `n_<modality>` (its units, as the summary counts them: acquisitions, volumes for the derived maps and kept roles, or chosen scans) and `quality_<modality>` (their best bin; empty when the visit has none); on a `select` folder `outcome_<modality>` (`select`'s outcome; empty when `select` did not list it); per scan set `set_3d_t1`, `set_3d_t1_flair`, `set_3d_t1_flair_t2`, `set_3d_t1_flair_swi`, `set_3d_t1_flair_dwi`, `set_3d_t1_flair_qsm` and `set_3d_t1_flair_t1_post` (empty for a set a `select` folder can't see); with criteria `status`, `missing` and `in_chain`, and on a `select` folder `review` and `in_chain_after_review` (below). A visit that is not counted has no scanner, modalities or units |
 | `scans.csv` | NIfTI volume of a described visit (master data), or modality `select` chose or kept, per counted visit | `subject_id`, `session`, `visit`; `volume_id`, `series_number`, `role`, `family`, `kind`, `part`, `acquisition_id`; `counted` (whether the summary counts it: the first-echo magnitude volume of an acquisition, or a volume of a derived map or kept role; always true in a `select` folder) and `quality` (its bin); `source` (the NIfTI file, relative to `Niftis/`); `select`'s header facts: `image_type`, `mr_acq`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `orientation`, `grid_mm`, `native_mm`, `gap_mm`, `n_slices`, `n_volumes`, `b_max`, `n_dirs`, `pe_dir`, `contrast_phase`, `contrast_evidence`, `manufacturer`, `model`, `field_t`, `software`; on a `select` folder `outcome`, `decided_by`, `reasons` and `candidate_id`. In a `select` folder the volume columns (`volume_id` to `acquisition_id`, `image_type`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `grid_mm`, `gap_mm`, `n_slices`, `n_volumes`, `pe_dir`) come from `selection_volumes.csv`, and are empty without it, or for a `kept_all` modality, whose volumes are in `selection_volumes.csv` with fate `kept`. No series description |
-| `subjects.csv` | Subject in scope | `row` (each lane's `row N` in `plots/timelines.pdf` and the scan sets' timelines), `subject_id`, `visits` (counted), `first_visit`, `last_visit`, `span_days`, `span_years`; per scan set `<set>_visits` and `<set>_span_days` (from its first visit with the set to its last; empty without one, or for a set a `select` folder can't see); on a `select` folder `visits_not_ready` and `visits_excluded`; with criteria the subject's result (below) |
+| `subjects.csv` | Subject in scope | `row` (each lane's `row N` in `plots/timelines.pdf`, the seven-modality timeline and the scan sets' timelines), `subject_id`, `visits` (counted), `first_visit`, `last_visit`, `span_days`, `span_years`; per scan set (seven) `<set>_visits` and `<set>_span_days` (from its first visit with the set to its last; empty without one, or for a set a `select` folder can't see); on a `select` folder `visits_not_ready` and `visits_excluded`; with criteria the subject's result (below) |
 | `qualifying_subjects.csv` | Subject who qualifies now (with criteria only) | One column, the one `select --publish --subjects` reads: the run record's `--subject-column` in a `select` folder, else `subject_id` |
-| `timelines.pdf`, `timelines_p1.png`; `timelines_<key>.pdf`, `timelines_<key>_p1.png` | Lane: subject in scope; subject with a visit with the set | Not a table: the pages of `plots/timelines.pdf`, and of each scan set's timeline drawn there, in the same order and split, with each lane labelled by its subject ID instead of `row N`. The left margin grows to fit the longest ID, the same on every page of a file. Drawn only when `plots/timelines.pdf` is: not with `--no-plots`, without the `plots` extra, or when no subject is in scope. The copies in `plots/` are the ones to share |
+| `timelines.pdf`, `timelines_p1.png`; `timelines_modalities.pdf`, `timelines_modalities_p1.png`; `timelines_<key>.pdf`, `timelines_<key>_p1.png` | Lane: subject in scope; subject in scope; subject with a visit with the set | Not a table: the pages of `plots/timelines.pdf`, and of the seven-modality timeline and each scan set's timeline drawn there, in the same order and split, with each lane labelled by its subject ID instead of `row N`. The left margin grows to fit the longest ID, the same on every page of a file. Drawn only when `plots/timelines.pdf` is: not with `--no-plots`, without the `plots` extra, or when no subject is in scope. The copies in `plots/` are the ones to share |
 
-`subjects.csv`'s `row` is the label of each lane in `plots/timelines.pdf`
-and the scan sets' timelines only: their copies in `data/` and the measure
+`subjects.csv`'s `row` is the label of each lane in `plots/timelines.pdf`,
+the seven-modality timeline and the scan sets' timelines only: their copies in `data/` and the measure
 timeline label their lanes and rows with the subject ID. `measure_subjects.csv` has a `row` of its own,
 its timeline's order (below). Join the two files on `subject_id`.
 
@@ -1186,8 +1200,9 @@ allows 273 to 457 days, and the same date a year later is exactly `1y` away
   `timelines.pdf` gains the chains: a thick line for the qualifying chain,
   a dotted one for the chain after review (a `select` folder only) and a
   thin one for the follow-up. The subtitles of the eight plots and of
-  `timelines.pdf` state the criteria. The scan sets' timelines show no
-  chain and no group, and their subtitles name no criteria. When nobody
+  `timelines.pdf` state the criteria. The seven-modality timeline and the
+  scan sets' timelines show no chain and no group, and their subtitles name
+  no criteria. When nobody
   qualifies, the chain plots are skipped with the reason.
 * **In `data/`:** `visits.csv` gains `status` (`qualifying`,
   `not_qualifying`, and on a `select` folder `pending`, `not_ready`,
@@ -1301,7 +1316,7 @@ subject IDs of `selection.csv`.
 | `--measure-windows DAYS` | `90,180` | How close a test must be to a visit, in whole days, at most 4. The first is the main window: the span panel, the timeline's pairs and its groups use it |
 | `--measure-side either\|before\|after` | `either` | `before`: the test on or before the visit; `after`: on or after it |
 | `--measure-min-years YEARS` | `3,5` | The minimum spans of the spans plot, at most 4; decimals are allowed, and `0` is any span |
-| `--measure-sets LIST` | all six | The scan sets, by key: `t1`, `t1_flair`, `t1_flair_t2`, `t1_flair_swi`, `t1_flair_dwi`, `t1_flair_qsm` (see the scan sets above) |
+| `--measure-sets LIST` | all seven | The scan sets, by key: `t1`, `t1_flair`, `t1_flair_t2`, `t1_flair_swi`, `t1_flair_dwi`, `t1_flair_qsm`, `t1_flair_t1post` (see the scan sets above) |
 
 **The file.**
 
@@ -1343,7 +1358,7 @@ subject IDs of `selection.csv`.
 
 **The rule**, for each scan set and window:
 
-* **The scan sets** are the six of the scan-set blocks above: a visit has
+* **The scan sets** are the seven of the scan-set blocks above: a visit has
   `3D T1` when it has a 3D acquisition of the pre-contrast T1, with or
   without a size, and the others as described there. They don't nest: a
   subject can qualify with `3D T1 + FLAIR + SWI` and not with
@@ -1434,7 +1449,8 @@ a test or no subject has two visits with a set.
     grouped by `group`, then by first visit. Every set that adds a modality is inside
     `3D T1 + FLAIR`, so with it given the groups are `3D T1 + FLAIR`,
     `3D T1` and no set; a row's label names the other sets the subject also
-    qualifies with (`+T2 +SWI`).
+    qualifies with (`+T2 +SWI`; up to five, `+T2 +SWI +DWI +QSM +T1_POST`,
+    for which the rows narrow so the label fits).
   * **Marks:** each visit is a circle in the colour of the first set, in the
     group order, that it has, or a hollow grey circle when it has a T1 or a
     FLAIR but no given set; a visit with neither is not drawn. The legend
@@ -1447,7 +1463,7 @@ a test or no subject has two visits with a set.
     `--no-plots`.
 
 The `Data:` line then reads, for example,
-`Data: 6 CSV files, the subject timelines (6 PDFs, 24 pages) and the measure timeline (1 page) in data/ (subject IDs, dates and measure values; share summary.txt, plots/ and tables/ only)`,
+`Data: 6 CSV files, the subject timelines (8 PDFs, 36 pages) and the measure timeline (1 page) in data/ (subject IDs, dates and measure values; share summary.txt, plots/ and tables/ only)`,
 or says why a timeline was not drawn, once for both when the reason is the
 same: `...; subject and measure timelines not drawn (--no-plots)`.
 
@@ -1501,7 +1517,8 @@ pipeline does not de-identify any of them:
   dates and values, for the subjects of the summary only) and the measure
   timeline, which shows visits and tests at calendar dates. Since 0.12.1 it
   also holds a copy of the subject timelines with each lane labelled by its
-  subject ID (since 0.13.0 also of each scan set's), and the measure
+  subject ID (since 0.13.0 also of each scan set's, and since 0.15.0 of the
+  seven-modality timeline), and the measure
   timeline labels its rows with the IDs.
   `summarize --no-data` leaves it out.
 * summary folders (`Reports/summary/<date_time>/`, `summary/<date_time>/` in
