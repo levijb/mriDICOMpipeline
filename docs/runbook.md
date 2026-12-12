@@ -707,6 +707,33 @@ published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
 
+## Upgrading to 0.16.0
+
+0.16.0 changes only `summarize`. Install it and run the usual commands:
+
+* `select` and `prepare` are unchanged, and nothing is republished: each
+  visit's `selection.json` still names `selector_version` `0.14.0+rules6`.
+  Two of `prepare`'s texts (the `date:` note and the too-far hold) moved
+  into functions, byte for byte as before, so
+  `tools/realdata/held_zips_summary.py` and the issues already in the state
+  read as they did.
+* `summarize` on the master data gains three plots of what holds data back:
+  `pipeline_status` (the sessions not in the summary by cause and who acts
+  next, and the ZIPs not prepared by category and the folder they wait in),
+  `date_gaps` (how far the DICOM StudyDate is from the ZIP-name date, and the
+  ZIP-name date from the reference CSV) and `timelines_problems.pdf` (the
+  subjects with a problem visit, also in `data/` with their IDs). Its
+  Pipeline status block gains a `held, why` line under `ZIPs waiting`, and
+  with criteria its Result block a `once fixed` line when more subjects could
+  qualify once every problem visit did.
+* `summarize --output-root` on a `select` folder gains `select_outcomes`: its
+  Availability block as one bar per modality, the reviews in the review
+  gray.
+* Scripts that read `tables/` get the new tables, `pipeline_status.csv`,
+  `date_gaps.csv` and `select_outcomes.csv`, each with a fixed set of rows;
+  the `Plots:` and `Data:` lines count the new files. The other tables and
+  the `data/` CSV files are unchanged.
+
 ## Upgrading to 0.15.0
 
 0.15.0 changes only `summarize`. Install it and run the usual commands:
