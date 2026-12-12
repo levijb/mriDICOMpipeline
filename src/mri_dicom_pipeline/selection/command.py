@@ -49,7 +49,8 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # and 0.12.1, which draws a copy of summarize's timelines into its data/ folder, labelled with the subject IDs; and
 # 0.13.0, which changes only how summarize's plots look and adds a timeline per scan set, and 0.13.1, which
 # marks only the main window in the measure plots. 0.14.0: rules revision 6 (3D T1 slices up to 1.5 mm), so every
-# visit is republished once.
+# visit is republished once. 0.15.0 changes only summarize (a scan set with T1_POST, T1_POST among its default
+# modalities, a timeline of seven modalities), and keeps it.
 SELECTION_RELEASE = "0.14.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [

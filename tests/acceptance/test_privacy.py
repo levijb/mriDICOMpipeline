@@ -210,15 +210,18 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     hits = {name: sorted(n for n in needles if n in text) for name, text in corpus.items()}
     assert not {name: found for name, found in hits.items() if found}
     # data/ holds the subject IDs and visit dates, as the guide says, and no path of the project: its CSV files, the
-    # copy of the subject timelines (0.12.1) and of each scan set's timeline drawn (0.13.0), as criteria.json lists.
+    # copy of the subject timelines (0.12.1), of the seven-modality timeline (0.15.0) and of each scan set's timeline
+    # drawn (0.13.0), as criteria.json lists.
     listed = sorted(os.listdir(data))
     with open(os.path.join(summary, "criteria.json"), encoding="utf-8") as f:
         assert listed == sorted(name.split("/", 1)[1] for name in json.load(f)["data"]["files"])
     assert [n for n in listed if n.endswith(".csv")] == ["pipeline_sessions.csv", "scans.csv", "subjects.csv",
                                                          "visits.csv"]
     figures = [n for n in listed if not n.endswith(".csv")]
-    assert {"timelines.pdf", "timelines_p1.png"} <= set(figures)
-    assert all(re.fullmatch(r"timelines(_t1(_flair(_t2|_swi|_dwi|_qsm)?)?)?(\.pdf|_p1\.png)", n) for n in figures)
+    assert {"timelines.pdf", "timelines_p1.png", "timelines_modalities.pdf", "timelines_modalities_p1.png"} <= \
+        set(figures)
+    assert all(re.fullmatch(r"timelines(_modalities|_t1(_flair(_t2|_swi|_dwi|_qsm|_t1post)?)?)?(\.pdf|_p1\.png)", n)
+               for n in figures)
     held = ""
     for name in sorted(os.listdir(data)):
         if name.endswith(".csv"):

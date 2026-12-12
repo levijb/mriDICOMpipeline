@@ -152,8 +152,8 @@ selection.csv: written <time> by select {version}; 6 subjects, 16 visits
 since select: not checked (no Reports folder in the project root: run summarize from the project folder, or give \
 --project-root)
 select: T1 only; 3D only, native voxels <= 1.2 mm; profile multimodal v1; all subjects; reports only
-modalities: T1 (default; --modalities all for every modality; T2, FLAIR, DWI, SWI and QSM left out: select did not \
-list them)
+modalities: T1 (default; --modalities all for every modality; T1_POST, T2, FLAIR, DWI, SWI and QSM left out: select \
+did not list them)
 criteria: T1 required (select's modalities); at least 2 qualifying visits; each gap 9m to 15m (273 to 457 days)
 
 Availability, 15 evaluated visits
@@ -189,6 +189,8 @@ T1, 13 visits (87%)
 
 3D T1 + FLAIR + QSM at one visit: skipped (select did not list FLAIR and QSM)
 
+3D T1 + FLAIR + T1_POST at one visit: skipped (select did not list FLAIR and T1_POST)
+
 Scanners
   visits          SIEMENS 3 T 6, GE 3 T 5, SIEMENS 1.5 T 2, unknown 2
 
@@ -220,10 +222,12 @@ STUDY_TABLES = ('modality_combinations', 'scan_quality', 'protocols', 'scanners_
 CRITERIA_TABLES = ('overview', 'funnel', 'sensitivity', 'qualifying_gaps', 'chain_modality_combinations',
                    'chain_quality', 'chain_protocols', 'chain_scanners_by_year')
 # The six-subject study's plots: the 7 study plots (select listed T1 only: 3D T1 is the one scan set counted), the
-# timelines, 3D T1's timeline (0.13.0; the five other sets' are skipped, named together), and the 8 plots of the
-# criteria; without matplotlib (the no-plots CI job), the skip line instead.
-SIX_SET_SKIPS = '; skipped: 3D T1 + FLAIR, 3D T1 + FLAIR + T2, 3D T1 + FLAIR + SWI, 3D T1 + FLAIR + DWI and 3D T1 + ' \
-    'FLAIR + QSM timelines (select did not list every modality of the set)'
+# timelines, 3D T1's timeline (0.13.0; the six other sets' are skipped, named together), and the 8 plots of the
+# criteria; without matplotlib (the no-plots CI job), the skip line instead. The seven-modality timeline (0.15.0) is
+# skipped too: select did not list all seven.
+SIX_SET_SKIPS = '; skipped: seven-modality timeline (select did not list all seven modalities); 3D T1 + FLAIR, 3D ' \
+    'T1 + FLAIR + T2, 3D T1 + FLAIR + SWI, 3D T1 + FLAIR + DWI, 3D T1 + FLAIR + QSM and 3D T1 + FLAIR + T1_POST ' \
+    'timelines (select did not list every modality of the set)'
 SIX_PLOTS = f'Plots: 19 written in plots/ (timelines: 2 PDFs, 2 pages), with their tables in tables/{SIX_SET_SKIPS}' \
     if plots.available() else plots.SKIPPED
 # 0.12.1: the Data line names the copy of the timelines in data/, or says why it is not drawn; 0.13.0 with 3D T1's.
@@ -299,7 +303,7 @@ def test_month_bounds(project):
 # ---- visits and subjects ----------------------------------------------------------------------------------------
 
 SET_COLUMNS = ['set_3d_t1', 'set_3d_t1_flair', 'set_3d_t1_flair_t2', 'set_3d_t1_flair_swi', 'set_3d_t1_flair_dwi',
-               'set_3d_t1_flair_qsm']
+               'set_3d_t1_flair_qsm', 'set_3d_t1_flair_t1_post']
 SUBJECT_COLUMNS = ['row', 'subject_id', 'visits', 'first_visit', 'last_visit', 'span_days', 'span_years',
                    *[f'{c}_{part}' for c in SET_COLUMNS for part in ('visits', 'span_days')], 'visits_not_ready',
                    'visits_excluded']
@@ -360,8 +364,8 @@ def test_without_criteria_the_result_and_the_subject_list_are_left_out(project, 
     assert '\ncriteria: none (--require, --min-visits, --min-interval, --max-interval or --min-span add the chains, ' \
            'the result and the subject list)\n' in out
     assert '\nResult\n' not in out and 'To publish' not in out and 'Nothing to publish' not in out
-    assert 'modalities: T1 (default; --modalities all for every modality; T2, FLAIR, DWI, SWI and QSM left out: ' \
-        'select did not list them)' in out
+    assert 'modalities: T1 (default; --modalities all for every modality; T1_POST, T2, FLAIR, DWI, SWI and QSM left ' \
+        'out: select did not list them)' in out
     assert 'Data: 3 CSV files in data/' in out
     folder = only_folder(project)
     assert sorted(p.name for p in (folder / 'data').iterdir()) == ['scans.csv', 'subjects.csv', 'visits.csv']
@@ -805,7 +809,9 @@ def test_the_plots_of_three_thousand_visits_take_less_than_two_minutes(project, 
     adds a timeline per scan set, and writing a page costs its lanes' labels, not its cells: with every subject's
     3D T1, 3D T1's timeline was 34 more pages twice, and the test took 85 s beside three other workers on a laptop.
     So every tenth subject has a 3D T1 (three_thousand_visits): the timelines keep their 34 pages, and 3D T1's has 4,
-    in plots/ and in data/; the other sets have no subject. It took 28 s alone on the same laptop."""
+    in plots/ and in data/; the other sets have no subject. It took 28 s alone on the same laptop. 0.15.0: select
+    listed every modality, so the seven-modality timeline is drawn too, its 1,000 lanes on 56 pages of 18, in plots/
+    and in data/."""
     pytest.importorskip('matplotlib')
     three_thousand_visits(project)
     started = time.monotonic()
@@ -813,8 +819,8 @@ def test_the_plots_of_three_thousand_visits_take_less_than_two_minutes(project, 
                      '15m') == 0
     assert time.monotonic() - started < 120
     out = capsys.readouterr().out
-    assert 'Plots: 19 written in plots/ (timelines: 2 PDFs, 38 pages)' in out
-    assert 'the subject timelines (2 PDFs, 38 pages) in data/' in out
+    assert 'Plots: 21 written in plots/ (timelines: 3 PDFs, 94 pages)' in out
+    assert 'the subject timelines (3 PDFs, 94 pages) in data/' in out
 
 
 # ---- the plots ---------------------------------------------------------------------------------------------------
@@ -989,6 +995,73 @@ def test_a_select_folders_timeline_per_scan_set(project, monkeypatch, capsys):
         f'data/{name}' for name in DATA_TIMELINES]
 
 
+SEVEN = ('T1', 'T1_POST', 'T2', 'FLAIR', 'DWI', 'SWI', 'QSM')
+
+
+def test_a_select_folder_that_listed_all_seven_draws_the_seven_modality_timeline(project, monkeypatch, capsys):
+    """0.15.0: select listed all seven modalities, so the seven-modality timeline is drawn, right after timelines.pdf,
+    with a select folder's cells: filled for a chosen scan, hollow for a chosen 2D scan, gray for one waiting for
+    review, no box when missing, and a circle for a visit not converted yet. S1's first visit: T1 3D, FLAIR and T2 2D,
+    DWI, SWI waiting for review, no QSM, T1_POST 3D; its second: T1 and FLAIR 3D, T1_POST waiting for review; its
+    third not converted yet. S2: its T1 waiting for review and its FLAIR chosen. In data/ the same, by subject ID. Its
+    legend names the seven, then the review box and the circle. The other sets select can't count are skipped as
+    before; 3D T1 + FLAIR + T1_POST is drawn, S1's first visit having it."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import style, timelines
+    from test_plots import drawn_cells
+    from test_summarize import text_artists
+    found = text_artists(monkeypatch)
+    saved, pdf = {}, style.save_pdf
+
+    def keep(figures, path):
+        saved[f'{Path(path).parent.name}/{Path(path).name}'] = figures
+        pdf(figures, path)
+
+    monkeypatch.setattr(style, 'save_pdf', keep)
+    outcomes = {('S1', '20160104'): {'T1': ('selected', '3D'), 'FLAIR': ('selected', '2D'), 'T2': ('selected', '2D'),
+                                     'DWI': ('selected', '3D'), 'SWI': ('review_required', ''),
+                                     'T1_POST': ('selected', '3D')},
+                ('S1', '20170104'): {'T1': ('selected', '3D'), 'FLAIR': ('selected', '3D'),
+                                     'T1_POST': ('review_required', '')},
+                ('S1', '20180104'): {m: ('source_not_ready', '') for m in SEVEN},
+                ('S2', '20160204'): {'T1': ('review_required', ''), 'FLAIR': ('selected', '3D')}}
+    rows = []
+    for (subject, session), own in outcomes.items():
+        for m in SEVEN:
+            outcome, acq = own.get(m, ('missing', ''))
+            rows.append(row(subject, session, outcome, role=m, acq=acq or '3D'))
+    write_selection(project, rows)
+    write_record(project, '--modalities', ','.join(SEVEN), n_rows=len(rows))
+    assert summarize(project) == 0
+    out = capsys.readouterr().out
+    # timelines.pdf, the seven-modality timeline, and five sets' (S1's first visit has all but SWI's and QSM's)
+    assert 'seven-modality timeline (' not in out and '(timelines: 7 PDFs, 7 pages)' in out
+    folder = only_folder(project)
+    for sub in ('plots', 'data'):
+        assert {'timelines_modalities.pdf', 'timelines_modalities_p1.png'} <= {p.name for p in (folder / sub).iterdir()}
+    files = json.loads((folder / 'criteria.json').read_text())['data']['files']
+    assert files.index('data/timelines_modalities.pdf') == files.index('data/timelines_p1.png') + 1
+    page = [t for name, texts in found if name == 'timelines_modalities.pdf page 1' for t, _ in texts]
+    assert 'Subject timelines, seven modalities: page 1 of 1' in page
+    assert [t for t in page if t.startswith('row ')] == ['row 1', 'row 2']
+    assert [t for t in page if ' · ' in t] == ['2 visits · 2.0 y', '1 visit · 0.0 y']
+    legend = ['T1', 'FLAIR', 'T2', 'DWI', 'SWI', 'QSM', 'T1_POST', 'waiting for review', 'not converted yet']
+    assert [t for t in page if t in legend] == legend
+    (fig,) = saved['plots/timelines_modalities.pdf']
+    c, gray = style.CELL_COLORS, timelines.REVIEW
+    assert drawn_cells(fig) == {
+        (2, 0.0): [('filled', c[0]), ('hollow', c[1]), ('hollow', c[2]), ('filled', c[3]), ('review', gray),
+                   ('filled', c[6])],
+        (2, 1.0): [('filled', c[0]), ('filled', c[1]), ('review', gray)],
+        (1, 0.0): [('review', gray), ('filled', c[1])]}
+    circles = [line for line in fig.axes[0].get_lines() if line.get_marker() == 'o']
+    assert [list(line.get_xdata()) for line in circles] == [[2.0]]
+    copy = [t for name, texts in found if name == 'data/timelines_modalities.pdf page 1' for t, _ in texts]
+    assert [t for t in copy if t in ('S1', 'S2')] == ['S1', 'S2']
+    assert '\n3D T1 + FLAIR + T1_POST at one visit, 1 of 2 subjects (50%), 1 visit\n' in out
+    assert 'timelines_t1_flair_t1post.pdf' in {p.name for p in (folder / 'plots').iterdir()}
+
+
 def test_nobody_qualifying_skips_the_chain_plots(project, capsys):
     """The timelines still show every subject; the plots of the chain visits are skipped."""
     pytest.importorskip('matplotlib')
@@ -1013,9 +1086,9 @@ def test_modalities(project, capsys):
     write_record(project, '--modalities', 'T1,T2,DWI,SWI', n_rows=len(rows))
     assert summarize(project, '--min-visits', 2, '--require', 'T1,DWI,SWI', '--no-plots') == 0
     out = capsys.readouterr().out
-    # 0.12.0: the six default modalities with the required ones; select listed neither FLAIR nor QSM.
-    assert 'modalities: T1, T2, DWI and SWI (default; --modalities all for every modality; FLAIR and QSM left out: ' \
-           'select did not list them)\n' in out
+    # 0.12.0: the default modalities with the required ones; select listed neither FLAIR nor QSM, nor (0.15.0) T1_POST.
+    assert 'modalities: T1, T2, DWI and SWI (default; --modalities all for every modality; T1_POST, FLAIR and QSM ' \
+           'left out: select did not list them)\n' in out
     assert 'Plots: not drawn (--no-plots); their tables are in tables/\n' in out
     quality = table(folders(project)[-1] / 'tables/chain_quality.csv')
     assert list(dict.fromkeys(r['modality'] for r in quality)) == ['T1', 'DWI', 'SWI']  # the required ones
@@ -1030,8 +1103,8 @@ def test_modalities(project, capsys):
            'unless named)\n' in capsys.readouterr().out
     (project / 'Selected' / selection.RUN_RECORD).unlink()
     assert summarize(project, '--min-visits', 2, '--no-plots') == 0
-    assert 'modalities: T1, T2, DWI and SWI (default; --modalities all for every modality; FLAIR and QSM left out: ' \
-           'select did not list them)\n' in capsys.readouterr().out
+    assert 'modalities: T1, T2, DWI and SWI (default; --modalities all for every modality; T1_POST, FLAIR and QSM ' \
+           'left out: select did not list them)\n' in capsys.readouterr().out
 
 
 def test_a_scanner_without_its_field_strength_is_one_item(project, capsys):
@@ -1083,9 +1156,8 @@ def test_a_selection_csv_from_before_the_family_column(project, monkeypatch, cap
     assert summarize(project, '--require', 'T1', *SIX_ARGS) == 0
     text = capsys.readouterr().out
     # 0.13.0: the scan sets' timelines come between, in the order of the plots; select listed T1 alone, by its rows.
-    assert "skipped: protocols (selection.csv has no family column); 3D T1 + FLAIR, 3D T1 + FLAIR + T2, 3D T1 + " \
-           "FLAIR + SWI, 3D T1 + FLAIR + DWI and 3D T1 + FLAIR + QSM timelines (select did not list every modality " \
-           "of the set); the chains' protocols (selection.csv has no family column)" in text
+    assert f"skipped: protocols (selection.csv has no family column);{SIX_SET_SKIPS[len('; skipped:'):]}; the " \
+           "chains' protocols (selection.csv has no family column)" in text
     assert '  protocols       no family column in selection.csv\n' in text
     folder = only_folder(project)
     assert not (folder / 'plots/chain_protocols.png').exists() and (folder / 'plots/chain_quality.png').exists()
@@ -1473,6 +1545,7 @@ def test_measure_on_a_select_folder(project, tmp_path, capsys):
     out = capsys.readouterr().out
     assert '3D T1 + FLAIR + SWI left out (select did not list SWI)' in out
     assert '3D T1 + FLAIR + QSM left out (select did not list QSM)' in out
+    assert '3D T1 + FLAIR + T1_POST left out (select did not list T1_POST)' in out  # 0.15.0
     assert 'Score and 3D T1 + FLAIR, 1 of 1 subject qualifies at 90 d' in out
     assert 'Score and 3D T1 + FLAIR + SWI' not in out
     folder = only_folder(project)

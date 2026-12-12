@@ -233,7 +233,7 @@ SET_ROW_IN = 1.45  # a scan set's row in set_rows
 def set_rows(plot):
     """scan_sets (0.12.0): across the top, one column per scan set, its subjects; then a row per set, in its colour:
     its subjects by visits with the set, and by first to last visit with it. No panel has more than one column a
-    bin, and each column has its count."""
+    bin, and each column has its count. Since 0.15.0 the top's set names break after "+ FLAIR", so seven fit."""
     from matplotlib.ticker import MaxNLocator
     rows = plot.rows
     sets = _in_order(r["set"] for r in rows)
@@ -252,7 +252,10 @@ def set_rows(plot):
     for x, n in enumerate(totals):
         ax.annotate(str(n), (x, n), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom", fontsize=8.5,
                     color=INK)
-    ax.set_xticks(range(len(sets)), sets, fontsize=8.5, color=INK)
+    # Seven names side by side (0.15.0) are wider than their columns: each breaks after "+ FLAIR", as
+    # modality_combinations' do.
+    ax.set_xticks(range(len(sets)), [name.replace(" + FLAIR + ", " + FLAIR\n+ ") for name in sets], fontsize=8.5,
+                  color=INK)
     ax.tick_params(axis="x", length=0)
     ax.set_ylim(0, max(totals) * 1.2 if max(totals) else 1)
     ax.set_title("Subjects with at least one visit with the set", fontsize=9.5, color=INK, loc="left")

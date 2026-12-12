@@ -140,9 +140,9 @@ def _modality(m, facts, n_visits, chosen=False, has_family=True):
 
 
 def _scan_set(key, facts, n_subjects, skipped=""):
-    """A scan set's block (0.10.1; six sets since 0.12.0): its subjects and visits, then the bins over its subjects
-    (visits 1 to 9 and 10+; first to last, one visit, then yearly to 10+ y). skipped (a select folder): why the set is
-    not counted, in one line."""
+    """A scan set's block (0.10.1; six sets since 0.12.0, seven since 0.15.0): its subjects and visits, then the bins
+    over its subjects (visits 1 to 9 and 10+; first to last, one visit, then yearly to 10+ y). skipped (a select
+    folder): why the set is not counted, in one line."""
     name = SET_NAMES[key]
     if skipped:
         return ["", f"{name} at one visit: skipped ({skipped})"]

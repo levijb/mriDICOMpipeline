@@ -33,9 +33,9 @@ def realistic_converter(monkeypatch):
 
 
 START = date(2010, 1, 1).toordinal()
-SET_KEYS = ['t1', 't1_flair', 't1_flair_t2', 't1_flair_swi', 't1_flair_dwi', 't1_flair_qsm']
+SET_KEYS = ['t1', 't1_flair', 't1_flair_t2', 't1_flair_swi', 't1_flair_dwi', 't1_flair_qsm', 't1_flair_t1post']
 UNITS = {'T1': ('T1', '3D'), 'T1_2D': ('T1', '2D'), 'FLAIR': ('FLAIR', '2D'), 'SWI': ('SWI', '3D'),
-         'T2': ('T2', '2D'), 'DWI': ('DWI', '2D'), 'QSM': ('QSM', '3D')}
+         'T2': ('T2', '2D'), 'DWI': ('DWI', '2D'), 'QSM': ('QSM', '3D'), 'T1_POST': ('T1_POST', '2D')}
 
 
 def rec(subject, day, *scans):
@@ -160,8 +160,9 @@ def test_minimum_spans_are_whole_days():
 
 def random_study(seed, subjects=200):
     """Visits with random scans over 15 years, and tests at random gaps from them, edges and ties included; at most
-    one test per subject and day."""
-    rng = random.Random(seed)
+    one test per subject and day. 0.15.0: a T1_POST at half the visits, drawn from its own generator, so every other
+    scan, visit and test is as it was."""
+    rng, post = random.Random(seed), random.Random(seed + 1000)
     visits, rows = [], []
     for k in range(subjects):
         subject = f'R{k:03d}'
@@ -169,6 +170,7 @@ def random_study(seed, subjects=200):
         for _ in range(rng.randint(1, 6)):
             scans = [s for s in ('T1', 'T1_2D', 'FLAIR', 'SWI') if rng.random() < 0.7] or ['T1_2D']
             scans += [s for s in ('T2', 'DWI', 'QSM') if rng.random() < 0.5]  # the sets of 0.12.0
+            scans += ['T1_POST'] if post.random() < 0.5 else []  # 0.15.0
             visits.append(rec(subject, day, *scans))
             days.append(day)
             day += rng.choice([1, 30, 200, 365, 400, 700, 1095, 1200, 1826])
@@ -181,11 +183,12 @@ def random_study(seed, subjects=200):
 
 
 BRUTE_SETS = {'t1': (), 't1_flair': ('FLAIR',), 't1_flair_t2': ('FLAIR', 'T2'), 't1_flair_swi': ('FLAIR', 'SWI'),
-              't1_flair_dwi': ('FLAIR', 'DWI'), 't1_flair_qsm': ('FLAIR', 'QSM')}
+              't1_flair_dwi': ('FLAIR', 'DWI'), 't1_flair_qsm': ('FLAIR', 'QSM'),
+              't1_flair_t1post': ('FLAIR', 'T1_POST')}
 
 
 def brute_has(v, key):
-    """The scan sets by their definitions, written out again (six since 0.12.0)."""
+    """The scan sets by their definitions, written out again (six since 0.12.0, seven since 0.15.0)."""
     t1 = any(u['acq'] == '3D' for u in v['modalities'].get('T1', []))
     return t1 and all(v['modalities'].get(m) for m in BRUTE_SETS[key])
 
@@ -265,12 +268,12 @@ def test_brute_force_agrees_on_every_combination():
             assert all(c['windows'][w] <= inside['windows'][w] for w in s['sensitivity'])
             assert c['visits_1plus'] <= inside['visits_1plus'] and c['visits_2plus'] <= inside['visits_2plus']
         flags = {r['subject']: r['flags'] for r in result['subjects']}
-        added = ('t1_flair_t2', 't1_flair_swi', 't1_flair_dwi', 't1_flair_qsm')
+        added = ('t1_flair_t2', 't1_flair_swi', 't1_flair_dwi', 't1_flair_qsm', 't1_flair_t1post')
         for a in added:
             for b in added:
                 if a != b:  # no two of them nest: a subject has the one and not the other, both ways
                     assert any(f[f'{a}_visits_1plus'] and not f[f'{b}_visits_1plus'] for f in flags.values()), (a, b)
-    assert compared == 3 * 6 * 7 * 5
+    assert compared == 3 * 7 * 7 * 5
 
 
 def test_the_5_year_count_at_the_main_window_is_the_5_plus_bar():
@@ -293,7 +296,7 @@ def test_the_options_resolve_to_their_defaults():
         'column': 'score', 'subject_column': 'subject_id', 'date_column': 'date', 'name': 'score',
         'windows': [90, 180], 'main': 90, 'widest': [180, 90], 'side': 'either', 'min_years': [3.0, 5.0],
         'min_days': [1095, 1826], 'sets': ['t1', 't1_flair', 't1_flair_t2', 't1_flair_swi', 't1_flair_dwi',
-                                           't1_flair_qsm'], 'sensitivity': [30, 60, 90, 180, 365],
+                                           't1_flair_qsm', 't1_flair_t1post'], 'sensitivity': [30, 60, 90, 180, 365],
         'date_order': None}
     s = settings(windows='45,400', sets='T1_FLAIR_SWI, t1', name=' Score ')
     assert (s['main'], s['widest'], s['sensitivity'], s['sets'], s['name']) == (
@@ -455,6 +458,13 @@ Score and 3D T1 + FLAIR + QSM, 0 of 2 subjects qualify at 90 d
   3 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
   5 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
 
+Score and 3D T1 + FLAIR + T1_POST, 0 of 2 subjects qualify at 90 d
+  funnel          2 subjects, 1 with 1+ visits with the scans, 0 with 2+, 0 with a test within 180 d, 0 within 90 d
+  span at 90 d    <1 y: 0, 1-2 y: 0, 2-5 y: 0, 5+ y: 0
+  windows         30 d: 0, 60 d: 0, 90 d: 0, 180 d: 0, 365 d: 0
+  3 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
+  5 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
+
 Scanners
 """
 
@@ -475,7 +485,8 @@ def measured(tmp_path_factory):
     S001's of 2016-05-01 is 16 days after its 2016 visit, so S001 qualifies for 3D T1 and for 3D T1 + FLAIR at every
     window from 30 days, with a span of 402 days (1-2 y); its test of 2015-01-01 is 68 days before its first visit,
     near it at 90 and 180 days, not at 30. S002 has one visit with 3D T1. S003 and X01 match no described subject. No
-    SWI: the third set is empty. No pair is 3 years apart."""
+    SWI: the third set is empty. No pair is 3 years apart. 0.15.0: S001's 2016 visit (a post-contrast 3D T1 in the
+    afternoon) is its one visit with 3D T1 + FLAIR + T1_POST."""
     base = tmp_path_factory.mktemp('measured')
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv('FAKE_CONVERTER_DIMS', '1')
@@ -499,7 +510,8 @@ def measured(tmp_path_factory):
 def test_without_measure_every_file_is_unchanged(measured):
     """Without --measure, the summary is the golden text and criteria.json has 0.10.1's keys, with 0.12.0's data_set
     and criteria. With it, the 7 study tables, their 7 plots, the timelines (in plots/ and, 0.12.1, in data/) and the
-    4 data files keep their bytes."""
+    4 data files keep their bytes. 0.15.0: the timelines are timelines.pdf, the seven-modality timeline and three sets'
+    (3D T1, 3D T1 + FLAIR and 3D T1 + FLAIR + T1_POST), each a PDF and its first page."""
     plain, folder = measured['plain'], measured['folder']
     assert masked(measured['plain_out']) == SUMMARY.format(version=__version__, plots=plots_line(DRAWN),
                                                            data=data_line(DATA_DRAWN, DATA_MISSING))
@@ -509,8 +521,9 @@ def test_without_measure_every_file_is_unchanged(measured):
     assert list(criteria['given']) == ['modalities', 'visits_from', 'visits_to', 'no_plots', 'no_data', 'roots_given']
     before, after = digest(plain), digest(folder)
     kept = [name for name in before if name not in ('summary.txt', 'criteria.json')]
-    # 0.13.0: with the timelines of 3D T1 and 3D T1 + FLAIR, in plots/ and data/.
-    assert len(kept) == 7 + 4 + (13 + 6 if plots.available() else 0)
+    # 0.13.0: with the timelines of 3D T1 and 3D T1 + FLAIR, in plots/ and data/; 0.15.0: and the seven-modality
+    # timeline and 3D T1 + FLAIR + T1_POST's.
+    assert len(kept) == 7 + 4 + (7 + 10 + 10 if plots.available() else 0)
     assert {name: after[name] for name in kept} == {name: before[name] for name in kept}
 
 
@@ -519,9 +532,9 @@ def test_summarize_with_a_measure(measured):
     key, with the file's SHA-256 and counts and neither its name nor its path."""
     out, folder = measured['out'], measured['folder']
     assert '\n\n' + MEASURE_BLOCK in out
-    assert plots_line(f'Plots: 21 written in plots/ (timelines: 3 PDFs, 3 pages), with their tables in tables/'
+    assert plots_line(f'Plots: 26 written in plots/ (timelines: 5 PDFs, 5 pages), with their tables in tables/'
                       f'{SET_SKIPS}\n') in out
-    timeline = 'the subject timelines (3 PDFs, 3 pages) and the measure timeline (1 page) in data/ (subject IDs, ' \
+    timeline = 'the subject timelines (5 PDFs, 5 pages) and the measure timeline (1 page) in data/ (subject IDs, ' \
                'dates and measure values; share summary.txt, plots/ and tables/ only)\n'
     if plots.available():
         assert 'Data: 6 CSV files, ' + timeline in out
@@ -543,14 +556,16 @@ def test_summarize_with_a_measure(measured):
         ('3D T1 + FLAIR', 'funnel', '2+ visits w/ scan set', '1'), ('3D T1 + FLAIR', 'span', '1-2 y', '1'),
         *[('3D T1 + FLAIR', 'windows', f'{w} d', '1') for w in (30, 60, 90, 180, 365)],
         *[(name, 'funnel', 'all subjects', '2') for name in ('3D T1 + FLAIR + T2', '3D T1 + FLAIR + SWI',
-                                                              '3D T1 + FLAIR + DWI', '3D T1 + FLAIR + QSM')]]
+                                                              '3D T1 + FLAIR + DWI', '3D T1 + FLAIR + QSM')],
+        ('3D T1 + FLAIR + T1_POST', 'funnel', 'all subjects', '2'),
+        ('3D T1 + FLAIR + T1_POST', 'funnel', '1+ visits w/ scan set', '1')]
     for years, days in (('3', '1095'), ('5', '1826')):
         spans = table(folder, f'measure_spans_{years}y')
         assert list(spans[0]) == ['set', 'min_years', 'min_days', 'step', 'subjects']
         assert [(r['min_years'], r['min_days'], r['step']) for r in spans[:3]] == [
             (years, days, f'2 visits {years}+ y apart'), (years, days, 'and a test within 180 d'),
             (years, days, 'and a test within 90 d')]
-        assert len(spans) == 6 * 3 and {r['subjects'] for r in spans} == {'0'}
+        assert len(spans) == 7 * 3 and {r['subjects'] for r in spans} == {'0'}  # 0.15.0: seven sets a step
     text = (folder / 'criteria.json').read_text()
     criteria = json.loads(text)['measure']
     assert criteria['given'] == {'measure': True, 'column': 'Score', 'subject_column': 'Subject ID',
@@ -566,7 +581,7 @@ def test_summarize_with_a_measure(measured):
                                 'unreadable_dates': 1, 'duplicates': 1, 'duplicates_differing': 1, 'subjects': 4,
                                 'matched_subjects': 2, 'unmatched_subjects': 2, 'described_without_test': 0}
     files = json.loads(text)['data']['files']
-    timelines = 6 if plots.available() else 0  # 0.12.1: the subject timelines' copy, after the 4 data files
+    timelines = len(DATA_TIMELINES) if plots.available() else 0  # 0.12.1: the timelines' copy, after the 4 files
     assert files[4:4 + timelines] == [f'data/{name}' for name in DATA_TIMELINES][:timelines]  # 0.13.0: and the sets'
     assert files[4 + timelines:] == ['data/measure_tests.csv', 'data/measure_subjects.csv'] + (
         ['data/measure_timeline.pdf', 'data/measure_timeline_p1.png'] if plots.available() else [])
@@ -576,9 +591,11 @@ def test_summarize_with_a_measure(measured):
     if plots.available():
         assert not [p for p in (folder / 'plots').iterdir() if p.name.startswith('measure_timeline')]
         stems = {p.stem for p in (folder / 'plots').iterdir()}
-        assert len(stems) == 7 + 6 + 2 + 2 + 4 and {'measure_pairs_t1', 'measure_pairs_t1_flair_qsm',
-                                                    'measure_spans_3y', 'measure_spans_5y', 'timelines',
-                                                    'timelines_p1', 'timelines_t1', 'timelines_t1_flair_p1'} <= stems
+        # 7 study plots, 7 measure_pairs, 2 measure_spans, and 5 timelines with their first pages (0.15.0)
+        assert len(stems) == 7 + 7 + 2 + 2 * 5 and {
+            'measure_pairs_t1', 'measure_pairs_t1_flair_qsm', 'measure_pairs_t1_flair_t1post', 'measure_spans_3y',
+            'measure_spans_5y', 'timelines', 'timelines_p1', 'timelines_modalities', 'timelines_t1',
+            'timelines_t1_flair_p1', 'timelines_t1_flair_t1post'} <= stems
 
 
 def data_csv(folder, name):
@@ -624,8 +641,12 @@ def test_every_bar_is_rebuilt_from_measure_subjects_csv(measured):
             f"{key}_ge{years}y_w{r['step'].split()[-2]}"
         assert r['subjects'] == total(column), r
     # 5 columns, then per set 4, per set and window 6, and per set 20 flags (0.13.0: 3+, 4+ and 5+ visits joined the
-    # 17): 5 + 6 x (4 + 2 x 6 + 20).
-    assert list(subjects[0])[-1] == 't1_flair_qsm_ge5y_w90' and len(subjects[0]) == 221
+    # 17): 5 + 7 x (4 + 2 x 6 + 20), seven sets since 0.15.0.
+    assert list(subjects[0])[-1] == 't1_flair_t1post_ge5y_w90' and len(subjects[0]) == 257
+    assert {k: s001[k] for k in ('t1_flair_t1post_visits', 't1_flair_t1post_first_visit',
+                                 't1_flair_t1post_visits_1plus', 't1_flair_t1post_visits_2plus')} == {
+        't1_flair_t1post_visits': '1', 't1_flair_t1post_first_visit': '2016-04-15',
+        't1_flair_t1post_visits_1plus': 'true', 't1_flair_t1post_visits_2plus': 'false'}
     assert [c for c in subjects[0] if c.startswith('t1_visits_')] == [f't1_visits_{n}plus' for n in range(1, 6)]
     assert {k: s001[k] for k in ('t1_visits_2plus', 't1_visits_3plus', 't1_flair_visits_2plus')} == {
         't1_visits_2plus': 'true', 't1_visits_3plus': 'false', 't1_flair_visits_2plus': 'true'}
@@ -635,7 +656,7 @@ def test_measure_tests_csv_says_why_each_row_counts(measured):
     rows = data_csv(measured['folder'], 'measure_tests.csv')
     assert list(rows[0])[:9] == ['file_row', 'counted', 'reason', 'matched', 'subject_id', 'matched_subject', 'date',
                                  'test_date', 'value']
-    assert len(rows[0]) == 9 + 6 * 2 * 2
+    assert len(rows[0]) == 9 + 7 * 2 * 2
     assert [(r['file_row'], r['counted'], r['reason'], r['matched'], r['subject_id'], r['test_date'], r['value'])
             for r in rows] == [
         ('2', 'true', '', 'true', 'S001', '2016-05-01', '11'), ('3', 'true', '', 'true', 'S001', '2015-01-01', '9'),
@@ -696,7 +717,7 @@ def test_measure_plots_are_skipped_when_no_subject_has_a_test(measured, tmp_path
     path.write_text('Subject ID,Visit Date,Score\nX01,2016-01-01,7\nX02,2016-02-01,8\n')
     code, out, _ = quiet(measured['project'], '--measure', path, *COLUMNS)
     assert code == 0
-    assert plots_line('Plots: 13 written in plots/ (timelines: 3 PDFs, 3 pages), with their tables in tables/; '
+    assert plots_line('Plots: 17 written in plots/ (timelines: 5 PDFs, 5 pages), with their tables in tables/; '
                       'skipped: Score pairs (no subject has a test); Score spans (no subject has a test); '
                       f'{SET_SKIPS[len("; skipped: "):]}\n') in out
     if plots.available():
@@ -784,8 +805,8 @@ def test_every_measure_problem_is_refused_before_any_header_is_read(measured, tm
          '--measure-min-years: a comma-separated list of years'),
         (('--measure', good, *COLUMNS, '--measure-min-years', '3,3.0'), '--measure-min-years: 3 is given twice'),
         (('--measure', good, *COLUMNS, '--measure-sets', 't1,t2'),
-         '--measure-sets: unknown set t2; sets are t1, t1_flair, t1_flair_t2, t1_flair_swi, t1_flair_dwi and '
-         't1_flair_qsm'),
+         '--measure-sets: unknown set t2; sets are t1, t1_flair, t1_flair_t2, t1_flair_swi, t1_flair_dwi, '
+         't1_flair_qsm and t1_flair_t1post'),
         (('--measure', good, *COLUMNS, '--measure-name', 'Größe'), '--measure-name: plain ASCII'),
         (('--measure', good, '--measure-column', 'Score', '--measure-subject-column', 'Score'),
          'must name three different columns'),

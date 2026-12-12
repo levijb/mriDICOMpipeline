@@ -6,8 +6,8 @@ style.py holds the look. matplotlib is imported only to draw, so both commands r
 and tables, say "plots skipped: install mri-dicom-pipeline[plots]", and exit 0.
 
 Nothing here writes a subject ID to plots/ or tables/. The figures with IDs, a copy of the subject timelines (0.12.1,
-write_data_timelines; since 0.13.0 of each scan set's too) and the measure timeline (measure_timeline.py), go to
-summarize's data/ folder only.
+write_data_timelines; since 0.13.0 of each scan set's too, and since 0.15.0 of the seven-modality timeline) and the
+measure timeline (measure_timeline.py), go to summarize's data/ folder only.
 """
 
 from __future__ import annotations
@@ -59,7 +59,8 @@ def _skips(found):
     """'gaps (no subject has two visits); the cohort's scans (no subject qualifies now)': plots with one label and
     one reason are named once. The scan sets' timelines (0.13.0) skipped for one reason are named together, where the
     first of them is: '3D T1 + FLAIR + SWI and 3D T1 + FLAIR + QSM timelines (no subject has a visit with the set)';
-    all six as 'the scan sets' timelines'."""
+    all of them (seven since 0.15.0) as 'the scan sets' timelines'. The seven-modality timeline (0.15.0) is no scan
+    set's: it is named alone, by its label."""
     groups = {}
     for plot in found:
         if plot.data.get("set"):
@@ -102,7 +103,7 @@ def summary_line(found, how, notes=(), pages=0):
 
 
 def timeline_pdfs(found):
-    """The timelines drawn: timelines.pdf and each scan set's (0.13.0)."""
+    """The timelines drawn: timelines.pdf, the seven-modality timeline (0.15.0) and each scan set's (0.13.0)."""
     return sum(p.kind == "timelines" and not p.skip for p in found)
 
 
@@ -144,8 +145,9 @@ def write(folder, found, how):
 def write_data_timelines(folder, found):
     """The subject timelines again, each lane labelled with its subject ID (0.12.1): data/timelines.pdf and
     data/timelines_p1.png, and since 0.13.0 each scan set's drawn into plots/, data/timelines_<key>.pdf and its first
-    page. folder is data/, which holds the IDs; plots/ keeps "row N". summarize calls it only when plots/timelines.pdf
-    is drawn too. Returns the number of pages."""
+    page (0.15.0: the seven-modality timeline's, data/timelines_modalities.pdf, too). folder is data/, which holds the
+    IDs; plots/ keeps "row N". summarize calls it only when plots/timelines.pdf is drawn too. Returns the number of
+    pages."""
     from . import style, timelines
     with style.context():
         return sum(timelines.write(plot, folder, ids=True) for plot in found
