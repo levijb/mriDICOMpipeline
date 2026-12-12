@@ -16,7 +16,8 @@ subject ID, no visit date and no path; apart from its data/ subfolder (0.10.1, l
 files hold the rows behind the counts, with subject IDs, visit dates and NIfTI paths (summarize.data), and which
 since 0.12.1 holds a copy of the subject timelines with each lane labelled by its subject ID, drawn whenever
 plots/timelines.pdf is (plots.write_data_timelines); since 0.13.0 also a copy of each scan set's timeline drawn,
-and since 0.15.0 of the seven-modality timeline.
+since 0.15.0 of the seven-modality timeline, and since 0.16.0 of the problem timeline (drawn whenever any timeline
+is).
 
 With criteria (0.12.0: --require, --min-visits, --min-interval, --max-interval and --min-span, the cohort command's),
 the run also finds each subject's qualifying chain (summarize.criteria), draws the cohort command's plots
@@ -24,6 +25,12 @@ the run also finds each subject's qualifying chain (summarize.criteria), draws t
 
 With --measure (0.11.0), an outside test is matched to the counted visits (summarize.measure): a summary block and two
 plots of counts, and in data/ the matched rows, every subject's pairs and a timeline at calendar dates.
+
+Since 0.16.0 the master data's summary also draws what holds data back (summarize.health): pipeline_status (the
+sessions not in the summary by cause, the ZIPs not prepared by category and folder), date_gaps (how far apart the
+DICOM, ZIP-name and reference dates are) and timelines_problems.pdf (the subjects with a problem visit); the Pipeline
+status block gains a "held, why" line and, with criteria, the Result block a "once fixed" line. A select folder's
+summary draws select_outcomes instead (its Availability block as bars). Neither kind builds the other's plots.
 """
 
 from __future__ import annotations
@@ -40,7 +47,7 @@ from ..describe import MODALITY_ORDER, join_words, plural
 from ..plots import tables
 from ..selection import command, rules
 from ..state import State, refuse_moved_project
-from . import criteria, data, derivative, longitudinal, measure, study, summary
+from . import criteria, data, derivative, health, longitudinal, measure, study, summary
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.summarize")
 # The default modalities (0.12.0): the scan sets' (plots.tables.SCAN_SETS; T1_POST joins with its set in 0.15.0), in
@@ -232,13 +239,17 @@ def _timeline_words(names):
 
 def _subject_timelines(how, found):
     """(pages, why not drawn, PDFs) of the subject timelines in data/ (0.12.1): drawn exactly when plots/timelines.pdf
-    is, with as many pages, and since 0.13.0 with each scan set's drawn into plots/."""
+    is, with as many pages, and since 0.13.0 with each scan set's drawn into plots/. 0.16.0: every timeline drawn into
+    plots/; the problem timeline can be drawn when timelines.pdf is not (nothing described yet). None drawn: the reason
+    is timelines.pdf's."""
     if how == "no_plots":
         return 0, "--no-plots", 0
     if how == "missing":
         return 0, "install mri-dicom-pipeline[plots]", 0
-    skip = next(p.skip for p in found if p.kind == "timelines")
-    return (0, skip, 0) if skip else (plots.timeline_pages(found), "", plots.timeline_pdfs(found))
+    pages = plots.timeline_pages(found)
+    if not pages:
+        return 0, next(p.skip for p in found if p.kind == "timelines"), 0
+    return pages, "", plots.timeline_pdfs(found)
 
 
 def _timeline(cfg, how, m):
@@ -296,10 +307,14 @@ def _run(cfg, stopper, row):
         row["outcome"] = "terminated" if stopper.signum == signal.SIGTERM else "interrupted"
         print("Stopped; no summary was written. The header cache keeps the sessions read so far.", flush=True)
         return _stopped(stopper)
+    sessions = data.session_rows(state, found["seen"])
+    held = {"counts": health.pipeline_counts(state, sessions, cfg, status), "gaps": health.gap_counts(state),
+            "problems": health.problems(state, sessions, cfg)}
     ds = {"kind": "master", "records": described, "state": state, "seen": found["seen"],
           "required": list(cfg.required or []), "require_from": "option" if cfg.required else "master",
-          "has_family": True, "present": None, "column": "subject_id", "record": None}
+          "has_family": True, "present": None, "column": "subject_id", "record": None, "health": held}
     extra = {"scope": _scope(cfg, found), "status": status, "sessions_described": found["sessions"],
+             "held_why": health.held_why(held["counts"]),
              "not_described": found["not_described"],
              "outside": found["outside"] if cfg.date_from or cfg.date_to else None}
     keys = {"identity": {"profile": profile["name"], "profile_version": profile["version"],
@@ -366,10 +381,14 @@ def _finish(cfg, stopper, ds, extra, keys, row):
                       f"{_window(cfg)}"
     head = [summary.MASTER_COUNTED] if master else [summary.DERIVATIVE_COUNTED, f"select: {ds['select']}"]
     result = None
+    held = ds.get("health")
+    more = None
     if on:
         criteria.evaluate(cfg, scope, kind, required)
         result = criteria.result(scope)
         criteria_line = f"criteria: {criteria.criteria_words(cfg, required, ds['require_from'])}"
+        if master:  # 0.16.0: the Result block's once fixed line
+            more = result["once_fixed"] = health.more_once_fixed(scope, held["problems"]["placed"], cfg)
     else:
         criteria_line = criteria.NONE_LINE
     criteria_head = head + [criteria_line] if on else head
@@ -377,6 +396,11 @@ def _finish(cfg, stopper, ds, extra, keys, row):
     found_plots = [] if cfg.dry_run else tables.study_plots(
         counted, listed, head, scope_words, source == "all", chosen=not master, has_family=ds["has_family"],
         skipped=skipped, n_subjects=subjects)
+    if not cfg.dry_run:  # 0.16.0: after the seven study plots, each on its own kind of data only
+        found_plots += [tables.pipeline_status(held["counts"], head),
+                        tables.date_gaps(held["gaps"], head, health.GAP_BINS, (health.NOT_KNOWN, health.NO_DATES),
+                                         (health.PREPARED_PART, health.HELD_PART))] if master else \
+            [tables.select_outcomes(extra["availability"], head, summary.OUTCOME_ORDER)]
     match = m = timeline = subject_timelines = None
     if cfg.measure_settings:
         match = measure.match(cfg.measure_settings, cfg.measure_file, counted)
@@ -386,7 +410,8 @@ def _finish(cfg, stopper, ds, extra, keys, row):
             timeline = _timeline(cfg, how, m)
     if not cfg.dry_run:
         found_plots += longitudinal.build(cfg, kind, (head, criteria_head), scope, result, listed, cells,
-                                          ds["has_family"], skipped, ds["present"])
+                                          ds["has_family"], skipped, ds["present"],
+                                          (held["problems"], more) if master else None)
         subject_timelines = _subject_timelines(how, found_plots)
     facts = {"version": __version__, "kind": kind, "counts": counts, "n_visits": visits,
              "modalities": summary.modalities_line(listed, source, localizer, left_out), "criteria_line": criteria_line,

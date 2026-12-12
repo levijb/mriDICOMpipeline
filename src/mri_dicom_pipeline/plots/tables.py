@@ -435,6 +435,74 @@ def study_plots(visits, listed, head, scope, every=False, chosen=False, has_fami
     return found
 
 
+# ---- what holds data back, and what select did (0.16.0) ----------------------------------------------------------
+# pipeline_status and date_gaps (the master data only) take summarize.health's counts, which hold category and cause
+# words, folder names and gaps in days: no reason text, path, subject ID or date. select_outcomes (a select folder
+# only) takes the Availability block's counts.
+
+STATUS_COLUMNS = ["panel", "cause", "acts", "folder", "count"]
+STATUS_PANELS = ("sessions", "zips")
+
+
+def pipeline_status(c, head):
+    """Two panels: the sessions not in the summary, by cause, with who acts next; the ZIPs not prepared (the open
+    prepare: issues), by category and folder. Every cause and every category in every folder has its row, zeros
+    included. c: summarize.health.pipeline_counts."""
+    rows = [{"panel": "sessions", "cause": cause, "acts": who, "folder": "", "count": c["sessions"][cause]}
+            for cause, who in c["causes"]]
+    rows += [{"panel": "zips", "cause": category, "acts": "", "folder": name, "count": c["zips"][(category, name)]}
+             for category in c["categories"] for name, _ in c["folders"]]
+    others = sum(c["sessions"].values())
+    zips = sum(c["zips"].values())
+    outside = f"; {c['outside']} outside the dates" if c["outside"] is not None else ""
+    duplicates = c["duplicates"]
+    text = f"{c['described']} of {plural(c['total'], 'session')} described{outside}; the other {others} by cause, " \
+           f"coloured by who acts next. {plural(zips, 'ZIP')} not prepared (open prepare issues), by why and where " \
+           f"{'it waits' if zips == 1 else 'they wait'}. {plural(duplicates, 'duplicate copy', 'duplicate copies')}" \
+           f" of prepared sessions {'waits' if duplicates == 1 else 'wait'} in DUPLICATES/ to be deleted: " \
+           "leftovers, not problems"
+    data = {"folders": [list(f) for f in c["folders"]], "other": c["categories"][-1]}
+    return Plot("pipeline_status", "status_bars", "pipeline status", "Where every session and upload stands",
+                subtitle(head, text), STATUS_COLUMNS, rows, "", data)
+
+
+GAP_PANELS = {"left": "DICOM StudyDate against the ZIP-name date", "right": "ZIP-name date against the reference CSV"}
+
+
+def date_gaps(c, head, bins, extra, parts):
+    """Two panels with the same gap bins: the DICOM StudyDate against the ZIP-name date (the date: notes, prepared,
+    and the too-far holds, held), and the ZIP-name date against the reference CSV (the unlisted holds, by the gap to
+    the subject's nearest listed date, then extra: not in the CSV, no dates listed). c: summarize.health.gap_counts;
+    parts: (prepared, held)."""
+    prepared, held = parts
+    rows = [{"panel": "left", "bin": b, "part": p, "count": c["left"][(b, p)]} for b in bins for p in parts]
+    rows += [{"panel": "right", "bin": b, "part": held, "count": c["right"][b]} for b in bins + extra]
+    notes = sum(n for (_, p), n in c["left"].items() if p == prepared)
+    too_far = sum(n for (_, p), n in c["left"].items() if p == held)
+    unlisted = sum(c["right"].values())
+    text = f"left: {plural(notes, 'prepared session')} whose DICOM StudyDate differs from the ZIP-name date (the " \
+           f"name's date kept) and {plural(too_far, 'ZIP')} held for it; a gap is the largest between a header " \
+           f"StudyDate and the ZIP-name date, in whole days. Right: {plural(unlisted, 'ZIP')} held because the " \
+           "reference CSV does not list the subject or date, by the gap from the ZIP-name date to the subject's " \
+           "nearest listed date"
+    skip = "" if notes or too_far or unlisted else "no dates differ"
+    data = {"titles": dict(GAP_PANELS), "parts": list(parts)}
+    return Plot("date_gaps", "gap_bins", "date gaps", "How far apart the dates are", subtitle(head, text),
+                ["panel", "bin", "part", "count"], rows, skip, data)
+
+
+def select_outcomes(a, head, outcomes):
+    """One bar per modality select listed (the Availability block's, in its order), its segments the outcomes over the
+    evaluated visits, in outcomes' order, zeros included in the table. a: the Availability block's counts."""
+    rows = [{"modality": role, "outcome": o, "visits": counts.get(o, 0),
+             "percent": percent(counts.get(o, 0), a["evaluated"])} for role, counts in a["roles"] for o in outcomes]
+    text = f"{plural(a['evaluated'], 'evaluated visit')}; {plural(a['not_ready'], 'visit')} not ready " \
+           "(source_not_ready) not in the bars"
+    skip = "select listed no modality" if not a["roles"] else "" if a["evaluated"] else "no evaluated visit"
+    return Plot("select_outcomes", "outcome_bars", "select outcomes", "What select did for each modality",
+                subtitle(head, text), ["modality", "outcome", "visits", "percent"], rows, skip)
+
+
 def chain_plots(visits, listed, head, scope, skip, has_family=True, chosen=False, skipped=None):
     """The plots of the chain visits of the subjects who qualify now (0.12.0; the cohort command's scans_* plots):
     summarize's builders, other names and words. chosen: a select folder's chosen scans; else the master's
@@ -630,3 +698,26 @@ def modality_timeline(lanes, head, kind, x_max, like, skip=""):
             "lanes_per_page": MODALITY_LANES, "boxes_like": like}
     return Plot("timelines_modalities", "timelines", "seven-modality timeline", "Subject timelines, seven modalities",
                 "", None, [], skip or ("" if drawn else "no subject in scope"), data)
+
+
+# The problem timeline (0.16.0), timelines_problems.pdf, master data only: a lane per subject with a problem visit
+# (summarize.health.problem_lanes), each visit a day of the subject's: a plain box when described, a mark per problem
+# kind below it. Its lanes carry "counts" (described and per kind) for their right labels, and the subjects with no
+# described visit "other": their number, "other N" in plots/.
+PROBLEM_KINDS = ("held", "damaged", "not converted", "other")  # summarize.health.KINDS; the right labels' words
+NO_PROBLEM = "no visit has a problem"
+
+
+def problem_timeline(lanes, head, like, unplaced, more=None):
+    """timelines_problems.pdf: lanes from summarize.health.problem_lanes, in their order; its own x_max across them;
+    every box the outer size of like's (timelines.pdf's Plot), in inches, 30 lanes a page. unplaced: the problems
+    with no subject or date, not drawn; more: with criteria, how many more subjects could qualify once every problem
+    visit qualified (None without criteria)."""
+    longest = max((lane["follow"] for lane in lanes), default=0)
+    listed = sum(lane["row"] is not None for lane in lanes)
+    data = {"lanes": list(lanes), "plotted": ["described"], "x_max": max(1, math.ceil(longest - 1e-9)), "now": 0,
+            "after": 0, "rest": len(lanes), "head": list(head), "window": "", "kind": "problems", "criteria": False,
+            "boxes_like": like, "problems": {"listed": listed, "others": len(lanes) - listed, "unplaced": unplaced,
+                                             "more": more}}
+    return Plot("timelines_problems", "timelines", "problem timeline", "Subject timelines, visits with problems", "",
+                None, [], "" if lanes else NO_PROBLEM, data)

@@ -4,7 +4,10 @@ log.
 
 Since 0.12.0 it describes either data set. The master data's blocks are 0.10.1's; a select folder's add the cohort
 command's Availability block and drop the pipeline status; with criteria, both end with the Result block. The
-header's included line (0.13.0; the counted line before) says what was counted.
+header's included line (0.13.0; the counted line before) says what was counted. Since 0.16.0 the Pipeline status block
+says why the ZIPs not prepared are held ("held, why", summarize.health's categories, as the pipeline_status plot words
+them), and the master data's Result block how many more subjects could qualify once every problem visit did ("once
+fixed", only when there are any).
 """
 
 from __future__ import annotations
@@ -81,7 +84,8 @@ def _status(f):
     described = f"{plural(f['n_visits'], 'visit')} ({plural(f['sessions_described'], 'session')}); " \
                 f"{gone} not described" + (f": {reasons}" if gone else "")
     out = ["", f"Pipeline status, {plural(s['sessions'], 'session')}", line("prepared", text),
-           line("conversion", conversion), line("ZIPs waiting", zips), line("described", described)]
+           line("conversion", conversion), line("ZIPs waiting", zips),
+           *_wrapped("held, why", f["held_why"] or ["none"]), line("described", described)]
     if f["outside"] is not None:
         out.append(line("outside dates", plural(f["outside"], "visit")))
     return out
@@ -112,8 +116,12 @@ def _result(r, master):
     subjects = f"{r['with_qualifying']} with a qualifying visit; {r['now']} qualify now"
     if not master:
         subjects += f"; up to {r['after']} could qualify after review ({r['after'] - r['now']} more)"
-    out += [line("subjects", subjects),
-            line("not now", f"{sum(fail.values())}: " + ", ".join(f"{w} {fail.get(k, 0)}" for k, w in FAIL_WORDS)),
+    out.append(line("subjects", subjects))
+    if master and r.get("once_fixed"):
+        n = r["once_fixed"]
+        out.append(line("once fixed", f"up to {n} more subject{'' if n == 1 else 's'}, if every problem visit "
+                                      "qualified"))
+    out += [line("not now", f"{sum(fail.values())}: " + ", ".join(f"{w} {fail.get(k, 0)}" for k, w in FAIL_WORDS)),
             *_wrapped("chain span", bins_items(r["chain_span"], FOLLOW_LABELS))]
     return out
 

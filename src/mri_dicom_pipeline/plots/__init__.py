@@ -6,8 +6,8 @@ style.py holds the look. matplotlib is imported only to draw, so both commands r
 and tables, say "plots skipped: install mri-dicom-pipeline[plots]", and exit 0.
 
 Nothing here writes a subject ID to plots/ or tables/. The figures with IDs, a copy of the subject timelines (0.12.1,
-write_data_timelines; since 0.13.0 of each scan set's too, and since 0.15.0 of the seven-modality timeline) and the
-measure timeline (measure_timeline.py), go to summarize's data/ folder only.
+write_data_timelines; since 0.13.0 of each scan set's too, since 0.15.0 of the seven-modality timeline and since 0.16.0
+of the problem timeline) and the measure timeline (measure_timeline.py), go to summarize's data/ folder only.
 """
 
 from __future__ import annotations
@@ -145,8 +145,9 @@ def write(folder, found, how):
 def write_data_timelines(folder, found):
     """The subject timelines again, each lane labelled with its subject ID (0.12.1): data/timelines.pdf and
     data/timelines_p1.png, and since 0.13.0 each scan set's drawn into plots/, data/timelines_<key>.pdf and its first
-    page (0.15.0: the seven-modality timeline's, data/timelines_modalities.pdf, too). folder is data/, which holds the
-    IDs; plots/ keeps "row N". summarize calls it only when plots/timelines.pdf is drawn too. Returns the number of
+    page (0.15.0: the seven-modality timeline's, data/timelines_modalities.pdf, too; 0.16.0: the problem timeline's,
+    data/timelines_problems.pdf). folder is data/, which holds the IDs; plots/ keeps "row N" (and the problem
+    timeline's "other N"). summarize calls it whenever a timeline is drawn into plots/. Returns the number of
     pages."""
     from . import style, timelines
     with style.context():

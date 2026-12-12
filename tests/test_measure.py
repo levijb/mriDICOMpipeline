@@ -22,7 +22,7 @@ from mri_dicom_pipeline.summarize import measure
 from support import archive_objects, call, fake_converter_script
 
 from test_selection import FLAIR, SWI, T1
-from test_summarize import (DATA_DRAWN, DATA_MISSING, DATA_TIMELINES, DRAWN, NO_SIZE, SET_SKIPS, SUMMARY,
+from test_summarize import (DATA_DRAWN, DATA_MISSING, DATA_TIMELINES, DRAWN, NO_SIZE, SET_SKIPS, SKIPS, SUMMARY,
                             SWI_PHASE_ONLY, T1_SE, THICK, build_study, data_line, digest, exam, folders, history,
                             masked, plots_line, study_project, summarize, table)
 
@@ -522,8 +522,9 @@ def test_without_measure_every_file_is_unchanged(measured):
     before, after = digest(plain), digest(folder)
     kept = [name for name in before if name not in ('summary.txt', 'criteria.json')]
     # 0.13.0: with the timelines of 3D T1 and 3D T1 + FLAIR, in plots/ and data/; 0.15.0: and the seven-modality
-    # timeline and 3D T1 + FLAIR + T1_POST's.
-    assert len(kept) == 7 + 4 + (7 + 10 + 10 if plots.available() else 0)
+    # timeline and 3D T1 + FLAIR + T1_POST's; 0.16.0: and the tables of pipeline_status and date_gaps,
+    # pipeline_status.png and the problem timeline (S003's visit, not converted), in plots/ and data/.
+    assert len(kept) == 7 + 2 + 4 + (8 + 12 + 12 if plots.available() else 0)
     assert {name: after[name] for name in kept} == {name: before[name] for name in kept}
 
 
@@ -532,9 +533,9 @@ def test_summarize_with_a_measure(measured):
     key, with the file's SHA-256 and counts and neither its name nor its path."""
     out, folder = measured['out'], measured['folder']
     assert '\n\n' + MEASURE_BLOCK in out
-    assert plots_line(f'Plots: 26 written in plots/ (timelines: 5 PDFs, 5 pages), with their tables in tables/'
-                      f'{SET_SKIPS}\n') in out
-    timeline = 'the subject timelines (5 PDFs, 5 pages) and the measure timeline (1 page) in data/ (subject IDs, ' \
+    assert plots_line(f'Plots: 29 written in plots/ (timelines: 6 PDFs, 6 pages), with their tables in tables/'
+                      f'{SKIPS}\n') in out
+    timeline = 'the subject timelines (6 PDFs, 6 pages) and the measure timeline (1 page) in data/ (subject IDs, ' \
                'dates and measure values; share summary.txt, plots/ and tables/ only)\n'
     if plots.available():
         assert 'Data: 6 CSV files, ' + timeline in out
@@ -591,8 +592,9 @@ def test_summarize_with_a_measure(measured):
     if plots.available():
         assert not [p for p in (folder / 'plots').iterdir() if p.name.startswith('measure_timeline')]
         stems = {p.stem for p in (folder / 'plots').iterdir()}
-        # 7 study plots, 7 measure_pairs, 2 measure_spans, and 5 timelines with their first pages (0.15.0)
-        assert len(stems) == 7 + 7 + 2 + 2 * 5 and {
+        # 7 study plots, pipeline_status (0.16.0), 7 measure_pairs, 2 measure_spans, and 6 timelines with their first
+        # pages (0.15.0: the seven-modality timeline; 0.16.0: the problem timeline)
+        assert len(stems) == 7 + 1 + 7 + 2 + 2 * 6 and {
             'measure_pairs_t1', 'measure_pairs_t1_flair_qsm', 'measure_pairs_t1_flair_t1post', 'measure_spans_3y',
             'measure_spans_5y', 'timelines', 'timelines_p1', 'timelines_modalities', 'timelines_t1',
             'timelines_t1_flair_p1', 'timelines_t1_flair_t1post'} <= stems
@@ -717,8 +719,9 @@ def test_measure_plots_are_skipped_when_no_subject_has_a_test(measured, tmp_path
     path.write_text('Subject ID,Visit Date,Score\nX01,2016-01-01,7\nX02,2016-02-01,8\n')
     code, out, _ = quiet(measured['project'], '--measure', path, *COLUMNS)
     assert code == 0
-    assert plots_line('Plots: 17 written in plots/ (timelines: 5 PDFs, 5 pages), with their tables in tables/; '
-                      'skipped: Score pairs (no subject has a test); Score spans (no subject has a test); '
+    assert plots_line('Plots: 20 written in plots/ (timelines: 6 PDFs, 6 pages), with their tables in tables/; '
+                      'skipped: date gaps (no dates differ); Score pairs (no subject has a test); Score spans (no '
+                      'subject has a test); '
                       f'{SET_SKIPS[len("; skipped: "):]}\n') in out
     if plots.available():
         assert 'measure timeline not drawn (no subject has a test)\n' in out
