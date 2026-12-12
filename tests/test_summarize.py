@@ -165,21 +165,30 @@ SET_TIMELINES = ['timelines_t1.pdf', 'timelines_t1_p1.png', 'timelines_t1_flair.
                  'timelines_t1_flair_t1post.pdf', 'timelines_t1_flair_t1post_p1.png']
 # The seven-modality timeline (0.15.0), right after timelines.pdf.
 MODALITY_TIMELINE = ['timelines_modalities.pdf', 'timelines_modalities_p1.png']
+# 0.16.0: the master data's plots of what holds data back, after the study plots. pipeline_status is always drawn;
+# date_gaps is skipped here (no date differs: the study's ZIPs are named by their StudyDates, and the ZIPs placed in
+# the upload folders have no issue); the problem timeline, right after the seven-modality timeline, has one lane:
+# S003, prepared and not converted, so with no described visit ("other 1").
+MASTER_TABLES = STUDY_PLOTS + ('pipeline_status', 'date_gaps')
+PROBLEM_TIMELINE = ['timelines_problems.pdf', 'timelines_problems_p1.png']
 SET_SKIPS = '; skipped: 3D T1 + FLAIR + T2, 3D T1 + FLAIR + SWI, 3D T1 + FLAIR + DWI and 3D T1 + FLAIR + QSM ' \
     'timelines (no subject has a visit with the set)'
+SKIPS = SET_SKIPS.replace('; skipped: ', '; skipped: date gaps (no dates differ); ', 1)
 # The study plots' PNGs and, since 0.12.0, the timelines of every subject (a PDF and its first page), since 0.15.0 the
-# seven-modality timeline, and since 0.13.0 those of each scan set with a subject.
-PLOT_FILES = tuple(f'{name}.png' for name in STUDY_PLOTS) + ('timelines.pdf', 'timelines_p1.png', *MODALITY_TIMELINE,
-                                                             *SET_TIMELINES)
-DRAWN = f'Plots: 17 written in plots/ (timelines: 5 PDFs, 5 pages), with their tables in tables/{SET_SKIPS}'
+# seven-modality timeline, since 0.16.0 pipeline_status and the problem timeline, and since 0.13.0 the timelines of
+# each scan set with a subject.
+PLOT_FILES = tuple(f'{name}.png' for name in STUDY_PLOTS) + ('pipeline_status.png', 'timelines.pdf', 'timelines_p1.png',
+                                                             *MODALITY_TIMELINE, *PROBLEM_TIMELINE, *SET_TIMELINES)
+DRAWN = f'Plots: 20 written in plots/ (timelines: 6 PDFs, 6 pages), with their tables in tables/{SKIPS}'
 # 0.12.1: the Data line names the copy of the subject timelines in data/, or says why it is not drawn; 0.13.0 with the
 # scan sets' timelines, as PDFs and pages.
 SHARE = 'share summary.txt, plots/ and tables/ only'
-DATA_DRAWN = f'Data: 4 CSV files and the subject timelines (5 PDFs, 5 pages) in data/ (subject IDs and visit dates; ' \
+DATA_DRAWN = f'Data: 4 CSV files and the subject timelines (6 PDFs, 6 pages) in data/ (subject IDs and visit dates; ' \
     f'{SHARE})'
 DATA_MISSING = f'Data: 4 CSV files in data/ (subject IDs and visit dates; {SHARE}); subject timelines not drawn ' \
     '(install mri-dicom-pipeline[plots])'
-DATA_TIMELINES = ['timelines.pdf', 'timelines_p1.png', *MODALITY_TIMELINE, *SET_TIMELINES]  # criteria.json's order
+DATA_TIMELINES = ['timelines.pdf', 'timelines_p1.png', *MODALITY_TIMELINE, *PROBLEM_TIMELINE,
+                  *SET_TIMELINES]  # criteria.json's order
 # The figures of the timelines as text_artists names them: plots/'s and data/'s.
 TIMELINE_FIGURES = [name for pdf, png in zip(DATA_TIMELINES[::2], DATA_TIMELINES[1::2])
                     for name in (f'{pdf} page 1', png, f'data/{pdf} page 1', f'data/{png}')]
@@ -200,6 +209,7 @@ Pipeline status, 6 sessions
   prepared        6
   conversion      5 converted, 0 partial, 0 failed, 1 not converted, 0 output modified
   ZIPs waiting    1 held for review, 1 damaged, 1 duplicate to delete
+  held, why       none
   described       4 visits (5 sessions); 1 not described: 1 waiting for a conversion
 
 Visits, 4 of 2 subjects
@@ -313,7 +323,7 @@ def test_summarize_a_project_where_select_never_ran(project, tmp_path, converter
                                                              data=data_line(DATA_DRAWN, DATA_MISSING))
     folder = only_folder(project)
     assert masked((folder / 'summary.txt').read_text(encoding='utf-8')) == masked(out)
-    assert sorted(p.name for p in (folder / 'tables').iterdir()) == sorted(f'{name}.csv' for name in STUDY_PLOTS)
+    assert sorted(p.name for p in (folder / 'tables').iterdir()) == sorted(f'{name}.csv' for name in MASTER_TABLES)
     # 0.12.0: the six bars; S001's 2016 visit has a 3D T1 and a 2D FLAIR only; its 2018 visit a 2D T1 only. 0.15.0:
     # the seventh bar, T1 + FLAIR + T1_POST: the 2016 visit, its FLAIR 2D.
     assert [tuple(r.values()) for r in table(folder, 'modality_combinations') if r['visits'] != '0'] == [
@@ -447,12 +457,13 @@ def test_every_plot_is_written_for_a_normal_study(shared_study, monkeypatch, cap
     assert 'T1_POST, 1 visit (25%)' in out and 'DWI, 1 visit (25%)' in out
     folder = new_folder(project, before)
     assert sorted(p.name for p in (folder / 'plots').iterdir()) == sorted(PLOT_FILES)
-    assert sorted(p.name for p in (folder / 'tables').iterdir()) == sorted(f'{name}.csv' for name in STUDY_PLOTS)
+    assert sorted(p.name for p in (folder / 'tables').iterdir()) == sorted(f'{name}.csv' for name in MASTER_TABLES)
     for path in (folder / 'plots').glob('*.png'):
         chunks = png_chunks(path)
         assert int.from_bytes(chunks[0][1][:4], 'big') == 1500, path.name
         assert not {kind for kind, _ in chunks} & {b'tEXt', b'zTXt', b'iTXt'}, path.name
-    assert sorted(name for name, _ in found) == sorted([f'{name}.png' for name in STUDY_PLOTS] + TIMELINE_FIGURES)
+    assert sorted(name for name, _ in found) == sorted([f'{name}.png' for name in STUDY_PLOTS] +
+                                                      ['pipeline_status.png'] + TIMELINE_FIGURES)
     assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(DATA_FILES + DATA_TIMELINES)
     fonts = {font for _, texts in found for _, font in texts}
     assert fonts == {'DejaVu Sans'}
@@ -460,9 +471,12 @@ def test_every_plot_is_written_for_a_normal_study(shared_study, monkeypatch, cap
 
 
 def test_empty_data_skips_every_plot(tmp_path, converter, capsys):
-    """Nothing converted: no plot, each named with its reason, and every table has its header only. Then one
-    converted visit, a 3D T1 alone: only the gaps are skipped (0.12.0: 3D T1 alone is a scan set), and the timelines of
-    the six other scan sets (0.13.0), named together; the seven-modality timeline (0.15.0) is drawn."""
+    """Nothing converted: no study plot, each named with its reason, and every study table has its header only.
+    0.16.0: pipeline_status is drawn (S001's session not converted yet), with its fixed rows; date_gaps is skipped (no
+    dates differ); the problem timeline is drawn, S001's lane "other 1", in plots/ and with its ID in data/, though
+    timelines.pdf is not. Then one converted visit, a 3D T1 alone: only the gaps are skipped (0.12.0: 3D T1 alone is a
+    scan set), the date gaps, the problem timeline (no visit has a problem), and the timelines of the six other scan
+    sets (0.13.0), named together; the seven-modality timeline (0.15.0) is drawn."""
     pytest.importorskip('matplotlib')
     project = tmp_path / 'one'
     project.mkdir()
@@ -473,28 +487,32 @@ def test_empty_data_skips_every_plot(tmp_path, converter, capsys):
     capsys.readouterr()
     assert summarize(project) == 0
     out = capsys.readouterr().out
-    assert 'Plots: none drawn, their tables are in tables/; skipped: modality combinations (no visit); scan ' \
-           'quality (no visit has a listed modality); protocols (no acquisition of a listed modality); scanners by ' \
-           'year (no visit); visits and follow-up (no subject); scan sets (no visit has a 3D T1); gaps (no subject ' \
-           "has two visits); timelines (no subject in scope); seven-modality timeline (no subject in scope); the " \
-           "scan sets' timelines (no subject has a visit with the set)\n" in out
+    assert 'Plots: 3 written in plots/ (timelines: 1 PDF, 1 page), with their tables in tables/; skipped: ' \
+           'modality combinations (no visit); scan quality (no visit has a listed modality); protocols (no ' \
+           'acquisition of a listed modality); scanners by year (no visit); visits and follow-up (no subject); scan ' \
+           'sets (no visit has a 3D T1); gaps (no subject has two visits); date gaps (no dates differ); timelines ' \
+           "(no subject in scope); seven-modality timeline (no subject in scope); the scan sets' timelines (no " \
+           'subject has a visit with the set)\n' in out
     assert 'Visits, 0 of 0 subjects' in out and 'T1, 0 visits' in out
-    assert '; subject timelines not drawn (no subject in scope)\n' in out
+    assert ' and the subject timelines (1 PDF, 1 page) in data/' in out
     folder = only_folder(project)
-    assert not (folder / 'plots').exists()
-    assert sorted(p.name for p in (folder / 'data').iterdir()) == DATA_FILES
-    for name in STUDY_PLOTS:
+    assert sorted(p.name for p in (folder / 'plots').iterdir()) == sorted(['pipeline_status.png', *PROBLEM_TIMELINE])
+    assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(DATA_FILES + PROBLEM_TIMELINE)
+    for name in STUDY_PLOTS + ('date_gaps',):
         assert (folder / 'tables' / f'{name}.csv').read_text(encoding='utf-8').count('\n') == 1, name
+    assert [(r['cause'], r['count']) for r in table(folder, 'pipeline_status') if r['count'] != '0'] == [
+        ('not converted yet', '1')]
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
     capsys.readouterr()
     assert summarize(project) == 0
-    assert 'Plots: 12 written in plots/ (timelines: 3 PDFs, 3 pages), with their tables in tables/; skipped: gaps ' \
-        '(no subject has two visits); 3D T1 + FLAIR, 3D T1 + FLAIR + T2, 3D T1 + FLAIR + SWI, 3D T1 + FLAIR + DWI, ' \
-        '3D T1 + FLAIR + QSM and 3D T1 + FLAIR + T1_POST timelines (no subject has a visit with the set)\n' in \
-        capsys.readouterr().out
+    assert 'Plots: 13 written in plots/ (timelines: 3 PDFs, 3 pages), with their tables in tables/; skipped: gaps ' \
+        '(no subject has two visits); date gaps (no dates differ); problem timeline (no visit has a problem); ' \
+        '3D T1 + FLAIR, 3D T1 + FLAIR + T2, 3D T1 + FLAIR + SWI, 3D T1 + FLAIR + DWI, 3D T1 + FLAIR + QSM and ' \
+        '3D T1 + FLAIR + T1_POST timelines (no subject has a visit with the set)\n' in capsys.readouterr().out
     folder = folders(project)[-1]
     assert sorted(p.stem for p in (folder / 'plots').iterdir()) == sorted(
-        [n for n in STUDY_PLOTS if n != 'gaps'] + ['timelines', 'timelines_p1', 'timelines_modalities',
+        [n for n in STUDY_PLOTS if n != 'gaps'] + ['pipeline_status', 'timelines', 'timelines_p1',
+                                                   'timelines_modalities',
                                                    'timelines_modalities_p1', 'timelines_t1', 'timelines_t1_p1'])
     assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(
         DATA_FILES + DATA_TIMELINES[:4] + ['timelines_t1.pdf', 'timelines_t1_p1.png'])
@@ -511,7 +529,7 @@ def test_without_matplotlib_the_text_and_tables_are_written(shared_study, monkey
     assert DATA_MISSING + '\n' in out
     folder = new_folder(project, before)
     assert 'plots skipped: install mri-dicom-pipeline[plots]\n' in (folder / 'summary.txt').read_text(encoding='utf-8')
-    assert sorted(p.stem for p in (folder / 'tables').iterdir()) == sorted(STUDY_PLOTS)
+    assert sorted(p.stem for p in (folder / 'tables').iterdir()) == sorted(MASTER_TABLES)
     assert not (folder / 'plots').exists()
     assert sorted(p.name for p in (folder / 'data').iterdir()) == DATA_FILES
     assert json.loads((folder / 'criteria.json').read_text())['data']['files'] == [f'data/{n}' for n in DATA_ORDER]
@@ -530,7 +548,7 @@ def test_no_plots_draws_nothing(shared_study, monkeypatch, capsys):
         '(--no-plots)\n' in out
     folder = new_folder(project, before)
     assert sorted(p.name for p in folder.iterdir()) == ['criteria.json', 'data', 'summary.txt', 'tables']
-    assert len(list((folder / 'tables').iterdir())) == len(STUDY_PLOTS)
+    assert len(list((folder / 'tables').iterdir())) == len(MASTER_TABLES)
     assert sorted(p.name for p in (folder / 'data').iterdir()) == DATA_FILES
 
 
@@ -637,7 +655,7 @@ def test_summary_lines_wrap_between_items_and_small_shares_read_under_1_percent(
     text = summary.render({'version': __version__, 'scope': 'scope', 'modalities': 'modalities', 'status': status,
                            'counts': counts, 'n_visits': 1232, 'sessions_described': 1232,
                            'not_described': Counter(), 'outside': None, 'ending': ['end'],
-                           'criteria_line': 'criteria'})
+                           'criteria_line': 'criteria', 'held_why': []})
     lines = text.split('\n')
 
     def block(head, label):
@@ -1074,7 +1092,7 @@ def test_subject_ids_and_visit_dates_are_in_data_and_nowhere_else(shared_study, 
         if path.is_file() and path.relative_to(folder).parts[0] != 'data':
             outside[path.relative_to(folder).as_posix()] = searchable_bytes(path).decode('utf-8', 'replace')
     # The console, the figures' text, summary.txt and criteria.json, every plot and every table.
-    assert len(outside) == 2 + 2 + len(PLOT_FILES) + len(STUDY_PLOTS)
+    assert len(outside) == 2 + 2 + len(PLOT_FILES) + len(MASTER_TABLES)
     assert {name: sorted(n for n in needles if n in text) for name, text in outside.items()
             if any(n in text for n in needles)} == {}
     labels = {text for name, texts in found if name.startswith('data/timelines') for text, _ in texts}
@@ -1111,9 +1129,9 @@ def test_criteria_on_the_master_data(shared_study, monkeypatch, capsys):
     assert '\ncriteria: T1 and FLAIR required (--require); at least 2 qualifying visits\n' in out
     assert 'modalities: T1, T1_POST, T2, FLAIR, DWI, SWI and QSM (default; --modalities all for every modality)\n' \
         in out
-    assert '\n\n' + MASTER_RESULT + plots_line('Plots: 25 written in plots/ (timelines: 5 PDFs, 5 pages), with '
-                                                f'their tables in tables/{SET_SKIPS}') in out
-    timelines = ' and the subject timelines (5 PDFs, 5 pages)' if plots.available() else ''
+    assert '\n\n' + MASTER_RESULT + plots_line('Plots: 28 written in plots/ (timelines: 6 PDFs, 6 pages), with '
+                                                f'their tables in tables/{SKIPS}') in out
+    timelines = ' and the subject timelines (6 PDFs, 6 pages)' if plots.available() else ''
     assert f'\nData: 5 CSV files{timelines} in data/' in out and 'after review' not in out
     assert out.rstrip().endswith('To publish: mri-dicom-pipeline select --publish with your select options and '
                                  '--subjects REPORT_ROOT/summary/' + out.rstrip().split('REPORT_ROOT/summary/')[1])
@@ -1295,8 +1313,8 @@ def test_a_timeline_per_scan_set_on_the_master_data(shared_study, monkeypatch, c
     assert summarize(project, '--require', 'T1,FLAIR', '--min-visits', 2) == 0
     out = capsys.readouterr().out
     folder = new_folder(project, before)
-    assert f'Plots: 25 written in plots/ (timelines: 5 PDFs, 5 pages), with their tables in tables/{SET_SKIPS}\n' in out
-    assert f'\nData: 5 CSV files and the subject timelines (5 PDFs, 5 pages) in data/ (subject IDs and visit dates; ' \
+    assert f'Plots: 28 written in plots/ (timelines: 6 PDFs, 6 pages), with their tables in tables/{SKIPS}\n' in out
+    assert f'\nData: 5 CSV files and the subject timelines (6 PDFs, 6 pages) in data/ (subject IDs and visit dates; ' \
            f'{SHARE})\n' in out
     for sub in ('plots', 'data'):
         assert sorted(p.name for p in (folder / sub).iterdir() if p.name.startswith('timelines')) == sorted(
@@ -1399,7 +1417,7 @@ def test_the_seven_modality_timeline_on_the_master_data(shared_study, monkeypatc
     assert summarize(project, '--modalities', 'T1') == 0
     out = capsys.readouterr().out
     folder = new_folder(project, before)
-    assert '(timelines: 5 PDFs, 5 pages)' in out and 'the subject timelines (5 PDFs, 5 pages) in data/' in out
+    assert '(timelines: 6 PDFs, 6 pages)' in out and 'the subject timelines (6 PDFs, 6 pages) in data/' in out
     files = json.loads((folder / 'criteria.json').read_text())['data']['files']
     assert files[-len(DATA_TIMELINES):] == [f'data/{name}' for name in DATA_TIMELINES]
     assert DATA_TIMELINES[2:4] == MODALITY_TIMELINE
@@ -1449,3 +1467,113 @@ def test_a_session_of_no_visit_is_not_identified(project, tmp_path, converter, c
     assert [(r['subject_id'], r['session'], r['described'], r['reason']) for r in sessions][-1] == \
         ('', '', 'false', 'not_identified')
     assert sum(r['reason'] == 'not_identified' for r in sessions) == 1
+
+
+# ---- 0.16.0: what holds the master data back --------------------------------------------------------------------
+
+ZQ = 'ZQ7731'  # a subject with no described visit, only a held ZIP
+
+
+def problem_issues(project):
+    """Issues as prepare writes them, with distinctive subjects, dates and paths: a date: note of 2 days on S001's
+    2015 visit; a held ZIP of ZQ7731 whose DICOM date is 42 days from its name; S002's ZIP of 2017-11-01, 304 days
+    after its listed date; a damaged S001 _2 copy on its described 2018 visit; an unnamed ZIP of S001's (no session,
+    so not placed); S003's prepared session is not converted (build_study)."""
+    from mri_dicom_pipeline import prepare
+    from mri_dicom_pipeline.state import State
+    uploads = project / 'DicomUploads'
+
+    def hold(path, reason, sid, label, **flags):
+        found = {'key': f'prepare:{path}', 'stage': 'prepare', 'subject': sid, 'session': label, 'reason': reason,
+                 'path': str(path), **flags}
+        if not flags:
+            found['held_reason'] = reason
+        return found
+
+    issues = [{'key': 'date:S001/20150310', 'stage': 'prepare', 'subject': 'S001', 'session': '20150310',
+               'reason': prepare.date_note(['20150312'], '20150310', 'S001'), 'path': ''},
+              hold(uploads / 'HELD_FOR_REVIEW' / f'{ZQ}_batch' / f'{ZQ}_20190704.zip',
+                   prepare.too_far_reason(['20190815'], 42, '20190704', ZQ, 2, {'20190704'}), ZQ, '20190704'),
+              hold(uploads / 'HELD_FOR_REVIEW' / 'S002' / 'S002_20171101.zip',
+                   prepare.unlisted_reason('S002', '20171101', ['20171101'], {'20170101'}, True), 'S002', '20171101'),
+              hold(uploads / 'CORRUPTED_FILE' / 'S001' / 'S001_20180520_2.zip',
+                   'Cut short or damaged ZIP (BadZipFile); get a fresh copy into Uploads, and delete this one once '
+                   'the fresh copy is prepared', 'S001', '20180520_2', zip_damaged='BadZipFile'),
+              hold(uploads / 'HELD_FOR_REVIEW' / 'S001' / 'export_6631.zip',
+                   'StudyDate 20210202 is not listed for S001 in the reference CSV; the nearest listed date is '
+                   '20180520 (989 days away); update the reference CSV or use --allow-unlisted-dates', 'S001', '')]
+    state = State(project / 'Reports')
+    state.checkpoint({'issues': issues})
+    state.flush()
+    return issues
+
+
+def test_what_holds_the_master_data_back(project, tmp_path, converter, monkeypatch, capsys):
+    """0.16.0, on build_study with problem_issues: pipeline_status (S003's session not converted yet; four ZIPs in
+    HELD_FOR_REVIEW and CORRUPTED_FILE by category), date_gaps (the note and the 42-day hold on the left, S002's
+    304 days on the right), the held, why line, and the problem timeline: S001 (row 1: its 2018 visit described and
+    damaged), S002 (row 2: held), then S003 and ZQ7731, which have no described visit, other 1 and 2, by ID; the
+    unnamed ZIP is not drawn. With criteria (T1, 2 visits 9 to 15 months apart) S002 could qualify once its held
+    ZIP does: the Result block's once fixed line. Without matplotlib the tables and lines are the same. No subject,
+    date or path of an issue reaches summary.txt, plots/ or tables/; the IDs are in data/'s copy only."""
+    build_study(project, tmp_path, converter)
+    issues = problem_issues(project)
+    found = text_artists(monkeypatch) if plots.available() else []
+    capsys.readouterr()
+    assert summarize(project, '--modalities', 'T1') == 0
+    captured = capsys.readouterr()
+    out = captured.out
+    assert '  ZIPs waiting    1 held for review, 1 damaged, 1 duplicate to delete\n' \
+           '  held, why       1 damaged or cut short, 1 DICOM date too far from the ZIP name, 1 not in the reference ' \
+           'CSV,\n                  1 unnamed ZIP that could not be named\n' in out
+    assert 'select outcomes' not in out and '\nResult\n' not in out
+    folder = only_folder(project)
+    status = table(folder, 'pipeline_status')
+    assert [(r['panel'], r['cause'], r['acts'], r['folder'], r['count']) for r in status if r['count'] != '0'] == [
+        ('sessions', 'not converted yet', 'the next run', '', '1'),
+        ('zips', 'damaged or cut short', '', 'CORRUPTED_FILE', '1'),
+        ('zips', 'DICOM date too far from the ZIP name', '', 'HELD_FOR_REVIEW', '1'),
+        ('zips', 'not in the reference CSV', '', 'HELD_FOR_REVIEW', '1'),
+        ('zips', 'unnamed ZIP that could not be named', '', 'HELD_FOR_REVIEW', '1')]
+    assert len(status) == 53
+    gaps = table(folder, 'date_gaps')
+    assert [(r['panel'], r['bin'], r['part'], r['count']) for r in gaps if r['count'] != '0'] == [
+        ('left', '0-2 days', 'prepared', '1'), ('left', '1-12 months', 'held', '1'),
+        ('right', '1-12 months', 'held', '1')]
+    assert len(gaps) == 20
+    if found:
+        texts = {name: [t for t, _ in figure] for name, figure in found}
+        page = texts['timelines_problems.pdf page 1']
+        assert [t for t in page if t.startswith(('row ', 'other ')) and t != 'other problem'] == [
+            'row 1', 'row 2', 'other 1', 'other 2']
+        right = r'\d+ (described|held|damaged|not converted|other)( · |$)'
+        assert [t for t in page if re.match(right, t)] == ['3 described · 1 damaged', '1 described · 1 held',
+                                                           '1 not converted', '1 held']
+        joined = ' '.join(' '.join(page).split())
+        assert '1 problem has no subject or date and is not drawn' in joined and 'could qualify' not in joined
+        copy = texts['data/timelines_problems.pdf page 1']
+        assert [t for t in copy if t in ('S001', 'S002', 'S003', ZQ)] == ['S001', 'S002', 'S003', ZQ]
+        assert {'pipeline_status.png', 'date_gaps.png'} <= set(texts)
+    # Nothing of an issue's outside data/: the console, the figures' text and every other file.
+    needles = {ZQ, '20190704', '20190815', '20171101', '20180520_2', 'export_6631', '20210202', str(tmp_path),
+               tmp_path.as_posix()} | {i['reason'] for i in issues}
+    outside = {'console': captured.out + captured.err,
+               'figures': '\n'.join(t for name, figure in found if not name.startswith('data/') for t, _ in figure)}
+    for p in folder.rglob('*'):
+        if p.is_file() and p.relative_to(folder).parts[0] != 'data':
+            outside[p.relative_to(folder).as_posix()] = searchable_bytes(p).decode('utf-8', 'replace')
+    assert {name: sorted(n for n in needles if n in text) for name, text in outside.items()
+            if any(n in text for n in needles)} == {}
+    # With criteria: S002's visit of 2017-01-01 and its held ZIP of 2017-11-01 would make a chain (the problem
+    # timeline's subtitle says the same: test_data_health.py).
+    assert summarize(project, '--require', 'T1', '--min-visits', 2, '--min-interval', '9m', '--max-interval', '15m',
+                     '--no-plots', '--no-data') == 0
+    out = capsys.readouterr().out
+    assert '\n  once fixed      up to 1 more subject, if every problem visit qualified\n' in out
+    # Without matplotlib: the same tables and lines.
+    monkeypatch.setitem(sys.modules, 'matplotlib', None)
+    assert summarize(project, '--modalities', 'T1') == 0
+    out = capsys.readouterr().out
+    latest = folders(project)[-1]
+    assert 'plots skipped: install mri-dicom-pipeline[plots]' in out and '  held, why       1 damaged' in out
+    assert table(latest, 'pipeline_status') == status and table(latest, 'date_gaps') == gaps

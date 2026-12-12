@@ -31,6 +31,14 @@ make room for them, both read from plot.data and absent from every other timelin
 page (lanes_per_page: 18, not LANES) and the outer size of its boxes (boxes_like: timelines.pdf's Plot, whose boxes'
 width, height and gap in inches it takes, as a full page of timelines.pdf draws them). The cells take their colours from
 style.CELL_COLORS, whose first four are style.SLOTS.
+
+Since 0.16.0 there is also the problem timeline (plots.tables.problem_timeline), on the master data:
+timelines_problems.pdf, a lane per subject with a problem visit (summarize.health.problem_lanes), first the subjects
+of subjects.csv ("row N"), then those with no described visit ("other N", their IDs in data/'s copy). Each visit has
+a plain box in a neutral gray when it is described, and below it a mark per problem kind (style.PROBLEM_MARKS), so a
+problem on a described visit's date leaves both visible. Its boxes take timelines.pdf's size (boxes_like), 30 lanes a
+page; its x is years since the subject's first described or problem visit, with its own x_max. data["problems"] marks
+it; every other timeline draws as before.
 """
 
 from __future__ import annotations
@@ -61,6 +69,14 @@ KEY_IN = 0.11  # a legend key's side
 CELL_WORDS = {"master": {"filled": "3D", "hollow": "2D only", "never_3d": "acquired"},
               "derivative": {"filled": "selected", "hollow": "selected, 2D", "never_3d": "selected"}}
 EXTRA_KEYS = (("review", REVIEW, "waiting for review"), ("circle", INK2, "not converted yet"))
+# The problem timeline's legend (0.16.0): the described visit's box, then each kind's mark; not converted is the
+# select folder timelines' "not converted yet" circle.
+PROBLEM_WORDS = {"held": "held ZIP", "damaged": "damaged ZIP", "not converted": "not converted",
+                 "other": "other problem"}
+PROBLEM_KEYS = (("filled", style.DESCRIBED, "described visit"),
+                *((kind if kind != "not converted" else "circle", style.PROBLEM_MARKS[kind][0], PROBLEM_WORDS[kind])
+                  for kind in style.PROBLEM_MARKS))
+MARK_STATES = {"held": "held", "damaged": "damaged", "other": "other"}  # legend states drawn as a kind's mark
 
 
 def files(plot):
@@ -75,6 +91,8 @@ FILES = ("timelines.pdf", "timelines_p1.png")  # the subject timelines' files
 def note(plot, ids):
     if ids:
         return f"Lanes are labelled by subject ID; plots/{files(plot)[0]} is the shareable copy, with row numbers"
+    if plot.data.get("problems") and plot.data["problems"]["others"]:
+        return "\"row N\" is the subject's row in subjects.csv; \"other N\" is a subject with no described visit"
     return "\"row N\" is the subject's row in subjects.csv"
 
 
@@ -88,7 +106,11 @@ def page_count(plot):
 
 
 def lane_label(lane, ids):
-    return lane["subject"] if ids else f"row {lane['row']}"
+    """A lane's label: its subject ID in data/'s copy, else "row N"; a problem timeline's subject with no described
+    visit (0.16.0) is "other N"."""
+    if ids:
+        return lane["subject"]
+    return f"other {lane['other']}" if lane.get("other") else f"row {lane['row']}"
 
 
 def _widest(texts):
@@ -161,6 +183,8 @@ def cell_keys(plotted, kind):
     """The cells' legend (0.13.0): [(modality or None, [(state, colour, words)])], one group per plotted modality, top
     to bottom: filled and hollow for a modality that can be 3D, filled alone for one that never is. A select folder
     ends with the review box and the not-converted circle, once. Nothing for no box."""
+    if kind == "problems":  # 0.16.0: the problem timeline's box and marks, one group
+        return [(None, list(PROBLEM_KEYS))]
     words = CELL_WORDS[kind]
     groups = []
     for j, m in enumerate(plotted):
@@ -179,6 +203,11 @@ def _key(fig, x, y, state, color):
     from matplotlib.lines import Line2D
     from matplotlib.patches import Rectangle
     w, h = KEY_IN / style.WIDTH_IN, KEY_IN / fig.get_figheight()
+    if state in MARK_STATES:  # a problem kind's mark (0.16.0)
+        color_, marker, size = style.PROBLEM_MARKS[state]
+        fig.lines.append(Line2D([x + w / 2], [y], transform=fig.transFigure, ls="none", marker=marker, ms=size,
+                                mfc=color_, mec=color_, mew=0.5, figure=fig))
+        return
     if state == "circle":
         fig.lines.append(Line2D([x + w / 2], [y], transform=fig.transFigure, ls="none", marker="o", ms=7,
                                 mfc=SURFACE, mec=color, mew=1, figure=fig))
@@ -193,10 +222,12 @@ def _key(fig, x, y, state, color):
 
 
 def _cells_legend(fig, top, plotted, kind):
-    """The cells' keys under the header, top inches from the top: "Cells, top to bottom:", then each group of
-    cell_keys; a group that would run past the right edge starts a new line under the first. Returns the lines."""
+    """The cells' keys under the header, top inches from the top: "Cells, top to bottom:" ("Visits:" on the problem
+    timeline), then each group of cell_keys; a group that would run past the right edge starts a new line under the
+    first. Returns the lines."""
     y = style.y_at(fig, top + 0.12)
-    lead = fig.text(0.012, y, "Cells, top to bottom:", fontsize=8.5, color=INK, va="center", weight="bold")
+    words = "Visits:" if kind == "problems" else "Cells, top to bottom:"
+    lead = fig.text(0.012, y, words, fontsize=8.5, color=INK, va="center", weight="bold")
     indent = 0.012 + style.text_width(fig, lead) + 0.012
     x, line = indent, 0
     key_w = KEY_IN / style.WIDTH_IN
@@ -258,6 +289,10 @@ def page_height(subtitle, lanes, legend, full=LANES):
 
 def _who(data):
     """Which subjects the lanes are, for the subtitle."""
+    if data.get("problems"):
+        p = data["problems"]
+        who = f"the subjects with a problem visit: {p['listed']} in subjects.csv order"
+        return who + (f", then {p['others']} with no described visit, by ID" if p["others"] else "")
     if data.get("set"):
         return f"the subjects with at least one visit with {data['set']} ({data['scans']}), in subjects.csv order"
     if not data.get("criteria", True):
@@ -271,6 +306,9 @@ def _who(data):
 
 
 def _right_label(data, lane):
+    if data.get("problems"):  # 0.16.0: the described visits and each kind's problem visits, nonzero only
+        counts = lane["counts"]
+        return " · ".join(f"{counts[k]} {k}" for k in ("described", *style.PROBLEM_MARKS) if counts[k])
     if data.get("set"):  # 0.13.0: as the scan_sets plot counts them
         n = lane["set_visits"]
         return f"{n} visit{'' if n == 1 else 's'} with the set · {lane['set_span']:.1f} y"
@@ -290,9 +328,39 @@ def _subtitle(plot, k):
     per, total = per_page(plot), len(data["lanes"])
     first, last = k * per + 1, k * per + len(data["lanes"][k * per:(k + 1) * per])
     numbers = f"lanes {first}-{last} of {total}: {_who(data)}; x is years since the subject's first visit"
+    if data.get("problems"):
+        numbers = numbers.replace("first visit", "first described or problem visit") + _problem_notes(data)
     if data["window"]:
         numbers += f"; {data['window']}"
     return "\n".join(data["head"] + [numbers])
+
+
+def _problem_notes(data):
+    """The problem timeline's subtitle notes (0.16.0): the problems not drawn, and with criteria how many more
+    subjects could qualify."""
+    p = data["problems"]
+    text = ""
+    if p["unplaced"]:
+        text += f"; {p['unplaced']} problem{' has' if p['unplaced'] == 1 else 's have'} no subject or date and " \
+                f"{'is' if p['unplaced'] == 1 else 'are'} not drawn"
+    if p["more"] is not None:
+        text += f"; up to {p['more']} more subject{'' if p['more'] == 1 else 's'} could qualify, if every problem " \
+                "visit qualified"
+    return text
+
+
+def _problem_marks(ax, fig, marks, lane_in):
+    """Each problem kind's marks (0.16.0): marks {kind: [(x, top of the mark, its row below the box)]}, the marks of
+    one visit stacked downward, each as tall as its size; lane_in: a lane's inches."""
+    per_point = 1 / (lane_in * 72)
+    for kind, (color, marker, size) in style.PROBLEM_MARKS.items():
+        found = marks.get(kind)
+        if not found:
+            continue
+        ys = [top - size * per_point * (k + 0.5) for _, top, k in found]
+        hollow = kind == "not converted"
+        ax.plot([x for x, _, _ in found], ys, marker, ms=size, mfc=SURFACE if hollow else color, mec=color,
+                mew=1 if hollow else 0.5, ls="none", zorder=4, gid=f"problem {kind}")
 
 
 def _cells(ax, fig, boxes, width, height):
@@ -352,6 +420,7 @@ def page(plot, k, ids=False, shared=None):
     stack = len(plotted) * cell + (len(plotted) - 1) * gap
     follow, after, chain, circles = [], [], [], []
     boxes = {"filled": [], "hollow": [], "review": []}
+    problems, marks = data.get("problems"), {}
     for i, lane in enumerate(lanes):
         y = rows - i
         follow.append([(0, y), (max(lane["follow"], 0.004 * x_max), y)])
@@ -360,6 +429,12 @@ def page(plot, k, ids=False, shared=None):
         if lane["chain"]:
             chain.append([(lane["chain"][0], y), (lane["chain"][1], y)])
         for visit in lane["visits"]:
+            if problems is not None:  # 0.16.0: the box above the lane's line, the marks below it
+                if visit["described"]:
+                    boxes["filled"].append((visit["x"], y + gap / 2, style.DESCRIBED))
+                for k, kind in enumerate(visit["problems"]):
+                    marks.setdefault(kind, []).append((visit["x"], y - gap / 2, k))
+                continue
             if visit["not_ready"]:
                 circles.append((visit["x"], y))
                 continue
@@ -376,13 +451,16 @@ def page(plot, k, ids=False, shared=None):
     if chain:
         ax.add_collection(LineCollection(chain, colors=INK, linewidths=2.6, capstyle="round", zorder=2))
     _cells(ax, fig, boxes, width, cell)
+    if marks:
+        _problem_marks(ax, fig, marks, ax.get_position().height * height / (rows + 0.2))
     if circles:
         ax.plot([x for x, _ in circles], [y for _, y in circles], "o", ms=7, mfc=SURFACE, mec=INK2, mew=1,
                 ls="none", zorder=4)
     ax.set_yticks([])
     ax.spines["left"].set_visible(False)
     ax.set_xticks(range(0, x_max + 1, 1 if x_max <= 12 else 2))
-    ax.set_xlabel("years since the subject's first visit")
+    ax.set_xlabel("years since the subject's first described or problem visit" if problems is not None
+                  else "years since the subject's first visit")
     style.hgrid(ax, "x")
     fig.text(0.988, NOTE_IN / height, note(plot, ids), fontsize=8, color=INK2, ha="right")
     return fig

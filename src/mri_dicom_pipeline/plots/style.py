@@ -48,6 +48,36 @@ SET_COLORS = {"3D T1": "#f47230", "3D T1 + FLAIR": "#257de0", "3D T1 + FLAIR + T
 # (violet); under CVD aqua (protan 4.4) and magenta (deutan 2.9) come close to it, and the gray box is drawn on a
 # select folder only, at a row that names its modality.
 CELL_COLORS = SLOTS + (MAGENTA, GREEN, VIOLET)
+AQUA, YELLOW = SLOTS[2], SLOTS[3]
+# 0.16.0, the plots of what holds data back and of what select did. Each set passes the dataviz validator in light
+# mode (worst pairs below; orange, aqua, yellow and magenta sit below 3:1 on white, so each plot has a legend, counts
+# and its table). The review gray (OTHER) stays "waiting for review" only.
+# pipeline_status: who acts next on a session (two colours: CVD dE 26.6, normal 35.2), and the folder a ZIP waits in,
+# in the other panel, so no colour means two things in one figure (violet, magenta, yellow, green pass as all pairs:
+# CVD dE 15.6, normal 20.5).
+WHO_COLORS = {"the next run": BLUE, "a person": ORANGE}
+FOLDER_COLORS = {"HELD_FOR_REVIEW": VIOLET, "CORRUPTED_FILE": MAGENTA, "Uploads": YELLOW, "elsewhere": GREEN}
+# date_gaps: prepared (the date: notes) and held.
+GAP_COLORS = {"prepared": BLUE, "held": ORANGE}
+# select_outcomes, in summary.OUTCOME_ORDER: review_required takes the review gray, as the timelines' "waiting for
+# review" box. Its neighbours (kept_all, no_eligible_candidate, and selected_fallback when kept_all is 0, as it is
+# for T1 and FLAIR) are among the six reference slots that pass against it (blue, orange, yellow, green, violet, red;
+# aqua and magenta don't). The order passes as adjacent pairs, also with kept_all left out and any one more segment
+# 0: worst CVD dE 12.6 (orange and aqua, deutan), normal 16.4 (yellow and the gray). The gray fails the chroma floor,
+# as a neutral does.
+OUTCOME_COLORS = {"selected": BLUE, "selected_fallback": YELLOW, "kept_all": GREEN, "review_required": OTHER,
+                  "no_eligible_candidate": VIOLET, "missing": ORANGE, "session_excluded": AQUA}
+OUTCOME_TEXT = {"selected": SURFACE, "selected_fallback": INK, "kept_all": SURFACE, "review_required": INK,
+                "no_eligible_candidate": SURFACE, "missing": INK, "session_excluded": INK}
+# The problem timeline: a described visit's plain box in a neutral light gray (the 2D gray's value, lighter than the
+# review gray, which this plot never draws), and a mark per problem kind, its shape as well as its colour telling
+# them apart: held an orange triangle, damaged a violet X, not converted the select folder timelines' "not converted
+# yet" circle (INK2 outline), other an aqua diamond. Marks can sit side by side anywhere, so they pass as all pairs
+# with INK2 and the box gray: worst CVD dE 10.2 (aqua and the box gray, protan), normal 19.4 (the same pair). The two
+# grays fail the lightness band and chroma floor, as neutrals do.
+DESCRIBED = TWO_D
+PROBLEM_MARKS = {"held": (ORANGE, "^", 7.0), "damaged": (VIOLET, "X", 7.0), "not converted": (INK2, "o", 7.0),
+                 "other": (AQUA, "D", 5.5)}
 FONT = "DejaVu Sans"  # ships with matplotlib, so every machine draws the same glyphs
 WIDTH_IN, DPI = 10.0, 150  # PNG files are 1,500 px wide
 BAR_PX = 24  # the thickest bar, in pixels

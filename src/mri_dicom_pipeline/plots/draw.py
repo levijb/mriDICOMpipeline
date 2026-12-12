@@ -451,6 +451,214 @@ def gaps(plot):
     return fig
 
 
+# ---- what holds data back, and what select did (0.16.0) ------------------------------------------------------------
+
+STATUS_PANELS = ("sessions", "zips")
+STATUS_TITLES = {"sessions": "Sessions not in the summary", "zips": "ZIPs not prepared"}
+STATUS_EMPTY = {"sessions": "every session is in the summary", "zips": "no ZIP is held"}
+STATUS_LEADS = {"sessions": "Who acts next:", "zips": "Where each waits:"}
+STATUS_UNITS = {"sessions": "sessions", "zips": "ZIPs"}
+LABEL_CHARS = 36  # a bar label's line, in characters, before it wraps between words
+PANEL_GAP = 0.03  # between a panel's labels and the figure's middle or edge, figure fraction
+
+
+def _wrapped(label):
+    return "\n".join(textwrap.wrap(label, LABEL_CHARS, break_long_words=False)) or label
+
+
+def _widest_label(fig, labels, fontsize=8.5):
+    """The widest of these (wrapped) labels, as a figure fraction."""
+    return max((_text_inches(fig, text, fontsize)[0] / style.WIDTH_IN for text in labels), default=0.0)
+
+
+def _ordered_bars(totals, order, other):
+    """The bars with a count, largest first, ties in the table's order, other last."""
+    shown = [k for k in order if totals.get(k)]
+    return sorted(shown, key=lambda k: (k == other, -totals[k], order.index(k)))
+
+
+def status_bars(plot):
+    """pipeline_status (0.16.0): two panels of horizontal bars. Left, the sessions not in the summary by cause, each
+    bar in the colour of who acts next; right, the ZIPs not prepared by category, each bar split by the folder it
+    waits in. Only the bars with a count, largest first (other last), a count at each bar's end; an empty panel says
+    so in words. Each panel has its legend above it, and is as tall as its bars, at the same pitch, from the same
+    top."""
+    d = plot.data
+    folders = [name for name, _ in d["folders"]]
+    folder_words = dict(d["folders"])
+    sessions = [r for r in plot.rows if r["panel"] == "sessions"]
+    zips = [r for r in plot.rows if r["panel"] == "zips"]
+    causes = _in_order(r["cause"] for r in sessions)
+    categories = _in_order(r["cause"] for r in zips)
+    totals = {"sessions": {r["cause"]: r["count"] for r in sessions},
+              "zips": {c: sum(r["count"] for r in zips if r["cause"] == c) for c in categories}}
+    bars = {"sessions": _ordered_bars(totals["sessions"], causes, None),
+            "zips": _ordered_bars(totals["zips"], categories, d["other"])}
+    lines = {p: [_wrapped(b) for b in bars[p]] for p in STATUS_PANELS}
+    rows = {p: max(len(bars[p]), 1) for p in STATUS_PANELS}
+    rows_in = max(0.3, 0.13 * max((text.count("\n") + 1 for p in lines for text in lines[p]), default=1) + 0.1)
+    starts = {"sessions": 0.012, "zips": 0.5 + PANEL_GAP / 2}
+    acts = {r["cause"]: r["acts"] for r in sessions}
+    keys = {"sessions": [(color, who, "box") for who, color in style.WHO_COLORS.items()],
+            "zips": [(style.FOLDER_COLORS[f], folder_words[f], "box") for f in folders]}
+    probe = style.figure(1.0)  # the legends' lines depend on the width only
+    extra = max(style.legend_band(probe, 0, keys[p], start=starts[p], lead=STATUS_LEADS[p]) for p in STATUS_PANELS) \
+        - 0.32
+    fig, top = _start(plot, rows_in * (max(rows.values()) + 0.2) + 0.42 + extra, legend=True, bottom_in=0.55)
+    height = fig.get_figheight()
+    band = max(style.legend_band(fig, top, keys[p], start=starts[p], lead=STATUS_LEADS[p]) for p in STATUS_PANELS)
+    for p in STATUS_PANELS:
+        fig.text(starts[p], style.y_at(fig, band + 0.08), STATUS_TITLES[p], fontsize=9.5, color=INK, va="top")
+    ends = {"sessions": 0.5 - PANEL_GAP / 2, "zips": 0.975}
+    for p in STATUS_PANELS:
+        left = starts[p] + _widest_label(fig, lines[p]) + 0.012
+        n = rows[p]
+        tall = rows_in * (n + 0.2)
+        ax = fig.add_axes([left, 1 - (band + 0.42 + tall) / height, max(ends[p] - left, 0.05), tall / height])
+        ax.set_ylim(-0.6, n - 0.4)
+        if not bars[p]:
+            ax.text(0.5, 0.5, STATUS_EMPTY[p], transform=ax.transAxes, ha="center", va="center", fontsize=9,
+                    color=INK2)
+            ax.set_xticks([])
+            ax.set_yticks([])
+            ax.spines["left"].set_visible(False)
+            ax.spines["bottom"].set_visible(False)
+            continue
+        ys = [n - 1 - k for k in range(len(bars[p]))]
+        size = style.bar_size(ax, fig, n + 0.2, horizontal=True)
+        most = max(totals[p][b] for b in bars[p])
+        ax.set_xlim(0, most * 1.15)
+        if p == "sessions":
+            ax.barh(ys, [totals[p][b] for b in bars[p]], height=size,
+                    color=[style.WHO_COLORS[acts[b]] for b in bars[p]])
+        else:
+            left_at = dict.fromkeys(bars[p], 0)
+            for f in folders:
+                counts = [next(r["count"] for r in zips if r["cause"] == b and r["folder"] == f) for b in bars[p]]
+                ax.barh(ys, counts, left=[left_at[b] for b in bars[p]], height=size, color=style.FOLDER_COLORS[f],
+                        edgecolor=SURFACE, linewidth=1)
+                for b, c in zip(bars[p], counts):
+                    left_at[b] += c
+        for y, b in zip(ys, bars[p]):
+            ax.annotate(str(totals[p][b]), (totals[p][b], y), xytext=(4, 0), textcoords="offset points",
+                        va="center", fontsize=8.5, color=INK)
+        ax.set_yticks(ys, lines[p], fontsize=8.5, color=INK)
+        ax.tick_params(axis="y", length=0)
+        ax.set_xlabel(STATUS_UNITS[p])
+        style.hgrid(ax, "x")
+        style.counts(ax, "x")
+    return fig
+
+
+GAP_EXTRA_STEP = 0.5  # the room between the gap bins and the right panel's two bars past them, in bars
+BIN_CHARS = (7, 8)  # a label's line, in characters: a gap bin's, and a bar's past them
+
+
+def gap_bins(plot):
+    """date_gaps (0.16.0): two panels of columns over the same gap bins. Left: each bin's column split into the
+    prepared sessions (the ZIP-name date kept) at the bottom and the held ZIPs above; right: the unlisted holds, then
+    two columns for a subject not in the reference CSV and one with no dates listed. Each column's count on top, each
+    part's inside it when it fits; a legend above each panel."""
+    d = plot.data
+    prepared, held = d["parts"]
+    left = [r for r in plot.rows if r["panel"] == "left"]
+    right = [r for r in plot.rows if r["panel"] == "right"]
+    bins = _in_order(r["bin"] for r in left)
+    extra = [b for b in _in_order(r["bin"] for r in right) if b not in bins]
+    fig, top = _start(plot, 2.7, legend=True, bottom_in=0.8)
+    height = fig.get_figheight()
+    xs_right = list(range(len(bins))) + [len(bins) + GAP_EXTRA_STEP + k for k in range(len(extra))]
+    ratios = [len(bins) + 0.2, xs_right[-1] + 1.2]
+    grid = fig.add_gridspec(1, 2, width_ratios=ratios, left=LEFT, right=RIGHT, top=style.y_at(fig, top + 0.32 + 0.3),
+                            bottom=0.8 / height, wspace=0.12)
+    axes = [fig.add_subplot(grid[0, 0]), fig.add_subplot(grid[0, 1])]
+    style.legend_band(fig, top, [(style.GAP_COLORS[prepared], "prepared, ZIP-name date kept", "box"),
+                                 (style.GAP_COLORS[held], "held: too far apart", "box")], start=0.012)
+    style.legend_band(fig, top, [(style.GAP_COLORS[held], "held: not in the reference CSV", "box")],
+                      start=axes[1].get_position().x0)
+    columns = {"left": [(x, [r for r in left if r["bin"] == b]) for x, b in enumerate(bins)],
+               "right": [(x, [r for r in right if r["bin"] == b]) for x, b in zip(xs_right, bins + extra)]}
+    for ax, panel in zip(axes, ("left", "right")):
+        cols = columns[panel]
+        totals = [sum(r["count"] for r in parts) for _, parts in cols]
+        most = max(totals) or 1
+        ax.set_xlim(-0.6, cols[-1][0] + 0.6)
+        ax.set_ylim(0, most * 1.2)
+        px_per = ax.get_position().height * height * style.DPI / (most * 1.2)
+        width = style.bar_size(ax, fig, cols[-1][0] + 1.2)
+        for x, parts in cols:
+            bottom = 0
+            for r in sorted(parts, key=lambda r: d["parts"].index(r["part"])):
+                if r["count"]:
+                    ax.bar(x, r["count"], bottom=bottom, width=width, color=style.GAP_COLORS[r["part"]],
+                           edgecolor=SURFACE, linewidth=1)
+                    if panel == "left" and r["count"] * px_per >= 15 and len(parts) > 1 and \
+                            all(p["count"] for p in parts):
+                        ax.text(x, bottom + r["count"] / 2, str(r["count"]), ha="center", va="center", fontsize=7.5,
+                                color=SURFACE if r["part"] == prepared else INK)
+                bottom += r["count"]
+            ax.annotate(str(bottom), (x, bottom), xytext=(0, 3), textcoords="offset points", ha="center",
+                        va="bottom", fontsize=8, color=INK)
+        labels = [parts[0]["bin"] for _, parts in cols]
+        ax.set_xticks([x for x, _ in cols], ["\n".join(textwrap.wrap(b, BIN_CHARS[b in extra],
+                                                                    break_long_words=False)) for b in labels],
+                      fontsize=8)
+        ax.tick_params(axis="x", length=0)
+        if panel == "right" and extra:
+            ax.axvline(len(bins) - 1 + (1 + GAP_EXTRA_STEP) / 2, color=AXIS, lw=0.8, ls=(0, (2, 2)))
+        ax.set_title(d["titles"][panel], fontsize=9.5, color=INK, loc="left")
+        ax.set_ylabel("sessions and ZIPs" if panel == "left" else "ZIPs")
+        style.hgrid(ax)
+        style.counts(ax)
+    return fig
+
+
+OUTCOME_COUNT_PX = 6  # a segment's count needs its text's width and this much more, in pixels
+
+
+def outcome_bars(plot):
+    """select_outcomes (0.16.0): one horizontal bar per modality, its segments select's outcomes in their order,
+    each in its colour (review_required in the review gray); a segment's count inside it when it fits, the evaluated
+    visits at the right; the legend names the outcomes drawn."""
+    modalities = _in_order(r["modality"] for r in plot.rows)
+    outcomes = _in_order(r["outcome"] for r in plot.rows)
+    shown = [o for o in outcomes if any(r["visits"] for r in plot.rows if r["outcome"] == o)]
+    fig, top = _start(plot, 0.42 * len(modalities) + 0.3, legend=True, bottom_in=0.5)
+    band = style.legend_band(fig, top, [(style.OUTCOME_COLORS[o], o, "box") for o in shown])
+    height = fig.get_figheight()
+    fig.subplots_adjust(left=LEFT + 0.03, right=RIGHT - 0.05, top=style.y_at(fig, band + 0.05), bottom=0.5 / height)
+    ax = fig.add_subplot()
+    totals = {m: sum(r["visits"] for r in plot.rows if r["modality"] == m) for m in modalities}
+    most = max(totals.values()) or 1
+    ax.set_xlim(0, most)
+    ax.set_ylim(-0.6, len(modalities) - 0.4)
+    size = style.bar_size(ax, fig, len(modalities) + 0.2, horizontal=True)
+    px_per = ax.get_position().width * style.WIDTH_IN * style.DPI / most
+    for i, m in enumerate(modalities):
+        y = len(modalities) - 1 - i
+        left = 0
+        for r in (r for r in plot.rows if r["modality"] == m):
+            if r["visits"]:
+                ax.barh(y, r["visits"], left=left, height=size, color=style.OUTCOME_COLORS[r["outcome"]],
+                        edgecolor=SURFACE, linewidth=1)
+                text = str(r["visits"])
+                if r["visits"] * px_per >= _text_inches(fig, text, 8)[0] * style.DPI + OUTCOME_COUNT_PX:
+                    ax.text(left + r["visits"] / 2, y, text, ha="center", va="center", fontsize=8,
+                            color=style.OUTCOME_TEXT[r["outcome"]])
+            left += r["visits"]
+        ax.annotate(str(totals[m]), (most, y), xytext=(6, 0), textcoords="offset points", va="center", fontsize=8,
+                    color=INK2, annotation_clip=False)
+    ax.annotate("visits", (most, len(modalities) - 0.45), xytext=(6, 0), textcoords="offset points", va="bottom",
+                fontsize=8, color=INK2, annotation_clip=False)
+    ax.set_yticks(range(len(modalities)), modalities[::-1], fontsize=9, color=INK)
+    ax.tick_params(axis="y", length=0)
+    ax.set_xlabel("evaluated visits")
+    ax.spines["left"].set_visible(False)
+    style.hgrid(ax, "x")
+    style.counts(ax, "x")
+    return fig
+
+
 GROUP_ORDER = ("qualifies", "after review", "span", "intervals", "too few visits", "no qualifying visit")
 
 
@@ -582,4 +790,5 @@ def sensitivity(plot):
 
 DRAW = {"stacked_bars": stacked_bars, "quality": quality, "protocols": protocols, "stacked_years": stacked_years,
         "two_panels": two_panels, "set_rows": set_rows, "gaps": gaps, "overview": overview, "funnel": funnel,
-        "sensitivity": sensitivity, "grouped_steps": grouped_steps}
+        "sensitivity": sensitivity, "grouped_steps": grouped_steps, "status_bars": status_bars, "gap_bins": gap_bins,
+        "outcome_bars": outcome_bars}

@@ -6,6 +6,7 @@ from datetime import datetime
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import tempfile
@@ -53,9 +54,79 @@ def days_apart(header_dates, date):
     return max(gaps)
 
 
+def _valid_day(value):
+    try:
+        return len(value) == 8 and value.isdigit() and bool(datetime.strptime(value, "%Y%m%d"))
+    except ValueError:
+        return False
+
+
+# The date texts prepare writes (0.16.0: moved into functions, byte for byte as before), each with the patterns that
+# read its gap back: summarize's date_gaps plot reads the gaps from the issues' texts, the only place they are kept.
+# Issues are never rewritten, so every wording in the history is read: the too-far hold came in f93ecfb and gained
+# its tolerance in 6d41a92; it and the date: note gained their dates in 51fbb10 (all three first released in 0.3.0);
+# the unlisted hold gained its dates and nearest listed date in 425269c (first released in 0.5.0). A text no pattern
+# reads has no gap (None).
+
+# The date: note of a prepared session whose header StudyDate differs from its ZIP-name date (not blocking).
+OLD_DATE_NOTE = "Header dates differ from filename; filename date retained"  # before 51fbb10: no dates, no gap
+DATE_NOTE = re.compile(r"^Header StudyDate (.*) differs from the ZIP-name date (\d{8}) for ")
+
+
+def date_note(header_dates, date, sid):
+    return (f"Header StudyDate {', '.join(header_dates)} differs from the ZIP-name date {date} for {sid}; "
+            "ZIP-name date retained")
+
+
+def date_note_gap(text):
+    """The largest gap in days between the note's header StudyDates and its ZIP-name date, as days_apart computes
+    it; None for the wording before 51fbb10, for a header date that is no valid date only, or for another text."""
+    m = DATE_NOTE.match(text or "")
+    if not m:
+        return None
+    dates = [d for d in m[1].split(", ") if _valid_day(d)]
+    return days_apart(dates, m[2]) if dates else None
+
+
+# The hold of a ZIP whose header StudyDate is more than --date-tolerance days from its ZIP-name date. Every wording
+# since f93ecfb gives the gap: "DICOM StudyDate is 40 days from the ZIP-name date; ..." before 51fbb10.
+TOO_FAR = re.compile(r"^DICOM StudyDate (?:.* )?is (\d+) days from the ZIP-name date")
+
+
+def too_far_reason(header_dates, gap, date, sid, tolerance, listed):
+    return (f"DICOM StudyDate {', '.join(header_dates)} is {gap} days from the ZIP-name date {date} for {sid} (more "
+            f"than the {tolerance}-day tolerance); correct the ZIP name, or accept it with --accept-date-mismatch "
+            "SUBJECT/SESSION" + listed_note(header_dates, listed, sid))
+
+
+def too_far_gap(text):
+    m = TOO_FAR.match(text or "")
+    return int(m[1]) if m else None
+
+
 # The opening words of the hold of a named ZIP that the reference CSV does not list (unlisted_reason);
 # tools/realdata/held_zips_summary.py matches on them.
 UNLISTED = "Subject/date absent from reference CSV"
+# Its roster note (since 425269c; before, the text was the opening words and what to do, with no gap): the gap to
+# the subject's nearest listed date, or why there is none.
+UNLISTED_NEAREST = re.compile(r"; nearest listed date for .*: \d{8} \((\d+) days? away\); update the reference CSV")
+UNLISTED_NO_DATES = re.compile(r"; no dates listed for .*; update the reference CSV")
+UNLISTED_NOT_KNOWN = re.compile(r"; .* is not in the reference CSV; update the reference CSV")
+
+
+def unlisted_gap(text):
+    """(gap, why there is none) of an unlisted hold: (days, '') to the subject's nearest listed date; (None,
+    'not_known') when the subject is not in the reference CSV; (None, 'no_dates') when it has no listed date; (None,
+    '') for the wording before 425269c or another text."""
+    text = text or ""
+    m = UNLISTED_NEAREST.search(text)
+    if m:
+        return int(m[1]), ""
+    if UNLISTED_NO_DATES.search(text):
+        return None, "no_dates"
+    if UNLISTED_NOT_KNOWN.search(text):
+        return None, "not_known"
+    return None, ""
 
 
 def _days(a, b):
@@ -643,11 +714,8 @@ def prepare_one(candidate, previous, cfg, stop=None):
                 gap = days_apart(inventory["header_dates"], date)
                 accepted = key in cfg.accept_date_mismatch or (previous or {}).get("archive_sha256") == digest
                 if gap > cfg.date_tolerance and not accepted:
-                    raise HoldError(f"DICOM StudyDate {', '.join(inventory['header_dates'])} is {gap} days from the "
-                                    f"ZIP-name date {date} for {sid} (more than the {cfg.date_tolerance}-day "
-                                    "tolerance); correct the ZIP name, or accept it with "
-                                    "--accept-date-mismatch SUBJECT/SESSION"
-                                    + listed_note(inventory["header_dates"], listed, sid))
+                    raise HoldError(too_far_reason(inventory["header_dates"], gap, date, sid, cfg.date_tolerance,
+                                                   listed))
                 if stop is not None and stop.is_set():
                     raise InterruptedError("Preparation interrupted")
                 if move_archive(source, canonical, cfg, fingerprint):
@@ -679,7 +747,8 @@ def prepare_one(candidate, previous, cfg, stop=None):
                                     if inventory["repeated_identical"] else "")
                                  + ("" if cleaned else f"; previous folder {aside} not deleted yet, later runs retry"))
                 if inventory["header_dates"] and inventory["header_dates"] != [date]:
-                    event["issues"].append(reports.problem("date:" + key, "prepare", sid, label, f"Header StudyDate {', '.join(inventory['header_dates'])} differs from the ZIP-name date {date} for {sid}; ZIP-name date retained", canonical))
+                    event["issues"].append(reports.problem("date:" + key, "prepare", sid, label,
+                                                           date_note(inventory["header_dates"], date, sid), canonical))
                 else:
                     event["clear_issues"].append("date:" + key)
         event["source"] = {"path": str(source), "signature": fingerprint, "key": key, "outcome": event["outcome"],

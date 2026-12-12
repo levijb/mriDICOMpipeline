@@ -922,8 +922,12 @@ criteria). Then:
 * on the master data, the pipeline status: the sessions prepared; those
   converted, partial, failed, not yet converted and with modified output;
   the ZIPs waiting in `HELD_FOR_REVIEW/`, `CORRUPTED_FILE/` and
-  `DUPLICATES/`, counted by name and never opened; the visits described, and
-  why the others are not;
+  `DUPLICATES/`, counted by name and never opened; on the `held, why` line
+  (since 0.16.0), why the ZIPs not prepared are held: the categories of the
+  `pipeline_status` plot that have ZIPs, as the plot words them, largest
+  first and `other` last, for example
+  `held, why       3 damaged or cut short, 2 DICOM date too far from the ZIP name, 1 not in the reference CSV`,
+  or `none`; the visits described, and why the others are not;
 * on a `select` folder, the availability: every listed modality's outcomes
   over the evaluated visits, the visits not ready and, with dates, the
   visits outside them;
@@ -963,9 +967,9 @@ It ends with the `Plots:` line, the `Data:` line, a line that names the new
 folder, and with criteria a publish line (below). The `Plots:` line counts
 the files drawn in `plots/`, with the timelines' PDFs and their pages, and
 names each plot not drawn with its reason, for example
-`Plots: 23 written in plots/ (timelines: 8 PDFs, 36 pages), with their tables in tables/; skipped: 3D T1 + FLAIR + QSM timeline (no subject has a visit with the set)`.
+`Plots: 27 written in plots/ (timelines: 9 PDFs, 38 pages), with their tables in tables/; skipped: 3D T1 + FLAIR + QSM timeline (no subject has a visit with the set)`.
 The `Data:` line reads
-`Data: 4 CSV files and the subject timelines (8 PDFs, 36 pages) in data/ (subject IDs and visit dates; share summary.txt, plots/ and tables/ only)`
+`Data: 4 CSV files and the subject timelines (9 PDFs, 38 pages) in data/ (subject IDs and visit dates; share summary.txt, plots/ and tables/ only)`
 on the master data, or `Data: not written (--no-data)`. When the timelines
 are not drawn in `data/`, it counts the CSV files only and says why, for
 example `...; subject timelines not drawn (--no-plots)`. A `select` folder's
@@ -1011,6 +1015,26 @@ numbers in `tables/`:
   left out and named in the subtitle.
 * `gaps`: the gaps between each subject's consecutive visits, in 1-month
   bars on an axis in years, the gaps past 10 years in one bar marked `10+`.
+* `pipeline_status` (the master data only, since 0.16.0): where every
+  session and upload stands, in two panels of bars. Left, the sessions not
+  in the summary, by cause, each bar coloured by who acts next; right, the
+  ZIPs not prepared, by category, each bar split by the folder it waits in.
+  See "What holds the data back" below.
+* `date_gaps` (the master data only, since 0.16.0): how far apart the dates
+  are. Left, the DICOM StudyDate against the ZIP-name date, prepared and
+  held; right, the ZIP-name date against the reference CSV, for the ZIPs
+  held because it does not list them. Skipped as `no dates differ` when no
+  date differs.
+* `select_outcomes` (a `select` folder only, since 0.16.0): one bar per
+  modality `select` listed, in the Availability block's order, split into
+  `select`'s outcomes over the evaluated visits (`selected`,
+  `selected_fallback`, `kept_all`, `review_required`,
+  `no_eligible_candidate`, `missing`, `session_excluded`), as the
+  Availability block counts them; `review_required` in the gray of the
+  timelines' "waiting for review" box. A segment wide enough shows its
+  count. The visits not ready are not in the bars; the subtitle counts them.
+  Skipped as `select listed no modality` when the Availability block reads
+  `(none)`, or `no evaluated visit`.
 * `timelines.pdf`, with page 1 also as `timelines_p1.png`: one lane per
   subject in scope, 30 lanes a page, in `subjects.csv` order (with criteria,
   grouped by result as the overview groups them). x is years since the
@@ -1047,6 +1071,21 @@ numbers in `tables/`:
   otherwise skipped, named in the `Plots:` line as
   `seven-modality timeline (select did not list all seven modalities)`. It
   is drawn into `data/` too, labelled by subject ID.
+* `timelines_problems.pdf` (the master data only, since 0.16.0), with page 1
+  also as `timelines_problems_p1.png`: the subjects with a problem visit, 30
+  lanes a page, `timelines.pdf`'s box size. Each lane shows the subject's
+  described visits as plain gray boxes and, below the lane's line, a mark
+  per problem visit: a held ZIP (orange triangle), a damaged ZIP (violet X),
+  not converted (the circle of a `select` folder's "not converted yet"), or
+  another problem (aqua diamond), so a problem on a described visit's date
+  leaves both visible. First come the subjects of `subjects.csv`, in its
+  order (`row N`), then the subjects with no described visit, by ID, labelled
+  `other N` here and by their ID in `data/`. Each lane ends with its counts,
+  for example `4 described · 2 held · 1 not converted`; x is years since the
+  subject's first described or problem visit. The subtitle counts the
+  problems that have no subject or date and are not drawn, and with criteria
+  how many more subjects could qualify (below). Skipped as `no visit has a
+  problem`.
 * `timelines_<key>.pdf`, with page 1 also as `timelines_<key>_p1.png`, one
   per scan set (`t1`, `t1_flair`, `t1_flair_t2`, `t1_flair_swi`,
   `t1_flair_dwi`, `t1_flair_qsm` and `t1_flair_t1post`): the timelines of the subjects with at
@@ -1064,6 +1103,92 @@ numbers in `tables/`:
 With criteria, eight more (below); with `--measure`, one per scan set and
 one per minimum span (see "Matching an outside measure" below).
 
+A plot of one kind of data is not built on the other: no `pipeline_status`,
+`date_gaps` or `timelines_problems.pdf` on a `select` folder, and no
+`select_outcomes` on the master data (no table, no file, no word of the
+`Plots:` line), as the Pipeline status block is the master data's only.
+
+#### What holds the data back
+
+`pipeline_status`, `date_gaps` and the problem timeline (0.16.0) count only
+what `summarize` already reads: the pipeline state (its sessions and its open
+issues), the upload folders' listing, and `data/pipeline_sessions.csv`'s rows,
+so the plots, that file and the Pipeline status block agree. No reason text,
+path, subject ID or date of an issue reaches `plots/`, `tables/` or
+`summary.txt`; `Reports/issues.csv`, `Reports/session_status.csv` and
+`data/pipeline_sessions.csv` remain the worklists, with the IDs.
+
+**Sessions not in the summary.** Every session that is neither described
+nor outside the dates has one cause, first match wins:
+
+| Cause | When | Who acts next |
+|---|---|---|
+| `not prepared` | its preparation did not end `ready` | a person |
+| `conversion partial`, `conversion failed`, `not converted yet` | it waits for a conversion: by its conversion result | a person; a person; the next run |
+| `output modified` | its NIfTI output changed on disk | a person |
+| `needing a new conversion` | its DICOM content changed after it was converted | the next run |
+| `extraction changed` | its extraction no longer matches its receipt | a person |
+| `waiting for an interrupted run's recovery` | a crash recovery is open | the next run |
+| `accepted partial, not allowed` | an accepted partial conversion, which the identity settings refuse | a person |
+| `headers unreadable` | its header facts could not be read | a person |
+| `no visit date` | its label gives no date | a person |
+| `another session of its visit is not ready` | it is ready, and another session on its date is not | the next run |
+| `no subject ID or label` | the state gives it no subject ID or no label | a person |
+
+The subtitle says how many sessions are described, out of how many (with
+`--visits-from` or `--visits-to`, how many are outside the dates), and how
+many duplicate copies wait in `DUPLICATES/`: leftovers to delete, not
+problems. A panel with nothing to draw says so: `every session is in the
+summary`, `no ZIP is held`.
+
+**ZIPs not prepared** are the open `prepare` issues, one per ZIP. Each gets
+one category, first match wins, read from the issue's hold reason (the
+reason itself for an issue written before 0.4.0) by the opening words of the
+texts `prepare` writes, in every wording since 0.1.0; and the folder it
+waits in: `HELD_FOR_REVIEW`, `CORRUPTED_FILE`, still in `Uploads`, or
+elsewhere (a changed canonical ZIP in `SubjectsSorted`):
+
+| Category | The holds |
+|---|---|
+| `damaged or cut short` | a ZIP that cannot be read, also while it may still be copying |
+| `DICOM date too far from the ZIP name` | the StudyDate is more than `--date-tolerance` days from the name's date |
+| `not in the reference CSV` | a named ZIP whose subject or date the reference CSV does not list |
+| `unnamed ZIP that could not be named` | every hold of the naming step: a folder that is no subject ID, no StudyInstanceUID, no StudyDate, several StudyDates, an invalid date, a date near two listed dates or not listed, a name already taken |
+| `file name not ID_YYYYMMDD` | a name that does not parse, a reserved device name, a bad `_N` suffix or date |
+| `several studies in one ZIP` | more than one study without `--accept-multi-study` |
+| `conflicts with a prepared session` | different contents, a SOP Instance UID conflict, an extraction on disk that does not match, a changed canonical ZIP, a ZIP that changed while it was read |
+| `encrypted or unsupported compression` | an encrypted member, or a compression method that cannot be read |
+| `waiting for crash recovery` | a session waiting for a crash recovery (counted by the dry run; kept for the same categories as `tools/realdata/held_zips_summary.py`) |
+| `other` | anything else, such as a symbolic link, or a preparation that failed (no free space, an unreadable object, a stop): counted, its text never shown |
+
+**The date gaps** are in whole days, the largest between any header
+StudyDate and the ZIP-name date, read back from the issues' texts (the only
+place they are kept), in the bins `0-2 days`, `3-7 days`, `8-31 days`,
+`1-12 months` (32 to 365 days), `over a year` and `gap unknown` (a text from
+before 0.3.0, which gave no dates). The left panel splits each bin into the
+prepared sessions whose name's date was kept (the `date:` notes, including
+those accepted with `--accept-date-mismatch`) and the ZIPs held as too far
+apart. The right panel bins the ZIPs held as not in the reference CSV by the
+gap from the ZIP-name date to the subject's nearest listed date, then two
+bars: `subject not in the CSV` and `no dates listed for the subject`.
+
+**A problem visit** is placed at its subject and date, inside
+`--visits-from`/`--visits-to` only: a session not described (its visit's
+date; a session waiting for another of its visit adds nothing, that one is
+placed), or an open `prepare` issue with a subject and a session label (at
+the label's date). Its kind: `not converted` for a conversion not done,
+partial or failed; `held` or `damaged` for a ZIP; `other` for every other
+cause. An undated session or a held ZIP with no subject or date can't be
+placed: the subtitle counts them.
+
+**Up to N more.** With criteria, suppose every placed problem visit turned
+out to qualify: the same chain search, with the same bounds, runs on each
+subject's qualifying visits together with its problem visits. "Up to N more"
+counts the subjects who then have a chain and don't qualify now, those with
+no described visit included. The problem timeline's subtitle gives it, and
+the Result block's `once fixed` line when it is not 0. It is an upper bound:
+a fixed ZIP may lack a required modality.
+
 A plot with no data is not drawn: the summary's `Plots:` line names it with
 the reason, and its table holds only its header. The scan sets' timelines
 skipped for one reason are named together, for example
@@ -1080,11 +1205,20 @@ In `summary/<date_time>/`:
 |---|---|
 | `summary.txt` | The printed summary |
 | `criteria.json` | The data set; the options as given (path options only as given or not) and as resolved; on the master data the identity settings; on a `select` folder the SHA-256 of `selection.csv`, whether `selection_volumes.csv` was read and matched, the run record's scope and profile hash, and the warnings; the criteria; whether plots were drawn and with which matplotlib, and which `data/` files were written |
-| `tables/*.csv` | One table per plot, with exactly the numbers the plot draws; written also with `--no-plots` or without matplotlib |
-| `plots/*.png`, `plots/timelines.pdf`, `plots/timelines_modalities.pdf`, `plots/timelines_<key>.pdf` | The plots |
+| `tables/*.csv` | One table per plot, with exactly the numbers the plot draws; written also with `--no-plots` or without matplotlib (below) |
+| `plots/*.png`, `plots/timelines.pdf`, `plots/timelines_modalities.pdf`, `plots/timelines_problems.pdf`, `plots/timelines_<key>.pdf` | The plots |
 | `data/*.csv` | The rows behind the counts, with subject IDs and visit dates (below); left out with `--no-data` |
-| `data/timelines.pdf`, `data/timelines_p1.png`, `data/timelines_modalities.pdf`, `data/timelines_modalities_p1.png`, `data/timelines_<key>.pdf`, `data/timelines_<key>_p1.png` | The subject timelines again, and the seven-modality timeline and each scan set's drawn into `plots/`, each lane labelled with its subject ID (below); drawn when `plots/timelines.pdf` is, and left out with `--no-data` |
+| `data/timelines.pdf`, `data/timelines_p1.png`, `data/timelines_modalities.pdf`, `data/timelines_modalities_p1.png`, `data/timelines_problems.pdf`, `data/timelines_problems_p1.png`, `data/timelines_<key>.pdf`, `data/timelines_<key>_p1.png` | The subject timelines again, and the seven-modality timeline, the problem timeline and each scan set's drawn into `plots/`, each lane labelled with its subject ID (below); drawn whenever they are drawn into `plots/`, and left out with `--no-data` |
 | `data/measure_*` | With `--measure`: the matched tests, every subject's pairs, and the measure timeline at calendar dates (below) |
+
+**The tables of 0.16.0's plots** have fixed rows, so a script can read
+them whatever the data:
+
+| Table | One row per | Columns |
+|---|---|---|
+| `pipeline_status.csv` | Cause of the sessions panel (13), then category and folder of the ZIPs panel (10 by 4), zeros included | `panel` (`sessions` or `zips`), `cause` (the cause or category, as the plot words it), `acts` (`the next run` or `a person`; empty for a ZIP), `folder` (`HELD_FOR_REVIEW`, `CORRUPTED_FILE`, `Uploads` or `elsewhere`; empty for a session), `count` |
+| `date_gaps.csv` | Bin and part of the left panel (6 by 2), then bin of the right panel (6, then the two bars past them) | `panel` (`left` or `right`), `bin`, `part` (`prepared` or `held`), `count` |
+| `select_outcomes.csv` | Modality and outcome, every outcome, zeros included | `modality`, `outcome`, `visits`, `percent` (of the evaluated visits) |
 
 **The data files** in `data/` hold the rows behind every count, so that
 further analyses and plots need no new run. Unlike the rest of the folder,
@@ -1116,7 +1250,7 @@ for them.
 | `scans.csv` | NIfTI volume of a described visit (master data), or modality `select` chose or kept, per counted visit | `subject_id`, `session`, `visit`; `volume_id`, `series_number`, `role`, `family`, `kind`, `part`, `acquisition_id`; `counted` (whether the summary counts it: the first-echo magnitude volume of an acquisition, or a volume of a derived map or kept role; always true in a `select` folder) and `quality` (its bin); `source` (the NIfTI file, relative to `Niftis/`); `select`'s header facts: `image_type`, `mr_acq`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `orientation`, `grid_mm`, `native_mm`, `gap_mm`, `n_slices`, `n_volumes`, `b_max`, `n_dirs`, `pe_dir`, `contrast_phase`, `contrast_evidence`, `manufacturer`, `model`, `field_t`, `software`; on a `select` folder `outcome`, `decided_by`, `reasons` and `candidate_id`. In a `select` folder the volume columns (`volume_id` to `acquisition_id`, `image_type`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `grid_mm`, `gap_mm`, `n_slices`, `n_volumes`, `pe_dir`) come from `selection_volumes.csv`, and are empty without it, or for a `kept_all` modality, whose volumes are in `selection_volumes.csv` with fate `kept`. No series description |
 | `subjects.csv` | Subject in scope | `row` (each lane's `row N` in `plots/timelines.pdf`, the seven-modality timeline and the scan sets' timelines), `subject_id`, `visits` (counted), `first_visit`, `last_visit`, `span_days`, `span_years`; per scan set (seven) `<set>_visits` and `<set>_span_days` (from its first visit with the set to its last; empty without one, or for a set a `select` folder can't see); on a `select` folder `visits_not_ready` and `visits_excluded`; with criteria the subject's result (below) |
 | `qualifying_subjects.csv` | Subject who qualifies now (with criteria only) | One column, the one `select --publish --subjects` reads: the run record's `--subject-column` in a `select` folder, else `subject_id` |
-| `timelines.pdf`, `timelines_p1.png`; `timelines_modalities.pdf`, `timelines_modalities_p1.png`; `timelines_<key>.pdf`, `timelines_<key>_p1.png` | Lane: subject in scope; subject in scope; subject with a visit with the set | Not a table: the pages of `plots/timelines.pdf`, and of the seven-modality timeline and each scan set's timeline drawn there, in the same order and split, with each lane labelled by its subject ID instead of `row N`. The left margin grows to fit the longest ID, the same on every page of a file. Drawn only when `plots/timelines.pdf` is: not with `--no-plots`, without the `plots` extra, or when no subject is in scope. The copies in `plots/` are the ones to share |
+| `timelines.pdf`, `timelines_p1.png`; `timelines_modalities.pdf`, `timelines_modalities_p1.png`; `timelines_problems.pdf`, `timelines_problems_p1.png`; `timelines_<key>.pdf`, `timelines_<key>_p1.png` | Lane: subject in scope; subject in scope; subject with a problem visit; subject with a visit with the set | Not a table: the pages of `plots/timelines.pdf`, and of the seven-modality timeline, the problem timeline and each scan set's timeline drawn there, in the same order and split, with each lane labelled by its subject ID instead of `row N` (or the problem timeline's `other N`). The left margin grows to fit the longest ID, the same on every page of a file. Drawn only when they are drawn into `plots/`: not with `--no-plots`, without the `plots` extra, or when no lane has a subject. The copies in `plots/` are the ones to share |
 
 `subjects.csv`'s `row` is the label of each lane in `plots/timelines.pdf`,
 the seven-modality timeline and the scan sets' timelines only: their copies in `data/` and the measure
@@ -1180,7 +1314,10 @@ allows 273 to 457 days, and the same date a year later is exactly `1y` away
   and those who qualify now (and up to how many could after review), why the
   others don't (`too few visits`, `intervals`, `span`, `no qualifying
   visit`), and the chain spans, in the follow-up bins (`1 visit`, then
-  one-year bins to `10+ y`).
+  one-year bins to `10+ y`). On the master data, when it is not 0, a
+  `once fixed` line (0.16.0) after the subjects:
+  `once fixed      up to 3 more subjects, if every problem visit qualified`
+  (see "What holds the data back" above).
 * **Eight plots:**
   * `overview`: every subject in scope as a thin row, grouped by result;
   * `funnel`: the subjects left after each criterion that was set, ending
