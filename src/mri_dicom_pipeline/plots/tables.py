@@ -677,7 +677,8 @@ def set_timeline(key, lanes, head, kind, x_max, skip=""):
 
 
 # The seven-modality timeline (0.15.0), timelines_modalities.pdf: its cells, top to bottom. T1, FLAIR and T2 keep the
-# rows and colours they have in the scan sets' timelines (style.CELL_COLORS), and T1_POST is last. Changing the order
+# rows they have in the scan sets' timelines, and T1_POST is last. Since 0.16.1 every timeline colours a cell by its
+# modality (style.MODALITY_COLORS, in this order), so a modality has one colour in every timeline. Changing the order
 # is a change of this line; the title and the skip reason name the number of cells.
 MODALITY_CELLS = ("T1", "FLAIR", "T2", "DWI", "SWI", "QSM", "T1_POST")
 MODALITY_LANES = 18  # lanes per page: seven cells of the other timelines' size take about four fifths of a lane

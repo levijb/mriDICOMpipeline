@@ -1043,7 +1043,9 @@ def test_every_timeline_box_has_the_same_outer_size():
     """0.13.0, from the drawn patches: every box has the same outer size, its outline included; no patch for a
     modality with no acquisition; a 2D-only modality is a hollow box (white face, an edge in the modality's colour)
     and a 3D one a filled box with no edge; a modality that is never 3D (DWI) is filled, never hollow. On a select
-    folder a scan waiting for review is a gray box, and a visit not converted yet a circle."""
+    folder a scan waiting for review is a gray box, and a visit not converted yet a circle. 0.16.1: each box in its
+    modality's colour (T1 blue, FLAIR green, DWI yellow), and the gray box has an INK2 outline drawn inside, so it
+    keeps the same outer size."""
     pytest.importorskip('matplotlib')
     from mri_dicom_pipeline.plots import style, timelines
     from mri_dicom_pipeline.summarize import data, longitudinal
@@ -1062,10 +1064,10 @@ def test_every_timeline_box_has_the_same_outer_size():
     assert sorted(boxes) == ['filled', 'hollow']
     assert sum(len(found) for found in boxes.values()) == len(cells) - cells.count('none')
     assert len({(w, h) for found in boxes.values() for w, h, *_ in found}) == 1  # one outer size
-    assert {(face, edge) for *_, face, edge in boxes['hollow']} == {('#ffffff', style.SLOTS[0]),
-                                                                    ('#ffffff', style.SLOTS[1])}  # never DWI's
+    assert {(face, edge) for *_, face, edge in boxes['hollow']} == {('#ffffff', style.BLUE),
+                                                                    ('#ffffff', style.GREEN)}  # never DWI's
     assert {edge for *_, edge in boxes['filled']} == {None}
-    assert sorted({face for *_, face, _ in boxes['filled']}) == sorted(style.SLOTS[:3])
+    assert sorted({face for *_, face, _ in boxes['filled']}) == sorted([style.BLUE, style.GREEN, style.YELLOW])
     assert len(boxes['hollow']) == 3 and len(boxes['filled']) == 8
     # A select folder: filled, hollow (a chosen 2D scan), review (gray), none; a circle for a visit not converted yet.
     found = [{'row': 1, 'subject': 'a', 'group': '', 'follow': 2.0, 'chain': None, 'after': None,
@@ -1077,7 +1079,7 @@ def test_every_timeline_box_has_the_same_outer_size():
         fig = timelines.page(plot, 0)
         boxes = timeline_boxes(fig)
     assert {state: len(found) for state, found in boxes.items()} == {'filled': 2, 'review': 2, 'hollow': 1}
-    assert {(face, edge) for *_, face, edge in boxes['review']} == {(timelines.REVIEW, None)}
+    assert {(face, edge) for *_, face, edge in boxes['review']} == {(timelines.REVIEW, style.INK2)}
     assert len({(w, h) for found in boxes.values() for w, h, *_ in found}) == 1
     circles = [line for line in fig.axes[0].get_lines() if line.get_marker() == 'o']
     assert len(circles) == 1 and list(circles[0].get_xdata()) == [1.0]
@@ -1088,19 +1090,21 @@ def test_the_timeline_legend_shows_each_modalitys_symbols():
     the cells: on the master data filled 3D and hollow 2D only for a modality that can be 3D, filled acquired for one
     that never is; on a select folder selected and selected, 2D, then the gray box waiting for review and the circle
     not converted yet, once. Nothing for no box: no light gray and no "(any, ...)". Four long names, with the lines'
-    legend under them, fit in the legends' lines, and no text overlaps another."""
+    legend under them, fit in the legends' lines, and no text overlaps another. 0.16.1: each key in its modality's
+    colour, whatever its row (DWI yellow as the third row and as the second), and the review key with the review box's
+    INK2 outline."""
     pytest.importorskip('matplotlib')
     from matplotlib.colors import to_hex
     from matplotlib.patches import Rectangle
     from mri_dicom_pipeline.plots import style, timelines
-    slots = style.SLOTS
+    blue, green, yellow = style.BLUE, style.GREEN, style.YELLOW
     assert timelines.cell_keys(['T1', 'FLAIR', 'DWI'], 'master') == [
-        ('T1', [('filled', slots[0], '3D'), ('hollow', slots[0], '2D only')]),
-        ('FLAIR', [('filled', slots[1], '3D'), ('hollow', slots[1], '2D only')]),
-        ('DWI', [('filled', slots[2], 'acquired')])]
+        ('T1', [('filled', blue, '3D'), ('hollow', blue, '2D only')]),
+        ('FLAIR', [('filled', green, '3D'), ('hollow', green, '2D only')]),
+        ('DWI', [('filled', yellow, 'acquired')])]
     assert timelines.cell_keys(['T1', 'DWI'], 'derivative') == [
-        ('T1', [('filled', slots[0], 'selected'), ('hollow', slots[0], 'selected, 2D')]),
-        ('DWI', [('filled', slots[1], 'selected')]),
+        ('T1', [('filled', blue, 'selected'), ('hollow', blue, 'selected, 2D')]),
+        ('DWI', [('filled', yellow, 'selected')]),
         (None, [('review', timelines.REVIEW, 'waiting for review'), ('circle', style.INK2, 'not converted yet')])]
     words = {'master': ['Cells, top to bottom:', 'T1', '3D', '2D only', 'FLAIR', '3D', '2D only', 'DWI', 'acquired'],
              'derivative': ['Cells, top to bottom:', 'T1', 'selected', 'selected, 2D', 'FLAIR', 'selected',
@@ -1119,10 +1123,10 @@ def test_the_timeline_legend_shows_each_modalitys_symbols():
                   round(k.get_window_extent().height + k.get_linewidth() * fig.dpi / 72, 3)) for k in keys}
         assert len(sizes) == 1, (kind, sizes)
         faces = [(to_hex(k.get_facecolor()), to_hex(k.get_edgecolor()) if k.get_linewidth() else None) for k in keys]
-        filled = [(slots[j], None) for j in range(3)]
-        hollow = [('#ffffff', slots[j]) for j in range(2)]
+        filled = [(color, None) for color in (blue, green, yellow)]
+        hollow = [('#ffffff', color) for color in (blue, green)]
         assert faces == [filled[0], hollow[0], filled[1], hollow[1], filled[2]] + (
-            [(timelines.REVIEW, None)] if kind == 'derivative' else []), kind
+            [(timelines.REVIEW, style.INK2)] if kind == 'derivative' else []), kind
     for names in (['T1_POST', 'FLAIR', 'T2', 'QSM'], ['PERFUSION', 'SWI_MINIP', 'T1_POST', 'FLAIR']):
         assert timelines.legend_lines(names, 'derivative') == 2
         plot = tables.timelines(lanes(), names, ['included: x', 'criteria: y'], '', 'derivative')
@@ -1179,7 +1183,7 @@ def test_a_scan_sets_timeline_shows_its_subjects_with_its_modalities():
     assert not {'Lines:', 'qualifying chain'} & set(texts)
     assert [t for t in texts if t in ('T1', 'FLAIR', 'QSM')] == ['T1', 'FLAIR', 'QSM']
     assert sum(len(found) for found in boxes.values()) == 6
-    assert sorted({face for *_, face, _ in boxes['filled']}) == sorted(style.SLOTS[:3])
+    assert sorted({face for *_, face, _ in boxes['filled']}) == sorted([style.BLUE, style.GREEN, style.VIOLET])
     lines = [c for c in fig.axes[0].collections if isinstance(c, LineCollection)]
     assert len(lines) == 1 and len(lines[0].get_segments()) == 1  # the follow-up line alone
     assert fig.axes[0].get_xlim() == (timelines.X_FROM * 5, 5 * timelines.X_TO)
@@ -1277,7 +1281,8 @@ def test_the_seven_modality_timeline_on_the_master_data():
     every subject in scope, in subjects.csv order and labelled "row N", every visit of theirs with seven cells, top
     to bottom T1, FLAIR, T2, DWI, SWI, QSM and T1_POST, whatever the timeline cells of timelines.pdf (--modalities
     doesn't change them). Each cell as the other timelines draw it: filled for 3D (any acquisition, for DWI), hollow for
-    2D only, no box for none; colours style.CELL_COLORS, by row. Its x axis is timelines.pdf's; each lane's label its
+    2D only, no box for none; each in its modality's colour (0.16.1: style.MODALITY_COLORS; until 0.16.0 by row,
+    the same seven colours in another order). Its x axis is timelines.pdf's; each lane's label its
     visits and span, as timelines.pdf's without criteria; no chain line, no group. The legend names the seven, top to
     bottom, each with its symbols."""
     from mri_dicom_pipeline.summarize import data, longitudinal
@@ -1312,7 +1317,8 @@ def test_the_seven_modality_timeline_on_the_master_data():
     assert [t for t in texts if t in tables.MODALITY_CELLS] == list(tables.MODALITY_CELLS)
     assert not {'Lines:', 'qualifying chain'} & set(texts)
     assert fig.axes[0].get_xlim() == (timelines.X_FROM * 6, 6 * timelines.X_TO)
-    colours = style.CELL_COLORS
+    colours = style.cell_colors(tables.MODALITY_CELLS)
+    assert colours == [style.MODALITY_COLORS[m] for m in tables.MODALITY_CELLS]
     expected = {}
     for lane in plot.data['lanes']:
         y = len(plot.data['lanes']) - lane['row'] + 1
@@ -1385,19 +1391,25 @@ def test_the_seven_modality_timeline_has_timelines_pdfs_boxes_at_18_lanes_a_page
 
 def test_the_cell_colours_and_the_seventh_set_colour():
     """0.15.0: the seventh set takes the reference palette's slot 7, violet, after QSM's green; the six keep theirs.
-    The cells take style.CELL_COLORS: the four SLOTS, then magenta, green and violet, seven distinct colours, none of
-    them the review box's gray. SLOTS itself stays four: the sensitivity plot zips over it and the scanners plot
-    indexes it."""
+    0.16.1: the timeline cells take one colour per modality, style.MODALITY_COLORS, in MODALITY_CELLS' order: T1
+    blue, FLAIR green (orange until 0.16.0), T2 aqua, DWI yellow, SWI magenta, QSM violet and T1_POST red (slot 8),
+    seven distinct colours, none of them the review box's gray. SLOTS stays four (the sensitivity plot zips over it
+    and the scanners plot indexes it), and SET_COLORS is unchanged: a scan set is not a modality."""
     from mri_dicom_pipeline.plots import style
     assert style.SLOTS == ('#257de0', '#f47230', '#00b894', '#f2a600')
     assert style.SET_COLORS == {'3D T1': '#f47230', '3D T1 + FLAIR': '#257de0', '3D T1 + FLAIR + T2': '#00b894',
                                 '3D T1 + FLAIR + SWI': '#f2a600', '3D T1 + FLAIR + DWI': '#ee7fac',
                                 '3D T1 + FLAIR + QSM': '#008a17', '3D T1 + FLAIR + T1_POST': '#6a4ce2'}
     assert list(style.SET_COLORS) == [name for _, name, *_ in tables.SCAN_SETS]
-    assert style.CELL_COLORS == ('#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2')
-    assert len(set(style.CELL_COLORS)) == 7 and style.OTHER not in style.CELL_COLORS
-    assert style.SET_COLORS['3D T1 + FLAIR + T1_POST'] == style.CELL_COLORS[6] == style.VIOLET
-    assert contrast_ratio(style.VIOLET, style.SURFACE) > 4.5  # a hollow box's outline on white
+    assert style.MODALITY_COLORS == {'T1': '#257de0', 'FLAIR': '#008a17', 'T2': '#00b894', 'DWI': '#f2a600',
+                                     'SWI': '#ee7fac', 'QSM': '#6a4ce2', 'T1_POST': '#ec4647'}
+    assert list(style.MODALITY_COLORS) == list(tables.MODALITY_CELLS) and style.RED == '#ec4647'
+    assert len(set(style.MODALITY_COLORS.values())) == 7 and style.OTHER not in style.MODALITY_COLORS.values()
+    assert style.ORANGE not in style.MODALITY_COLORS.values() and style.OUTSIDE_COLOR == style.ORANGE
+    assert not hasattr(style, 'CELL_COLORS')
+    for color in (style.GREEN, style.VIOLET, style.RED):  # a hollow box's outline on white
+        assert contrast_ratio(color, style.SURFACE) > 3
+    assert contrast_ratio(style.GREEN, style.SURFACE) > 4.5  # FLAIR's, whose 2D-only boxes are common
     from mri_dicom_pipeline.plots import measure_timeline
     keys = [key for key, *_ in tables.SCAN_SETS]
     assert {key: mark['mfc'] for key, mark in measure_timeline.marks(keys).items() if key in keys} == {
@@ -1406,14 +1418,82 @@ def test_the_cell_colours_and_the_seventh_set_colour():
     from mri_dicom_pipeline.plots import timelines
     keys = timelines.cell_keys(list(tables.MODALITY_CELLS), 'derivative')
     assert [name for name, _ in keys] == list(tables.MODALITY_CELLS) + [None]
-    assert [group[0][1] for _, group in keys[:7]] == list(style.CELL_COLORS)
+    assert [group[0][1] for _, group in keys[:7]] == list(style.MODALITY_COLORS.values())
     assert [len(group) for _, group in keys] == [2, 2, 2, 1, 2, 2, 2, 2]  # DWI is never 3D: no hollow key
+
+
+def test_a_modality_has_one_colour_in_every_timeline():
+    """0.16.1 (style.cell_colors): a cell takes its modality's colour whatever its row, so the legend and the boxes of
+    timelines.pdf (with the default cells, --modalities T2,SWI and --modalities all), each set's timeline and the
+    seven-modality timeline agree. A modality outside the seven is orange; a second one takes the first colour, in
+    MODALITY_CELLS' order, that no other cell of the timeline uses."""
+    from mri_dicom_pipeline.plots import style
+    blue, green, aqua, yellow, magenta, violet, red = style.MODALITY_COLORS.values()
+    assert style.cell_colors(['T1', 'FLAIR']) == [blue, green]
+    assert style.cell_colors(['T2', 'SWI']) == [aqua, magenta]  # not blue then green, the rows' colours until 0.16.0
+    assert style.cell_colors(['T1', 'T1_POST', 'T2', 'FLAIR']) == [blue, red, aqua, green]  # --modalities all
+    for key, _, others, _ in tables.SCAN_SETS:
+        assert style.cell_colors(['T1', *others]) == [style.MODALITY_COLORS[m] for m in ('T1', *others)], key
+    assert style.cell_colors(tables.MODALITY_CELLS) == [blue, green, aqua, yellow, magenta, violet, red]
+    assert style.cell_colors(['T1', 'ADC']) == [blue, style.ORANGE]
+    assert style.cell_colors(['T1', 'FLAIR', 'ADC', 'GRE']) == [blue, green, style.ORANGE, aqua]
+    assert style.cell_colors(['ADC', 'GRE', 'T1', 'MRA']) == [style.ORANGE, green, blue, aqua]  # T1's blue is taken
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import timelines
+    for plotted in (['T2', 'SWI'], ['T1', 'T1_POST', 'T2', 'FLAIR'], ['T1', 'FLAIR', 'ADC', 'GRE'],
+                    ['DWI', 'T1_POST', 'QSM']):
+        found = [{'row': 1, 'subject': 'a', 'group': '', 'follow': 1.0, 'chain': None, 'after': None,
+                  'visits': [{'x': 0.0, 'not_ready': False, 'cells': ['filled'] * len(plotted)},
+                             {'x': 1.0, 'not_ready': False, 'cells': ['hollow'] * len(plotted)}]}]
+        plot = tables.timelines(found, plotted, ['included: x'], '', 'master', False)
+        with style.context():
+            fig = timelines.page(plot, 0)
+            cells = drawn_cells(fig)
+        colours = style.cell_colors(plotted)
+        assert cells[(1, 0.0)] == [('filled', c) for c in colours], plotted
+        assert cells[(1, 1.0)] == [('hollow', c) for c in colours], plotted
+        assert [keys[0][1] for _, keys in timelines.cell_keys(plotted, 'master')] == colours
+
+
+def test_the_review_box_has_an_outline_drawn_inside():
+    """0.16.1: a scan waiting for review keeps its gray face and gains an INK2 outline of HOLLOW_PT, drawn inside the
+    box's outer size as the hollow box's is, so it differs from a filled box by its outline and from a hollow box by
+    its face, and every box keeps one outer size. Its legend key is drawn the same way, the same size as the others."""
+    pytest.importorskip('matplotlib')
+    from matplotlib.colors import to_hex
+    from matplotlib.patches import Rectangle
+    from mri_dicom_pipeline.plots import style, timelines
+    found = [{'row': 1, 'subject': 'a', 'group': '', 'follow': 2.0, 'chain': None, 'after': None,
+              'visits': [{'x': 0.0, 'not_ready': False, 'cells': ['filled', 'hollow', 'review', 'review']},
+                         {'x': 2.0, 'not_ready': False, 'cells': ['review', 'filled', 'hollow', 'filled']}]}]
+    plot = tables.timelines(found, ['T1', 'FLAIR', 'T2', 'SWI'], ["included: select's choices"], '', 'derivative',
+                            False)
+    with style.context():
+        fig = timelines.page(plot, 0)
+        boxes = timeline_boxes(fig)
+    review = next(c for c in fig.axes[0].collections if c.get_gid() == 'review')
+    assert list(review.get_linewidths()) == [timelines.HOLLOW_PT] and review.get_joinstyle() == 'miter'
+    assert {(face, edge) for *_, face, edge in boxes['review']} == {(timelines.REVIEW, style.INK2)}
+    assert len(boxes['review']) == 3
+    assert len({(w, h) for state in boxes.values() for w, h, *_ in state}) == 1  # one outer size, outlines included
+    filled = next(c for c in fig.axes[0].collections if c.get_gid() == 'filled')
+    inner = [path.get_extents(review.get_transform()) for path in review.get_paths()]
+    outer = [path.get_extents(filled.get_transform()) for path in filled.get_paths()]
+    line = timelines.HOLLOW_PT * fig.dpi / 72
+    assert abs((inner[0].width + line) - outer[0].width) < 0.01  # the outline inside the outer size
+    keys = [p for p in fig.patches if isinstance(p, Rectangle)]
+    fig.canvas.draw()
+    sizes = {(round(k.get_window_extent().width + k.get_linewidth() * fig.dpi / 72, 3),
+              round(k.get_window_extent().height + k.get_linewidth() * fig.dpi / 72, 3)) for k in keys}
+    assert len(sizes) == 1
+    found_keys = [(to_hex(k.get_facecolor()), to_hex(k.get_edgecolor()), k.get_linewidth()) for k in keys]
+    assert found_keys[-1] == (timelines.REVIEW, style.INK2, timelines.HOLLOW_PT)
 
 
 def test_the_other_timelines_keep_30_lanes_their_boxes_and_colours():
     """0.15.0 makes lanes a page and the box size settings of the seven-modality timeline only: timelines.pdf and a
     scan set's timeline keep 30 lanes a page and 0.14.0's boxes, CELL_HEIGHT of a lane tall and CELL_WIDTH of the x
-    range wide, outline included, and the SLOTS colours, the first of CELL_COLORS."""
+    range wide, outline included. 0.16.1: their colours are their modalities' (T1 blue, FLAIR green, DWI yellow)."""
     pytest.importorskip('matplotlib')
     from mri_dicom_pipeline.plots import style, timelines
     seven, two = seven_cell_lanes(35)
@@ -1435,6 +1515,156 @@ def test_the_other_timelines_keep_30_lanes_their_boxes_and_colours():
         height = round(timelines.CELL_HEIGHT * box.height / (y1 - y0), 3)
         drawn = {(w, h) for found in boxes.values() for w, h, *_ in found}
         assert all(abs(w - width) < 0.01 and abs(h - height) < 0.01 for w, h in drawn), (plot.name, drawn)
-        assert {face for *_, face, _ in boxes['filled']} == {style.SLOTS[0], *style.SLOTS[2:n]}  # T1, DWI's third
-        assert {edge for *_, edge in boxes['hollow']} == {style.SLOTS[1]}  # FLAIR, 2D only
+        assert {face for *_, face, _ in boxes['filled']} == {style.BLUE, *[style.YELLOW][:n - 2]}  # T1, and DWI
+        assert {edge for *_, edge in boxes['hollow']} == {style.GREEN}  # FLAIR, 2D only
         assert fig.get_figheight() == timelines.PAGE_IN and round(y1 - y0, 6) == 30.2
+
+
+# ---- 0.16.1: a colour per modality in every timeline, and the measure timeline's group names ---------------------
+
+def test_every_timeline_colours_a_cell_by_its_modality():
+    """0.16.1, on the master data (summarize.longitudinal.build): timelines.pdf with the default cells (T1, FLAIR),
+    the seven-modality timeline and every scan set's timeline draw each box, and each legend key, in its modality's
+    colour (style.MODALITY_COLORS), whatever its row: FLAIR is green in every one, and SWI, DWI, QSM and T1_POST,
+    the third row of their sets' timelines, are magenta, yellow, violet and red, as in the seven-modality one."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import style, timelines
+    from mri_dicom_pipeline.summarize import data, longitudinal
+    visits = seven_cell_records() + [timeline_record('d', 0, T1=['3D'], FLAIR=['2D'], SWI=['2D'], DWI=['2D'],
+                                                     QSM=['3D'], T2=['3D'])]
+    found = longitudinal.build(None, 'master', (['included: All data'], ['included: All data']),
+                               data.scope_of(visits), None, ['T1', 'FLAIR'], ['T1', 'FLAIR'], True)
+    drawn, hollow = [plot for plot in found if not plot.skip], set()
+    assert [plot.name for plot in drawn] == ['timelines', 'timelines_modalities'] + [
+        f'timelines_{key}' for key, *_ in tables.SCAN_SETS]
+    assert drawn[0].data['plotted'] == ['T1', 'FLAIR']
+    for plot in drawn:
+        plotted = plot.data['plotted']
+        with style.context():
+            fig = timelines.page(plot, 0)
+            cells = drawn_cells(fig)
+        n = len(plot.data['lanes'])
+        expected = {}
+        for i, lane in enumerate(plot.data['lanes']):
+            for v in lane['visits']:
+                shown = [(state, style.MODALITY_COLORS[plotted[j]]) for j, state in enumerate(v['cells'])
+                         if state != 'none']
+                if shown:
+                    expected[(n - i, v['x'])] = shown
+        assert cells == expected, plot.name
+        hollow |= {color for found_ in cells.values() for state, color in found_ if state == 'hollow'}
+        assert [keys[0][1] for _, keys in timelines.cell_keys(plotted, 'master')] == [
+            style.MODALITY_COLORS[m] for m in plotted], plot.name
+    assert style.ORANGE not in hollow and style.GREEN in hollow  # FLAIR's 2D-only boxes
+
+
+def measure_group_labels(fig):
+    """A measure timeline page's group names: (text, right end as a page fraction), measured with the renderer."""
+    renderer = fig.canvas.get_renderer()
+    return [(t.get_text(), t.get_window_extent(renderer).x1 / fig.bbox.width) for t in fig.axes[0].texts
+            if ' subject' in t.get_text()]
+
+
+def measure_places(fig):
+    """A measure timeline page's places: the axes' edges, the brackets' x, the group names' x and the labels of other
+    sets' x, the last three in the axes' fraction, as page() gives them."""
+    ax = fig.axes[0]
+    position = ax.get_position()
+    brackets = {line.get_xdata()[0] for line in ax.lines
+                if len(line.get_xdata()) == 2 and 1 < line.get_xdata()[0] < 1.5}
+    groups = {t.get_position()[0] for t in ax.texts if ' subject' in t.get_text()}
+    extras = {t.get_position()[0] for t in ax.texts if t.get_text().startswith('+')}
+    return position.x0, position.x1, brackets, groups, extras
+
+
+def test_a_group_name_never_runs_off_the_measure_timeline():
+    """0.16.1: with a narrow --measure-sets (only the T1_POST set; the QSM and T1_POST sets) a group is named after an
+    added set ("3D T1 + FLAIR + T1_POST, N subjects"), which ran off the page. The brackets and the group names move
+    left by the overflow, and the axes' right edge with them; every group name ends inside 1 - LABEL_PAD of the page,
+    measured with the renderer; the labels of other sets stay left of the brackets; both pages of 151 subjects share
+    the places; no text overlaps another."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import measure_timeline, style
+    from mri_dicom_pipeline.summarize import measure
+    from test_measure import matched, random_study
+    study, rows = random_study(15, subjects=151)
+    for sets in ('t1_flair_t1post', 't1_flair_qsm,t1_flair_t1post'):
+        data = measure.timeline(matched(study, rows, sets=sets))
+        assert data['leads'] == data['sets'] == sets.split(',')
+        assert '3D T1 + FLAIR + T1_POST' in {measure_timeline.MEASURE_SET_NAMES[lane['group']]
+                                            for lane in data['lanes'] if lane['group']}
+        shift = measure_timeline.group_overflow(data['lanes'])
+        assert shift > 0.03, sets
+        right = measure_timeline.label_right(data['lanes'])
+        assert right <= measure_timeline.RIGHT - shift
+        with style.context():
+            pages = [measure_timeline.page(data, k) for k in (0, 1)]
+            for fig in pages:
+                fig.canvas.draw()
+                labels = measure_group_labels(fig)
+                assert labels and all(end <= 1 - measure_timeline.LABEL_PAD + 1e-9 for _, end in labels), (sets,
+                                                                                                         labels)
+                assert_texts_clear(fig, f'measure timeline, {sets}')
+            ax = pages[0].axes[0]
+            renderer = pages[0].canvas.get_renderer()
+            ends = [t.get_window_extent(renderer).x1 for t in ax.texts if t.get_text().startswith('+')]
+            brackets = [ax.transAxes.transform((line.get_xdata()[0], 0))[0] for line in ax.lines
+                        if len(line.get_xdata()) == 2 and 1 < line.get_xdata()[0] < 1.5]
+            assert brackets and (not ends or max(ends) < min(brackets)), sets
+            bracket_page = min(brackets) / pages[0].bbox.width
+            assert abs(bracket_page - (measure_timeline.LEFT + measure_timeline.BRACKET_AT
+                                       * (measure_timeline.RIGHT - measure_timeline.LEFT) - shift)) < 1e-6
+        first, second = (measure_places(fig) for fig in pages)
+        assert first[:2] == second[:2] and first[2] == second[2] and first[3] == second[3], sets
+
+
+def old_label_right(lanes):
+    """0.16.0's measure_timeline.label_right, written out."""
+    from mri_dicom_pipeline.plots import measure_timeline as m, style
+    fig = style.figure(1.0)
+    probe = fig.text(0, 0, '', fontsize=6.5)
+    widest = 0.0
+    for text in {m.extras_text(lane) for lane in lanes} - {''}:
+        probe.set_text(text)
+        widest = max(widest, style.text_width(fig, probe))
+    bracket = m.LEFT + m.BRACKET_AT * (m.RIGHT - m.LEFT)
+    return min(m.RIGHT, bracket - m.EXTRAS_PAD - widest - (m.EXTRAS_AT - 1) * (m.RIGHT - m.LEFT))
+
+
+def test_the_measure_timeline_keeps_0_16_0s_places_with_the_default_sets():
+    """0.16.1 moves the measure timeline's brackets and group names only for a group name that would run off the
+    page: with the default sets (every set given; groups 3D T1 + FLAIR, 3D T1 and no set) every place equals 0.16.0's,
+    with the labels of five other sets (the right edge moved left, 0.15.0) and without them (RIGHT), and with a long
+    ID. "3D T1 + FLAIR, 1xx subjects" ends inside the page, though a little past 1 - LABEL_PAD."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import measure_timeline as m, style
+    from mri_dicom_pipeline.summarize import measure
+    from test_measure import matched, random_study
+    study, rows = random_study(15, subjects=150)
+    data = measure.timeline(matched(study, rows))
+    assert data['leads'] == ['t1_flair', 't1'] and m.group_overflow(data['lanes']) == 0.0
+    plain = dict(data, lanes=[dict(lane, extras=[]) for lane in data['lanes']])
+    long_id = dict(data, lanes=[dict(lane, subject=LONG_ID if k == 3 else lane['subject'])
+                                for k, lane in enumerate(data['lanes'])])
+    for case, found in (('five other sets', data), ('no other set', plain), ('a long ID', long_id)):
+        lanes = found['lanes']
+        left, right = m.label_left(lanes), old_label_right(lanes)
+        assert m.label_right(lanes) == right, case
+        with style.context():
+            places = measure_places(m.page(found, 0))
+        if right == m.RIGHT and left == m.LEFT:
+            bracket, group, extras = m.BRACKET_AT, m.GROUP_AT, m.EXTRAS_AT
+        else:
+            bracket, group = ((m.LEFT + at * (m.RIGHT - m.LEFT) - left) / ((m.RIGHT if right == m.RIGHT else right)
+                                                                            - left) for at in (m.BRACKET_AT,
+                                                                                               m.GROUP_AT))
+            extras = (m.LEFT + m.EXTRAS_AT * (m.RIGHT - m.LEFT) - left) / (m.RIGHT - left) if right == m.RIGHT \
+                else 1 + (m.EXTRAS_AT - 1) * (m.RIGHT - m.LEFT) / (right - left)
+        assert abs(places[0] - left) < 1e-12 and abs(places[1] - right) < 1e-12, case
+        assert places[2] == {bracket} and places[3] == {group}, case
+        assert places[4] == ({extras} if case != 'no other set' else set()), case
+    assert m.label_right(data['lanes']) < m.RIGHT  # the five other sets' case is the moved one
+    with style.context():
+        fig = m.page(data, 0)
+        fig.canvas.draw()
+    assert max(end for _, end in measure_group_labels(fig)) < 1

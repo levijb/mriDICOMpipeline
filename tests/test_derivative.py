@@ -1014,10 +1014,11 @@ def test_a_select_folder_that_listed_all_seven_draws_the_seven_modality_timeline
     DWI, SWI waiting for review, no QSM, T1_POST 3D; its second: T1 and FLAIR 3D, T1_POST waiting for review; its
     third not converted yet. S2: its T1 waiting for review and its FLAIR chosen. In data/ the same, by subject ID. Its
     legend names the seven, then the review box and the circle. The other sets select can't count are skipped as
-    before; 3D T1 + FLAIR + T1_POST is drawn, S1's first visit having it."""
+    before; 3D T1 + FLAIR + T1_POST is drawn, S1's first visit having it. 0.16.1: every cell in its modality's colour,
+    in the seven-modality timeline and in timelines.pdf (T1 and FLAIR), and each review box outlined in INK2."""
     pytest.importorskip('matplotlib')
     from mri_dicom_pipeline.plots import style, timelines
-    from test_plots import drawn_cells
+    from test_plots import drawn_cells, timeline_boxes
     from test_summarize import text_artists
     found = text_artists(monkeypatch)
     saved, pdf = {}, style.save_pdf
@@ -1057,7 +1058,9 @@ def test_a_select_folder_that_listed_all_seven_draws_the_seven_modality_timeline
     legend = ['T1', 'FLAIR', 'T2', 'DWI', 'SWI', 'QSM', 'T1_POST', 'waiting for review', 'not converted yet']
     assert [t for t in page if t in legend] == legend
     (fig,) = saved['plots/timelines_modalities.pdf']
-    c, gray = style.CELL_COLORS, timelines.REVIEW
+    # the rows top to bottom, each in its modality's colour (0.16.1)
+    c = [style.MODALITY_COLORS[m] for m in ('T1', 'FLAIR', 'T2', 'DWI', 'SWI', 'QSM', 'T1_POST')]
+    gray = timelines.REVIEW
     assert drawn_cells(fig) == {
         (2, 0.0): [('filled', c[0]), ('hollow', c[1]), ('hollow', c[2]), ('filled', c[3]), ('review', gray),
                    ('filled', c[6])],
@@ -1065,6 +1068,15 @@ def test_a_select_folder_that_listed_all_seven_draws_the_seven_modality_timeline
         (1, 0.0): [('review', gray), ('filled', c[1])]}
     circles = [line for line in fig.axes[0].get_lines() if line.get_marker() == 'o']
     assert [list(line.get_xdata()) for line in circles] == [[2.0]]
+    # 0.16.1: timelines.pdf's default cells, T1 and FLAIR, in their modalities' colours, as in the seven-modality
+    # timeline; each review box with its INK2 outline, in plots/ and in data/'s copy.
+    blue, green = style.MODALITY_COLORS['T1'], style.MODALITY_COLORS['FLAIR']
+    for sub in ('plots', 'data'):
+        (main,) = saved[f'{sub}/timelines.pdf']
+        assert drawn_cells(main) == {(2, 0.0): [('filled', blue), ('hollow', green)],
+                                     (2, 1.0): [('filled', blue), ('filled', green)],
+                                     (1, 0.0): [('review', gray), ('filled', green)]}, sub
+        assert {(face, edge) for *_, face, edge in timeline_boxes(main)['review']} == {(gray, style.INK2)}, sub
     copy = [t for name, texts in found if name == 'data/timelines_modalities.pdf page 1' for t, _ in texts]
     assert [t for t in copy if t in ('S1', 'S2')] == ['S1', 'S2']
     assert '\n3D T1 + FLAIR + T1_POST at one visit, 1 of 2 subjects (50%), 1 visit\n' in out

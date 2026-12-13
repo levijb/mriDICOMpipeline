@@ -1436,7 +1436,7 @@ def test_the_seven_modality_timeline_on_the_master_data(shared_study, monkeypatc
     assert 'Lanes are labelled by subject ID; plots/timelines_modalities.pdf is the shareable copy, with row ' \
            'numbers' in copy
     (fig,), (reference,) = saved['plots/timelines_modalities.pdf'], saved['plots/timelines.pdf']
-    c = style.CELL_COLORS
+    c = [style.MODALITY_COLORS[m] for m in tables.MODALITY_CELLS]  # the rows top to bottom (0.16.1: by modality)
     assert drawn_cells(fig) == {(2, 0.0): [('filled', c[0]), ('filled', c[1])],
                                 (2, 1.1): [('filled', c[0]), ('hollow', c[1]), ('filled', c[6])],
                                 (2, 3.2): [('hollow', c[0])], (1, 0.0): [('filled', c[0]), ('filled', c[3])]}

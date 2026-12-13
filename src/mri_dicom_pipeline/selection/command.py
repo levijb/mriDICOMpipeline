@@ -52,7 +52,8 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # visit is republished once. 0.15.0 changes only summarize (a scan set with T1_POST, T1_POST among its default
 # modalities, a timeline of seven modalities), and keeps it. 0.16.0 changes only summarize (the plots of what holds
 # data back and of select's outcomes, read from what summarize already reads); prepare's texts are unchanged (two of
-# them moved into functions, byte for byte), and it keeps it.
+# them moved into functions, byte for byte), and it keeps it. 0.16.1 changes only how summarize's timelines are drawn
+# (a colour per modality, the review box's outline, the problem and measure timelines' fixes), and keeps it.
 SELECTION_RELEASE = "0.14.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [

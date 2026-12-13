@@ -707,6 +707,22 @@ published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
 
+## Upgrading to 0.16.1
+
+0.16.1 changes only how `summarize` draws its timelines. Install it and run
+the usual commands:
+
+* `select` and `prepare` are unchanged, and nothing is republished: each
+  visit's `selection.json` still names `selector_version` `0.14.0+rules6`.
+* `summarize`'s timelines colour each box by its modality, the same in
+  every timeline: FLAIR is now green (it was orange), and in a scan set's
+  timeline the third row takes its modality's colour (T2 stays aqua). A
+  box waiting for review on a `select` folder has a dark gray outline.
+* The problem timeline draws a visit's marks side by side, and a new
+  session whose `prepare` failed once, as another problem. The measure
+  timeline keeps every group's name on the page.
+* summary.txt, `tables/` and the `data/` CSV files are unchanged.
+
 ## Upgrading to 0.16.0
 
 0.16.0 changes only `summarize`. Install it and run the usual commands:
