@@ -1046,26 +1046,36 @@ numbers in `tables/`:
     (white, outlined in the modality's colour) when every acquisition of the
     modality is 2D, and no box for none;
   * on a `select` folder, filled for a chosen or kept scan, hollow for a
-    chosen 2D scan, gray when it waits for review, and no box when it is
+    chosen 2D scan, gray with a dark gray outline when it waits for review
+    (since 0.16.1: the outline tells it from a filled box, and its gray
+    from a hollow one, without relying on the gray), and no box when it is
     missing or has no eligible scan; a circle marks a visit not converted
     yet.
 
+  Each modality has one colour, the same in every timeline (since 0.16.1;
+  before, a box took its row's colour): T1 blue, FLAIR green, T2 aqua, DWI
+  yellow, SWI magenta, QSM violet and T1_POST red. A modality outside these
+  seven, named in `--modalities`, is orange, and a second one takes the
+  first of the seven colours that no other box of its timeline uses. The
+  colours of the scan sets in the other plots are not these: a scan set is
+  not a modality.
+
   The legend shows each modality's own symbols, top to bottom, for example
   `T1` filled `3D`, hollow `2D only`, and `DWI` filled `acquired`; on a
-  `select` folder `selected` and `selected, 2D`, then the gray box `waiting
-  for review` and the circle `not converted yet`. Each lane is labelled
-  `row N`, its row in `data/subjects.csv`, never the ID, and ends with its
-  visits and follow-up, or with criteria its result. The last page, or the
-  only one, is only as tall as its lanes need. The same pages are drawn into
-  `data/` with each lane labelled by its subject ID (below).
+  `select` folder `selected` and `selected, 2D`, then the outlined gray box
+  `waiting for review` and the circle `not converted yet`. Each lane is
+  labelled `row N`, its row in `data/subjects.csv`, never the ID, and ends
+  with its visits and follow-up, or with criteria its result. The last page,
+  or the only one, is only as tall as its lanes need. The same pages are
+  drawn into `data/` with each lane labelled by its subject ID (below).
 * `timelines_modalities.pdf`, with page 1 also as
   `timelines_modalities_p1.png`: the subject timelines with seven modalities,
   so that every visit's modalities show at once. Its boxes, top to bottom,
   are T1, FLAIR, T2, DWI, SWI, QSM and T1_POST, whatever `--modalities`
-  lists, each drawn as in `timelines.pdf`, every box the size of
-  `timelines.pdf`'s. One lane per subject in scope, in `subjects.csv` order,
-  18 lanes a page, with no chain line and no group, with criteria or
-  without; each lane ends with its visits and follow-up
+  lists, each drawn as in `timelines.pdf`, in its modality's colour, every
+  box the size of `timelines.pdf`'s. One lane per subject in scope, in
+  `subjects.csv` order, 18 lanes a page, with no chain line and no group,
+  with criteria or without; each lane ends with its visits and follow-up
   (`12 visits · 9.4 y`), and x is on the same axis as `timelines.pdf`. On a
   `select` folder it is drawn only when `select` listed all seven, and
   otherwise skipped, named in the `Plots:` line as
@@ -1078,24 +1088,30 @@ numbers in `tables/`:
   per problem visit: a held ZIP (orange triangle), a damaged ZIP (violet X),
   not converted (the circle of a `select` folder's "not converted yet"), or
   another problem (aqua diamond), so a problem on a described visit's date
-  leaves both visible. First come the subjects of `subjects.csv`, in its
-  order (`row N`), then the subjects with no described visit, by ID, labelled
-  `other N` here and by their ID in `data/`. Each lane ends with its counts,
-  for example `4 described · 2 held · 1 not converted`; x is years since the
-  subject's first described or problem visit. The subtitle counts the
-  problems that have no subject or date and are not drawn, and with criteria
-  how many more subjects could qualify (below). Skipped as `no visit has a
-  problem`.
+  leaves both visible. Since 0.16.1 the marks of one visit sit side by side
+  under it, in that order, on the row of a single mark. A new session whose
+  `prepare` failed for a reason other than a hold (no free space, an
+  unreadable object) is drawn once, as another problem: its ZIP's open
+  `prepare` issue is the same visit, so it gets no held mark too, though
+  `pipeline_status` and the `held, why` line still count the ZIP. First come
+  the subjects of `subjects.csv`, in its order (`row N`), then the subjects
+  with no described visit, by ID, labelled `other N` here and by their ID in
+  `data/`. Each lane ends with its counts, for example
+  `4 described · 2 held · 1 not converted`; x is years since the subject's
+  first described or problem visit. The subtitle counts the problems that
+  have no subject or date and are not drawn, and with criteria how many more
+  subjects could qualify (below). Skipped as `no visit has a problem`.
 * `timelines_<key>.pdf`, with page 1 also as `timelines_<key>_p1.png`, one
   per scan set (`t1`, `t1_flair`, `t1_flair_t2`, `t1_flair_swi`,
   `t1_flair_dwi`, `t1_flair_qsm` and `t1_flair_t1post`): the timelines of the subjects with at
   least one visit with the set only, in `subjects.csv` order, each visit of
   theirs with the set's modalities as boxes (T1; T1, FLAIR; T1, FLAIR, T2;
-  ...), so a visit with none of them shows no box. x is years since the
-  subject's first visit, on the same axis as `timelines.pdf`. There is no
-  chain line and no group, with criteria or without; each lane ends with
-  its visits with the set and the years from the first to the last
-  (`3 visits with the set · 4.2 y`), as `scan_sets` counts them. A set's
+  ...), each in its modality's colour, so SWI is magenta here as in
+  `timelines_modalities.pdf`; a visit with none of them shows no box. x is
+  years since the subject's first visit, on the same axis as
+  `timelines.pdf`. There is no chain line and no group, with criteria or
+  without; each lane ends with its visits with the set and the years from
+  the first to the last (`3 visits with the set · 4.2 y`), as `scan_sets` counts them. A set's
   timeline is skipped, and named in the `Plots:` line, when no subject has a
   visit with it, or on a `select` folder when `select` did not list one of
   its modalities. Each is drawn into `data/` too, labelled by subject ID.
@@ -1587,7 +1603,11 @@ a test or no subject has two visits with a set.
     `3D T1 + FLAIR`, so with it given the groups are `3D T1 + FLAIR`,
     `3D T1` and no set; a row's label names the other sets the subject also
     qualifies with (`+T2 +SWI`; up to five, `+T2 +SWI +DWI +QSM +T1_POST`,
-    for which the rows narrow so the label fits).
+    for which the rows narrow so the label fits). With neither `3D T1` nor
+    `3D T1 + FLAIR` in `--measure-sets`, a group is named after a set that
+    adds a modality (`3D T1 + FLAIR + T1_POST, 37 subjects`); when that name
+    would run off the page, the groups' brackets and names move left, the
+    rows narrowing with them, so it ends inside the page (since 0.16.1).
   * **Marks:** each visit is a circle in the colour of the first set, in the
     group order, that it has, or a hollow grey circle when it has a T1 or a
     FLAIR but no given set; a visit with neither is not drawn. The legend
