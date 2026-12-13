@@ -157,23 +157,42 @@ def _identifiers(selected, project):
     return needles
 
 
+def _searchable(path):
+    """A file's bytes, but a PNG's compressed pixels (IDAT), where a short ID can occur by chance; the figures' text is
+    checked before they are saved."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if not path.lower().endswith(".png"):
+        return data
+    kept, pos = [], 8
+    while pos < len(data):
+        length = int.from_bytes(data[pos:pos + 4], "big")
+        if data[pos + 4:pos + 8] != b"IDAT":
+            kept.append(data[pos + 4:pos + 8 + length])
+        pos += 12 + length
+    return b"".join(kept)
+
+
 def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     """summarize, on the master data and (0.12.0) on a select folder with criteria, run again in this process with
-    every root option absolute: the text of every artist of every figure saved outside data/, collected before it is
-    saved (titles, tick labels, legends, annotations), and every table, summary.txt, criteria.json and the console
-    text hold no subject ID, no visit date and no path. The IDs and dates are in data/ (0.10.1) only, which holds no
-    path of the project either; since 0.12.1 data/ also holds a copy of the subject timelines labelled with the IDs."""
+    every root option absolute: the text of every artist of every figure saved but plots/'s timelines, collected
+    before it is saved (titles, tick labels, legends, annotations), every file of plots/deidentified/, and every
+    table, summary.txt, criteria.json and the console text hold no subject ID, no visit date and no path. The IDs and
+    dates are in data/ (0.10.1), which holds the CSV files only (0.17.0) and no path of the project, and in plots/'s
+    timelines, labelled with the subject IDs on calendar years (0.17.0; a copy in data/ from 0.12.1 to 0.16.1), which
+    show no path."""
     pytest.importorskip("matplotlib")
     from matplotlib.text import Text
     from mri_dicom_pipeline import runner
     from mri_dicom_pipeline.plots import style
     project, selected, _bids_root, steps = sentinel_run
-    texts, data_texts = [], []
+    texts, id_texts = [], []
     png, pdf = style.save_png, style.save_pdf
 
     def collect(fig, path):
         fig.canvas.draw()
-        found = data_texts if os.path.basename(os.path.dirname(str(path))) == "data" else texts
+        where, name = os.path.basename(os.path.dirname(str(path))), os.path.basename(str(path))
+        found = id_texts if where == "plots" and name.startswith("timelines") else texts
         found.extend(t.get_text() for t in fig.findobj(Text))
 
     monkeypatch.setattr(style, "save_png", lambda fig, path: (collect(fig, path), png(fig, path)))
@@ -206,22 +225,29 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     for path in files:
         with open(path, encoding="utf-8") as f:
             corpus[os.path.relpath(path, os.path.dirname(project.root))] = f.read()
+    shared = [os.path.join(folder, "plots", "deidentified") for folder in [summary] + selected_folders]
+    for folder in shared:  # 0.17.0: the copy to share, every file of it
+        assert len(os.listdir(folder)) > 10, folder
+        for name in os.listdir(folder):
+            path = os.path.join(folder, name)
+            corpus[os.path.relpath(path, os.path.dirname(project.root))] = _searchable(path).decode("utf-8", "replace")
     needles = _identifiers(selected, project)
     hits = {name: sorted(n for n in needles if n in text) for name, text in corpus.items()}
     assert not {name: found for name, found in hits.items() if found}
-    # data/ holds the subject IDs and visit dates, as the guide says, and no path of the project: its CSV files, the
-    # copy of the subject timelines (0.12.1), of the seven-modality timeline (0.15.0) and of each scan set's timeline
-    # drawn (0.13.0), as criteria.json lists.
+    # data/ holds the subject IDs and visit dates, as the guide says, and no path of the project: its CSV files only
+    # (0.17.0), as criteria.json lists. plots/ holds the timelines labelled with the subject IDs (0.17.0; data/ from
+    # 0.12.1 to 0.16.1): the subject timelines, the seven-modality timeline (0.15.0) and each scan set's timeline
+    # drawn (0.13.0), and plots/deidentified/ the same names labelled "row N".
     listed = sorted(os.listdir(data))
     with open(os.path.join(summary, "criteria.json"), encoding="utf-8") as f:
         assert listed == sorted(name.split("/", 1)[1] for name in json.load(f)["data"]["files"])
-    assert [n for n in listed if n.endswith(".csv")] == ["pipeline_sessions.csv", "scans.csv", "subjects.csv",
-                                                         "visits.csv"]
-    figures = [n for n in listed if not n.endswith(".csv")]
+    assert listed == ["pipeline_sessions.csv", "scans.csv", "subjects.csv", "visits.csv"]
+    figures = [n for n in os.listdir(os.path.join(summary, "plots")) if n.startswith("timelines")]
     assert {"timelines.pdf", "timelines_p1.png", "timelines_modalities.pdf", "timelines_modalities_p1.png"} <= \
         set(figures)
-    assert all(re.fullmatch(r"timelines(_modalities|_t1(_flair(_t2|_swi|_dwi|_qsm|_t1post)?)?)?(\.pdf|_p1\.png)", n)
-               for n in figures)
+    assert all(re.fullmatch(r"timelines(_modalities|_problems|_t1(_flair(_t2|_swi|_dwi|_qsm|_t1post)?)?)?"
+                            r"(\.pdf|_p1\.png)", n) for n in figures)
+    assert set(figures) <= set(os.listdir(shared[0]))
     held = ""
     for name in sorted(os.listdir(data)):
         if name.endswith(".csv"):
@@ -231,9 +257,10 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
         rows = list(csv.DictReader(f))
     ids = {r["subject_id"] for r in rows} | {f"{r['session'][:4]}-{r['session'][4:6]}-{r['session'][6:]}" for r in rows}
     assert ids and not [n for n in ids if n not in held]
-    # The copies of the timelines in data/ (0.12.1), on both data sets, show the subject IDs and no path.
-    assert {r["subject_id"] for r in rows} <= set(data_texts)
-    assert not [n for n in needles if (os.sep in n or "/" in n) and any(n in t for t in data_texts)]
+    # The timelines labelled by subject ID (plots/'s since 0.17.0, data/'s from 0.12.1), on both data sets, show the
+    # subject IDs and no path.
+    assert {r["subject_id"] for r in rows} <= set(id_texts)
+    assert not [n for n in needles if (os.sep in n or "/" in n) and any(n in t for t in id_texts)]
     roots = {n for n in needles if os.sep in n or "/" in n}
     assert roots and not [n for n in roots if n in held]
 
@@ -241,9 +268,10 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
 def test_measure_values_ids_dates_and_file_name_stay_in_data(sentinel_run, monkeypatch, capsys):
     """summarize --measure (0.11.0) on the sentinel project. A file named with sentinel tokens, in a sentinel-named
     folder, has one row per visit of the project: the subject's ID, the day ten days later, and an R4SENT_ value of
-    its own. Outside data/, nothing holds a value, an ID, a date (either spelling), the file's
-    name or its path: the console, the text of every figure saved outside data/, summary.txt, criteria.json and
-    tables/. The measure timeline is in data/ only; data/ holds neither the file's name nor its path, and the
+    its own. Outside data/, nothing holds a value, the file's name or its path; nor an ID or a date (either spelling)
+    but plots/'s timelines: the console, the text of every other figure, summary.txt, criteria.json and tables/. The
+    measure timeline is in plots/ only (0.17.0; data/ until 0.16.1), beside the timelines labelled by subject ID,
+    never in plots/deidentified/, and shows no value; data/ holds neither the file's name nor its path, and the
     timeline's PDF has no creation date."""
     pytest.importorskip("matplotlib")
     from datetime import date, timedelta
@@ -271,7 +299,8 @@ def test_measure_values_ids_dates_and_file_name_stay_in_data(sentinel_run, monke
 
     def collect(fig, target):
         fig.canvas.draw()
-        saved.append((os.path.dirname(str(target)), [t.get_text() for t in fig.findobj(Text)]))
+        saved.append((os.path.dirname(str(target)), os.path.basename(str(target)),
+                      [t.get_text() for t in fig.findobj(Text)]))
 
     monkeypatch.setattr(style, "save_png", lambda fig, target: (collect(fig, target), png(fig, target)))
     monkeypatch.setattr(style, "save_pdf", lambda figures, target: ([collect(f, target) for f in figures],
@@ -283,17 +312,21 @@ def test_measure_values_ids_dates_and_file_name_stay_in_data(sentinel_run, monke
     captured = capsys.readouterr()
     summary = os.path.join(summaries, os.listdir(summaries)[0])
     data = os.path.join(summary, "data")
-    assert "measure_timeline.pdf" in os.listdir(data)
-    for sub in ("plots", "tables"):
-        # The subject timelines (0.12.0) are in plots/; the measure timeline, which shows dates, never is.
+    plots_ = os.path.join(summary, "plots")
+    assert "measure_timeline.pdf" in os.listdir(plots_)
+    for sub in ("data", "tables", os.path.join("plots", "deidentified")):
+        # 0.17.0: the measure timeline, which shows IDs and dates, is in plots/ only (in data/ until 0.16.1).
         assert not [n for n in os.listdir(os.path.join(summary, sub)) if n.startswith("measure_timeline")], sub
-    # A figure is saved into the folder while it is built (.building_<name>), so data/ is found by its name; the
-    # measure timeline and (0.12.1) the copy of the subject timelines are saved there, with the subject IDs.
-    assert {os.path.basename(os.path.normpath(where)) for where, _ in saved} == {"plots", "data"}
+    # A figure is saved into the folder while it is built (.building_<name>), so plots/ is found by its name; the
+    # measure timeline and (0.17.0) the subject timelines labelled with the IDs are saved there.
+    assert {os.path.basename(os.path.normpath(where)) for where, *_ in saved} == {"plots", "deidentified"}
+    private = [t for where, name, texts in saved if os.path.basename(os.path.normpath(where)) == "plots"
+               and name.startswith(("timelines", "measure_timeline")) for t in texts]
     corpus = {"console": captured.out + captured.err,
-              "figures": "\n".join(t for where, texts in saved if os.path.basename(os.path.normpath(where)) != "data"
-                                   for t in texts)}
-    assert len(corpus["figures"]) > 100
+              "figures": "\n".join(t for where, name, texts in saved
+                                   if os.path.basename(os.path.normpath(where)) != "plots"
+                                   or not name.startswith(("timelines", "measure_timeline")) for t in texts)}
+    assert len(corpus["figures"]) > 100 and private
     for dirpath, _dirs, names in os.walk(summary):
         for name in names:
             if dirpath != data and name.endswith((".csv", ".txt", ".json")):
@@ -304,13 +337,15 @@ def test_measure_values_ids_dates_and_file_name_stay_in_data(sentinel_run, monke
     needles = _identifiers(selected, project) | set(values) | tested | names
     hits = {name: sorted(n for n in needles if n in text) for name, text in corpus.items()}
     assert not {name: found for name, found in hits.items() if found}
+    assert not [n for n in set(values) | names if any(n in t for t in private)]  # no value or file in any figure
     held = {}
     for name in os.listdir(data):
         with open(os.path.join(data, name), "rb") as f:
             held[name] = f.read()
     assert not {name: [n for n in names if n.encode("utf-8") in raw] for name, raw in held.items()
                 if any(n.encode("utf-8") in raw for n in names)}
-    assert b"/CreationDate" not in held["measure_timeline.pdf"]
+    with open(os.path.join(plots_, "measure_timeline.pdf"), "rb") as f:
+        assert b"/CreationDate" not in f.read()
     assert [v for v in values if v.encode() in held["measure_tests.csv"]] == values  # the values are in data/
 
 

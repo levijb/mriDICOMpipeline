@@ -1,17 +1,21 @@
 """summarize's plots across visits (0.12.0; the cohort command's, 0.10.0): the subject timelines of every subject in
 scope, and with criteria the overview, the funnel, the sensitivity plot, the qualifying gaps and the plots of the
 chain visits. Lanes are subjects.csv row numbers and time is years since a subject's first visit in scope: no subject
-ID and no visit date reaches a plot or a table. Each lane also carries its subject ID ("subject", 0.12.1) for the copy
-of the timelines that summarize draws into data/ (plots.write_data_timelines); nothing that writes plots/ or tables/
-reads it.
+ID and no visit date reaches a table or plots/deidentified/. Each lane also carries its subject ID ("subject", 0.12.1)
+and, since 0.17.0, the day numbers of its visits, follow-up line and chains, for the timelines that plots.write draws
+into plots/, labelled by subject ID on calendar years; nothing that writes tables/ or plots/deidentified/ reads them.
+Until 0.16.1 that copy was in data/ (plots.write_data_timelines), on plots/'s x.
 
 A timeline cell (0.13.0), on the master data: filled when the visit has a 3D acquisition of the modality (any
-acquisition or volume for a modality that is never 3D, such as DWI or ADC), hollow when every one is 2D, none (no box)
-when it has none. On a select folder: filled for a chosen or kept scan, hollow for a chosen 2D scan of a modality that
-can be 3D, review (a gray box) when it waits for review, none otherwise; a not-ready visit is a circle.
+acquisition or volume for a modality that is never 3D, such as DWI or ADC), hollow when it has acquisitions and none is
+recorded as 3D (2D, or no MRAcquisitionType in the header: 0.17.0, the scan sets' rule, tables.has_3d_t1; until 0.16.1
+an acquisition with no type drew as 3D), none (no box) when it has none. On a select folder: filled for a chosen or
+kept scan, hollow for a chosen 2D scan of a modality that can be 3D, review (a gray box) when it waits for review, none
+otherwise; a not-ready visit is a circle.
 
 Since 0.13.0 there is also a timeline per scan set (set_lanes): only the subjects with at least one visit with the
-set, every visit of theirs with the set's modalities as cells, and no chains or groups. Since 0.15.0 also the
+set, each visit of theirs with the set (0.17.0; every visit of theirs until 0.16.1) with the set's modalities as
+cells, and no chains or groups. Since 0.15.0 also the
 seven-modality timeline: every subject in scope, as timelines.pdf without criteria, each visit with the seven cells of
 plots.tables.MODALITY_CELLS, whatever --modalities lists; on a select folder only when select listed all seven.
 Since 0.16.0, on the master data only, the problem timeline (summarize.health.problem_lanes) right after it.
@@ -30,12 +34,13 @@ THREE_D = frozenset(rules.THREE_D_ROLES)
 
 
 def cell(v, m, kind):
-    """A visit's cell for modality m: filled, hollow, review or none."""
+    """A visit's cell for modality m: filled, hollow, review or none. On the master data a modality that can be 3D is
+    filled only when an acquisition is recorded as 3D (0.17.0), as the scan sets count a 3D T1."""
     if kind == "master":
         units = v["modalities"].get(m)
         if not units:
             return "none"
-        return "hollow" if m in THREE_D and all(u["acq"] == "2D" for u in units) else "filled"
+        return "filled" if m not in THREE_D or any(u["acq"] == "3D" for u in units) else "hollow"
     if v["status"] == "excluded":
         return "none"
     outcome = v["outcomes"].get(m)
@@ -45,33 +50,39 @@ def cell(v, m, kind):
     return "review" if outcome == "review_required" else "none"
 
 
-def _drawn(visits, plotted, kind):
-    """A lane's visits: x in years since its first visit in scope, whether it waits for conversion, and its cells."""
-    start = visits[0]["day"]
-    return [{"x": tables.years(v["day"] - start), "not_ready": v["status"] == "not_ready",
+def _drawn(visits, plotted, kind, start):
+    """A lane's visits: x in years since start (its first visit in scope), its day number (0.17.0, for the calendar
+    axis of plots/'s copy), whether it waits for conversion, and its cells."""
+    return [{"x": tables.years(v["day"] - start), "day": v["day"], "not_ready": v["status"] == "not_ready",
              "cells": [cell(v, m, kind) for m in plotted]} for v in visits]
 
 
 def set_lanes(scope, key, plotted, kind):
     """A scan set's timeline lanes (0.13.0): one per subject in scope with at least one visit with the set
-    (tables.visit_sets, as the scan_sets plot counts them), in subjects.csv order, each of its visits drawn with the
-    set's modalities; set_visits and set_span (years, first to last visit with the set) give the lane's label."""
+    (tables.visit_sets, as the scan_sets plot counts them), in subjects.csv order, each of its visits with the set
+    drawn with the set's modalities (0.17.0: until 0.16.1 every visit of the subject's), so the visits drawn are the
+    label's set_visits; set_span (years, first to last visit with the set) gives the rest of the label. x is still
+    years since the subject's first visit in scope, so a lane may start after 0, and the follow-up line runs from the
+    first visit drawn to the last (follow_from to follow, and follow_days)."""
     found = []
     for row, s in enumerate(scope, 1):
-        visits = s["visits"]
-        days = [v["day"] for v in visits if key in tables.visit_sets(v)]
-        if not days:
+        start = s["visits"][0]["day"]
+        visits = [v for v in s["visits"] if key in tables.visit_sets(v)]
+        if not visits:
             continue
-        found.append({"row": row, "subject": s["subject_id"], "group": "",
-                      "follow": tables.years(visits[-1]["day"] - visits[0]["day"]), "chain": None, "after": None,
-                      "visits": _drawn(visits, plotted, kind), "set_visits": len(days),
-                      "set_span": tables.years(days[-1] - days[0])})
+        first, last = visits[0]["day"], visits[-1]["day"]
+        found.append({"row": row, "subject": s["subject_id"], "group": "", "follow_from": tables.years(first - start),
+                      "follow": tables.years(last - start), "follow_days": (first, last), "chain": None,
+                      "after": None, "chain_days": None, "after_days": None,
+                      "visits": _drawn(visits, plotted, kind, start), "set_visits": len(visits),
+                      "set_span": tables.years(last - first)})
     return found
 
 
 def lanes(scope, plotted, kind, criteria_on):
     """One lane per subject in scope, in subjects.csv order: row is the subject's subjects.csv row, from 1; subject
-    its ID, for data/timelines.pdf only."""
+    its ID, and (0.17.0) follow_days, chain_days and after_days the day numbers of its lines, for plots/'s copy
+    only."""
     found = []
     for row, s in enumerate(scope, 1):
         visits = s["visits"]
@@ -80,18 +91,23 @@ def lanes(scope, plotted, kind, criteria_on):
         def x(day):
             return tables.years(day - start)
 
-        def span(key):
-            days = [v["day"] for v in visits if v["criteria"][key]]
-            return (x(days[0]), x(days[-1])) if days else None
+        def days(key):
+            found_ = [v["day"] for v in visits if v["criteria"][key]]
+            return (found_[0], found_[-1]) if found_ else None
+
+        def span(ends):
+            return (x(ends[0]), x(ends[1])) if ends else None
 
         if criteria_on:
             group = "qualifies" if s["qualifies"] else "after review" if s["qualifies_after_review"] \
                 else tables.REASON_GROUP[s["reason"]]
-            chain, after = span("in_chain"), span("in_chain_after_review") if kind == "derivative" else None
+            chain_days, after_days = days("in_chain"), days("in_chain_after_review") if kind == "derivative" else None
         else:
-            group, chain, after = "", None, None
+            group, chain_days, after_days = "", None, None
         found.append({"row": row, "subject": s["subject_id"], "group": group, "follow": x(visits[-1]["day"]),
-                      "chain": chain, "after": after, "visits": _drawn(visits, plotted, kind)})
+                      "chain": span(chain_days), "after": span(after_days), "follow_days": (start, visits[-1]["day"]),
+                      "chain_days": chain_days, "after_days": after_days,
+                      "visits": _drawn(visits, plotted, kind, start)})
     return found
 
 

@@ -861,8 +861,10 @@ def test_selector_version_does_not_follow_the_package_version():
     it is 0.14.0+rules6, and every visit is republished once. 0.15.0 changes only summarize (a scan set with T1_POST,
     T1_POST among its default modalities, a timeline of seven modalities) and keeps 0.14.0+rules6, and so does 0.16.0,
     which changes only summarize (the plots of what holds data back and of select's outcomes); prepare's texts are
-    unchanged. 0.16.1 changes only how summarize's timelines are drawn (a colour per modality) and keeps it too."""
-    assert __version__ == '0.16.1'
+    unchanged. 0.16.1 changes only how summarize's timelines are drawn (a colour per modality) and keeps it too, and
+    so does 0.17.0, which changes only summarize's folder layout and plots (plots/ with the subject IDs and
+    plots/deidentified/ to share)."""
+    assert __version__ == '0.17.0'
     assert selection.SELECTION_RELEASE == '0.14.0'
     assert selection.SELECTOR_VERSION == '0.14.0+rules6'
 

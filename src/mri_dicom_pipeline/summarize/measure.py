@@ -9,9 +9,11 @@ computed from it.
 What the match gives (match):
 - counts only, for the summary block, criteria.json and the tables of the measure_pairs and measure_spans plots
   (plots.tables): no subject ID, no date, no value, no file name or path;
-- data/measure_tests.csv, data/measure_subjects.csv and the measure timeline in data/ (write_data), which hold
-  subject IDs, dates and values, as summarize's other data/ files hold IDs and dates. A row of the file whose subject
-  matches no described subject keeps only its row number and outcome there: the summary is not about that person.
+- data/measure_tests.csv and data/measure_subjects.csv (write_data), which hold subject IDs, dates and values, as
+  summarize's other data/ files hold IDs and dates. A row of the file whose subject matches no described subject
+  keeps only its row number and outcome there: the summary is not about that person;
+- the measure timeline (timeline_plot), with subject IDs and dates and no value: since 0.17.0 in plots/, beside the
+  timelines labelled by subject ID, and never in plots/deidentified/; until 0.16.1 in data/.
 
 The rule, for one scan set and a window of W days (a gap is the test's day minus the visit's):
 - a test is near a visit when |gap| <= W (side either), -W <= gap <= 0 (before) or 0 <= gap <= W (after);
@@ -38,8 +40,8 @@ from pathlib import Path
 import re
 
 from .. import fsutil, reports
-from ..describe import MODALITY_ORDER, SPAN_LABELS, join_words, number, span_bin
-from ..plots.tables import MEASURE_SET_NAMES, MEASURE_SETS, YEAR_DAYS, measure_visit_sets
+from ..describe import MODALITY_ORDER, SPAN_STEPS, join_words, number, span_steps
+from ..plots.tables import MEASURE_SET_NAMES, MEASURE_SETS, YEAR_DAYS, Plot, measure_visit_sets
 from ..review.apply import cell_number, decode, delimiter
 from ..selection.command import fmt
 
@@ -52,7 +54,9 @@ OPTIONS = ("column", "subject_column", "date_column", "date_order", "name", "win
 MOST = 4  # windows, and minimum spans: every panel stays readable
 NAME_MOST = 40
 OUTCOMES = ("blank_value", "no_subject_id", "unreadable_date", "duplicate")
-SPAN_FLAGS = dict(zip(SPAN_LABELS, ("under_1y", "1_2y", "2_5y", "5y_plus")))
+# The span steps' flags (0.17.0), measure_subjects.csv's <set>_span_<flag> columns: "at least", as describe.SPAN_STEPS.
+# Until 0.16.1 the bins' (SPAN_FLAGS): under_1y, 1_2y, 2_5y and 5y_plus, which meant what it means now.
+SPAN_STEP_FLAGS = dict(zip(SPAN_STEPS, ("any", "1y_plus", "2y_plus", "5y_plus")))
 VISIT_STEPS = (1, 2, 3, 4, 5)  # the funnel's bars after all subjects: 1+ to 5+ visits with the set (0.13.0)
 FILES =("measure_tests.csv", "measure_subjects.csv")
 UNICODE_TEXT = "the --measure file is not text saved as UTF-8 or Windows-1252 (Excel's \"Unicode Text\" is UTF-16): " \
@@ -379,8 +383,9 @@ def flags(record, s):
         for w in s["sensitivity"]:
             out[f"{key}_w{w}"] = picks[w] is not None
         main = picks[s["main"]]
-        for label, flag in SPAN_FLAGS.items():
-            out[f"{key}_span_{flag}"] = main is not None and span_bin(main["span"]) == label
+        reached = span_steps(main["span"]) if main is not None else []
+        for step, flag in SPAN_STEP_FLAGS.items():
+            out[f"{key}_span_{flag}"] = step in reached
         for years, bound in zip(s["min_years"], s["min_days"]):
             out[f"{key}_ge{number(years)}y"] = pair_step(days, bound)
             for w in s["widest"]:
@@ -487,7 +492,7 @@ def counts(result):
         sets.append({"key": key, "name": MEASURE_SET_NAMES[key], "subjects": len(records),
                      **{f"visits_{n}plus": sums[f"{key}_visits_{n}plus"] for n in VISIT_STEPS},
                      "windows": {w: sums[f"{key}_w{w}"] for w in s["sensitivity"]},
-                     "spans": {label: sums[f"{key}_span_{flag}"] for label, flag in SPAN_FLAGS.items()},
+                     "spans": {step: sums[f"{key}_span_{flag}"] for step, flag in SPAN_STEP_FLAGS.items()},
                      "min_spans": [{"years": y, "days": d, "pair": sums[f"{key}_ge{number(y)}y"],
                                     "windows": {w: sums[f"{key}_ge{number(y)}y_w{w}"] for w in s["widest"]}}
                                    for y, d in zip(s["min_years"], s["min_days"])]})
@@ -603,7 +608,8 @@ def timeline(result):
     """The measure timeline's lanes, in row order: visits (day, icon: the first set in group_order the visit has,
     'other' for a T1 or FLAIR with no given set, or None, not drawn), tests (day, paired), the pair at the main window
     of the subject's group set (earlier day, later day), and the modalities its other qualifying sets add (extras).
-    Days and (0.12.1) each row's subject ID, its label, so it is drawn only into data/."""
+    Days and (0.12.1) each row's subject ID, its label, so it is drawn only beside the other figures with IDs: into
+    data/ until 0.16.1, into plots/ since 0.17.0 (timeline_plot), never into plots/deidentified/."""
     s = result["settings"]
     order = group_order(s["sets"])
     lanes = []
@@ -623,14 +629,17 @@ def timeline(result):
             "side": s["side"]}
 
 
-def write_data(folder, result, draw):
-    """data/'s measure files: the two CSVs, and with draw the measure timeline (a PNG per page and one PDF).
-    Returns the timeline's pages (0 when not drawn)."""
+def timeline_plot(result, m):
+    """The measure timeline as one of summarize's plots (0.17.0): plots.write draws it into plots/ beside the
+    timelines labelled by subject ID (measure_timeline.write: a PNG per page and one PDF), and never into
+    plots/deidentified/; --no-data leaves it out with them. Its data are timeline's lanes; no table. Skipped with
+    timeline_skip's reason. Until 0.16.1 write_data drew it into data/."""
+    return Plot("measure_timeline", "measure_timeline", "measure timeline", f"{result['settings']['name']}: MRI "
+                "visits and tests", "", None, [], timeline_skip(m), timeline(result))
+
+
+def write_data(folder, result):
+    """data/'s measure files: the two CSVs (0.17.0: the measure timeline is drawn into plots/, timeline_plot)."""
     s = result["settings"]
     reports.write_csv(folder / FILES[0], test_rows(result), test_fields(s))
     reports.write_csv(folder / FILES[1], subject_rows(result), subject_fields(s))
-    if not draw:
-        return 0
-    from ..plots import measure_timeline, style
-    with style.context():
-        return measure_timeline.write(timeline(result), folder)

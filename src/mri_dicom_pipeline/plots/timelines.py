@@ -1,25 +1,36 @@
 """The subject timelines (0.10.0 in cohort; summarize's since 0.12.0): one lane per subject, 30 lanes per page, in one
-multi-page PDF, with page 1 also as a PNG. In plots/ a lane is labelled "row N", the subject's row in
-data/subjects.csv, never its ID; x is years since the subject's first visit in scope. Called inside style.context().
+multi-page PDF, with page 1 also as a PNG. Called inside style.context(). Each timeline is drawn twice (0.17.0):
 
-Since 0.12.1 summarize draws the same pages into data/ too (ids=True): each lane is labelled with its subject ID, the
-left margin grows to fit the widest ID, the same on every page, and the note names the plots/ PDF as the copy to
-share. data/ holds the IDs already; plots/ never does.
+- into plots/deidentified/, the copy to share (ids=False): a lane is labelled "row N", the subject's row in
+  data/subjects.csv, never its ID, and x is years since the subject's first visit in scope. Until 0.16.1 this was
+  plots/'s copy;
+- into plots/, for the team (ids=True): each lane is labelled with its subject ID, the left margin grows to fit the
+  widest ID, the same on every page, x is the visit's date in calendar years (measure_timeline.year_x: 1 January 2016
+  is 2016.0), and the note names plots/deidentified/'s PDF as the copy to share. Every timeline of a run shares one
+  calendar axis (year_range), from 1 January of the earliest year of any visit drawn to 1 January after the latest,
+  labelled every year up to 18 years and every second year past them (measure_timeline.year_ticks). The lanes carry
+  the day numbers it needs (visits' "day", "follow_days", "chain_days", "after_days"). The right labels, lane order,
+  cells, colours, legends, page breaks and boxes' size are those of the copy to share: CELL_WIDTH and the label places
+  (X_FROM, X_TO, LABEL_X, RIGHT_X) are shares of the axis range, as they are of x_max there. From 0.12.1 to 0.16.1
+  this copy was in data/, on plots/'s x.
 
 Since 0.13.0 there is a timeline per scan set too (plot.data["set"]; plots.tables.set_timelines): timelines_<key>.pdf,
 whose lanes are only the subjects with at least one visit with the set, whose cells are the set's modalities, with
 no chain lines and no groups, and whose lane labels at the right give the visits with the set and the span from the
-first to the last. Its x axis is timelines.pdf's, so the timelines compare.
+first to the last. Its x axis is timelines.pdf's, so the timelines compare. Since 0.17.0 a lane draws only its visits
+with the set, its follow-up line from the first of them to the last; in the copy to share a lane may then start
+after 0.
 
 The cells (0.13.0). Every box has the same outer size on the page: a filled box has no edge, and a hollow box is
 drawn inside the same outline, its line included (HOLLOW_PT). On the master data a box is filled in the modality's
-colour for a 3D acquisition (any acquisition, for a modality that is never 3D) and hollow (white, with an outline in
-the modality's colour) when every acquisition is 2D; a modality with none gets no box. On a select folder: filled
-for a chosen or kept scan, hollow for a chosen 2D scan, gray for one waiting for review, no box when missing or not
-eligible, and a circle for a visit not converted yet. Since 0.16.1 the gray box has an INK2 outline (REVIEW_EDGE),
-drawn inside as the hollow box's is, so it never depends on its gray alone. The legend shows, for each modality top
-to bottom, its name and its own symbols (cell_keys). The lines (chain, chain after review, follow-up) come with
-criteria only, and the chain after review on a select folder only.
+colour for an acquisition recorded as 3D (any acquisition, for a modality that is never 3D) and hollow (white, with
+an outline in the modality's colour, the legend's "not 3D") when none is: 2D, or no type in the header (0.17.0; until
+0.16.1 an acquisition with no type drew filled, and the legend said "2D only"); a modality with none gets no box. On a
+select folder: filled for a chosen or kept scan, hollow for a chosen 2D scan, gray for one waiting for review, no box
+when missing or not eligible, and a circle for a visit not converted yet. Since 0.16.1 the gray box has an INK2
+outline (REVIEW_EDGE), drawn inside as the hollow box's is, so it never depends on its gray alone. The legend shows,
+for each modality top to bottom, its name and its own symbols (cell_keys). The lines (chain, chain after review,
+follow-up) come with criteria only, and the chain after review on a select folder only.
 
 The colours (0.16.1): a cell takes its modality's colour (style.cell_colors, style.MODALITY_COLORS), the same in
 every timeline: T1 blue, FLAIR green, T2 aqua, DWI yellow, SWI magenta, QSM violet, T1_POST red, and a modality
@@ -38,15 +49,18 @@ width, height and gap in inches it takes, as a full page of timelines.pdf draws 
 
 Since 0.16.0 there is also the problem timeline (plots.tables.problem_timeline), on the master data:
 timelines_problems.pdf, a lane per subject with a problem visit (summarize.health.problem_lanes), first the subjects
-of subjects.csv ("row N"), then those with no described visit ("other N", their IDs in data/'s copy). Each visit has
+of subjects.csv ("row N"), then those with no described visit ("other N", their IDs in plots/'s copy). Each visit has
 a plain box in a neutral gray when it is described, and below it a mark per problem kind (style.PROBLEM_MARKS), so a
 problem on a described visit's date leaves both visible. Its boxes take timelines.pdf's size (boxes_like), 30 lanes a
-page; its x is years since the subject's first described or problem visit, with its own x_max. data["problems"] marks
+page; in the copy to share its x is years since the subject's first described or problem visit, with its own x_max,
+and in plots/'s the run's calendar axis (0.17.0). data["problems"] marks
 it; every other timeline draws as before. Since 0.16.1 the marks of one visit sit side by side on the row of a single
 mark, centred on the visit's x (_problem_marks).
 """
 
 from __future__ import annotations
+
+from datetime import date
 
 from . import style
 from .style import AXIS, INK, INK2, OTHER, SURFACE
@@ -60,11 +74,12 @@ BOTTOM_IN = 0.77  # under the lanes: the x axis and its label
 NOTE_IN = 0.22  # the note's baseline, above the bottom of the page
 CELL_HEIGHT = 0.17  # of a lane
 CELL_GAP = 0.02
-CELL_WIDTH = 0.013  # of the x range
-LEFT, RIGHT = 0.085, 0.84  # the axes' edges, figure fractions: LEFT holds "row N"; data/'s copy may need more, and
-# RIGHT is less when the lanes' right labels need it (a scan set's)
-X_FROM, X_TO, LABEL_X = -0.03, 1.02, -0.04  # the x limits and each lane label's right end, as shares of x_max
-RIGHT_X = 1.04  # each lane's right label's left end, as a share of x_max
+CELL_WIDTH = 0.013  # of the x range: x_max, or the calendar axis's years (0.17.0)
+LEFT, RIGHT = 0.085, 0.84  # the axes' edges, figure fractions: LEFT holds "row N"; plots/'s copy, with the subject
+# IDs, may need more, and RIGHT is less when the lanes' right labels need it (a scan set's)
+X_FROM, X_TO, LABEL_X = -0.03, 1.02, -0.04  # the x limits and each lane label's right end, as shares of the x range
+RIGHT_X = 1.04  # each lane's right label's left end, as a share of the x range
+STUB = 0.004  # the shortest follow-up line, as a share of the x range: a lane of one visit
 LABEL_PAD = 0.012  # the widest lane label's room from the page's left edge: the title's; and the right label's
 # A select folder's box for a scan waiting for review (0.13.0). The brief named the light gray that "none" used
 # (style.MISSING, #f1f1f1); at a cell's size it can't be told from the page, so it is style.OTHER's mid gray.
@@ -72,7 +87,8 @@ REVIEW = OTHER
 HOLLOW_PT = 1.0  # a hollow box's outline, drawn inside the box's outer size; the review box's too (0.16.1)
 REVIEW_EDGE = INK2  # the review box's outline (0.16.1): under CVD its gray comes close to T2's aqua and SWI's magenta
 KEY_IN = 0.11  # a legend key's side
-CELL_WORDS = {"master": {"filled": "3D", "hollow": "2D only", "never_3d": "acquired"},
+# 0.17.0: the master data's hollow box is "not 3D" (2D, or no type in the header), no longer "2D only".
+CELL_WORDS = {"master": {"filled": "3D", "hollow": "not 3D", "never_3d": "acquired"},
               "derivative": {"filled": "selected", "hollow": "selected, 2D", "never_3d": "selected"}}
 EXTRA_KEYS = (("review", REVIEW, "waiting for review"), ("circle", INK2, "not converted yet"))
 # The problem timeline's legend (0.16.0): the described visit's box, then each kind's mark; not converted is the
@@ -96,8 +112,10 @@ FILES = ("timelines.pdf", "timelines_p1.png")  # the subject timelines' files
 
 
 def note(plot, ids):
+    """The page's note, at its foot: in plots/ (ids, 0.17.0) it names plots/deidentified/'s PDF as the copy to share;
+    in plots/deidentified/ it says what "row N" (and "other N") is."""
     if ids:
-        return f"Lanes are labelled by subject ID; plots/{files(plot)[0]} is the shareable copy, with row numbers"
+        return f"Lanes are labelled by subject ID; plots/deidentified/{files(plot)[0]} is the copy to share"
     if plot.data.get("problems") and plot.data["problems"]["others"]:
         return "\"row N\" is the subject's row in subjects.csv; \"other N\" is a subject with no described visit"
     return "\"row N\" is the subject's row in subjects.csv"
@@ -113,8 +131,8 @@ def page_count(plot):
 
 
 def lane_label(lane, ids):
-    """A lane's label: its subject ID in data/'s copy, else "row N"; a problem timeline's subject with no described
-    visit (0.16.0) is "other N"."""
+    """A lane's label: its subject ID in plots/'s copy (data/'s until 0.16.1), else "row N"; a problem timeline's
+    subject with no described visit (0.16.0) is "other N"."""
     if ids:
         return lane["subject"]
     return f"other {lane['other']}" if lane.get("other") else f"row {lane['row']}"
@@ -168,7 +186,7 @@ def box_inches(plot, ids):
     its x range, and CELL_HEIGHT and CELL_GAP of a full page's lane, the lane found from page 1's header and legends.
     The same with ids, whose left margin may be wider."""
     shared = fit(plot, ids)
-    above = style.header_height(_subtitle(plot, 0)) + shared["legend"] + GAP_IN
+    above = style.header_height(_subtitle(plot, 0, ids)) + shared["legend"] + GAP_IN
     lane = (PAGE_IN - above - BOTTOM_IN) / (per_page(plot) + 0.2)
     width = CELL_WIDTH / (X_TO - X_FROM) * (shared["right"] - shared["left"]) * style.WIDTH_IN
     return width, CELL_HEIGHT * lane, CELL_GAP * lane
@@ -301,8 +319,9 @@ def _who(data):
         p = data["problems"]
         who = f"the subjects with a problem visit: {p['listed']} in subjects.csv order"
         return who + (f", then {p['others']} with no described visit, by ID" if p["others"] else "")
-    if data.get("set"):
-        return f"the subjects with at least one visit with {data['set']} ({data['scans']}), in subjects.csv order"
+    if data.get("set"):  # 0.17.0: and only their visits with the set
+        return f"the subjects with at least one visit with {data['set']} ({data['scans']}), in subjects.csv order, " \
+               "and only their visits with the set"
     if not data.get("criteria", True):
         return "every subject in scope, in subjects.csv order"
     who = f"{data['now']} subjects who qualify now" if data["now"] != 1 else "1 subject who qualifies now"
@@ -330,12 +349,14 @@ def _right_label(data, lane):
     return lane["group"]
 
 
-def _subtitle(plot, k):
-    """Page k's subtitle: the head lines, then which lanes the page holds and who they are."""
+def _subtitle(plot, k, ids=False):
+    """Page k's subtitle: the head lines, then which lanes the page holds and who they are, and what x is: in
+    plots/'s copy (ids, 0.17.0) the visit's date."""
     data = plot.data
     per, total = per_page(plot), len(data["lanes"])
     first, last = k * per + 1, k * per + len(data["lanes"][k * per:(k + 1) * per])
-    numbers = f"lanes {first}-{last} of {total}: {_who(data)}; x is years since the subject's first visit"
+    x_words = "x is the visit's date" if ids else "x is years since the subject's first visit"
+    numbers = f"lanes {first}-{last} of {total}: {_who(data)}; {x_words}"
     if data.get("problems"):
         numbers = numbers.replace("first visit", "first described or problem visit") + _problem_notes(data)
     if data["window"]:
@@ -432,17 +453,39 @@ def _cells(ax, fig, boxes, width, height):
             linewidths=HOLLOW_PT, joinstyle="miter", zorder=3, gid="hollow"))
 
 
-def page(plot, k, ids=False, shared=None):
-    """Page k (from 0) of the timelines, as a figure: its lanes labelled "row N", or with ids their subject IDs (the
-    copy in data/). shared: what every page shares (fit), found when None."""
+def year_range(found):
+    """(first, last), the calendar axis of every timeline in plots/ of a run (0.17.0), the problem timeline's
+    included: 1 January of the earliest year of any visit drawn, and 1 January after the latest. found: the timelines
+    drawn."""
+    days = [visit["day"] for plot in found for lane in plot.data["lanes"] for visit in lane["visits"]]
+    return date.fromordinal(min(days)).year, date.fromordinal(max(days)).year + 1
+
+
+def x_axis(plot, ids, years=None):
+    """(origin, span) of a page's x range: (0, x_max) in years since each subject's first visit, or with ids
+    (0.17.0) calendar years, (first, last - first) of years, or of the plot's own year_range when None. Every share
+    (X_FROM, X_TO, LABEL_X, RIGHT_X, CELL_WIDTH, STUB) is of span, from origin."""
+    if not ids:
+        return 0, plot.data["x_max"]
+    first, last = years or year_range([plot])
+    return first, last - first
+
+
+def page(plot, k, ids=False, shared=None, years=None):
+    """Page k (from 0) of the timelines, as a figure: its lanes labelled "row N", x in years since each subject's
+    first visit (plots/deidentified/'s copy); or with ids their subject IDs, x the visit's date in calendar years
+    (plots/'s copy, 0.17.0; data/'s from 0.12.1 to 0.16.1, on the other's x). shared: what every page shares (fit),
+    found when None; years: the calendar axis's (first, last) with ids (year_range), the plot's own when None."""
     from matplotlib.collections import LineCollection
+    from .measure_timeline import year_label, year_ticks, year_x
     data = plot.data
     per = per_page(plot)
     lanes = data["lanes"][k * per:(k + 1) * per]
     plotted, x_max = data["plotted"], data["x_max"]
+    origin, span = x_axis(plot, ids, years)
     pages = page_count(plot)
     kind, criteria = data.get("kind", "derivative"), data.get("criteria", True) and not data.get("set")
-    subtitle = _subtitle(plot, k)
+    subtitle = _subtitle(plot, k, ids)
     rows = len(lanes)
     shared = shared or fit(plot, ids)
     fig = style.figure(page_height(subtitle, rows, shared["legend"], per))
@@ -452,10 +495,10 @@ def page(plot, k, ids=False, shared=None):
     fig.subplots_adjust(left=shared["left"], right=shared["right"], top=style.y_at(fig, bottom + GAP_IN),
                         bottom=BOTTOM_IN / height)
     ax = fig.add_subplot()
-    ax.set_xlim(X_FROM * x_max, x_max * X_TO)
+    ax.set_xlim(origin + X_FROM * span, origin + span * X_TO)
     ax.set_ylim(0.4, rows + 0.6)
     if shared.get("box") is None:
-        width, cell, gap = CELL_WIDTH * x_max, CELL_HEIGHT, CELL_GAP
+        width, cell, gap = CELL_WIDTH * span, CELL_HEIGHT, CELL_GAP
     else:  # another timeline's boxes, in inches (0.15.0), in this page's data units
         position, (x0, x1) = ax.get_position(), ax.get_xlim()
         lane_in = position.height * height / (rows + 0.2)
@@ -466,29 +509,42 @@ def page(plot, k, ids=False, shared=None):
     follow, after, chain, circles = [], [], [], []
     boxes = {"filled": [], "hollow": [], "review": []}
     problems, marks = data.get("problems"), []
+
+    def ends(lane, key):
+        """A line's (from, to) x: in calendar years from the lane's day numbers with ids, else its years."""
+        if ids:
+            days = lane[f"{key}_days"]
+            return (year_x(days[0]), year_x(days[1])) if days else None
+        if key == "follow":  # 0.17.0: a scan set's line starts at its first visit with the set
+            return lane.get("follow_from", 0), lane["follow"]
+        return lane[key]
+
     for i, lane in enumerate(lanes):
         y = rows - i
-        follow.append([(0, y), (max(lane["follow"], 0.004 * x_max), y)])
-        if lane["after"]:
-            after.append([(lane["after"][0], y), (lane["after"][1], y)])
-        if lane["chain"]:
-            chain.append([(lane["chain"][0], y), (lane["chain"][1], y)])
+        start, end = ends(lane, "follow")
+        follow.append([(start, y), (max(end, start + STUB * span), y)])
+        found_after, found_chain = ends(lane, "after"), ends(lane, "chain")
+        if found_after:
+            after.append([(found_after[0], y), (found_after[1], y)])
+        if found_chain:
+            chain.append([(found_chain[0], y), (found_chain[1], y)])
         for visit in lane["visits"]:
+            x = year_x(visit["day"]) if ids else visit["x"]
             if problems is not None:  # 0.16.0: the box above the lane's line, the marks below it
                 if visit["described"]:
-                    boxes["filled"].append((visit["x"], y + gap / 2, style.DESCRIBED))
+                    boxes["filled"].append((x, y + gap / 2, style.DESCRIBED))
                 if visit["problems"]:
-                    marks.append((visit["x"], y - gap / 2, visit["problems"]))
+                    marks.append((x, y - gap / 2, visit["problems"]))
                 continue
             if visit["not_ready"]:
-                circles.append((visit["x"], y))
+                circles.append((x, y))
                 continue
             for j, state in enumerate(visit["cells"]):
                 if state in boxes:  # "none": no box
                     cy = y + stack / 2 - j * (cell + gap) - cell
-                    boxes[state].append((visit["x"], cy, colors[j]))
-        ax.text(LABEL_X * x_max, y, lane_label(lane, ids), ha="right", va="center", fontsize=8, color=INK2)
-        ax.text(x_max * RIGHT_X, y, _right_label(data, lane), ha="left", va="center", fontsize=8, color=INK2,
+                    boxes[state].append((x, cy, colors[j]))
+        ax.text(origin + LABEL_X * span, y, lane_label(lane, ids), ha="right", va="center", fontsize=8, color=INK2)
+        ax.text(origin + span * RIGHT_X, y, _right_label(data, lane), ha="left", va="center", fontsize=8, color=INK2,
                 clip_on=False)
     ax.add_collection(LineCollection(follow, colors=AXIS, linewidths=1, zorder=1))
     if after:
@@ -503,19 +559,25 @@ def page(plot, k, ids=False, shared=None):
                 ls="none", zorder=4)
     ax.set_yticks([])
     ax.spines["left"].set_visible(False)
-    ax.set_xticks(range(0, x_max + 1, 1 if x_max <= 12 else 2))
-    ax.set_xlabel("years since the subject's first described or problem visit" if problems is not None
-                  else "years since the subject's first visit")
+    if ids:  # 0.17.0: calendar years, the measure timeline's tick rule
+        ax.set_xticks(year_ticks(origin, origin + span, span))
+        ax.xaxis.set_major_formatter(year_label)
+        ax.set_xlabel("year")
+    else:
+        ax.set_xticks(range(0, x_max + 1, 1 if x_max <= 12 else 2))
+        ax.set_xlabel("years since the subject's first described or problem visit" if problems is not None
+                      else "years since the subject's first visit")
     style.hgrid(ax, "x")
     fig.text(0.988, NOTE_IN / height, note(plot, ids), fontsize=8, color=INK2, ha="right")
     return fig
 
 
-def write(plot, folder, ids=False):
-    """<name>.pdf, every page, and <name>_p1.png (files) in folder: plots/, or with ids (0.12.1) the same pages
-    labelled with the subject IDs, for data/. Returns the number of pages."""
+def write(plot, folder, ids=False, years=None):
+    """<name>.pdf, every page, and <name>_p1.png (files) in folder: plots/deidentified/, or with ids the pages
+    labelled with the subject IDs on calendar years, for plots/ (0.17.0; data/ from 0.12.1 to 0.16.1). years: the
+    run's calendar axis (year_range). Returns the number of pages."""
     shared = fit(plot, ids)
-    pages = [page(plot, k, ids, shared) for k in range(page_count(plot))]
+    pages = [page(plot, k, ids, shared, years) for k in range(page_count(plot))]
     pdf, png = files(plot)
     style.save_pdf(pages, folder / pdf)
     style.save_png(pages[0], folder / png)
