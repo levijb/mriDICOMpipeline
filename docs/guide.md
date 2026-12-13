@@ -10,7 +10,7 @@ leaves to a person into a page. An optional companion changes no pipeline
 data: `summarize` describes the whole study after `convert` (it writes its own
 report folder and fills `select`'s header cache), or, read-only, the scans a
 `select` run chose; with criteria across time it counts the subjects and visits
-that meet them.
+that meet them. `export` writes a copy of a BIDS dataset to give away.
 Python 3.11+ and `pydicom` are required. Conversion also requires `dcm2niix`
 on PATH, or an explicit `--dcm2niix-bin /path/to/dcm2niix`. Linux and Windows
 are supported; macOS is not tested. Detailed operating procedures (first production run,
@@ -30,6 +30,7 @@ resolving holds, crash recovery, Slurm settings) are in
 - [Scan selection](#scan-selection)
   - [Deciding the open choices](#deciding-the-open-choices)
   - [BIDS output](#bids-output)
+  - [Exporting a copy to share](#exporting-a-copy-to-share)
   - [Summarizing the study](#summarizing-the-study)
     - [Criteria across visits](#criteria-across-visits)
 - [Privacy](#privacy)
@@ -777,7 +778,178 @@ BIDS/
   `dataset_description.json`, and lines outside the marked block of
   `.bidsignore` are kept.
 * **Validation:** CI runs `bids-validator-deno` on a published synthetic
-  dataset and requires zero errors. Images are not defaced.
+  dataset and requires zero errors. Images are not defaced: to share a copy,
+  use `export` (below).
+
+### Exporting a copy to share
+
+`export` writes a copy of a BIDS root that `select --bids --publish` made, to
+give to someone outside the project. It only reads the root. The copy is a
+new folder, valid BIDS, of NIfTI files and tables written new; a DICOM file
+is never exported. This is the one way the pipeline writes a copy meant to
+leave the project.
+
+```bash
+mri-dicom-pipeline export --mode dua --bids-root BIDS --output export_lab_b --name "MRI study, collaborator copy" \
+    --demographics demographics.csv --sex-column sex --birth-date-column birth_date \
+    --measure scores.csv --measure-column score --measure-name SDMT
+```
+
+**The two modes.** Public mode and `--deface` need defacing, which is not
+built yet: in this build both refuse to start ("defacing is not built yet").
+
+| | Collaborator (`--mode dua`) | Public (`--mode public`) |
+|---|---|---|
+| For | A collaborator under a data use agreement: a HIPAA limited data set | Anyone: HIPAA Safe Harbor de-identification |
+| Subject labels | The study codes (`sub-S001`), or with `--renumber` new labels (`sub-001`, ...) | Always new labels |
+| Sessions | `ses-01`, `ses-02`, ... in date order | The same |
+| Visit timing | `visit_date`, the real date, and `days_since_first_visit` | `days_since_first_visit` only; no date anywhere |
+| Age at each session (`--demographics`) | Years, rounded down to one decimal | The same, but 90 or older is written as 90 |
+| Sex (`--demographics`) | `M`, `F`, `O` or `n/a` | The same |
+| Scanner per session | Manufacturer, model and field strength | The same |
+| Tests (`--measure`) | Each test's value, date, and days since the first visit | Value and days only |
+| Defacing | With `--deface` | Always |
+
+The software doesn't decide what a data use agreement or a repository
+allows: your IRB or privacy office does. A limited data set must still leave
+out "full face photographic images and any comparable images"; IRBs differ on
+whether a head MRI counts, so collaborator mode leaves defacing to each
+export. Public mode doesn't claim everything Safe Harbor asks: it also
+requires that the sender has no actual knowledge that the rest could identify
+someone, which only the sender can judge.
+
+**What the copy holds:**
+
+* **Images:** every data file of each exported visit, with its sidecar and,
+  for dwi, its `.bval` and `.bvec`, under the new names. The voxel data are
+  copied byte for byte, and each copy is checked to hold its source's image.
+  The NIfTI header's text fields (where dcm2niix writes the time of day) are
+  cleared and its extensions dropped; the geometry and scaling are unchanged.
+  Each `.nii.gz` has no file name in its gzip header and a time of 0. Each
+  source file is checked against its visit's inventory as it is read: a file
+  that changed since `select` published it stops the run.
+* **Sidecars:** the technical fields `select` keeps, and its three additions
+  (`Units`, `IntendedFor` and `ContrastBolusIngredient`); `IntendedFor` names
+  the new files.
+* **`participants.tsv`:** `participant_id`, and with `--demographics`, `sex`.
+  No age: the BIDS validator refuses an age of 89 or more there.
+* **`sub-<label>_sessions.tsv`:** `session_id`, `days_since_first_visit`
+  (whole days from the subject's first exported visit), `visit_date`
+  (collaborator mode), `age` (with `--demographics`), and
+  `scanner_manufacturer`, `scanner_model` and `field_strength`, the most
+  common values among the visit's sidecars. A `.json` describes each column.
+* **`sub-<label>_ses-<nn>_scans.tsv`:** `filename` only, one row per standard
+  data file.
+* **With `--measure`:** the same tests twice. `measures/<name>.tsv` has one
+  row per test (`participant_id`, `value`, `days_since_first_visit`, negative
+  before the first visit, and in collaborator mode `test_date`); it is outside
+  BIDS and listed in `.bidsignore`, because BIDS allows one row per
+  participant in `phenotype/`. `phenotype/<name>.tsv` has one row per subject:
+  `value_1`, `days_since_first_visit_1`, `test_date_1`, `value_2`, ... in date
+  order, `n/a` where a subject has fewer tests.
+* **`dataset_description.json`** (`Name` from `--name`), a generated
+  `README` (the mode, what was kept, removed or changed, and the rules for
+  days and ages; no study code, date or path), `.bidsignore`, and
+  `code/bids_filter_precontrast.json` when a post-contrast T1w is exported.
+* **Never copied:** hidden files (the root's marker, manifests and receipts),
+  `select`'s reports, `summary/` and `cohort/`, and the root's own tables,
+  `README`, `dataset_description.json` and `code/`. Nothing a person added to
+  the root reaches the copy.
+
+A visit with no data file in the root (every modality in review, or none
+listed) is not exported. `--subjects CSV` exports only the subjects it lists,
+as it limits `select`.
+
+**Demographics and the measure** are read as `summarize --measure` reads its
+file: UTF-8 or Windows-1252, commas or semicolons, and dates written
+`YYYY-MM-DD`, `YYYYMMDD`, or with `--demographics-date-order` (or
+`--measure-date-order`) `mdy` or `dmy` as `M/D/YYYY` or `D/M/YYYY`. A subject
+matches as text, or as an equal number (a spreadsheet drops leading zeros).
+Only the rows of exported subjects are used.
+
+* `--demographics` takes a row per subject: `--sex-column`, and either
+  `--birth-date-column`, or `--age-column` with `--age-date-column` (the date
+  the age was recorded). Sex is `male`, `female`, `other` or `unknown`, or
+  `M`, `F`, `O`, `U`, `n/a` or blank, in any letter case; any other value
+  refuses the run, with the number of rows. An age is the days since the
+  birth date divided by 365.25, or the recorded age plus the days since it
+  was recorded divided by 365.25, rounded down to one decimal. In public
+  mode, a subject who is 90 or older at any exported visit has every age
+  written as 90, as Safe Harbor requires: their earlier ages and the days
+  between visits would otherwise give the later ones away. Ask your privacy
+  office whether it wants whole years instead.
+* `--measure` takes a row per test, as `summarize --measure` does, with
+  `--measure-column` and `--measure-name` (letters, digits, `-` and `_`; it
+  names the files). A row is left out, and counted on the console, when its
+  subject isn't exported, its value is blank or not a number, its date can't
+  be read, or it repeats a test of the same subject and date (the first
+  stays). A value that is not a number is left out so that no free text
+  reaches the copy.
+
+**The key.** With `--renumber` (and always in public mode), each exported
+subject gets a new label: `sub-001`, `sub-002`, ... in a random order, so a
+label says nothing about the study code it replaces. `--key FILE` is the
+private file that maps them, with two columns, `study_code` and
+`export_label`.
+
+* When the file exists, its labels are reused: a later export keeps each
+  subject's label, and a new subject gets the next free number.
+* A subject in the key but not in an export keeps its number, so the key has
+  no gaps but one export can skip numbers. **Use one key per recipient**, and
+  a new key file for a release that should number its subjects 1 to N. Two
+  releases made with one key can be linked subject by subject.
+* The key is written only after the leak check passes, and the run refuses a
+  key inside the copy or the BIDS root. Keep it with the study's private
+  files.
+
+**The leak check.** Before the copy is put in place, every file written is
+read again. File and folder names, every TSV, JSON, `README` and
+`.bidsignore`, every gradient file, every NIfTI header and every gzip header
+are checked for:
+
+* an absolute path, and the paths of the BIDS root, the project, the reports,
+  the copy, the key and your home folder, in both modes;
+* a study code, with `--renumber` and in public mode;
+* a date of an exported subject, or any calendar date since 1900, in public
+  mode; a birth date, in both modes;
+* header text, a header extension, a gzip file name or time, a second gzip
+  member, a gradient file holding more than numbers, a hidden file, a link,
+  or a file the export didn't plan.
+
+It is a safety net: the writing code should never trip it. If it finds
+anything, the unfinished copy is removed, the key is left as it was, the
+console prints counts only (for example `Leak check: 1 file holds a study
+code; nothing was written`), and the run exits 1. A study code that also
+appears as an ordinary word or number in the copy, for example inside a
+scanner model's name, stops the run the same way: that is the check failing
+closed. Its counts say which check fired, and the private report's
+`leaks.csv` names the files.
+
+**The private report.** Each run that writes anything writes a folder
+`Reports/export/<date_time>/` (or under `--report-root`), kept whatever the
+outcome: `export.log`, `options.json` (the options, the versions and the
+outcome), `files.csv` (each file's source in the root, its path in the copy
+and its SHA-256), `omitted.csv` (each scan left out, with its reason) and,
+after a failed leak check, `leaks.csv`. It holds study codes and dates, like
+the rest of `Reports/`; the copy never names it.
+
+**The rules for the run:**
+
+* `--output` must not exist, or be an empty folder, and may not overlap the
+  BIDS root, the reports or the project's data folders. The copy is built as
+  `.building_<name>` beside it and renamed only when complete: a stop, an
+  error or a failed leak check leaves nothing, and the key unchanged. A
+  `.building_<name>` folder left by a killed run is refused: delete it.
+* `export` takes `select`'s lock on the BIDS root, so no `select --publish`
+  changes it during the copy. `--workers N` copies N visits at once
+  (default: `min(4, SLURM_CPUS_PER_TASK)`, or 1 outside Slurm).
+* `--dry-run` checks every input, prints the counts, and writes nothing: no
+  folder, no key, no report and no lock.
+* The console prints counts only, and the two folders. A refusal exits 2 with
+  one `ERROR:` line that never shows a cell of an input file; a stop exits 130
+  or 143; a failed leak check exits 1.
+* Two runs with the same inputs (and, with `--renumber`, the same key file)
+  write the same bytes.
 
 ### Summarizing the study
 
@@ -1706,7 +1878,10 @@ never its name or its path.
 ## Privacy
 
 The outputs carry identifiers and dates through these channels, and the
-pipeline does not de-identify any of them:
+pipeline does not de-identify any of them. The one way it writes a copy meant
+to leave the project is `export` ([Exporting a copy to share](#exporting-a-copy-to-share)),
+which writes new tables and clears the NIfTI header text; what it may give
+away is for your IRB or privacy office to decide.
 
 * file and folder names (subject ID and session date);
 * the paths of upload ZIPs below `Uploads/`, `HELD_FOR_REVIEW/`,
@@ -1732,7 +1907,13 @@ pipeline does not de-identify any of them:
   the converter's own output;
 * the `Name` in a BIDS export's `dataset_description.json`, which is taken
   from the project folder's name. Edit it before sharing the dataset if the
-  name identifies anyone; later runs keep the edited file;
+  name identifies anyone; later runs keep the edited file. An `export` copy
+  takes its `Name` from `--name` instead;
+* `export`'s private report folders (`Reports/export/<date_time>/`, or under
+  `--report-root`), whose `export.log`, `files.csv`, `omitted.csv`,
+  `options.json` and `leaks.csv` hold study codes, visit dates and paths by
+  design, and the `--key` file, which maps each new label to its study code.
+  Keep both with the study's private files; the copy never names them;
 * review sheets (`Reports/review/`, or the `--review-root` folder), whose
   pages show subject IDs, dates, series descriptions and images to the
   reviewer by design; their `decisions.csv` and `sheet.json` hold subject IDs

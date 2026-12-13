@@ -83,6 +83,10 @@ counts the subjects with enough qualifying visits across time, for example two 3
 reads `select`'s reports, never an image, and writes the subject list that `select --publish --subjects` takes. See
 [Criteria across visits](docs/guide.md#criteria-across-visits).
 
+After `select --bids --publish`, `export` writes a copy to share: for a collaborator under a data use agreement, or
+(once defacing is built) de-identified and defaced for the public. See
+[Exporting a copy to share](docs/guide.md#exporting-a-copy-to-share).
+
 ### 4 · `review`: decide the open choices
 
 > **Reads** the choices `select` left open · **writes** a review sheet in `Reports/review/`
