@@ -80,6 +80,17 @@ def main(phase, argv=None):
             # Read-only toward the project: no roster, no lock and no shared log (review/__init__.py).
             from . import review
             return review.run(cfg, stopper)
+        if phase == "export":
+            # No roster and no shared log: a private report folder of its own (export/__init__.py). select's lock on
+            # the BIDS root, so no select --publish changes it mid-export; a dry run takes none. The root's marker is
+            # checked first, so the lock never creates a folder or lock file in a folder that is no BIDS root.
+            from . import export
+            export.refuse_defacing(cfg)
+            if cfg.dry_run:
+                return export.run(cfg, stopper)
+            export.check_marker(cfg)
+            with locks.RootLocks(cfg.lock_roots, phase, cfg.run_id):
+                return export.run(cfg, stopper)
         if phase == "summarize":
             # No roster. On the master data, select's lock, as it reads what select reads and fills select's header
             # cache. A select folder (--output-root, 0.12.0) is read-only toward the project: no lock (lock_roots is

@@ -84,6 +84,11 @@ def read_header(src):
             "fields": fields}
 
 
+def _signature_fields(header):
+    return {name: tuple("nan" if isinstance(x, float) and math.isnan(x) else x for x in values)
+            for name, values in header["fields"].items()}
+
+
 def image_signature(path):
     """(header fields, voxel digest) of a gzipped single-file NIfTI-1 or NIfTI-2 image (see same_image).
 
@@ -105,9 +110,7 @@ def image_signature(path):
                 digest.update(block)
     except (zlib.error, struct.error) as e:
         raise ValueError(f"Unreadable NIfTI data ({type(e).__name__})") from None
-    fields = {name: tuple("nan" if isinstance(x, float) and math.isnan(x) else x for x in values)
-              for name, values in header["fields"].items()}
-    return fields, digest.hexdigest()
+    return _signature_fields(header), digest.hexdigest()
 
 
 def same_image(first, second):
@@ -161,6 +164,104 @@ def validate_and_gzip(source, destination):
                         out.write(block)
             if count < required:
                 raise ValueError("Truncated NIfTI pixel data")
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise
+
+
+# The header's text: (start, end) byte ranges by header size. NIfTI-1: data_type, db_name, descrip, aux_file and
+# intent_name; NIfTI-2: descrip, aux_file, intent_name and unused_str. dcm2niix writes TE=...;Time=... (the time of
+# day) into descrip. export (0.18.0) zeroes them all (clean_header), and its leak check reads them back.
+TEXT_FIELDS = {348: ((4, 14), (14, 32), (148, 228), (228, 252), (328, 344)),
+               540: ((240, 320), (320, 344), (508, 524), (525, 540))}
+
+
+def clean_header(header):
+    """A read_header result as bytes to write before the voxel data: every text field zeroed, no extension (the
+    4-byte extension flag 0) and vox_offset the header size plus 4. Every other byte is unchanged, so the geometry,
+    the data type and the scaling are too."""
+    data = bytearray(header["bytes"])
+    for start, end in TEXT_FIELDS[header["size"]]:
+        data[start:end] = bytes(end - start)
+    if header["size"] == 348:
+        struct.pack_into(header["endian"] + "f", data, 108, 352.0)
+    else:
+        struct.pack_into(header["endian"] + "q", data, 168, 544)
+    return bytes(data) + bytes(4)
+
+
+class _Reading:
+    """A binary file read through, hashed on the way."""
+    def __init__(self, raw):
+        self.raw, self.digest = raw, hashlib.sha256()
+
+    def read(self, size=-1):
+        data = self.raw.read(size)
+        self.digest.update(data)
+        return data
+
+
+class _Writing:
+    """A binary file written through, hashed and counted on the way."""
+    def __init__(self, raw):
+        self.raw, self.digest, self.size = raw, hashlib.sha256(), 0
+
+    def write(self, data):
+        self.digest.update(data)
+        self.size += len(data)
+        return self.raw.write(data)
+
+    def flush(self):
+        self.raw.flush()
+
+
+class SourceChanged(ValueError):
+    """A file no longer matches the SHA-256 its inventory records."""
+
+
+def write_clean(source, destination, sha256=None):
+    """Copy a gzipped single-file NIfTI image with clean_header's header (export, 0.18.0).
+
+    The voxel data are copied byte for byte; the header's text and extensions are not. The gzip stream has no file
+    name, an mtime of 0 and level 6, as validate_and_gzip writes. The source is hashed as it is read: when sha256 is
+    given and differs, SourceChanged is raised. Returns {"size", "sha256"} of the written file and "signature", the
+    source's image_signature, computed on the way, for same_image against the copy. The destination is deleted on
+    any failure.
+    """
+    destination = Path(destination)
+    try:
+        with open(source, "rb") as raw:
+            reading = _Reading(raw)
+            try:
+                with gzip.GzipFile(fileobj=reading, mode="rb") as src:
+                    header = read_header(src)
+                    skip = header["vox_offset"] - header["size"]
+                    while skip:
+                        block = src.read(min(skip, 1024 * 1024))
+                        if not block:
+                            raise ValueError("Truncated NIfTI extension area")
+                        skip -= len(block)
+                    dims = header["dims"]
+                    required = (math.prod(dims[1:dims[0] + 1]) * header["bitpix"] + 7) // 8
+                    voxels, count = hashlib.sha256(), 0
+                    with destination.open("wb") as raw_out:
+                        writing = _Writing(raw_out)
+                        with gzip.GzipFile(filename="", fileobj=writing, mode="wb", mtime=0, compresslevel=6) as out:
+                            out.write(clean_header(header))
+                            for block in iter(lambda: src.read(1024 * 1024), b""):
+                                voxels.update(block)
+                                count += len(block)
+                                out.write(block)
+                    if count < required:
+                        raise ValueError("Truncated NIfTI pixel data")
+            except (zlib.error, struct.error, EOFError, gzip.BadGzipFile) as e:
+                raise ValueError(f"Unreadable NIfTI data ({type(e).__name__})") from None
+            while reading.read(1024 * 1024):
+                pass
+        if sha256 is not None and reading.digest.hexdigest() != sha256:
+            raise SourceChanged("the file differs from its inventory")
+        return {"size": writing.size, "sha256": writing.digest.hexdigest(),
+                "signature": (_signature_fields(header), voxels.hexdigest())}
     except BaseException:
         destination.unlink(missing_ok=True)
         raise

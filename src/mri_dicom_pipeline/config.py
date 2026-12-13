@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import uuid
 
-from . import __version__, roster
+from . import __version__, fsutil, roster
 
 
 SCHEMA_VERSION = 3
@@ -20,6 +20,8 @@ def config_parser(phase):
         return review_parser()
     if phase == "summarize":
         return summarize_parser()
+    if phase == "export":
+        return export_parser()
     p = argparse.ArgumentParser(description={"prepare": "Sort, extract and cache DICOM ZIPs",
                                              "convert": "Convert prepared sessions with parallel subjects on one node",
                                              "select": "Choose one acquisition per modality folder for each converted "
@@ -213,6 +215,186 @@ def summarize_parser():
     return p
 
 
+def export_parser():
+    p = argparse.ArgumentParser(
+        description="Write a copy of a BIDS root made by select --bids --publish to give away: NIfTI files with their "
+                    "header text cleared, new tables, sessions numbered ses-01, ses-02, ... and no hidden file. "
+                    "--mode dua is for a collaborator under a data use agreement (a limited data set: exact dates, "
+                    "the study codes or with --renumber new labels); --mode public is de-identified (no date, new "
+                    "labels, ages of 90 or more written as 90) and defaced. A leak check reads every file written "
+                    "before the folder is put in place. A private report folder, REPORT_ROOT/export/<date_time>/, "
+                    "maps each file to its source")
+    p.add_argument("--version", action="version", version=__version__)
+    p.add_argument("--mode", required=True, choices=("dua", "public"),
+                   help="dua: a collaborator under a data use agreement; public: de-identified (Safe Harbor) and "
+                        "defaced")
+    p.add_argument("--bids-root", type=Path, required=True, metavar="DIR",
+                   help="The BIDS root select --bids --publish made (read only)")
+    p.add_argument("--output", type=Path, required=True, metavar="DIR",
+                   help="The folder to write: it must not exist, or be empty")
+    p.add_argument("--name", required=True, help="The dataset's Name in dataset_description.json")
+    p.add_argument("--project-root", type=Path, help="Study data directory; default: current working directory")
+    p.add_argument("--report-root", type=Path,
+                   help="Reports folder; the private report goes in REPORT_ROOT/export/; default: PROJECT_ROOT/Reports")
+    p.add_argument("--dry-run", action="store_true",
+                   help="Check every input and print the counts; write nothing and take no lock")
+    p.add_argument("--renumber", action="store_true",
+                   help="With --mode dua: new subject labels (sub-001, ...) instead of the study codes; public mode "
+                        "always renumbers")
+    p.add_argument("--key", type=Path, metavar="FILE",
+                   help="The private CSV that maps study codes to the new labels (study_code,export_label): read when "
+                        "it exists, so each subject keeps its label, and written after the export; needed with "
+                        "--renumber and in public mode")
+    p.add_argument("--deface", action="store_true",
+                   help="With --mode dua: deface every scan; public mode always defaces")
+    p.add_argument("--workers", type=int, metavar="N",
+                   help="Visits copied at once; default: min(4, SLURM_CPUS_PER_TASK), or 1 outside Slurm")
+    p.add_argument("--subjects", type=Path, metavar="CSV",
+                   help="Only export the subjects listed in this CSV (column --subject-column), as select does")
+    p.add_argument("--subject-column", metavar="COL", help="The subject ID column of --subjects (default: subject_id)")
+    d = p.add_argument_group("demographics (--demographics)",
+                             "Sex for participants.tsv and each session's age; only the rows of exported subjects are "
+                             "used")
+    d.add_argument("--demographics", type=Path, metavar="CSV", help="A CSV with a row per subject")
+    d.add_argument("--demographics-subject-column", metavar="COL",
+                   help="The subject ID column (default: subject_id)")
+    d.add_argument("--sex-column", metavar="COL",
+                   help="The sex column (required): male, female, other or unknown, or M, F, O, U")
+    d.add_argument("--birth-date-column", metavar="COL", help="The birth date column; or --age-column")
+    d.add_argument("--age-column", metavar="COL", help="An age in years, with --age-date-column, the date it was "
+                                                       "recorded on")
+    d.add_argument("--age-date-column", metavar="COL", help="The date of --age-column's age")
+    d.add_argument("--demographics-date-order", choices=("mdy", "dmy"),
+                   help="Read dates written with the day and month (M/D/YYYY or D/M/YYYY) month first or day first")
+    m = p.add_argument_group("an outside measure (--measure)",
+                             "The tests of exported subjects, in measures/<name>.tsv (one row per test) and "
+                             "phenotype/<name>.tsv (one row per subject)")
+    m.add_argument("--measure", type=Path, metavar="CSV", help="The CSV of tests: a subject, a date and a value per row")
+    m.add_argument("--measure-column", metavar="COL", help="The column that holds the test's value (required)")
+    m.add_argument("--measure-name", metavar="NAME",
+                   help="The file name of the tables (required): letters, digits, - and _")
+    m.add_argument("--measure-subject-column", metavar="COL", help="The subject ID column (default: subject_id)")
+    m.add_argument("--measure-date-column", metavar="COL", help="The test date column (default: date)")
+    m.add_argument("--measure-date-order", choices=("mdy", "dmy"),
+                   help="Read dates written with the day and month (M/D/YYYY or D/M/YYYY) month first or day first")
+    return p
+
+
+DEMOGRAPHICS_OPTIONS = ("demographics_subject_column", "sex_column", "birth_date_column", "age_column",
+                        "age_date_column", "demographics_date_order")
+MEASURE_OPTIONS = ("measure_column", "measure_name", "measure_subject_column", "measure_date_column",
+                   "measure_date_order")
+NAME_MOST = 100
+
+
+def _flag(name):
+    return "--" + name.replace("_", "-")
+
+
+def _needs(args, names, option):
+    given = [_flag(name) for name in names if getattr(args, name) is not None]
+    if given and getattr(args, option) is None:
+        raise ValueError(f"{', '.join(given)} need{'s' if len(given) == 1 else ''} {_flag(option)}")
+
+
+def _column(args, name, default=None):
+    value = getattr(args, name)
+    if value is None:
+        return default
+    if not value.strip():
+        raise ValueError(f"{_flag(name)} needs a column name")
+    return value.strip()
+
+
+def _distinct(names, what):
+    named = [n for n in names if n is not None]
+    if len(set(named)) < len(named):
+        raise ValueError(f"the {what} options must name different columns")
+
+
+def _overlap(a, b):
+    return a == b or a.is_relative_to(b) or b.is_relative_to(a)
+
+
+def configure_export(args):
+    """Options and paths of export (0.18.0), checked before anything is read: the refusals of the options and the
+    paths. The BIDS root, the key and the CSV files are checked by export.run. The command takes select's lock on the
+    BIDS root (runner.main), except in a dry run."""
+    from .summarize.measure import NAME_MOST as MEASURE_NAME_MOST
+    args.run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
+    public = args.mode == "public"
+    # The options.
+    if args.key is not None and not (args.renumber or public):
+        raise ValueError("--key needs --renumber or --mode public")
+    if args.key is None and (args.renumber or public):
+        raise ValueError(f"{'--mode public' if public else '--renumber'} needs --key FILE, the private file that maps "
+                         "the study codes to the new labels (it is made when it doesn't exist)")
+    args.renumbered = args.renumber or public
+    args.defacing = args.deface or public
+    if not args.name.strip() or len(args.name) > NAME_MOST or any(ord(c) < 32 or ord(c) == 127 for c in args.name):
+        raise ValueError(f"--name: 1 to {NAME_MOST} characters, with no line break or other control character")
+    allocated = int(os.environ.get("SLURM_CPUS_PER_TASK", "1"))
+    args.workers = args.workers if args.workers is not None else min(4, allocated)
+    if args.workers < 1:
+        raise ValueError("--workers must be 1 or more")
+    if "SLURM_CPUS_PER_TASK" in os.environ and args.workers > allocated:
+        raise ValueError("--workers exceeds SLURM_CPUS_PER_TASK")
+    _needs(args, ["subject_column"], "subjects")
+    args.subject_column = _column(args, "subject_column", "subject_id")
+    _needs(args, DEMOGRAPHICS_OPTIONS, "demographics")
+    if args.demographics is not None:
+        if args.sex_column is None:
+            raise ValueError("--demographics needs --sex-column")
+        if (args.birth_date_column is None) == (args.age_column is None):
+            raise ValueError("--demographics needs either --birth-date-column, or --age-column with "
+                             "--age-date-column")
+        if (args.age_column is None) != (args.age_date_column is None):
+            raise ValueError("--age-column and --age-date-column go together")
+        args.demographics_columns = {
+            key: _column(args, name, "subject_id" if key == "subject" else None)
+            for key, name in (("subject", "demographics_subject_column"), ("sex", "sex_column"),
+                              ("birth", "birth_date_column"), ("age", "age_column"), ("age_date", "age_date_column"))}
+        _distinct(args.demographics_columns.values(), "--demographics")
+    _needs(args, MEASURE_OPTIONS, "measure")
+    if args.measure is not None:
+        for name in ("measure_column", "measure_name"):
+            if getattr(args, name) is None:
+                raise ValueError(f"--measure needs {_flag(name)}")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,%d}" % MEASURE_NAME_MOST, args.measure_name):
+            raise ValueError(f"--measure-name names the measure's files: letters, digits, - and _ only, at most "
+                             f"{MEASURE_NAME_MOST} characters")
+        args.measure_columns = {"column": _column(args, "measure_column"),
+                                "subject_column": _column(args, "measure_subject_column", "subject_id"),
+                                "date_column": _column(args, "measure_date_column", "date"),
+                                "date_order": args.measure_date_order}
+        _distinct([args.measure_columns[k] for k in ("column", "subject_column", "date_column")], "--measure")
+    # The paths.
+    args.project_root = (args.project_root or Path.cwd()).resolve()
+    args.reports = (args.report_root or args.project_root / "Reports").resolve()
+    args.bids_root = args.bids_root.resolve()
+    args.output = args.output.resolve()
+    args.key = args.key.resolve() if args.key is not None else None
+    if args.output.exists() and (not args.output.is_dir() or any(args.output.iterdir())):
+        raise ValueError(f"--output {args.output} exists and is not an empty folder")
+    if fsutil.building_name(args.output).exists():
+        raise ValueError(f"{fsutil.building_name(args.output)} is an unfinished export of a stopped run: delete it")
+    for root in (args.bids_root, args.reports, *(args.project_root / name for name in (
+            "DicomUploads", "DicomExtracted", "Niftis", ".work"))):
+        if _overlap(args.output, root.resolve()):
+            raise ValueError(f"--output {args.output} overlaps {root}: choose a folder outside them")
+    if args.reports.is_relative_to(args.bids_root):
+        raise ValueError(f"The report root {args.reports} is inside the BIDS root: give another --report-root")
+    if args.key is not None:
+        if args.key.is_dir():
+            raise ValueError("--key is a folder, not a file")
+        for root, name in ((args.output, "--output"), (args.bids_root, "the BIDS root")):
+            if args.key.is_relative_to(root):
+                raise ValueError(f"--key is inside {name}: keep the key private, outside both")
+    args.export_reports = args.reports / "export"
+    args.lock_roots = [] if args.dry_run else [args.bids_root]
+    return args
+
+
 def _date_option(text, option):
     for pattern in ("%Y%m%d", "%Y-%m-%d"):
         try:
@@ -383,6 +565,8 @@ def configure(args, phase):
         return configure_review(args)
     if phase == "summarize":
         return configure_summarize(args)
+    if phase == "export":
+        return configure_export(args)
     args.project_root = args.project_root.resolve()
     args.reports = (args.report_root or args.project_root / "Reports").resolve()
     args.reference = (args.reference_csv or args.project_root / "sessions.csv").resolve()

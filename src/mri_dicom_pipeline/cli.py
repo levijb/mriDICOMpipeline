@@ -7,8 +7,9 @@ from .runner import main as run_phase
 
 # summarize (0.10.0) is an optional companion that describes the whole study after convert, or (0.12.0) a select
 # output folder with criteria across visits. cohort (0.9.0 to 0.11.0) became summarize --output-root: it is no
-# command any more, and running it exits 2 with one line naming the replacement (runner.COHORT_GONE).
-COMMANDS = ("prepare", "convert", "select", "review", "summarize")
+# command any more, and running it exits 2 with one line naming the replacement (runner.COHORT_GONE). export (0.18.0)
+# writes a copy of a BIDS root to give away, for a collaborator or the public.
+COMMANDS = ("prepare", "convert", "select", "review", "summarize", "export")
 
 
 def main(argv=None):

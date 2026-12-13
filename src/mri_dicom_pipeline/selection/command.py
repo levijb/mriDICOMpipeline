@@ -55,7 +55,9 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # them moved into functions, byte for byte), and it keeps it. 0.16.1 changes only how summarize's timelines are drawn
 # (a colour per modality, the review box's outline, the problem and measure timelines' fixes), and keeps it, and so
 # does 0.17.0, which changes only summarize's folder layout and plots (plots/ with the subject IDs and
-# plots/deidentified/ to share, calendar years, the box fill, the set timelines' visits, the span panel).
+# plots/deidentified/ to share, calendar years, the box fill, the set timelines' visits, the span panel). 0.18.0 adds
+# the export command, which only reads a BIDS root, and keeps it; its one change to select is .bidsignore's folder
+# lines (cohort and summary, without a trailing slash), a dataset file that no manifest or receipt records.
 SELECTION_RELEASE = "0.14.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [

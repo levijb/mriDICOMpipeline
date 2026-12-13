@@ -62,6 +62,11 @@ FILES =("measure_tests.csv", "measure_subjects.csv")
 UNICODE_TEXT = "the --measure file is not text saved as UTF-8 or Windows-1252 (Excel's \"Unicode Text\" is UTF-16): " \
                "save it as CSV"
 
+
+def unicode_text(option):
+    """UNICODE_TEXT for the file of another option (export's --demographics and --key, 0.18.0)."""
+    return UNICODE_TEXT.replace("--measure", option, 1)
+
 COMPACT = re.compile(r"([0-9]{4})([0-9]{2})([0-9]{2})")
 YEAR_FIRST = re.compile(r"([0-9]{4})([-/.])([0-9]{1,2})\2([0-9]{1,2})")
 DAY_MONTH = re.compile(r"([0-9]{1,2})([-/.])([0-9]{1,2})\2([0-9]{4})")
@@ -207,73 +212,96 @@ def _plural_verb(n, word):
     return f"{n} {word}{'' if n == 1 else 's'} in"
 
 
-def parse(raw, s):
-    """The measure file's rows from its bytes, read as review --apply reads what Excel and Calc save: UTF-8 with or
-    without a byte order mark, else Windows-1252; commas, or semicolons when the first line holds more of them.
-    Refuses, naming a column only by the name given and never a cell, what can't be read."""
+def read_table(raw, option, columns, dates=(), order=None, needed=()):
+    """The rows of a CSV file from its bytes, read as review --apply reads what Excel and Calc save: UTF-8 with or
+    without a byte order mark, else Windows-1252; commas, or semicolons when the first line holds more of them. The
+    measure file's reader (parse), and since 0.18.0 also export's --demographics and --key files.
+
+    option names the file in messages (--measure). columns: {key: (column name, the option that names it)}, checked
+    in their order. dates: the keys whose cells are dates (read_date with order); a date cell counts toward the
+    day-and-month checks only in a row where every key of needed has a cell. Refuses, naming a column only by the name
+    given and never a cell, what can't be read. Returns {"header", "rows", "sha256", "encoding", "delimiter"}; a row is
+    {"file_row", <key>: its cell, stripped, ..., "days": {<date key>: day number or None}}."""
     if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) or b"\x00" in raw:
-        raise ValueError(UNICODE_TEXT)
+        raise ValueError(unicode_text(option))
     text = decode(raw)
     separator = delimiter(text)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=separator)
     try:
         lines = list(reader)
     except csv.Error:
-        raise ValueError(f"the --measure file can't be read as CSV at line {reader.line_num}") from None
+        raise ValueError(f"the {option} file can't be read as CSV at line {reader.line_num}") from None
     # Numbered as a spreadsheet numbers its rows, the header 1; a blank line is a row there, but not a row read.
     numbered = [(k + 1, line) for k, line in enumerate(lines) if line]
     if len(numbered) < 2:
-        raise ValueError("the --measure file has no rows")
+        raise ValueError(f"the {option} file has no rows")
     header = [name.strip() for name in numbered[0][1]]
     where = {}
-    for key in ("column", "subject_column", "date_column"):
-        name = s[key]
+    for key, (name, named_by) in columns.items():
         if header.count(name) == 0:
-            raise ValueError(f"the --measure file has no column \"{name}\" ({_option(key)}); names must match "
+            raise ValueError(f"the {option} file has no column \"{name}\" ({named_by}); names must match "
                              "exactly, letter case included")
         if header.count(name) > 1:
-            raise ValueError(f"the --measure file has the column \"{name}\" twice")
+            raise ValueError(f"the {option} file has the column \"{name}\" twice")
         where[key] = header.index(name)
-    order = s["date_order"]
-    rows, written, contradicting = [], 0, 0
+    rows, written, contradicting = [], dict.fromkeys(dates, 0), dict.fromkeys(dates, 0)
     for file_row, line in numbered[1:]:
-        value, subject, text_date = (line[where[key]].strip() if where[key] < len(line) else ""
-                                     for key in ("column", "subject_column", "date_column"))
-        day, day_month, contradicts = read_date(text_date, order)
-        if value and subject:
-            written += day_month
-            contradicting += contradicts
+        row = {key: line[where[key]].strip() if where[key] < len(line) else "" for key in columns}
+        row["days"] = {}
+        for key in dates:
+            row["days"][key], day_month, contradicts = read_date(row[key], order)
+            if all(row[k] for k in needed):
+                written[key] += day_month
+                contradicting[key] += contradicts
+        rows.append(dict(row, file_row=file_row))
+    for key in dates:
+        column = columns[key][0]
+        if written[key] and order is None:
+            raise ValueError(f"{_plural_verb(written[key], 'date')} \"{column}\" "
+                             f"{'is' if written[key] == 1 else 'are'} written as day and month (M/D/YYYY or "
+                             f"D/M/YYYY): give {option}-date-order mdy (month first) or dmy (day first)")
+        if contradicting[key]:
+            raise ValueError(f"{option}-date-order {order}, but {_plural_verb(contradicting[key], 'date')} "
+                             f"\"{column}\" can only be {'day' if order == 'mdy' else 'month'} first: check the order")
+    return {"header": header, "rows": rows, "sha256": hashlib.sha256(raw).hexdigest(), "encoding": _encoding(raw),
+            "delimiter": separator}
+
+
+def parse(raw, s):
+    """The measure file's rows from its bytes (read_table). Each row has its outcome: None for a test, else why the
+    row is no test. Refuses a file without a single test."""
+    keys = ("column", "subject_column", "date_column")
+    table = read_table(raw, "--measure", {key: (s[key], _option(key)) for key in keys}, dates=("date_column",),
+                       order=s["date_order"], needed=("column", "subject_column"))
+    rows = []
+    for r in table["rows"]:
+        value, subject, text_date, day = r["column"], r["subject_column"], r["date_column"], r["days"]["date_column"]
         outcome = ("blank_value" if not value else "no_subject_id" if not subject
                    else "unreadable_date" if day is None else None)
-        rows.append({"file_row": file_row, "subject": subject, "date": text_date, "value": value, "day": day,
+        rows.append({"file_row": r["file_row"], "subject": subject, "date": text_date, "value": value, "day": day,
                      "outcome": outcome})
-    column = s["date_column"]
-    if written and order is None:
-        raise ValueError(f"{_plural_verb(written, 'date')} \"{column}\" {'is' if written == 1 else 'are'} written as "
-                         "day and month (M/D/YYYY or D/M/YYYY): give --measure-date-order mdy (month first) or dmy "
-                         "(day first)")
-    if contradicting:
-        raise ValueError(f"--measure-date-order {order}, but {_plural_verb(contradicting, 'date')} \"{column}\" can "
-                         f"only be {'day' if order == 'mdy' else 'month'} first: check the order")
     if not any(r["outcome"] is None for r in rows):
         raise ValueError(f"no row of the --measure file has a subject ID, a readable date and a value in "
                          f"\"{s['column']}\"")
-    return {"rows": rows, "sha256": hashlib.sha256(raw).hexdigest(), "encoding": _encoding(raw),
-            "delimiter": separator}
+    return {"rows": rows, "sha256": table["sha256"], "encoding": table["encoding"], "delimiter": table["delimiter"]}
+
+
+def read_bytes(path, option):
+    """A file's bytes for read_table. Messages name the option, never the path."""
+    path = Path(path)
+    if path.is_dir():
+        raise ValueError(f"{option} is a folder, not a file")
+    if not path.is_file():
+        raise ValueError(f"{option}: no such file")
+    try:
+        return fsutil.retry_locked(path.read_bytes)
+    except OSError as e:
+        raise ValueError(f"{option}: the file can't be read ({e.strerror or type(e).__name__})") from None
 
 
 def read(s, path):
     """The measure file, read and checked (parse). Messages never name its path."""
-    path = Path(path)
-    if path.is_dir():
-        raise ValueError("--measure is a folder, not a file")
-    if not path.is_file():
-        raise ValueError("--measure: no such file")
-    try:
-        raw = fsutil.retry_locked(path.read_bytes)
-    except OSError as e:
-        raise ValueError(f"--measure: the file can't be read ({e.strerror or type(e).__name__})") from None
-    return parse(raw, s)
+    return parse(read_bytes(path, "--measure"), s)
 
 
 # ---- subjects ----------------------------------------------------------------------------------------------------
