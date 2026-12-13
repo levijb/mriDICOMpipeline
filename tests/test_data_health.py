@@ -480,7 +480,13 @@ def test_the_problem_visits_their_kinds_and_the_unplaced(tmp_path):
     s1 = lanes[0]
     assert [(v['x'], v['described'], v['problems']) for v in s1['visits']] == [
         (0.0, True, []), (1.0, True, ['held']), (2.0, False, ['not converted']), (3.0, False, ['damaged'])]
-    assert s1['follow'] == 3.0 and lanes[2]['visits'] == [{'x': 0.0, 'described': False, 'problems': ['held']}]
+    assert s1['follow'] == 3.0 and lanes[2]['visits'] == [{'x': 0.0, 'day': d[(2019, 1, 1)], 'described': False,
+                                                           'problems': ['held']}]
+    # 0.17.0: the day numbers plots/'s calendar axis reads: each visit's, and the follow-up line's ends.
+    assert [v['day'] for v in s1['visits']] == [date(2015, 1, 1).toordinal(), d[(2016, 1, 1)], d[(2017, 1, 1)],
+                                                d[(2018, 1, 1)]]
+    assert s1['follow_days'] == (date(2015, 1, 1).toordinal(), d[(2018, 1, 1)])
+    assert (s1['chain_days'], s1['after_days']) == (None, None)
     from mri_dicom_pipeline.plots import timelines
     data_ = tables.problem_timeline(lanes, HEAD, None, found['unplaced']).data
     assert [timelines._right_label(data_, lane) for lane in lanes] == [
@@ -492,9 +498,10 @@ def test_the_problem_visits_their_kinds_and_the_unplaced(tmp_path):
 
 
 def test_the_four_kinds_are_drawn_and_a_problem_on_a_described_visit_keeps_both(tmp_path):
-    """Page 1 in plots/ and with IDs: every described visit a box, every problem a mark of its kind below it; on
-    S1's 2016 visit both the box and the held mark; the legend names the box and the four kinds; the subtitle the
-    problems not drawn; the boxes take timelines.pdf's size."""
+    """Page 1 in plots/deidentified/ and with IDs: every described visit a box, every problem a mark of its kind below
+    it; on S1's 2016 visit both the box and the held mark; the legend names the box and the four kinds; the subtitle
+    the problems not drawn; the boxes take timelines.pdf's size. 0.17.0: the copy with IDs (plots/'s) places each box
+    and mark at its date in calendar years."""
     pytest.importorskip('matplotlib')
     from mri_dicom_pipeline.plots import timelines
     state, rows, scope = problem_state(tmp_path)
@@ -509,7 +516,8 @@ def test_the_four_kinds_are_drawn_and_a_problem_on_a_described_visit_keeps_both(
     with style.context():
         fig = timelines.page(plot, 0)
         texts = figure_texts(fig)
-        copy = figure_texts(timelines.page(plot, 0, ids=True))
+        calendar = timelines.page(plot, 0, ids=True)
+        copy = figure_texts(calendar)
     ax = fig.axes[0]
     boxes = next(c for c in ax.collections if c.get_gid() == 'filled')
     assert len(boxes.get_paths()) == 3  # S1's two described visits and S2's one
@@ -533,6 +541,18 @@ def test_the_four_kinds_are_drawn_and_a_problem_on_a_described_visit_keeps_both(
     assert [t for t in copy if t in ('S1', 'S2', 'S9')] == ['S1', 'S2', 'S9'] and 'other 1' not in copy
     assert '"row N" is the subject\'s row in subjects.csv; "other N" is a subject with no described visit' in texts
     assert timelines.fit(plot, False)['box'] == timelines.box_inches(like, False)
+    # 0.17.0: on calendar years, from 1 January 2015 to 1 January 2020 (S9's held ZIP of 2019), labelled "year".
+    from mri_dicom_pipeline.plots.measure_timeline import year_x
+    ax = calendar.axes[0]
+    span = 2020 - 2015
+    assert ax.get_xlim() == (2015 + timelines.X_FROM * span, 2015 + span * timelines.X_TO)
+    assert ax.get_xlabel() == 'year' and "x is the visit's date" in ' '.join(' '.join(copy).split())
+    boxes = next(c for c in ax.collections if c.get_gid() == 'filled')
+    days = [v['day'] for lane in lanes for v in lane['visits'] if v['described']]
+    middles = [(path.get_extents().x0 + path.get_extents().x1) / 2 for path in boxes.get_paths()]
+    assert sorted(round(x, 9) for x in middles) == sorted(round(year_x(day), 9) for day in days)
+    held = [x for line in ax.get_lines() if line.get_gid() == 'problem held' for x in line.get_xdata()]
+    assert sorted(held) == [year_x(date(2016, 1, 1).toordinal()), year_x(date(2019, 1, 1).toordinal())]
 
 
 def evaluated(subject, *days, qualifies=False):

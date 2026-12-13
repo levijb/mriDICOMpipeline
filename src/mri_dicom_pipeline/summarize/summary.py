@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import textwrap
 
-from ..describe import (FOLLOW_LABELS, LABEL, MODALITY_ORDER, QUALITY_BINS, SPAN_LABELS, VISIT_BINS, bins_items,
+from ..describe import (FOLLOW_LABELS, LABEL, MODALITY_ORDER, QUALITY_BINS, SPAN_STEPS, VISIT_BINS, bins_items,
                         bins_text, join_words, line, number, plural, ranked_items, share_text, wrap_items)
 from ..plots.tables import SCAN_SETS, SET_NAMES, measure_rule, units_text
 
@@ -199,7 +199,7 @@ def _measure(f):
         out += ["", f"{name} and {c['name']}, {qualify} of {plural(c['subjects'], 'subject')} "
                     f"{'qualifies' if qualify == 1 else 'qualify'} at {s['main']} d",
                 *_wrapped("funnel", funnel),
-                line(f"span at {s['main']} d", bins_text(c["spans"], SPAN_LABELS)),
+                line(f"span at {s['main']} d", bins_text(c["spans"], SPAN_STEPS)),
                 *_wrapped("windows", [f"{w} d: {n}" for w, n in c["windows"].items()])]
         for ms in c["min_spans"]:
             label = "any span" if not ms["years"] else f"{number(ms['years'])} y apart"

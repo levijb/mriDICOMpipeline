@@ -11,20 +11,24 @@
   DIR/selection.csv, as the cohort command read it until 0.11.0. Read-only toward the project: no lock, no history
   row, no log; one new folder DIR/summary/<date_time>/ (--summary-root).
 
-The folder is built as .building_<name> and renamed when complete. Like the console summary, it holds counts only: no
-subject ID, no visit date and no path; apart from its data/ subfolder (0.10.1, left out with --no-data), whose CSV
-files hold the rows behind the counts, with subject IDs, visit dates and NIfTI paths (summarize.data), and which
-since 0.12.1 holds a copy of the subject timelines with each lane labelled by its subject ID, drawn whenever
-plots/timelines.pdf is (plots.write_data_timelines); since 0.13.0 also a copy of each scan set's timeline drawn,
-since 0.15.0 of the seven-modality timeline, and since 0.16.0 of the problem timeline (drawn whenever any timeline
-is).
+The folder is built as .building_<name> and renamed when complete. Like the console summary, summary.txt,
+criteria.json, tables/ and plots/deidentified/ hold counts only: no subject ID, no visit date and no path. Two
+subfolders hold more, for the team (0.17.0):
+- data/ (0.10.1): CSV files only, the rows behind the counts, with subject IDs, visit dates and NIfTI paths
+  (summarize.data). From 0.12.1 to 0.16.1 it also held the timelines labelled by subject ID and the measure timeline;
+- plots/: every plot (plots.write), the timelines labelled by subject ID on calendar years and the measure timeline
+  among them, so it holds subject IDs and visit dates. Its plots/deidentified/ is the copy to share: the timelines
+  labelled "row N" with x in years since the first visit, and every other plot copied byte for byte.
+--no-data leaves out data/, and from plots/ every figure with subject IDs or dates; plots/deidentified/ is complete
+whatever the options.
 
 With criteria (0.12.0: --require, --min-visits, --min-interval, --max-interval and --min-span, the cohort command's),
 the run also finds each subject's qualifying chain (summarize.criteria), draws the cohort command's plots
 (summarize.longitudinal) and writes data/qualifying_subjects.csv for select --publish --subjects.
 
 With --measure (0.11.0), an outside test is matched to the counted visits (summarize.measure): a summary block and two
-plots of counts, and in data/ the matched rows, every subject's pairs and a timeline at calendar dates.
+plots of counts, in data/ the matched rows and every subject's pairs, and in plots/ (0.17.0; data/ until 0.16.1) a
+timeline at calendar dates.
 
 Since 0.16.0 the master data's summary also draws what holds data back (summarize.health): pipeline_status (the
 sessions not in the summary by cause, the ZIPs not prepared by category and folder), date_gaps (how far apart the
@@ -198,69 +202,21 @@ def _window(cfg):
     return f"; visits dated {end} or earlier only" if end else ""
 
 
-def _data_line(cfg, timeline=None, kind="master", on=False, note="", subjects=None):
-    """The summary's Data line (0.10.1). subjects (0.12.1) is (pages drawn, why not drawn, PDFs drawn) of the subject
-    timelines in data/ (0.13.0: timelines.pdf and each scan set's: '(7 PDFs, 31 pages)'), and with --measure (0.11.0)
-    timeline is (pages, why not drawn) of the measure timeline: the line counts the CSV files, names each timeline
-    drawn with its pages, and says why one is not drawn, once for both when the reason is the same; with --measure it
-    says that data/ also holds measure values. A select folder (0.12.0) writes no pipeline_sessions.csv, and its line
-    says so, and why scans.csv lacks the volume facts."""
+def _data_line(cfg, measured=False, kind="master", on=False, note=""):
+    """The summary's Data line (0.10.1): the CSV files in data/, what they hold (with --measure, 0.11.0, measure values
+    too) and what to share. A select folder (0.12.0) writes no pipeline_sessions.csv, and its line says so, and why
+    scans.csv lacks the volume facts. Since 0.17.0 data/ holds the CSV files only, and the line ends 'share
+    summary.txt, tables/ and plots/deidentified/ only'; from 0.12.1 to 0.16.1 it also named the timelines drawn into
+    data/ with their pages, or why they were not drawn."""
     if cfg.dry_run:
         return "Data: not written (dry run)"
     if cfg.no_data:
         return "Data: not written (--no-data)"
-    n = len(data.files(kind, on)) + (len(measure.FILES) if timeline is not None else 0)
+    n = len(data.files(kind, on)) + (len(measure.FILES) if measured else 0)
     tail = "; pipeline_sessions.csv is written for the master data only" if kind == "derivative" else ""
     tail += f"; {note}" if note else ""
-    figures = [("subject", subjects), ("measure", timeline)]
-    figures = [(name, facts) for name, facts in figures if facts is not None]
-    what = [f"{n} CSV files"] + [f"the {_timeline_words([name])} ({_pages_text(name, facts)})"
-                                 for name, facts in figures if facts[0]]
-    reasons = {}
-    for name, (pages, reason, *_) in figures:
-        if not pages:
-            reasons.setdefault(reason, []).append(name)
-    not_drawn = "".join(f"; {_timeline_words(names)} not drawn ({reason})" for reason, names in reasons.items())
-    held = "subject IDs and visit dates" if timeline is None else "subject IDs, dates and measure values"
-    return f"Data: {join_words(what)} in data/ ({held}; share summary.txt, plots/ and tables/ only){not_drawn}{tail}"
-
-
-def _pages_text(name, facts):
-    """'7 PDFs, 31 pages' for the subject timelines (0.13.0), '2 pages' for the measure timeline."""
-    return plots.timeline_words(facts[2], facts[0]) if name == "subject" else plural(facts[0], "page")
-
-
-def _timeline_words(names):
-    """'subject timelines', 'measure timeline', 'subject and measure timelines'."""
-    if names == ["measure"]:
-        return "measure timeline"
-    return f"{join_words(names)} timelines"
-
-
-def _subject_timelines(how, found):
-    """(pages, why not drawn, PDFs) of the subject timelines in data/ (0.12.1): drawn exactly when plots/timelines.pdf
-    is, with as many pages, and since 0.13.0 with each scan set's drawn into plots/. 0.16.0: every timeline drawn into
-    plots/; the problem timeline can be drawn when timelines.pdf is not (nothing described yet). None drawn: the reason
-    is timelines.pdf's."""
-    if how == "no_plots":
-        return 0, "--no-plots", 0
-    if how == "missing":
-        return 0, "install mri-dicom-pipeline[plots]", 0
-    pages = plots.timeline_pages(found)
-    if not pages:
-        return 0, next(p.skip for p in found if p.kind == "timelines"), 0
-    return pages, "", plots.timeline_pdfs(found)
-
-
-def _timeline(cfg, how, m):
-    """(pages, why not drawn) of the measure timeline in data/."""
-    from ..plots.measure_timeline import page_count
-    if how == "no_plots":
-        return 0, "--no-plots"
-    if how == "missing":
-        return 0, "install mri-dicom-pipeline[plots]"
-    reason = measure.timeline_skip(m)
-    return (0, reason) if reason else (page_count(m["subjects"]), "")
+    held = "subject IDs, dates and measure values" if measured else "subject IDs and visit dates"
+    return f"Data: {n} CSV files in data/ ({held}; share summary.txt, tables/ and plots/{plots.SHARED}/ only){tail}"
 
 
 def _written(cfg, name, kind):
@@ -401,18 +357,17 @@ def _finish(cfg, stopper, ds, extra, keys, row):
                         tables.date_gaps(held["gaps"], head, health.GAP_BINS, (health.NOT_KNOWN, health.NO_DATES),
                                          (health.PREPARED_PART, health.HELD_PART))] if master else \
             [tables.select_outcomes(extra["availability"], head, summary.OUTCOME_ORDER)]
-    match = m = timeline = subject_timelines = None
+    match = m = None
     if cfg.measure_settings:
         match = measure.match(cfg.measure_settings, cfg.measure_file, counted)
         m = measure.counts(match)
-        if not cfg.dry_run:
-            found_plots += tables.measure_plots(m, head, scope_words, measure.skip(m))
-            timeline = _timeline(cfg, how, m)
+        if not cfg.dry_run:  # 0.17.0: the measure timeline is one of the plots, drawn into plots/ only
+            found_plots += tables.measure_plots(m, head, scope_words, measure.skip(m)) + [
+                measure.timeline_plot(match, m)]
     if not cfg.dry_run:
         found_plots += longitudinal.build(cfg, kind, (head, criteria_head), scope, result, listed, cells,
                                           ds["has_family"], skipped, ds["present"],
                                           (held["problems"], more) if master else None)
-        subject_timelines = _subject_timelines(how, found_plots)
     facts = {"version": __version__, "kind": kind, "counts": counts, "n_visits": visits,
              "modalities": summary.modalities_line(listed, source, localizer, left_out), "criteria_line": criteria_line,
              "has_family": ds["has_family"], "skipped_sets": skipped, "result": result, **extra}
@@ -420,17 +375,14 @@ def _finish(cfg, stopper, ds, extra, keys, row):
         facts["measure"] = {"read": measure.read_counts(match), "counts": m}
     notes = [f"timeline cells: the first {longitudinal.MOST} modalities ({join_words(cells[:longitudinal.MOST])})"] \
         if len(cells) > longitudinal.MOST else []
-    plots_line = plots.summary_line(found_plots, how, notes,
-                                    plots.timeline_pages(found_plots) if how == "draw" else 0)
-    data_line = _data_line(cfg, timeline, kind, on, extra.get("volume_note", ""), subject_timelines)
+    plots_line = plots.summary_line(found_plots, how, notes, ids=not cfg.no_data)
+    data_line = _data_line(cfg, match is not None, kind, on, extra.get("volume_note", ""))
     if cfg.dry_run:
         facts["ending"] = [plots_line, data_line,
                            "Dry run: nothing was written; run without --dry-run to write the folder."]
         print(summary.render(facts), flush=True)
         return 0
-    files = [f"{data.FOLDER}/{name}" for name in data.files(kind, on)]
-    if subject_timelines[0]:
-        files += [f"{data.FOLDER}/{name}" for name in plots.timeline_files(found_plots)]
+    files = [f"{data.FOLDER}/{name}" for name in data.files(kind, on)]  # 0.17.0: CSV files only
     record = {"package_version": __version__, "run_id": cfg.run_id, "data_set": kind,
               "given": {"modalities": cfg.modalities, "visits_from": cfg.visits_from, "visits_to": cfg.visits_to,
                         "no_plots": cfg.no_plots, "no_data": cfg.no_data, "roots_given": cfg.given_roots},
@@ -449,10 +401,7 @@ def _finish(cfg, stopper, ds, extra, keys, row):
     if match:
         record["measure"] = measure.criteria(match)
         if not cfg.no_data:
-            pages = timeline[0]
-            record["data"]["files"] += [f"{data.FOLDER}/{name}" for name in measure.FILES] + \
-                ([f"{data.FOLDER}/measure_timeline.pdf"] if pages else []) + \
-                [f"{data.FOLDER}/measure_timeline_p{k}.png" for k in range(1, pages + 1)]
+            record["data"]["files"] += [f"{data.FOLDER}/{name}" for name in measure.FILES]
     try:
         with fsutil.new_folder(cfg.summary_root, cfg.run_id[:15]) as (building, name):
             facts["ending"] = [plots_line, data_line, _written(cfg, name, kind)]
@@ -462,13 +411,11 @@ def _finish(cfg, stopper, ds, extra, keys, row):
             (building / "summary.txt").write_bytes((text + "\n").encode("utf-8"))
             (building / "criteria.json").write_bytes(
                 (json.dumps(record, indent=1, ensure_ascii=True, allow_nan=False) + "\n").encode("utf-8"))
-            plots.write(building, found_plots, how)
+            plots.write(building, found_plots, how, ids=not cfg.no_data)
             if not cfg.no_data:
                 data.write(building, ds["state"], ds["seen"], records, kind, scope, on, ds["column"], skipped)
-                if subject_timelines[0]:
-                    plots.write_data_timelines(building / data.FOLDER, found_plots)
                 if match:
-                    measure.write_data(building / data.FOLDER, match, bool(timeline[0]))
+                    measure.write_data(building / data.FOLDER, match)
             if stopper.event.is_set():
                 raise InterruptedError
     except InterruptedError:

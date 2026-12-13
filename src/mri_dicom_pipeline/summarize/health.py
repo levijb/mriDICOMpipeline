@@ -261,9 +261,10 @@ def more_once_fixed(scope, placed, cfg):
 
 def problem_lanes(scope, placed):
     """The problem timeline's lanes: the subjects of subjects.csv with a placed problem, in its order ("row N"), then
-    the subjects with no described visit, by ID ("other N"; their IDs in data/'s copy only). Each visit is a day of
-    the subject's: described (a box), with its problem kinds (marks). x is years from the subject's first described or
-    problem visit."""
+    the subjects with no described visit, by ID ("other N"; their IDs in plots/'s copy only, data/'s until 0.16.1).
+    Each visit is a day of the subject's: described (a box), with its problem kinds (marks). x is years from the
+    subject's first described or problem visit; each visit's day and the lane's follow_days (0.17.0) place them on
+    plots/'s calendar axis."""
     lanes = []
     rows = {s["subject_id"]: (row, s) for row, s in enumerate(scope, 1)}
     order = [(subject, rows[subject][0], None) for subject in (s["subject_id"] for s in scope) if subject in placed]
@@ -276,7 +277,8 @@ def problem_lanes(scope, placed):
         kinds = Counter(kind for found in marks.values() for kind in found)
         lanes.append({"row": row, "other": other, "subject": subject, "group": "",
                       "follow": tables.years(days[-1] - first), "chain": None, "after": None,
-                      "visits": [{"x": tables.years(d - first), "described": d in described,
+                      "follow_days": (first, days[-1]), "chain_days": None, "after_days": None,
+                      "visits": [{"x": tables.years(d - first), "day": d, "described": d in described,
                                   "problems": [k for k in KINDS if k in marks.get(d, ())]} for d in days],
                       "counts": {"described": len(described), **{k: kinds[k] for k in KINDS}}})
     return lanes

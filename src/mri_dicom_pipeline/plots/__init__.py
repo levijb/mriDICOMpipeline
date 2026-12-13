@@ -5,9 +5,13 @@ tables.py computes every table with no matplotlib; draw.py and timelines.py draw
 style.py holds the look. matplotlib is imported only to draw, so both commands run without it: they write their text
 and tables, say "plots skipped: install mri-dicom-pipeline[plots]", and exit 0.
 
-Nothing here writes a subject ID to plots/ or tables/. The figures with IDs, a copy of the subject timelines (0.12.1,
-write_data_timelines; since 0.13.0 of each scan set's too, since 0.15.0 of the seven-modality timeline and since 0.16.0
-of the problem timeline) and the measure timeline (measure_timeline.py), go to summarize's data/ folder only.
+The folders (0.17.0, write): plots/ holds every plot, for the team: the timelines labelled by subject ID on calendar
+years (timelines.py) and summarize's measure timeline (measure_timeline.py), so it holds subject IDs and visit dates.
+plots/deidentified/ is the copy to share, complete on its own: each timeline labelled "row N", x in years since the
+subject's first visit, and every other plot of plots/ copied byte for byte. Nothing here writes a subject ID or a date
+to plots/deidentified/ or tables/. With ids=False (summarize --no-data) plots/ leaves out the figures with IDs and
+dates. Until 0.16.1 plots/ held what plots/deidentified/ holds now, and the figures with IDs were in data/
+(write_data_timelines).
 """
 
 from __future__ import annotations
@@ -17,6 +21,8 @@ from ..describe import join_words, plural
 from . import tables  # noqa: F401  (plots.tables is the commands' entry to the tables)
 
 SKIPPED = "plots skipped: install mri-dicom-pipeline[plots]"
+SHARED = "deidentified"  # plots/'s subfolder to share (0.17.0)
+PRIVATE_KINDS = ("timelines", "measure_timeline")  # the figures plots/ holds with subject IDs and dates
 
 
 def available():
@@ -47,7 +53,18 @@ def mode(dry_run, no_plots):
 
 
 def _files(plot):
+    """The files a plot writes into one folder: a timeline's PDF and first page, the measure timeline's PDF and a PNG
+    per page (0.17.0), else a PNG."""
+    if plot.kind == "measure_timeline":
+        from .measure_timeline import page_count
+        return page_count(len(plot.data["lanes"])) + 1
     return 2 if plot.kind == "timelines" else 1
+
+
+def drawn(found, ids=True):
+    """The plots a run draws: those not skipped; with ids False (--no-data) not the measure timeline, which shows
+    subject IDs and dates and has no copy to share (0.17.0)."""
+    return [p for p in found if not p.skip and (ids or p.kind != "measure_timeline")]
 
 
 def _set_timelines(names):
@@ -82,9 +99,14 @@ def timeline_words(pdfs, pages):
     return f"{plural(pdfs, 'PDF')}, {plural(pages, 'page')}"
 
 
-def summary_line(found, how, notes=(), pages=0):
-    """The summary's Plots line. pages: the timelines' pages, every PDF's (0.13.0: '(timelines: 7 PDFs, 31 pages)',
-    where 0.12.1 said '(timelines.pdf: 34 pages)')."""
+def summary_line(found, how, notes=(), ids=True):
+    """The summary's Plots line (0.17.0): the files in plots/ and in plots/deidentified/, the timelines' PDFs and pages
+    (0.13.0: '(timelines: 7 PDFs, 31 pages)'), the measure timeline's pages, that plots/ holds subject IDs and visit
+    dates and that plots/deidentified/ is the copy to share: 'Plots: 31 written in plots/ (subject IDs and visit dates;
+    timelines: 8 PDFs, 30 pages; measure timeline: 1 page), 29 in plots/deidentified/ to share, with their tables in
+    tables/'. ids False (--no-data): plots/ holds no subject ID or date, and the timelines are named with
+    plots/deidentified/. Until 0.16.1: 'Plots: 20 written in plots/ (timelines: 6 PDFs, 6 pages), with their tables in
+    tables/'."""
     notes = "".join(f"; {note}" for note in notes)
     if how == "dry_run":
         return "Plots: not drawn (dry run)" + notes
@@ -92,14 +114,28 @@ def summary_line(found, how, notes=(), pages=0):
         return "Plots: not drawn (--no-plots); their tables are in tables/" + notes
     if how == "missing":
         return SKIPPED
-    drawn = [p for p in found if not p.skip]
+    every = drawn(found)
     skipped = [p for p in found if p.skip]
     skips = f"; skipped: {_skips(skipped)}" if skipped else ""
-    if not drawn:
+    shared = [p for p in every if p.kind != "measure_timeline"]
+    if not shared:
         return f"Plots: none drawn, their tables are in tables/{skips}{notes}"
-    pdf = f" (timelines: {timeline_words(timeline_pdfs(found), pages)})" if pages else ""
-    n = sum(_files(p) for p in drawn)
-    return f"Plots: {n} written in plots/{pdf}, with their tables in tables/{skips}{notes}"
+    pages = timeline_pages(found)
+    timelines = f"timelines: {timeline_words(timeline_pdfs(found), pages)}" if pages else ""
+    private = [p for p in every if p.kind in PRIVATE_KINDS]
+    if ids:
+        n = sum(_files(p) for p in every)
+        what = [timelines] if timelines else []
+        what += [f"measure timeline: {plural(_files(p) - 1, 'page')}" for p in private if p.kind == "measure_timeline"]
+        held = f" (subject IDs and visit dates; {'; '.join(what)})" if what else ""
+        share = ""
+    else:
+        n = sum(_files(p) for p in shared if p.kind not in PRIVATE_KINDS)
+        held = " (no subject IDs or dates: --no-data)" if private else ""
+        share = f" ({timelines})" if timelines else ""
+    to_share = sum(_files(p) for p in shared)
+    return f"Plots: {n} written in plots/{held}, {to_share} in plots/{SHARED}/ to share{share}, with their tables in " \
+           f"tables/{skips}{notes}"
 
 
 def timeline_pdfs(found):
@@ -112,44 +148,39 @@ def timeline_pages(found):
     return sum(page_count(p) for p in found if p.kind == "timelines" and not p.skip)
 
 
-def timeline_files(found):
-    """Every timelines file drawn, in plots/ and again in data/: each PDF, then its first page (0.13.0)."""
-    from .timelines import files
-    return [name for p in found if p.kind == "timelines" and not p.skip for name in files(p)]
-
-
-def write(folder, found, how):
-    """tables/<name>.csv for every plot with a table (only its header when it is skipped); with how == 'draw' also
-    plots/<name>.png for each plot that is not skipped, and the timelines' PDF and first page."""
+def write(folder, found, how, ids=True):
+    """tables/<name>.csv for every plot with a table (only its header when it is skipped); with how == 'draw' also,
+    for each plot that is not skipped (0.17.0):
+    - a timeline: its PDF and first page in plots/deidentified/, labelled "row N" with x in years since each subject's
+      first visit; with ids also in plots/, labelled by subject ID on the run's calendar axis
+      (timelines.year_range, one for every timeline);
+    - the measure timeline (summarize --measure): with ids its PDF and a PNG per page in plots/ only;
+    - any other plot: plots/<name>.png, copied byte for byte into plots/deidentified/.
+    ids False (--no-data): plots/ holds no subject ID or date. Until 0.16.1 plots/ held the copy to share, and
+    write_data_timelines drew the copy with IDs into data/."""
     out = folder / "tables"
     out.mkdir()
     for plot in found:
         if plot.columns is not None:
             reports.write_csv(out / f"{plot.name}.csv", [] if plot.skip else plot.rows, plot.columns)
-    if how != "draw" or all(plot.skip for plot in found):
+    every = drawn(found, ids)
+    if how != "draw" or all(plot.kind == "measure_timeline" for plot in every):  # as summary_line's "none drawn"
         return
-    from . import draw, style, timelines
-    out = folder / "plots"
-    out.mkdir()
+    from . import draw, measure_timeline, style, timelines
+    private = folder / "plots"
+    shared = private / SHARED
+    shared.mkdir(parents=True)
+    lanes = [plot for plot in every if plot.kind == "timelines"]
+    years = timelines.year_range(lanes) if ids and lanes else None
     with style.context():
-        for plot in found:
-            if plot.skip:
-                continue
+        for plot in every:
             if plot.kind == "timelines":
-                timelines.write(plot, out)
-                continue
-            fig = draw.DRAW[plot.kind](plot)
-            style.save_png(fig, out / f"{plot.name}.png")
-
-
-def write_data_timelines(folder, found):
-    """The subject timelines again, each lane labelled with its subject ID (0.12.1): data/timelines.pdf and
-    data/timelines_p1.png, and since 0.13.0 each scan set's drawn into plots/, data/timelines_<key>.pdf and its first
-    page (0.15.0: the seven-modality timeline's, data/timelines_modalities.pdf, too; 0.16.0: the problem timeline's,
-    data/timelines_problems.pdf). folder is data/, which holds the IDs; plots/ keeps "row N" (and the problem
-    timeline's "other N"). summarize calls it whenever a timeline is drawn into plots/. Returns the number of
-    pages."""
-    from . import style, timelines
-    with style.context():
-        return sum(timelines.write(plot, folder, ids=True) for plot in found
-                   if plot.kind == "timelines" and not plot.skip)
+                timelines.write(plot, shared)
+                if ids:
+                    timelines.write(plot, private, ids=True, years=years)
+            elif plot.kind == "measure_timeline":
+                measure_timeline.write(plot.data, private)
+            else:
+                name = f"{plot.name}.png"
+                style.save_png(draw.DRAW[plot.kind](plot), private / name)
+                (shared / name).write_bytes((private / name).read_bytes())

@@ -53,7 +53,9 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # modalities, a timeline of seven modalities), and keeps it. 0.16.0 changes only summarize (the plots of what holds
 # data back and of select's outcomes, read from what summarize already reads); prepare's texts are unchanged (two of
 # them moved into functions, byte for byte), and it keeps it. 0.16.1 changes only how summarize's timelines are drawn
-# (a colour per modality, the review box's outline, the problem and measure timelines' fixes), and keeps it.
+# (a colour per modality, the review box's outline, the problem and measure timelines' fixes), and keeps it, and so
+# does 0.17.0, which changes only summarize's folder layout and plots (plots/ with the subject IDs and
+# plots/deidentified/ to share, calendar years, the box fill, the set timelines' visits, the span panel).
 SELECTION_RELEASE = "0.14.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [

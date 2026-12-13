@@ -1,9 +1,10 @@
 """Every plot's table, title, subtitle and skip reason (0.10.0). Pure functions: no matplotlib, no I/O.
 
 The drawing code (draw.py) reads only a plot's table rows, so each tables/<name>.csv holds exactly the numbers its
-plot draws. Nothing here holds a subject ID, a visit date or a path: calendar time is the year, time across a
-subject's visits is years since the first or a gap in months, and a subject in the timelines and the overview is its
-row number in data/subjects.csv.
+plot draws. No table holds a subject ID, a visit date or a path: calendar time is the year, time across a subject's
+visits is years since the first or a gap in months, and a subject in the overview is its row number in
+data/subjects.csv. The timelines' lanes (no table) also carry each subject's ID and day numbers, for the copy in plots/
+labelled by subject ID on calendar years (0.17.0); plots/deidentified/'s copy reads neither.
 
 The study plots (summarize's, over the master data or a select folder, and the plots of the chain visits) take visit
 records:
@@ -20,7 +21,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 import math
 
-from ..describe import (FOLLOW_LABELS, QUALITY_BINS, SPAN_LABELS, VISIT_BINS, best_quality, follow_bin, join_words,
+from ..describe import (FOLLOW_LABELS, QUALITY_BINS, SPAN_STEPS, VISIT_BINS, best_quality, follow_bin, join_words,
                         number, plural, share_text, visits_bin)
 from ..selection import identity, rules
 
@@ -307,7 +308,8 @@ def scan_sets(visits, head, scope, name="scan_sets", title="Subjects with each s
 # ---- summarize --measure (0.11.0) --------------------------------------------------------------------------------
 # The plots take summarize.measure.counts(): column sums of each subject's flags, so a number here is a count of
 # subjects and nothing else. Since 0.12.0 there is one measure_pairs figure per scan set and one measure_spans figure
-# per minimum span. The measure timeline holds dates, so it is drawn into data/ (summarize.measure).
+# per minimum span. The measure timeline holds subject IDs and dates, so it is drawn into plots/ beside the timelines
+# labelled by subject ID, never into plots/deidentified/ (0.17.0; into data/ until 0.16.1; summarize.measure).
 
 MEASURE_SIDE_WORDS = {"either": "before or after it", "before": "on or before it", "after": "on or after it"}
 MEASURE_SIDE_SHORT = {"either": "before or after", "before": "test on or before", "after": "test on or after"}
@@ -332,22 +334,31 @@ def measure_spans_words(s):
     return ", ".join(f"{_years_text(y)} = {d} d" for y, d in zip(s["min_years"], s["min_days"]) if y)
 
 
+def span_title(s):
+    """The span panel's title (0.17.0), on one line in the narrowest panel the options allow: 'Years apart, at 90
+    d', the earlier and the later visit's, at the main window; the bars' labels (any, 1+ y, ...) say that it counts
+    "at least". Until 0.16.1 'Span at 90 d, earlier to later visit', which wrapped before 'visit'."""
+    return f"Years apart, at {s['main']} d"
+
+
 def measure_pairs(m, head, scope, skip=""):
     """One figure per scan set (0.12.0), its three panels: the funnel (every subject, then those with 1+ to 5+ visits
     with the set; 0.13.0: visits only, the windows panel has the tests), the span from the earlier visit to the later
     at the main window, and the subjects who qualify at each window, the main window marked (0.13.1: only it;
-    the funnel no longer shows the other given windows)."""
+    the funnel no longer shows the other given windows). Since 0.17.0 the span panel counts "at least", as the funnel
+    does (describe.SPAN_STEPS: any, 1+ y, 2+ y, 5+ y), so a set inside another never has a higher bar; its title is
+    one line."""
     s = m["settings"]
     found = []
     for c in m["sets"]:
         steps = [(word, c[key]) for word, key in zip(FUNNEL_WORDS, FUNNEL_KEYS)]
         rows = [{"set": c["name"], "panel": "funnel", "bin": b, "subjects": n} for b, n in steps]
-        rows += [{"set": c["name"], "panel": "span", "bin": b, "subjects": c["spans"][b]} for b in SPAN_LABELS]
+        rows += [{"set": c["name"], "panel": "span", "bin": b, "subjects": c["spans"][b]} for b in SPAN_STEPS]
         rows += [{"set": c["name"], "panel": "windows", "bin": f"{w} d", "subjects": c["windows"][w]}
                  for w in s["sensitivity"]]
         data = {"panel": "panel", "bin": "bin", "share_y": False,
-                "titles": {"funnel": "Subjects by visits with the scans", "span":f"Span at {s['main']} d, earlier "
-                           "to later visit", "windows": f"At other windows, {MEASURE_SIDE_SHORT[s['side']]}"},
+                "titles": {"funnel": "Subjects by visits with the scans", "span": span_title(s),
+                           "windows": f"At other windows, {MEASURE_SIDE_SHORT[s['side']]}"},
                 "marked": {"windows": [f"{s['main']} d"]}}
         found.append(Plot(f"measure_pairs_{c['key']}", "grouped_steps", f"{s['name']} pairs",
                           f"{s['name']} and {c['name']}: two MRI visits and a test near the later",
@@ -526,14 +537,19 @@ def chain_plots(visits, listed, head, scope, skip, has_family=True, chosen=False
 
 
 # ---- the plots across visits (summarize.longitudinal; the cohort command's until 0.11.0) ----------------------------
-# A lane is one subject in scope: {"row": its data/subjects.csv row, "subject": its ID (0.12.1; read only to draw
-# data/timelines.pdf: no table and no plot of plots/ reads it), "group": a GROUPS name ("" without criteria),
-# "follow": years from the first to the last visit in scope, "chain": (from, to) years of the qualifying chain or None,
-# "after": the same for the chain after review (None on the master data), "visits": [{"x": years, "not_ready": bool,
-# "cells": [filled|hollow|review|none per modality]}]} (0.13.0: hollow, review and none were pale, outline and empty).
+# A lane is one subject in scope: {"row": its data/subjects.csv row, "subject": its ID (0.12.1; read only to draw the
+# copy labelled by subject ID: no table and no plot of plots/deidentified/ reads it), "group": a GROUPS name ("" without
+# criteria), "follow": years from the first to the last visit in scope, "chain": (from, to) years of the qualifying
+# chain or None, "after": the same for the chain after review (None on the master data), "visits": [{"x": years,
+# "day": its day number (0.17.0), "not_ready": bool, "cells": [filled|hollow|review|none per modality]}]} (0.13.0:
+# hollow, review and none were pale, outline and empty). Since 0.17.0 also the day numbers the calendar axis of
+# plots/'s copy needs, read by nothing else: "follow_days", the follow-up line's (first, last), and "chain_days" and
+# "after_days", the chains' (from, to) or None.
 # A scan set's timeline (0.13.0) has a lane per subject with at least one visit with the set, which also carries
-# "set_visits", its visits with the set, and "set_span", years from the first to the last. The seven-modality timeline
-# (0.15.0) has timelines.pdf's lanes without criteria, each visit with MODALITY_CELLS' cells.
+# "set_visits", its visits with the set, and "set_span", years from the first to the last. Since 0.17.0 its visits are
+# only those with the set, and its follow-up line runs from the first to the last of them: "follow_from" and
+# "follow", in years since the subject's first visit in scope. The seven-modality timeline (0.15.0) has timelines.pdf's
+# lanes without criteria, each visit with MODALITY_CELLS' cells.
 
 def _span(lane):
     for key in ("chain", "after"):
@@ -664,8 +680,9 @@ SET_TIMELINE_UNLISTED = "select did not list every modality of the set"
 
 def set_timeline(key, lanes, head, kind, x_max, skip=""):
     """A scan set's subject timelines (0.13.0), timelines_<key>.pdf: the lanes of the subjects with at least one visit
-    with the set, in subjects.csv order, every visit of theirs with the set's modalities as cells; no chain lines and
-    no groups, with or without criteria; x_max: timelines.pdf's, so the timelines compare. skip: a select folder's
+    with the set, in subjects.csv order, each visit of theirs with the set drawn (0.17.0; every visit of theirs until
+    0.16.1) with the set's modalities as cells; no chain lines and no groups, with or without criteria; x_max:
+    timelines.pdf's, so the timelines compare. skip: a select folder's
     reason for a set with a modality select did not list (SET_TIMELINE_UNLISTED); else it is skipped when no subject
     has a visit with it."""
     _, name, others, scans = next(s for s in SCAN_SETS if s[0] == key)

@@ -16,8 +16,10 @@ LABEL = 16  # width of the labels inside a block
 # The order of modalities in the per-modality text and plots: select's report order with LOCALIZER last, so T1 takes
 # the first color whenever it is plotted.
 MODALITY_ORDER = tuple(r for r in rules.REPORT_ROLES if r != "LOCALIZER") + ("LOCALIZER",)
-# The measure's span bins (0.11.0), kept as they were when the follow-up bins grew (0.12.0).
-SPAN_LABELS = ("<1 y", "1-2 y", "2-5 y", "5+ y")
+# The measure's span steps (0.17.0): "at least", as the funnel beside them counts: every subject with a pair (any
+# span), then a span of 1, 2 and 5 years or more (SPAN_LIMITS). So a set inside another never has a higher bar. Until
+# 0.16.1 they were bins, each subject in one (<1 y, 1-2 y, 2-5 y, 5+ y), and a set inside another could have one.
+SPAN_STEPS = ("any", "1+ y", "2+ y", "5+ y")
 # Visits per subject (0.12.0): 1 to 9, then 10+.
 VISIT_BINS = tuple(str(n) for n in range(1, 10)) + ("10+",)
 # A subject's follow-up, first to last visit (0.12.0): one visit, then one-year bins to 10+ years.
@@ -167,12 +169,10 @@ def scanner_label(field, manufacturer):
     return f"{maker} {tesla}"
 
 
-def span_bin(days):
-    """The measure's span bins (SPAN_LABELS)."""
-    for limit, label in zip(SPAN_LIMITS, SPAN_LABELS):
-        if days < limit:
-            return label
-    return SPAN_LABELS[-1]
+def span_steps(days):
+    """The measure's span steps (SPAN_STEPS, 0.17.0) a pair days apart is in: any, then each N+ y whose SPAN_LIMITS
+    bound it reaches. 365 days is in any and 1+ y; 1825 days in any, 1+ y and 2+ y."""
+    return [step for step, limit in zip(SPAN_STEPS, (0, *SPAN_LIMITS)) if days >= limit]
 
 
 def follow_bin(visits, days):

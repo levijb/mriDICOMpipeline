@@ -72,10 +72,15 @@ def test_scanner_and_field_labels():
 
 
 def test_visit_and_span_bins_at_their_edges():
+    """0.17.0: the measure's span steps count "at least" (any, 1+ y, 2+ y, 5+ y), each from its SPAN_LIMITS bound,
+    where 0.11.0's bins put a span in one (<1 y, 1-2 y, 2-5 y, 5+ y)."""
     assert describe.SPAN_LIMITS == tuple(chain.bound_days(y * chain.UNIT_DAYS['y'], True) for y in (1, 2, 5)) == \
         (365, 730, 1826)
-    assert [describe.span_bin(d) for d in (0, 364, 365, 729, 730, 1825, 1826)] == [
-        '<1 y', '<1 y', '1-2 y', '1-2 y', '2-5 y', '2-5 y', '5+ y']
+    assert describe.SPAN_STEPS == ('any', '1+ y', '2+ y', '5+ y')
+    assert [describe.span_steps(d) for d in (0, 364, 365, 729, 730, 1825, 1826)] == [
+        ['any'], ['any'], ['any', '1+ y'], ['any', '1+ y'], ['any', '1+ y', '2+ y'], ['any', '1+ y', '2+ y'],
+        ['any', '1+ y', '2+ y', '5+ y']]
+    assert not hasattr(describe, 'SPAN_LABELS') and not hasattr(describe, 'span_bin')
     # 0.12.0: visits 1 to 9, then 10+; follow-up one visit, then one-year bins of whole days to 10+ y.
     assert describe.VISIT_BINS == ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10+')
     assert [describe.visits_bin(n) for n in (1, 4, 5, 9, 10, 37)] == ['1', '4', '5', '9', '10+', '10+']
@@ -327,6 +332,19 @@ def study():
     return visits
 
 
+def with_days(lane, start):
+    """A lane with the day numbers plots/'s calendar copy reads (0.17.0), from its years: start is the day of its
+    first visit in scope, and each x is round(x * 365.25) days after it."""
+    def day(x):
+        return start + round(x * tables.YEAR_DAYS)
+
+    found = dict(lane, follow_days=(day(lane.get('follow_from', 0)), day(lane['follow'])),
+                 chain_days=tuple(map(day, lane['chain'])) if lane['chain'] else None,
+                 after_days=tuple(map(day, lane['after'])) if lane['after'] else None)
+    found['visits'] = [dict(v, day=day(v['x'])) for v in lane['visits']]
+    return found
+
+
 def lanes():
     rng = random.Random(9)
     found = []
@@ -335,10 +353,11 @@ def lanes():
         group = tables.GROUPS[row % len(tables.GROUPS)]
         chain_ = (0.0, round(follow * 0.8, 2)) if group == 'qualifies' else None
         after = (0.0, follow) if group in ('qualifies', 'after review') else None
-        found.append({'row': row, 'subject': f'P{row:03d}', 'group': group, 'follow': follow, 'chain': chain_,
-                      'after': after,
-                      'visits': [{'x': 0.0, 'not_ready': False, 'cells': ['filled', 'review']},
-                                 {'x': follow, 'not_ready': row % 3 == 0, 'cells': ['none', 'filled']}]})
+        found.append(with_days(
+            {'row': row, 'subject': f'P{row:03d}', 'group': group, 'follow': follow, 'chain': chain_, 'after': after,
+             'visits': [{'x': 0.0, 'not_ready': False, 'cells': ['filled', 'review']},
+                        {'x': follow, 'not_ready': row % 3 == 0, 'cells': ['none', 'filled']}]},
+            START + 40 * row))
     return found
 
 
@@ -513,28 +532,40 @@ def lane_boxes(fig, labels):
     return ax.get_window_extent(renderer), boxes, cells
 
 
+def page_words(fig):
+    """A timeline page's own texts, the figure's (title, subtitle, legends, note) and the lanes' labels, each with its
+    whitespace joined: not the axis's ticks and label."""
+    fig.canvas.draw()
+    return [' '.join(t.get_text().split()) for t in [*fig.texts, *fig.axes[0].texts] if t.get_text()]
+
+
 def test_the_data_copy_of_the_timelines_is_labelled_with_subject_ids(tmp_path):
-    """0.12.1: data/'s copy labels each lane with its subject ID, and its note names plots/timelines.pdf as the copy
-    to share. With short IDs its pages are plots/'s but for the labels and the note: the same size, the same axes,
-    every other text the same. A 30-character ID is drawn whole and inside the page: the left margin grows to fit it,
-    the same on the full page of 30 lanes and on the short last page of 5, so the lanes line up; no label overlaps a
-    cell, and no text another."""
+    """0.12.1: the copy with IDs labels each lane with its subject ID. 0.17.0: it is plots/'s copy, on calendar years,
+    and its note names plots/deidentified/timelines.pdf as the copy to share. With short IDs its pages are
+    plots/deidentified/'s but for the labels, the note, the subtitle's words for x ("x is the visit's date") and the x
+    axis, labelled "year": the same size, the axes in the same place, every other text the same. A 30-character ID is
+    drawn whole and inside the page: the left margin grows to fit it, the same on the full page of 30 lanes and on the
+    short last page of 5, so the lanes line up; no label overlaps a cell, and no text another."""
     pytest.importorskip('matplotlib')
     from mri_dicom_pipeline.plots import style, timelines
     plot = next(p for p in all_plots() if p.kind == 'timelines')  # 35 lanes: a page of 30, then one of 5
     lanes_ = plot.data['lanes']
     rows = [f"row {lane['row']}" for lane in lanes_]
     notes = ('"row N" is the subject\'s row in subjects.csv',
-             'Lanes are labelled by subject ID; plots/timelines.pdf is the shareable copy, with row numbers')
+             'Lanes are labelled by subject ID; plots/deidentified/timelines.pdf is the copy to share')
+    x_words = ("x is years since the subject's first visit", "x is the visit's date")
     with style.context():
         for k, (first, last) in enumerate(((0, 30), (30, 35))):
             plain, copy = timelines.page(plot, k), timelines.page(plot, k, ids=True)
             ids = [lane['subject'] for lane in lanes_[first:last]]
-            plain_texts, copy_texts = style.figure_text(plain), style.figure_text(copy)
+            plain_texts, copy_texts = page_words(plain), page_words(copy)
             assert [t for t in copy_texts if t in ids] == ids and not [t for t in copy_texts if t.startswith('row ')]
             assert notes[1] in copy_texts and notes[0] not in copy_texts and notes[0] in plain_texts
             assert [t for t in copy_texts if t not in ids and t != notes[1]] == [
-                t for t in plain_texts if t not in rows and t != notes[0]]
+                t.replace(*x_words) for t in plain_texts if t not in rows and t != notes[0]]
+            assert x_words[1] in ' '.join(copy_texts) and x_words[0] in ' '.join(plain_texts)
+            assert (plain.axes[0].get_xlabel(), copy.axes[0].get_xlabel()) == (
+                "years since the subject's first visit", 'year')
             assert tuple(copy.get_size_inches()) == tuple(plain.get_size_inches())
             assert copy.axes[0].get_position().bounds == plain.axes[0].get_position().bounds
             assert copy.axes[0].get_position().x0 == timelines.LEFT
@@ -605,8 +636,29 @@ def test_two_runs_write_the_same_bytes_and_the_pdf_has_no_creation_date(tmp_path
     second = {p.relative_to(tmp_path / '2').as_posix(): p.read_bytes() for p in (tmp_path / '2').rglob('*')
               if p.is_file()}
     assert first == second
-    assert 'plots/timelines.pdf' in first and b'/CreationDate' not in first['plots/timelines.pdf']
-    assert len([name for name in first if name.endswith('.png')]) == 22  # 0.15.0: measure_pairs_t1_flair_t1post
+    for name in ('plots/timelines.pdf', 'plots/deidentified/timelines.pdf'):
+        assert b'/CreationDate' not in first[name], name
+    # 0.17.0: every PNG in plots/ and again in plots/deidentified/ (22 each since 0.15.0); every plot but the timelines
+    # copied byte for byte, and the timelines drawn twice, the copy with IDs on calendar years.
+    pngs = sorted(name.rsplit('/', 1)[1] for name in first if name.startswith('plots/') and name.endswith('.png')
+                  and name.count('/') == 1)
+    assert len(pngs) == 22 and sorted(name for name in first if name.startswith('plots/deidentified/')) == sorted(
+        f'plots/deidentified/{name}' for name in pngs + ['timelines.pdf'])
+    for name in pngs:
+        same = first[f'plots/{name}'] == first[f'plots/deidentified/{name}']
+        assert same != name.startswith('timelines'), name
+    assert first['plots/timelines.pdf'] != first['plots/deidentified/timelines.pdf']
+    # ids=False (--no-data): plots/ without the timelines; plots/deidentified/ the same bytes.
+    folder = tmp_path / '3'
+    folder.mkdir()
+    plots.write(folder, all_plots(), 'draw', ids=False)
+    third = {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+    assert {name for name in third if name.startswith(('tables/', 'plots/deidentified/'))} == {
+        name for name in first if name.startswith(('tables/', 'plots/deidentified/'))}
+    assert {name: data for name, data in third.items() if name.startswith('plots/deidentified/')} == {
+        name: data for name, data in first.items() if name.startswith('plots/deidentified/')}
+    assert sorted(name for name in third if name.count('/') == 1 and name.startswith('plots/')) == sorted(
+        f'plots/{name}' for name in pngs if not name.startswith('timelines'))
 
 
 SEVEN_SETS = ['3D T1', '3D T1 + FLAIR', '3D T1 + FLAIR + T2', '3D T1 + FLAIR + SWI', '3D T1 + FLAIR + DWI',
@@ -668,7 +720,7 @@ def made_up_counts(seed, low, high, **given):
 
     sets = [{'key': key, 'name': tables.MEASURE_SET_NAMES[key], 'subjects': high,
              **{f'visits_{k}plus': n() for k in range(1, 6)}, 'windows': {w: n() for w in s['sensitivity']},
-             'spans': {b: n() for b in describe.SPAN_LABELS},
+             'spans': dict(zip(describe.SPAN_STEPS, sorted((n() for _ in describe.SPAN_STEPS), reverse=True))),
              'min_spans': [{'years': y, 'days': d, 'pair': n(), 'windows': {w: n() for w in s['widest']}}
                            for y, d in zip(s['min_years'], s['min_days'])]} for key in s['sets']]
     return {'settings': s, 'subjects': high, 'with_test': high, 'two_visits': True, 'sets': sets}
@@ -901,35 +953,62 @@ def test_the_summary_line_names_skipped_plots_once_per_reason():
         'Plots: not drawn (--no-plots); their tables are in tables/; FLAIR not plotted'
     assert plots.summary_line(found, 'missing') == plots.SKIPPED == 'plots skipped: install mri-dicom-pipeline[plots]'
     assert plots.summary_line(found, 'dry_run') == 'Plots: not drawn (dry run)'
+    # 0.17.0: the files in plots/ (subject IDs and visit dates, with the timelines' PDFs and pages) and in
+    # plots/deidentified/, the copy to share; 0.16.1 said 'Plots: 2 written in plots/ (timelines: 1 PDF, 2 pages), with
+    # their tables in tables/'.
     timeline = tables.timelines(lanes(), ['T1'], [], '')
-    assert plots.summary_line([timeline], 'draw', pages=2) == \
-        'Plots: 2 written in plots/ (timelines: 1 PDF, 2 pages), with their tables in tables/'
+    held = 'subject IDs and visit dates; timelines:'
+    assert plots.summary_line([timeline], 'draw') == \
+        f'Plots: 2 written in plots/ ({held} 1 PDF, 2 pages), 2 in plots/deidentified/ to share, with their tables ' \
+        'in tables/'
     # 0.13.0: the scan sets' timelines, counted as PDFs and pages; those skipped for one reason are named together.
     set_lanes = [dict(lane, set_visits=1, set_span=0.0) for lane in lanes()[:3]]
     sets = [tables.set_timeline(key, set_lanes if key == 't1' else [], [], 'derivative', 5,
                                 '' if key in ('t1', 't1_flair') else tables.SET_TIMELINE_UNLISTED)
             for key, *_ in tables.SCAN_SETS]
-    assert plots.summary_line([timeline] + sets, 'draw', pages=3) == \
-        'Plots: 4 written in plots/ (timelines: 2 PDFs, 3 pages), with their tables in tables/; skipped: 3D T1 + ' \
-        'FLAIR timeline (no subject has a visit with the set); 3D T1 + FLAIR + T2, 3D T1 + FLAIR + SWI, 3D T1 + ' \
-        'FLAIR + DWI, 3D T1 + FLAIR + QSM and 3D T1 + FLAIR + T1_POST timelines (select did not list every modality ' \
-        'of the set)'
+    assert plots.summary_line([timeline] + sets, 'draw') == \
+        f'Plots: 4 written in plots/ ({held} 2 PDFs, 3 pages), 4 in plots/deidentified/ to share, with their tables ' \
+        'in tables/; skipped: 3D T1 + FLAIR timeline (no subject has a visit with the set); 3D T1 + FLAIR + T2, ' \
+        '3D T1 + FLAIR + SWI, 3D T1 + FLAIR + DWI, 3D T1 + FLAIR + QSM and 3D T1 + FLAIR + T1_POST timelines (select ' \
+        'did not list every modality of the set)'
     for plot in sets:
         plot.skip = tables.SET_TIMELINE_UNLISTED
-    assert plots.summary_line([timeline] + sets, 'draw', pages=2) == \
-        "Plots: 2 written in plots/ (timelines: 1 PDF, 2 pages), with their tables in tables/; skipped: the scan " \
-        "sets' timelines (select did not list every modality of the set)"
+    assert plots.summary_line([timeline] + sets, 'draw') == \
+        f"Plots: 2 written in plots/ ({held} 1 PDF, 2 pages), 2 in plots/deidentified/ to share, with their tables " \
+        "in tables/; skipped: the scan sets' timelines (select did not list every modality of the set)"
     # 0.15.0: the seven-modality timeline, right after timelines.pdf: one more PDF, with its pages; skipped, it is
     # named alone, by its label, before the sets' timelines.
     modalities = tables.modality_timeline(lanes()[:3], [], 'derivative', 5, timeline)
-    assert plots.summary_line([timeline, modalities] + sets, 'draw', pages=3) == \
-        "Plots: 4 written in plots/ (timelines: 2 PDFs, 3 pages), with their tables in tables/; skipped: the scan " \
-        "sets' timelines (select did not list every modality of the set)"
+    assert plots.summary_line([timeline, modalities] + sets, 'draw') == \
+        f"Plots: 4 written in plots/ ({held} 2 PDFs, 3 pages), 4 in plots/deidentified/ to share, with their tables " \
+        "in tables/; skipped: the scan sets' timelines (select did not list every modality of the set)"
     modalities.skip = tables.MODALITY_TIMELINE_UNLISTED
-    assert plots.summary_line([timeline, modalities] + sets, 'draw', pages=2) == \
-        "Plots: 2 written in plots/ (timelines: 1 PDF, 2 pages), with their tables in tables/; skipped: " \
-        "seven-modality timeline (select did not list all seven modalities); the scan sets' timelines (select did " \
-        "not list every modality of the set)"
+    assert plots.summary_line([timeline, modalities] + sets, 'draw') == \
+        f"Plots: 2 written in plots/ ({held} 1 PDF, 2 pages), 2 in plots/deidentified/ to share, with their tables " \
+        "in tables/; skipped: seven-modality timeline (select did not list all seven modalities); the scan sets' " \
+        "timelines (select did not list every modality of the set)"
+    # 0.17.0: the measure timeline, in plots/ only: its PDF and a PNG a page (151 rows: 2 pages); --no-data leaves it
+    # and the timelines out of plots/, which then holds no ID or date, and names the timelines with
+    # plots/deidentified/; skipped, it is named with its reason. With no timeline, plots/ holds no ID.
+    pairs = measure_plots()
+    assert len(pairs) == 9 and not [p for p in pairs if p.skip]
+    measured = tables.Plot('measure_timeline', 'measure_timeline', 'measure timeline', '', '', None, [], '',
+                           {'lanes': [{}] * 151})
+    assert plots.summary_line(pairs + [measured, timeline], 'draw') == \
+        f'Plots: 14 written in plots/ ({held} 1 PDF, 2 pages; measure timeline: 2 pages), 11 in plots/deidentified/ ' \
+        'to share, with their tables in tables/'
+    assert plots.summary_line(pairs + [measured, timeline], 'draw', ids=False) == \
+        'Plots: 9 written in plots/ (no subject IDs or dates: --no-data), 11 in plots/deidentified/ to share ' \
+        '(timelines: 1 PDF, 2 pages), with their tables in tables/'
+    assert plots.summary_line(pairs + [measured], 'draw') == \
+        'Plots: 12 written in plots/ (subject IDs and visit dates; measure timeline: 2 pages), 9 in ' \
+        'plots/deidentified/ to share, with their tables in tables/'
+    measured.skip = 'no subject has a test'
+    assert plots.summary_line(pairs + [measured], 'draw') == plots.summary_line(pairs + [measured], 'draw', ids=False) \
+        == 'Plots: 9 written in plots/, 9 in plots/deidentified/ to share, with their tables in tables/; skipped: ' \
+        'measure timeline (no subject has a test)'
+    assert plots.summary_line([measured, timeline], 'no_plots') == 'Plots: not drawn (--no-plots); their tables are ' \
+        'in tables/'
 
 
 def test_a_study_spanning_years_is_drawn_in_one_figure_per_plot():
@@ -1087,26 +1166,26 @@ def test_every_timeline_box_has_the_same_outer_size():
 
 def test_the_timeline_legend_shows_each_modalitys_symbols():
     """0.13.0: the cells' legend names each plotted modality, top to bottom, with its own symbols, the same size as
-    the cells: on the master data filled 3D and hollow 2D only for a modality that can be 3D, filled acquired for one
-    that never is; on a select folder selected and selected, 2D, then the gray box waiting for review and the circle
-    not converted yet, once. Nothing for no box: no light gray and no "(any, ...)". Four long names, with the lines'
-    legend under them, fit in the legends' lines, and no text overlaps another. 0.16.1: each key in its modality's
-    colour, whatever its row (DWI yellow as the third row and as the second), and the review key with the review box's
-    INK2 outline."""
+    the cells: on the master data filled 3D and hollow not 3D (0.17.0; 2D only until 0.16.1) for a modality that can be
+    3D, filled acquired for one that never is; on a select folder selected and selected, 2D, then the gray box
+    waiting for review and the circle not converted yet, once. Nothing for no box: no light gray and no "(any,
+    ...)". Four long names, with the lines' legend under them, fit in the legends' lines, and no text overlaps another.
+    0.16.1: each key in its modality's colour, whatever its row (DWI yellow as the third row and as the second), and
+    the review key with the review box's INK2 outline."""
     pytest.importorskip('matplotlib')
     from matplotlib.colors import to_hex
     from matplotlib.patches import Rectangle
     from mri_dicom_pipeline.plots import style, timelines
     blue, green, yellow = style.BLUE, style.GREEN, style.YELLOW
     assert timelines.cell_keys(['T1', 'FLAIR', 'DWI'], 'master') == [
-        ('T1', [('filled', blue, '3D'), ('hollow', blue, '2D only')]),
-        ('FLAIR', [('filled', green, '3D'), ('hollow', green, '2D only')]),
+        ('T1', [('filled', blue, '3D'), ('hollow', blue, 'not 3D')]),
+        ('FLAIR', [('filled', green, '3D'), ('hollow', green, 'not 3D')]),
         ('DWI', [('filled', yellow, 'acquired')])]
     assert timelines.cell_keys(['T1', 'DWI'], 'derivative') == [
         ('T1', [('filled', blue, 'selected'), ('hollow', blue, 'selected, 2D')]),
         ('DWI', [('filled', yellow, 'selected')]),
         (None, [('review', timelines.REVIEW, 'waiting for review'), ('circle', style.INK2, 'not converted yet')])]
-    words = {'master': ['Cells, top to bottom:', 'T1', '3D', '2D only', 'FLAIR', '3D', '2D only', 'DWI', 'acquired'],
+    words = {'master': ['Cells, top to bottom:', 'T1', '3D', 'not 3D', 'FLAIR', '3D', 'not 3D', 'DWI', 'acquired'],
              'derivative': ['Cells, top to bottom:', 'T1', 'selected', 'selected, 2D', 'FLAIR', 'selected',
                             'selected, 2D', 'DWI', 'selected', 'waiting for review', 'not converted yet']}
     for kind, expected in words.items():
@@ -1137,10 +1216,11 @@ def test_the_timeline_legend_shows_each_modalitys_symbols():
 
 def test_a_scan_sets_timeline_shows_its_subjects_with_its_modalities():
     """0.13.0 (summarize.longitudinal.set_lanes, plots.tables.set_timeline): a lane for each subject with at least
-    one visit with the set, in subjects.csv order and labelled by that row; every visit of theirs, with the set's
-    modalities as cells, a visit with none of them drawing no box; x from the subject's first visit in scope, on the
-    x axis given; each lane's label its visits with the set and their span. No chain line and no group. Skipped when
-    no subject has a visit with the set, or with a select folder's reason."""
+    one visit with the set, in subjects.csv order and labelled by that row; each visit of theirs with the set (0.17.0;
+    every visit of theirs until 0.16.1, so c's visit with none of the set's modalities drew no box), with the set's
+    modalities as cells; x from the subject's first visit in scope, on the x axis given; each lane's label its visits
+    with the set and their span. No chain line and no group. Skipped when no subject has a visit with the set, or with
+    a select folder's reason."""
     from mri_dicom_pipeline.summarize import data, longitudinal
     records = [timeline_record('a', 0, T1=['3D'], FLAIR=['2D']),  # 3D T1; 3D T1 + FLAIR
                timeline_record('a', 400, T1=['2D'], FLAIR=['3D'], QSM=['3D']),  # no 3D T1: no set
@@ -1154,11 +1234,10 @@ def test_a_scan_sets_timeline_shows_its_subjects_with_its_modalities():
     assert [(lane['row'], lane['subject'], lane['set_visits'], lane['set_span'], lane['follow']) for lane in qsm] == [
         (3, 'c', 2, 4.05, 4.05)]
     assert [(v['x'], v['cells']) for v in qsm[0]['visits']] == [
-        (0.0, ['filled', 'filled', 'filled']), (2.68, ['none', 'none', 'none']),
-        (4.05, ['filled', 'hollow', 'hollow'])]
+        (0.0, ['filled', 'filled', 'filled']), (4.05, ['filled', 'hollow', 'hollow'])]
     t1 = longitudinal.set_lanes(scope, 't1', ['T1'], 'master')
     assert [(lane['row'], lane['set_visits'], lane['set_span']) for lane in t1] == [(1, 2, 2.19), (3, 2, 4.05)]
-    assert [v['cells'] for v in t1[0]['visits']] == [['filled'], ['hollow'], ['filled']]
+    assert [(v['x'], v['cells']) for v in t1[0]['visits']] == [(0.0, ['filled']), (2.19, ['filled'])]
     assert [(lane['row'], lane['set_visits']) for lane in longitudinal.set_lanes(
         scope, 't1_flair', ['T1', 'FLAIR'], 'master')] == [(1, 1), (3, 2)]
     plot = tables.set_timeline('t1_flair_qsm', qsm, ['included: All data'], 'master', 5)
@@ -1189,8 +1268,8 @@ def test_a_scan_sets_timeline_shows_its_subjects_with_its_modalities():
     assert fig.axes[0].get_xlim() == (timelines.X_FROM * 5, 5 * timelines.X_TO)
     with style.context():
         copy = style.figure_text(timelines.page(plot, 0, ids=True))
-    assert 'c' in copy and 'Lanes are labelled by subject ID; plots/timelines_t1_flair_qsm.pdf is the shareable ' \
-        'copy, with row numbers' in copy
+    assert 'c' in copy and 'Lanes are labelled by subject ID; plots/deidentified/timelines_t1_flair_qsm.pdf is the ' \
+        'copy to share' in copy
 
 
 # ---- 0.15.0: the seventh scan set, and the timeline with seven modalities --------------------------------------------
@@ -1337,17 +1416,20 @@ def seven_cell_lanes(n=40):
     for row in range(1, n + 1):
         follow = round(1 + (row * 7 % 11) * 0.9, 2)
         lane = {'row': row, 'subject': f'P{row:03d}', 'group': '', 'follow': follow, 'chain': None, 'after': None}
-        seven.append(dict(lane, visits=[{'x': 0.0, 'not_ready': False, 'cells': states},
-                                        {'x': follow, 'not_ready': False, 'cells': states[::-1]}]))
-        two.append(dict(lane, visits=[{'x': 0.0, 'not_ready': False, 'cells': states[:2]},
-                                      {'x': follow, 'not_ready': False, 'cells': states[:2]}]))
+        seven.append(with_days(dict(lane, visits=[{'x': 0.0, 'not_ready': False, 'cells': states},
+                                                  {'x': follow, 'not_ready': False, 'cells': states[::-1]}]),
+                               START + 30 * row))
+        two.append(with_days(dict(lane, visits=[{'x': 0.0, 'not_ready': False, 'cells': states[:2]},
+                                                {'x': follow, 'not_ready': False, 'cells': states[:2]}]),
+                             START + 30 * row))
     return seven, two
 
 
 def test_the_seven_modality_timeline_has_timelines_pdfs_boxes_at_18_lanes_a_page():
     """0.15.0: 18 lanes a page, so ceil(n / 18) pages, the last one shorter with a full page's lane height; every
     other timeline keeps 30. Every box has the outer size of timelines.pdf's, in inches, and the same gap: measured
-    from the drawn patches of both, in plots/ and in data/'s copy with subject IDs. The seven cells of a lane stay
+    from the drawn patches of both, in plots/deidentified/ and in plots/'s copy with subject IDs on calendar years
+    (0.17.0; data/'s until 0.16.1). The seven cells of a lane stay
     inside it: about four fifths of a lane, so lanes keep room between them."""
     pytest.importorskip('matplotlib')
     from mri_dicom_pipeline.plots import style, timelines
@@ -1668,3 +1750,190 @@ def test_the_measure_timeline_keeps_0_16_0s_places_with_the_default_sets():
         fig = m.page(data, 0)
         fig.canvas.draw()
     assert max(end for _, end in measure_group_labels(fig)) < 1
+
+
+# ---- 0.17.0: plots/'s timelines on calendar years, the set timelines' visits, the span panel ----------------------
+
+def day_of(text):
+    return date.fromisoformat(text).toordinal()
+
+
+def calendar_scope(first='2005-03-01'):
+    """Subjects for the calendar axis, as summarize evaluates them with criteria: a qualifies, its chain its first and
+    last visits (its 2012 visit a 2D T1, so its chain skips it); b has one visit; c no 3D T1."""
+    def visit_(subject, text, acq, chain_=False):
+        return {'subject': subject, 'day': day_of(text), 'year': int(text[:4]), 'status': 'described', 'counted': True,
+                'modalities': {'T1': [{'acq': acq, 'quality': '3D <=1.0 mm' if acq == '3D' else '2D'}]},
+                'criteria': {'in_chain': chain_, 'in_chain_after_review': False}}
+
+    from mri_dicom_pipeline.summarize import data
+    scope = data.scope_of([visit_('a', first, '3D', True), visit_('a', '2012-07-15', '2D'),
+                           visit_('a', '2022-11-30', '3D', True), visit_('b', '2015-01-01', '3D'),
+                           visit_('c', '2020-05-05', '2D')])
+    for s, reason in zip(scope, ('', 'too_few_visits', 'no_qualifying_visit')):
+        s.update(qualifies=not reason, qualifies_after_review=not reason, reason=reason)
+    return scope
+
+
+def box_middles(fig):
+    """Each drawn box's middle, (x, y) in data units, from the timeline page's patch collections."""
+    from matplotlib.collections import PatchCollection
+    return sorted(((p.get_extents().x0 + p.get_extents().x1) / 2, round((p.get_extents().y0 + p.get_extents().y1) / 2))
+                  for c in fig.axes[0].collections if isinstance(c, PatchCollection) for p in c.get_paths())
+
+
+def test_plots_copy_of_the_timelines_is_on_calendar_years():
+    """0.17.0: the timelines labelled by subject ID (plots/'s) put each visit at its date in calendar years
+    (measure_timeline.year_x: 1 January 2016 is 2016.0): its boxes, the chain's ends and the follow-up line's ends
+    alike, from the lanes' day numbers. The axis runs from 1 January of the earliest year of any visit drawn to 1
+    January after the latest: 2005 to 2023, 18 years, labelled every year (19 labels), "year"; 2004 to 2023, 19 years,
+    every second year (the measure timeline's rule, which counts the years it labels, so its own ticks are unchanged).
+    The boxes keep their size and the labels their places as shares of the range. plots/deidentified/'s copy is
+    0.16.1's: x in years since the subject's first visit."""
+    pytest.importorskip('matplotlib')
+    from matplotlib.collections import LineCollection
+    from mri_dicom_pipeline.plots import measure_timeline, style, timelines
+    from mri_dicom_pipeline.summarize import longitudinal
+    assert measure_timeline.year_x(day_of('2016-01-01')) == 2016.0
+    assert measure_timeline.year_ticks(2005, 2023, 18) == list(range(2005, 2024))
+    assert measure_timeline.year_ticks(2004, 2023, 19) == list(range(2004, 2024, 2))
+    assert measure_timeline.year_ticks(2005, 2022, 18) == list(range(2005, 2023))  # the measure timeline's 18 labels
+    assert measure_timeline.year_ticks(2004, 2022, 19) == list(range(2004, 2023, 2))
+    found = longitudinal.lanes(calendar_scope(), ['T1'], 'master', True)
+    plot = tables.timelines(found, ['T1'], ['included: All data', 'criteria: x'], '', 'master', True)
+    assert timelines.year_range([plot]) == (2005, 2023)
+    with style.context():
+        copy, plain = timelines.page(plot, 0, ids=True), timelines.page(plot, 0)
+        copy.canvas.draw()
+        plain.canvas.draw()
+    ax = copy.axes[0]
+    assert ax.get_xlim() == (2005 + timelines.X_FROM * 18, 2005 + 18 * timelines.X_TO)
+    assert ax.get_xlabel() == 'year' and [t.get_text() for t in ax.get_xticklabels()] == [
+        str(y) for y in range(2005, 2024)]
+    lanes_ = plot.data['lanes']  # a qualifies, then b and c, who do not
+    rows = len(lanes_)
+    y = {lane['subject']: rows - i for i, lane in enumerate(lanes_)}
+    assert [x for x, _ in box_middles(copy)] == pytest.approx(sorted(
+        measure_timeline.year_x(v['day']) for lane in lanes_ for v in lane['visits']), abs=1e-9)
+    assert [(round(x, 9), row) for x, row in box_middles(plain)] == sorted(
+        (round(v['x'], 9), y[lane['subject']]) for lane in lanes_ for v in lane['visits'])
+    follow, chain_ = [c.get_segments() for c in ax.collections if isinstance(c, LineCollection)]
+    a, b = lanes_[0], next(lane for lane in lanes_ if lane['subject'] == 'b')
+    assert [tuple(point[0] for point in s) for s in chain_] == [
+        tuple(measure_timeline.year_x(d) for d in a['chain_days'])]
+    assert a['chain_days'] == (day_of('2005-03-01'), day_of('2022-11-30'))
+    assert tuple(follow[0][:, 0]) == tuple(measure_timeline.year_x(d) for d in a['follow_days'])
+    start = measure_timeline.year_x(b['follow_days'][0])  # one visit: the shortest line, from its date
+    assert tuple(follow[lanes_.index(b)][:, 0]) == (start, start + timelines.STUB * 18)
+    # The label places and the boxes' size are shares of the range: in inches as on the copy to share.
+    texts = {t.get_text(): t.get_position()[0] for t in ax.texts}
+    assert texts['a'] == 2005 + timelines.LABEL_X * 18 and texts['qualifies · 17.8 y'] == 2005 + 18 * timelines.RIGHT_X
+    widths = {round(w, 3) for fig in (copy, plain) for boxes in timeline_boxes(fig).values() for w, *_ in boxes}
+    assert len(widths) == 1
+    # The copy to share: x in years since each subject's first visit, 0 to x_max (18), every second year.
+    assert plain.axes[0].get_xlim() == (timelines.X_FROM * 18, 18 * timelines.X_TO)
+    assert plain.axes[0].get_xlabel() == "years since the subject's first visit"
+    assert [t.get_text() for t in plain.axes[0].get_xticklabels()] == [str(k) for k in range(0, 19, 2)]
+    # 19 years: every second year, from the first.
+    wider = tables.timelines(longitudinal.lanes(calendar_scope('2004-12-31'), ['T1'], 'master', True), ['T1'], [], '',
+                             'master', True)
+    assert timelines.year_range([wider]) == (2004, 2023)
+    with style.context():
+        fig = timelines.page(wider, 0, ids=True)
+        fig.canvas.draw()
+    assert [t.get_text() for t in fig.axes[0].get_xticklabels()] == [str(y) for y in range(2004, 2024, 2)]
+
+
+def test_every_timeline_of_a_run_shares_one_calendar_axis(tmp_path, monkeypatch):
+    """0.17.0, through plots.write: timelines.pdf, a set's timeline (its visits from 2015 only) and the problem
+    timeline (a held ZIP of 2024, after every visit) share plots/'s axis, 2005 to 2025, and the not-converted circle
+    of a select folder sits at its date; plots/deidentified/'s keep their own x_max."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import measure_timeline, style, timelines
+    from mri_dicom_pipeline.summarize import health, longitudinal
+    scope = calendar_scope()
+    found = longitudinal.build(None, 'master', (['included: x'], ['included: x']), scope, None, ['T1'], ['T1'], True,
+                               problems=({'placed': {'b': {day_of('2024-02-01'): {'held'}}}, 'unplaced': 0}, None))
+    drawn_ = [p for p in found if not p.skip]
+    assert [p.name for p in drawn_] == ['timelines', 'timelines_modalities', 'timelines_problems', 'timelines_t1']
+    assert health.problem_lanes(scope, {'b': {day_of('2024-02-01'): {'held'}}})[0]['follow_days'] == (
+        day_of('2015-01-01'), day_of('2024-02-01'))
+    saved, pdf = {}, style.save_pdf
+    monkeypatch.setattr(style, 'save_pdf', lambda figures, path: (saved.update({
+        f'{path.parent.name}/{path.name}': figures}), pdf(figures, path)))
+    plots.write(tmp_path, found, 'draw')
+    limits = {name: fig.axes[0].get_xlim() for name, (fig,) in saved.items()}
+    assert {limits[f'plots/{p.name}.pdf'] for p in drawn_} == {
+        (2005 + timelines.X_FROM * 20, 2005 + 20 * timelines.X_TO)}
+    assert {limits[f'deidentified/{p.name}.pdf'] for p in drawn_} == {
+        (timelines.X_FROM * p.data['x_max'], p.data['x_max'] * timelines.X_TO) for p in drawn_}
+    # A select folder's visit not converted yet: its circle at its date.
+    lane = with_days({'row': 1, 'subject': 'S1', 'group': '', 'follow': 1.0, 'chain': None, 'after': None,
+                      'visits': [{'x': 0.0, 'not_ready': False, 'cells': ['filled']},
+                                 {'x': 1.0, 'not_ready': True, 'cells': ['none']}]}, day_of('2016-03-03'))
+    plot = tables.timelines([lane], ['T1'], [], '', 'derivative', False)
+    with style.context():
+        fig = timelines.page(plot, 0, ids=True)
+    (circle,) = [line for line in fig.axes[0].get_lines() if line.get_marker() == 'o']
+    assert list(circle.get_xdata()) == [measure_timeline.year_x(lane['visits'][1]['day'])]
+
+
+def test_a_set_timeline_draws_only_the_visits_with_the_set():
+    """0.17.0, on the real study's scale (summarize.longitudinal.build, master data): on every lane of every set's
+    timeline, the visits drawn are the label's n (tables.visit_sets, as the scan_sets plot counts them), each of them
+    with a filled T1 box (a 3D T1, as the set needs: the box fill and the sets agree), and the follow-up line runs from
+    the first of them to the last, in both copies. x is still years since the subject's first visit in scope, so a
+    lane may start after 0."""
+    pytest.importorskip('matplotlib')
+    from matplotlib.collections import LineCollection
+    from mri_dicom_pipeline.plots import measure_timeline, style, timelines
+    from mri_dicom_pipeline.summarize import data, longitudinal
+    visits = [dict(v, status='described', counted=True) for v in real_scale_study()]
+    scope = data.scope_of(visits)
+    found = longitudinal.build(None, 'master', (['included: x'], ['included: x']), scope, None, ['T1', 'FLAIR'],
+                               ['T1', 'FLAIR'], True)
+    sets = {p.data['set']: p for p in found if p.data.get('set') and not p.skip}
+    assert len(sets) == 7
+    counts = dict(tables.scan_set_counts(visits))
+    later = 0
+    for key, name, *_ in tables.SCAN_SETS:
+        plot = sets[name]
+        assert len(plot.data['lanes']) == counts[key]['subjects']
+        assert sum(len(lane['visits']) for lane in plot.data['lanes']) == counts[key]['visits']
+        for lane in plot.data['lanes']:
+            own = [v for v in scope[lane['row'] - 1]['visits'] if key in tables.visit_sets(v)]
+            assert [v['day'] for v in lane['visits']] == [v['day'] for v in own] and len(own) == lane['set_visits']
+            assert all(v['cells'][0] == 'filled' for v in lane['visits']), (name, lane['row'])
+            assert (lane['follow_from'], lane['follow']) == (lane['visits'][0]['x'], lane['visits'][-1]['x'])
+            assert lane['follow_days'] == (lane['visits'][0]['day'], lane['visits'][-1]['day'])
+            later += lane['follow_from'] > 0
+    assert later > 10  # lanes starting after 0
+    plot = sets['3D T1 + FLAIR']
+    for ids in (False, True):
+        with style.context():
+            fig = timelines.page(plot, 0, ids)
+        follow = next(c for c in fig.axes[0].collections if isinstance(c, LineCollection)).get_segments()
+        middles = box_middles(fig)
+        for i, lane in enumerate(plot.data['lanes'][:timelines.LANES]):
+            row = len(plot.data['lanes'][:timelines.LANES]) - i
+            xs = [measure_timeline.year_x(v['day']) if ids else v['x'] for v in lane['visits']]
+            assert sorted({round(x, 9) for x, y in middles if y == row}) == sorted({round(x, 9) for x in xs})
+            assert follow[i][0][0] == pytest.approx(xs[0]) and follow[i][1][0] == pytest.approx(
+                max(xs[-1], xs[0] + timelines.STUB * (fig.axes[0].get_xlim()[1] - fig.axes[0].get_xlim()[0])
+                    / (timelines.X_TO - timelines.X_FROM)))
+
+
+def test_the_span_panel_title_fits_on_one_line():
+    """0.17.0: the measure_pairs span panel counts "at least": its bins are any, 1+ y, 2+ y and 5+ y, and its title,
+    "Years apart, at <main window> d", is one line, in the narrowest panel the options allow (four windows, none of
+    them a sensitivity window: nine bins beside it), with no text overlapping another. Until 0.16.1 it ("Span at 90 d,
+    earlier to later visit") wrapped before "visit"."""
+    pytest.importorskip('matplotlib')
+    for m, main in ((made_up_counts(4, 100, 999), 90),
+                    (made_up_counts(5, 1000, 9999, windows='365,45,120,400', min_years='1,3,5,10'), 365)):
+        for plot in tables.measure_pairs(m, ['included: All data'], 'scope'):
+            assert [r['bin'] for r in plot.rows if r['panel'] == 'span'] == list(describe.SPAN_STEPS)
+            fig = drawn(plot)
+            title = fig.axes[1].get_title(loc='left')
+            assert title == f'Years apart, at {main} d' and '\n' not in title, (plot.name, title)
+            assert_texts_clear(fig, plot.name)

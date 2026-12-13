@@ -1,6 +1,8 @@
 """The measure timeline (0.11.0, summarize --measure): one row per described subject, with its MRI visits and its
-tests at their calendar dates. It shows dates, so summarize draws it into data/ only, beside measure_subjects.csv,
-whose row column is its row order (summarize.measure.timeline builds its lanes). Since 0.12.1 each row is labelled
+tests at their calendar dates. It shows subject IDs and dates, so summarize draws it beside the timelines labelled by
+subject ID: into plots/ since 0.17.0 (summarize.measure.timeline_plot), never into plots/deidentified/, and into data/
+until 0.16.1. measure_subjects.csv in data/ has its rows in its order, in its row column (summarize.measure.timeline
+builds its lanes). Since 0.12.1 each row is labelled
 with its subject ID, no longer "row N", and the left margin grows to fit the widest ID, the same on every page, while
 the right margin keeps its place. Up to ROWS rows a page, one PNG per page and one PDF of every page; the last page,
 or the only one, is only as tall as its rows. Called inside style.context(); matplotlib is imported inside the
@@ -49,6 +51,7 @@ LABEL_PAD = 0.012  # the widest row label's room from the page's left edge: the 
 EXTRAS_AT, BRACKET_AT, GROUP_AT = 1.006, 1.21, 1.222
 EXTRAS_PAD = 0.012  # the least room between the widest label of other sets and the brackets, a figure fraction
 NOTE = "Rows are labelled by subject ID, in the order of measure_subjects.csv"
+YEARS_EVERY = 18  # the most years an axis spans with every year labelled; past it, every second year (0.11.0)
 
 
 def page_count(rows):
@@ -60,6 +63,20 @@ def year_x(day):
     d = date.fromordinal(day)
     start = date(d.year, 1, 1).toordinal()
     return d.year + (day - start) / (date(d.year + 1, 1, 1).toordinal() - start)
+
+
+def year_ticks(first, last, years):
+    """The years labelled on a calendar axis, from first to last (0.17.0, the measure timeline's rule of 0.11.0):
+    every year when the axis spans YEARS_EVERY years or fewer, else every second year from first. years: what the
+    axis spans. The measure timeline counts the years it labels; the timelines of plots/, whose axis runs from 1 January
+    to 1 January, count the years between (2005 to 2023 is 18 years, 19 labels)."""
+    step = 1 if years <= YEARS_EVERY else 2
+    return [y for y in range(first, last + 1) if (y - first) % step == 0]
+
+
+def year_label(value, _):
+    """A calendar axis's tick label: 2016, never 2016.0."""
+    return str(int(round(value)))
 
 
 def marks(sets):
@@ -250,10 +267,9 @@ def page(data, k, left=None, right=None, shift=None):
     ax.set_yticks([n - i for i in range(n)], [lane["subject"] for lane in lanes], fontsize=LABEL_PT, color=INK2)
     ax.tick_params(axis="y", length=0, pad=TICK_PAD)
     ax.spines["left"].set_visible(False)
-    years = list(range(math.ceil(lo), math.floor(hi) + 1))
-    step = 1 if len(years) <= 18 else 2
-    ax.set_xticks([y for y in years if (y - years[0]) % step == 0])
-    ax.xaxis.set_major_formatter(lambda value, _: str(int(round(value))))
+    first, last = math.ceil(lo), math.floor(hi)
+    ax.set_xticks(year_ticks(first, last, last - first + 1))
+    ax.xaxis.set_major_formatter(year_label)
     ax.tick_params(axis="x", top=True, labeltop=True)
     ax.spines["top"].set_visible(True)
     style.hgrid(ax, "x")
