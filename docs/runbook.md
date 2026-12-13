@@ -669,11 +669,22 @@ mri-dicom-pipeline select --bids --publish --bids-contrast-agent gadolinium
 
 `export` writes a copy of a BIDS root that `select --bids --publish` made, to
 give away (guide, ["Exporting a copy to share"](guide.md#exporting-a-copy-to-share)).
-In this build only collaborator mode without defacing runs: `--mode public`
-and `--deface` refuse to start ("defacing is not built yet").
+Collaborator mode without `--deface` runs anywhere. Public mode and
+`--deface` deface every scan, which needs FSL (Linux or macOS) and the
+`deface` extra in the same venv:
 
-Check the inputs first, on any node; a dry run writes nothing and takes no
-lock:
+```bash
+"/path/to/venv/bin/python" -m pip install "mri-dicom-pipeline[deface]"
+```
+
+(or `".[deface]"` from a checkout; it brings pydeface 2.1.0, numpy and
+nibabel). Load FSL before every command that defaces, dry runs included, for
+example with `module load fsl`, and check it with `which flirt` and
+`echo "$FSLDIR"`.
+
+Check the inputs first; a dry run writes nothing and takes no lock. Without
+defacing it runs on any node. With defacing, run it where FSL is loaded: it
+refuses, naming what is missing, as the job would.
 
 ```bash
 mri-dicom-pipeline export --mode dua --project-root /path/to/study --bids-root /path/to/study/BIDS \
@@ -682,16 +693,47 @@ mri-dicom-pipeline export --mode dua --project-root /path/to/study --bids-root /
     --measure /path/to/scores.csv --measure-column score --measure-name SDMT --dry-run
 ```
 
-Then run it as a job. `--workers` copies that many visits at once:
+Then run it as a job. `--workers` copies, and defaces, that many visits at
+once. Start the command with `exec`, so that Slurm's `--signal` reaches it
+and a job stopped at its time limit removes its unfinished copy ([Slurm time
+limits](#slurm-time-limits)):
 
 ```bash
 sbatch --job-name=export --constraint=cpu4mem16a --cpus-per-task=4 --output=%x_%j.out \
     --signal=B:TERM@120 \
-    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" export --mode dua --project-root /path/to/study --bids-root /path/to/study/BIDS --output /path/to/share/lab_b --name "MRI study, collaborator copy" --renumber --key /path/to/private/lab_b_key.csv --workers "$SLURM_CPUS_PER_TASK"'
+    --wrap 'exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode dua --project-root /path/to/study --bids-root /path/to/study/BIDS --output /path/to/share/lab_b --name "MRI study, collaborator copy" --renumber --key /path/to/private/lab_b_key.csv --workers "$SLURM_CPUS_PER_TASK"'
+```
+
+Public mode, or `--deface`, needs FSL loaded in the job, so write a job
+script, for example `export_public.sbatch`, and submit it with
+`sbatch export_public.sbatch`:
+
+```bash
+#!/bin/bash -l
+#SBATCH --job-name=export_public
+#SBATCH --constraint=cpu8mem64a
+#SBATCH --cpus-per-task=8
+#SBATCH --output=%x_%j.out
+#SBATCH --signal=B:TERM@120
+module load fsl  # before set -u: some module scripts read unset variables
+set -euo pipefail
+exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode public --project-root /path/to/study \
+    --bids-root /path/to/study/BIDS --output /path/to/share/public_release --name "MRI study, public release" \
+    --key /path/to/private/public_key.csv --workers "$SLURM_CPUS_PER_TASK" \
+    --demographics /path/to/demographics.csv --sex-column sex --birth-date-column birth_date
 ```
 
 * **The copy is a full copy** of every scan it exports: give `--output` the
   disk space of the BIDS root's exported visits.
+* **Defacing** registers pydeface's template to each visit with `flirt`: about
+  one to three minutes for a visit's structural scan and tens of seconds for
+  each other grid, per worker (estimates; the pilot measures them), and about
+  1 GB of memory per worker. The console counts the scans defaced, by type,
+  and those left out, by reason; the run still exits 0. **Look at the QC
+  sheet** (`Reports/export/<date_time>/qc/`, one page per visit) before giving
+  the copy away; `defacing.csv` beside it, sorted by `removed_percent` or
+  `displacement_mm`, shows which pages to open first. A second export repeats
+  every registration.
 * **It takes `select`'s lock on the BIDS root:** a `select` run on that root
   is refused while it runs, and it is refused while one runs.
 * **The console prints counts only** and the two folders: the copy, and the
@@ -762,6 +804,10 @@ commands; nothing else changes:
 * `prepare`, `convert`, `select`, `review` and `summarize` work as before,
   and nothing is republished: each visit's `selection.json` still names
   `selector_version` `0.14.0+rules6`.
+* **To deface** (`export --mode public` or `--deface`), install the `deface`
+  extra into the venv and load FSL ([Exporting for a collaborator or a
+  repository](#exporting-for-a-collaborator-or-a-repository)). Nothing else
+  needs it.
 * **`.bidsignore`'s `cohort/` and `summary/` lines become `cohort` and
   `summary`.** bids-validator-deno 3.0.2 hides a folder only when its line
   has no trailing slash, so a BIDS root holding a `summarize --output-root`

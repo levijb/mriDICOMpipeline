@@ -31,6 +31,7 @@ resolving holds, crash recovery, Slurm settings) are in
   - [Deciding the open choices](#deciding-the-open-choices)
   - [BIDS output](#bids-output)
   - [Exporting a copy to share](#exporting-a-copy-to-share)
+    - [Defacing (public mode and `--deface`)](#defacing-public-mode-and---deface)
   - [Summarizing the study](#summarizing-the-study)
     - [Criteria across visits](#criteria-across-visits)
 - [Privacy](#privacy)
@@ -51,6 +52,10 @@ The plots of `summarize` need matplotlib, as the `plots` extra:
 `python -m pip install ".[plots]"` from a checkout, or
 `pip install "mri-dicom-pipeline[plots]"`. Without it, `summarize` writes its
 text and tables and draws nothing.
+
+Defacing, in `export --mode public` and `export --deface`, needs the `deface`
+extra (`pip install "mri-dicom-pipeline[deface]"`) and FSL, on Linux or macOS
+([Defacing](#defacing-public-mode-and---deface)).
 
 Keep study data separate from the code checkout when starting a new project.
 Create `sessions.csv` in your study directory using the synthetic example in
@@ -795,8 +800,9 @@ mri-dicom-pipeline export --mode dua --bids-root BIDS --output export_lab_b --na
     --measure scores.csv --measure-column score --measure-name SDMT
 ```
 
-**The two modes.** Public mode and `--deface` need defacing, which is not
-built yet: in this build both refuse to start ("defacing is not built yet").
+**The two modes.** Public mode, and collaborator mode with `--deface`,
+deface every scan, which needs FSL and runs on Linux or macOS only
+([Defacing](#defacing-public-mode-and---deface), below).
 
 | | Collaborator (`--mode dua`) | Public (`--mode public`) |
 |---|---|---|
@@ -821,10 +827,13 @@ someone, which only the sender can judge.
 **What the copy holds:**
 
 * **Images:** every data file of each exported visit, with its sidecar and,
-  for dwi, its `.bval` and `.bvec`, under the new names. The voxel data are
-  copied byte for byte, and each copy is checked to hold its source's image.
-  The NIfTI header's text fields (where dcm2niix writes the time of day) are
-  cleared and its extensions dropped; the geometry and scaling are unchanged.
+  for dwi, its `.bval` and `.bvec`, under the new names. Without defacing,
+  the voxel data are copied byte for byte, and each copy is checked to hold
+  its source's image. Defaced, every voxel under the face mask is set to 0
+  and every other voxel is copied unchanged, and each copy is checked for
+  exactly that. The NIfTI header's text fields (where dcm2niix writes the time
+  of day) are cleared and its extensions dropped; the geometry, the data type
+  and the scaling are unchanged.
   Each `.nii.gz` has no file name in its gzip header and a time of 0. Each
   source file is checked against its visit's inventory as it is read: a file
   that changed since `select` published it stops the run.
@@ -848,8 +857,9 @@ someone, which only the sender can judge.
   `value_1`, `days_since_first_visit_1`, `test_date_1`, `value_2`, ... in date
   order, `n/a` where a subject has fewer tests.
 * **`dataset_description.json`** (`Name` from `--name`), a generated
-  `README` (the mode, what was kept, removed or changed, and the rules for
-  days and ages; no study code, date or path), `.bidsignore`, and
+  `README` (the mode, what was kept, removed or changed, the defacing tool
+  with its versions, and the rules for days and ages; no study code, date or
+  path), `.bidsignore`, and
   `code/bids_filter_precontrast.json` when a post-contrast T1w is exported.
 * **Never copied:** hidden files (the root's marker, manifests and receipts),
   `select`'s reports, `summary/` and `cohort/`, and the root's own tables,
@@ -927,11 +937,15 @@ closed. Its counts say which check fired, and the private report's
 
 **The private report.** Each run that writes anything writes a folder
 `Reports/export/<date_time>/` (or under `--report-root`), kept whatever the
-outcome: `export.log`, `options.json` (the options, the versions and the
-outcome), `files.csv` (each file's source in the root, its path in the copy
-and its SHA-256), `omitted.csv` (each scan left out, with its reason) and,
-after a failed leak check, `leaks.csv`. It holds study codes and dates, like
-the rest of `Reports/`; the copy never names it.
+outcome: `export.log` (with each `flirt` call's output), `options.json` (the
+options, the versions, with defacing the tools' versions, the SHA-256 of
+pydeface's two files and the check numbers, the seconds of each phase, and
+the outcome), `files.csv` (each file's source in the root, its path in the
+copy and its SHA-256), `omitted.csv` (each scan left out, with its reason),
+with defacing `defacing.csv` and `qc/` (above), and after a failed leak
+check `leaks.csv`. It holds study codes and dates, like the rest of
+`Reports/`; the copy never names it. The defacing's working images, which
+show faces, are removed after each visit and at the end of the run.
 
 **The rules for the run:**
 
@@ -941,15 +955,89 @@ the rest of `Reports/`; the copy never names it.
   error or a failed leak check leaves nothing, and the key unchanged. A
   `.building_<name>` folder left by a killed run is refused: delete it.
 * `export` takes `select`'s lock on the BIDS root, so no `select --publish`
-  changes it during the copy. `--workers N` copies N visits at once
-  (default: `min(4, SLURM_CPUS_PER_TASK)`, or 1 outside Slurm).
+  changes it during the copy. `--workers N` copies (and defaces) N visits at
+  once (default: `min(4, SLURM_CPUS_PER_TASK)`, or 1 outside Slurm).
 * `--dry-run` checks every input, prints the counts, and writes nothing: no
   folder, no key, no report and no lock.
 * The console prints counts only, and the two folders. A refusal exits 2 with
-  one `ERROR:` line that never shows a cell of an input file; a stop exits 130
-  or 143; a failed leak check exits 1.
-* Two runs with the same inputs (and, with `--renumber`, the same key file)
-  write the same bytes.
+  one `ERROR:` line that never shows a cell of an input file or a path inside
+  the BIDS root; a stop exits 130 or 143; a failed leak check exits 1.
+* Two runs with the same inputs write the same bytes, with two exceptions.
+  New labels are drawn at random, so with `--renumber` this holds only when
+  the key already holds every exported subject. And a defaced copy is the
+  same only as far as FSL's registrations repeat.
+
+#### Defacing (public mode and `--deface`)
+
+Every scan of every exported visit is defaced, not only the structural
+ones: SWI magnitude images and a DWI's b0 volumes show the face too.
+
+**What it needs:** Linux or macOS, FSL (`flirt` on the `PATH` and `FSLDIR`
+set; on the cluster, `module load fsl`), and the `deface` extra:
+`pip install "mri-dicom-pipeline[deface]"`, which brings pydeface 2.1.0,
+numpy and nibabel. Without them, public mode and `--deface` refuse to start
+with one line naming what is missing; on Windows the line says that
+defacing needs Linux or macOS. A dry run checks the same, so run it where
+the job will run, with FSL loaded.
+
+**How:** with pydeface's template and face mask, and FSL's `flirt`, per
+visit:
+
+* Scans whose grids match (the same matrix, every corner within half a
+  voxel) share one mask.
+* **The reference** is the visit's first structural scan, in the order
+  pre-contrast T1, post-contrast T1, T2, FLAIR. pydeface's template is
+  registered to it as pydeface does (mutual information, 12 degrees of
+  freedom), and the face mask follows into its grid.
+* **Every other grid:** the reference is registered to it rigidly (6 degrees
+  of freedom, starting from the headers, within 20 degrees), and the face
+  mask is carried from the template through both registrations into that
+  grid in one nearest-neighbour resampling, so the mask stays 0 or 1.
+* **A visit with no structural scan,** or whose structural scans all fail a
+  check, has the template registered to each grid's own image.
+* A 4D scan is registered on its first volume (a DWI on its first b0) and
+  masked in every volume. The voxels under the mask are set to a stored 0;
+  every other voxel is unchanged.
+
+**Fail-closed:** a scan whose defacing fails a check is left out of the
+copy, never copied undefaced, and counted on the console by reason. The run
+still exits 0. "Head" is the voxels at or above 10% of an image's 99th
+percentile. A scan is left out when:
+
+* `flirt` fails, or runs longer than 30 minutes;
+* a template registration's mask removes less than 1% of the head, or its
+  removed voxels' centre lies less than 20 mm in front of the head's centre
+  (a registration that landed on the back of the head);
+* any mask removes more than 35% of the head;
+* a rigid registration moves a corner of the head more than 20 mm from where
+  the headers put it;
+* the image registered has no signal (its 99th percentile is 0 or less);
+* the mask's grid doesn't match the scan's, or the scan can't be read or
+  holds a data type other than integers or floats;
+* it is a phase image in a grid with nothing else to register (a phase image
+  shows no anatomy), or a TOF projection (`rec-mip`), which can't be masked.
+
+The rest of a part or echo set goes with a scan left out, and so does a field
+map whose `IntendedFor` target goes. A rigidly registered scan whose mask
+removes nothing is kept and counted ("had no face in view"): its field of
+view holds no part of the face, as for a brain-only slab. A visit that loses
+every scan keeps its row in the sessions file. The numbers above are starting
+values, to be checked on the pilot.
+
+**The QC sheet:** one page per visit in the private report,
+`qc/<study code>_<date>.png`. Each defaced scan gets a row: its mid-sagittal
+slice with the removed region in red, and a side view (the maximum-intensity
+projection from left to right) as exported. Look at it before giving the copy
+away: no nose, lips or front of the eyes should remain, and no brain should
+be cut. `defacing.csv` in the same folder lists each scan's method, % of the
+head removed and displacement: sort it to open the oddest pages first.
+Without matplotlib (the `plots` extra) the sheet is skipped with a line and
+the defacing goes on.
+
+**Time:** about one to three minutes for a visit's template registration
+and tens of seconds for each other grid, on one core (estimates, not yet
+measured); `--workers N` defaces N visits at once. A second export repeats
+every registration.
 
 ### Summarizing the study
 
@@ -1911,9 +1999,11 @@ away is for your IRB or privacy office to decide.
   takes its `Name` from `--name` instead;
 * `export`'s private report folders (`Reports/export/<date_time>/`, or under
   `--report-root`), whose `export.log`, `files.csv`, `omitted.csv`,
-  `options.json` and `leaks.csv` hold study codes, visit dates and paths by
-  design, and the `--key` file, which maps each new label to its study code.
-  Keep both with the study's private files; the copy never names them;
+  `defacing.csv`, `options.json` and `leaks.csv` hold study codes, visit dates
+  and paths by design, and whose QC sheet (`qc/`) shows each visit's faces and
+  names it by study code and date; and the `--key` file, which maps each new
+  label to its study code. Keep both with the study's private files; the copy
+  never names them;
 * review sheets (`Reports/review/`, or the `--review-root` folder), whose
   pages show subject IDs, dates, series descriptions and images to the
   reviewer by design; their `decisions.csv` and `sheet.json` hold subject IDs

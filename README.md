@@ -84,7 +84,7 @@ reads `select`'s reports, never an image, and writes the subject list that `sele
 [Criteria across visits](docs/guide.md#criteria-across-visits).
 
 After `select --bids --publish`, `export` writes a copy to share: for a collaborator under a data use agreement, or
-(once defacing is built) de-identified and defaced for the public. See
+de-identified and defaced for the public. See
 [Exporting a copy to share](docs/guide.md#exporting-a-copy-to-share).
 
 ### 4 · `review`: decide the open choices
