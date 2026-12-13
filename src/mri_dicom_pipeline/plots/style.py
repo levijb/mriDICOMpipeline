@@ -4,11 +4,11 @@ matplotlib is imported inside the functions only, never at module level, so the 
 are matplotlib.figure.Figure objects on an Agg canvas: no pyplot, no matplotlib.use, so the process-wide backend is
 untouched, and every plot is drawn inside matplotlib.rc_context(rc()).
 
-The palette was checked with the dataviz skill's validator: slots 1-4 pass as adjacent pairs (stacked scanners,
-timeline cells; 0.15.0: the seven cells of CELL_COLORS too), slots 1-3 pass as all pairs (the sensitivity lines, which
-cross), and the 650/450/350/250 ramp passes as an ordered scale (quality bins; step 350 joined in 0.14.0). Orange, aqua
-and yellow sit below 3:1 on white, so every plot that uses them has a legend or direct labels, and its table in
-tables/ is the table view.
+The palette was checked with the dataviz skill's validator: slots 1-4 pass as adjacent pairs (stacked scanners),
+slots 1-3 pass as all pairs (the sensitivity lines, which cross), and the 650/450/350/250 ramp passes as an ordered
+scale (quality bins; step 350 joined in 0.14.0). Since 0.16.1 every timeline colours a cell by its modality
+(MODALITY_COLORS, cell_colors), the same in every timeline. Orange, aqua, yellow and magenta sit below 3:1 on white, so
+every plot that uses them has a legend or direct labels, and its table in tables/ is the table view.
 """
 
 from __future__ import annotations
@@ -41,14 +41,32 @@ MAGENTA, GREEN, VIOLET = "#ee7fac", "#008a17", "#6a4ce2"  # the reference palett
 SET_COLORS = {"3D T1": "#f47230", "3D T1 + FLAIR": "#257de0", "3D T1 + FLAIR + T2": "#00b894",
               "3D T1 + FLAIR + SWI": "#f2a600", "3D T1 + FLAIR + DWI": MAGENTA, "3D T1 + FLAIR + QSM": GREEN,
               "3D T1 + FLAIR + T1_POST": VIOLET}
-# The timeline cells' colours, top to bottom (0.15.0): the four SLOTS, then magenta, green and violet, for the seven
-# cells of timelines_modalities.pdf; the other timelines draw at most four cells and keep the SLOTS. The seven pass
-# the validator as adjacent pairs, as above. SLOTS itself stays four: draw.py's sensitivity plot zips over it and the
-# scanners plot indexes it. Against the review box's gray (OTHER), normal-vision dE is 14.8 (magenta) to 31.5
-# (violet); under CVD aqua (protan 4.4) and magenta (deutan 2.9) come close to it, and the gray box is drawn on a
-# select folder only, at a row that names its modality.
-CELL_COLORS = SLOTS + (MAGENTA, GREEN, VIOLET)
 AQUA, YELLOW = SLOTS[2], SLOTS[3]
+RED = "#ec4647"  # the reference palette's categorical slot 8 (0.16.1)
+# The timeline cells (0.16.1): one colour per modality, the same in every timeline (timelines.pdf, each scan set's,
+# the seven-modality one, and their copies in data/), in plots.tables.MODALITY_CELLS' order. Until 0.16.0 a cell took
+# its row's colour, so SWI was aqua in its set's timeline and magenta in the seven-modality one. T1 keeps blue and T2
+# aqua; FLAIR is green (the owner's choice, 2026-12-12; it was orange), because FLAIR sits next to every other
+# modality in the set timelines, and orange fails the validator against magenta (normal-vision dE 14.0), yellow
+# (12.4) and green (protan 3.6). Green is 4.5:1 on white, so FLAIR's hollow 2D-only boxes keep a clear outline.
+# Checked with the dataviz skill's validator (light mode, white surface), as adjacent pairs:
+# - the seven in this order (timelines_modalities.pdf): inside the lightness band, chroma floor, worst CVD dE 11.8
+#   (aqua and yellow, protan), worst normal-vision dE 17.2 (aqua and green);
+# - each set's timeline, T1, FLAIR and the set's modality: T2 worst CVD 16.8 (deutan, aqua and green), SWI 18.1
+#   (protan, magenta and green), DWI 15.6 (protan, yellow and green), QSM 27.2 (deutan, green and blue), T1_POST 8.3
+#   (protan, red and green, the worst); normal-vision dE at least 17.2 in each;
+# - aqua, yellow and magenta are below 3:1 on white: the legend names every row, and tables/ holds the counts.
+# Only the pairs the default timelines draw are validated. A --modalities list can put any two next to each other
+# (T2 above SWI: aqua and magenta, deutan dE 4.4), and a modality outside the seven is orange (cell_colors: next to
+# FLAIR's green, protan dE 3.6); each row keeps a fixed place and the legend names it. --modalities all on data with
+# every modality draws T1, T1_POST, T2 and FLAIR, which pass (worst CVD dE 10.2, deutan, aqua and red).
+# Against the review box's gray (OTHER), aqua (protan 4.4) and magenta (deutan 2.9) come close under CVD, so the
+# review box has an INK2 outline (plots.timelines.REVIEW_EDGE).
+# SLOTS itself stays four: draw.py's sensitivity plot zips over it and the scanners plot indexes it. SET_COLORS is
+# not this: a scan set is not a modality.
+MODALITY_COLORS = {"T1": BLUE, "FLAIR": GREEN, "T2": AQUA, "DWI": YELLOW, "SWI": MAGENTA, "QSM": VIOLET,
+                   "T1_POST": RED}
+OUTSIDE_COLOR = ORANGE  # the first modality outside MODALITY_COLORS in a timeline
 # 0.16.0, the plots of what holds data back and of what select did. Each set passes the dataviz validator in light
 # mode (worst pairs below; orange, aqua, yellow and magenta sit below 3:1 on white, so each plot has a legend, counts
 # and its table). The review gray (OTHER) stays "waiting for review" only.
@@ -88,6 +106,25 @@ def pale(color, share=0.35):
     """A colour mixed with the surface, share of it kept (0.12.0): the timelines' cell for a 2D-only modality."""
     rgb = [int(color[k:k + 2], 16) for k in (1, 3, 5)]
     return "#" + "".join(f"{round(255 - (255 - c) * share):02x}" for c in rgb)
+
+
+def cell_colors(plotted):
+    """A timeline's cell colours, top to bottom, for its plotted modalities (0.16.1): MODALITY_COLORS' for each of
+    the seven; the first other modality orange, and each further one the first colour, in MODALITY_COLORS' order,
+    that no other cell of the timeline uses. The legend (plots.timelines.cell_keys) and the boxes both take these. A
+    timeline draws seven cells only of the seven, and at most four otherwise, so a colour is always free."""
+    used = {MODALITY_COLORS[m] for m in plotted if m in MODALITY_COLORS}
+    free = [c for c in MODALITY_COLORS.values() if c not in used]
+    found, outside = [], False
+    for m in plotted:
+        if m in MODALITY_COLORS:
+            found.append(MODALITY_COLORS[m])
+        elif not outside:
+            found.append(OUTSIDE_COLOR)
+            outside = True
+        else:
+            found.append(free.pop(0))
+    return found
 
 
 def rc():

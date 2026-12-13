@@ -14,10 +14,19 @@ Since 0.15.0 a row's label of other sets can name five ("+T2 +SWI +DWI +QSM +T1_
 the groups' brackets: the axes' right edge then moves left as far as the widest label needs (label_right), the same on
 every page, and the brackets and the groups' names keep their place on the page. With no label that wide, the page is
 0.14.0's.
+
+Since 0.16.1 a group's name never runs off the page: when --measure-sets leaves out both 3D T1 and 3D T1 + FLAIR, a
+group is named after an added set ("3D T1 + FLAIR + T1_POST, 37 subjects"), wider than the room right of the brackets.
+When the widest group name of the whole timeline would end past the page's right edge, the brackets and the groups'
+names move left until it ends at 1 - LABEL_PAD (group_overflow), and the axes' right edge with them; the labels of
+other sets keep their rule against the moved brackets. Every page shares these places. With no group name past the
+page, every place is 0.16.0's: the default sets' "3D T1 + FLAIR, 130 subjects" ends inside the page, a little past
+1 - LABEL_PAD, and keeps its place.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import date
 import math
 
@@ -95,13 +104,14 @@ def label_left(lanes):
     return max(LEFT, LABEL_PAD + widest + TICK_PAD / 72 / style.WIDTH_IN)
 
 
-def margin_at(at, left, right=RIGHT):
+def margin_at(at, left, right=RIGHT, shift=0.0):
     """A place right of the rows, given as a share of the axes' width at LEFT, as a share of the axes' width from left
     to right: the right margin keeps its place on the page when a long ID widens the left one, or (0.15.0) a long
-    label of other sets moves the right edge."""
+    label of other sets moves the right edge. shift (0.16.1): a figure fraction the place moves left by
+    (group_overflow); the right edge is then less than RIGHT."""
     if right == RIGHT:
         return at if left == LEFT else (LEFT + at * (RIGHT - LEFT) - left) / (RIGHT - left)
-    return (LEFT + at * (RIGHT - LEFT) - left) / (right - left)
+    return (LEFT + at * (RIGHT - LEFT) - shift - left) / (right - left)
 
 
 def extras_text(lane):
@@ -109,24 +119,43 @@ def extras_text(lane):
     return " ".join(f"+{m}" for m in lane.get("extras") or ())
 
 
+def group_overflow(lanes):
+    """How far the brackets, the groups' names and the axes' right edge move left, as a figure fraction (0.16.1):
+    when the widest group name of the whole timeline, measured at its 8.5 pt with the names at GROUP_AT, would end
+    past the page's right edge, as far as it then ends past 1 - LABEL_PAD; else 0.0, so a name that ends inside the
+    page (the default sets' "3D T1 + FLAIR, 130 subjects", a little past 1 - LABEL_PAD) keeps 0.16.0's places."""
+    sizes = Counter(lane["group"] for lane in lanes)
+    fig = style.figure(1.0)
+    probe = fig.text(0, 0, "", fontsize=8.5)
+    widest = 0.0
+    for group, size in sizes.items():
+        probe.set_text(group_label(group, size))
+        widest = max(widest, style.text_width(fig, probe))
+    end = LEFT + GROUP_AT * (RIGHT - LEFT) + widest
+    return end - (1 - LABEL_PAD) if end > 1 else 0.0
+
+
 def label_right(lanes):
     """The axes' right edge, a figure fraction (0.15.0): RIGHT, or less when the widest label of other sets among all
     the rows, measured at its 6.5 pt, would come within EXTRAS_PAD of the groups' brackets; the same on every page. The
-    label starts (EXTRAS_AT - 1) of the axes' width at RIGHT right of the axes."""
+    label starts (EXTRAS_AT - 1) of the axes' width at RIGHT right of the axes. Since 0.16.1 the smaller of RIGHT and
+    that limit moves left by group_overflow, with the brackets."""
     fig = style.figure(1.0)
     probe = fig.text(0, 0, "", fontsize=6.5)
     widest = 0.0
     for text in {extras_text(lane) for lane in lanes} - {""}:
         probe.set_text(text)
         widest = max(widest, style.text_width(fig, probe))
-    bracket = LEFT + BRACKET_AT * (RIGHT - LEFT)
-    return min(RIGHT, bracket - EXTRAS_PAD - widest - (EXTRAS_AT - 1) * (RIGHT - LEFT))
+    shift = group_overflow(lanes)
+    bracket = LEFT + BRACKET_AT * (RIGHT - LEFT) - shift
+    return min(RIGHT - shift, bracket - EXTRAS_PAD - widest - (EXTRAS_AT - 1) * (RIGHT - LEFT))
 
 
-def page(data, k, left=None, right=None):
+def page(data, k, left=None, right=None, shift=None):
     """Page k (from 0) of the timeline, as a figure. Each series of marks is labelled with its key and each pair
     collection 'pair <set>', so what is drawn can be counted back. left and right: the axes' edges, label_left's and
-    label_right's when None."""
+    label_right's when None; shift: how far the brackets and the groups' names move left (0.16.1), group_overflow's
+    when None."""
     from matplotlib.collections import LineCollection
     from matplotlib.transforms import blended_transform_factory
     every, sets, name = data["lanes"], data["sets"], data["name"]
@@ -165,6 +194,7 @@ def page(data, k, left=None, right=None):
                       f"{name}:")
     left = label_left(every) if left is None else left
     right = label_right(every) if right is None else right
+    shift = group_overflow(every) if shift is None else shift
     fig.subplots_adjust(left=left, right=right, top=style.y_at(fig, axes_top), bottom=BOTTOM_IN / height)
     ax = fig.add_subplot()
     lo, hi = _range(every)
@@ -172,8 +202,9 @@ def page(data, k, left=None, right=None):
     ax.set_ylim(0.3, n + 0.7)
     points = {key: ([], []) for key in mark}
     margin = blended_transform_factory(ax.transAxes, ax.transData)
-    bracket_x, group_x = (margin_at(at, left, right) for at in (BRACKET_AT, GROUP_AT))
-    # The labels of other sets follow the axes' right edge; the brackets and the groups' names stay put.
+    bracket_x, group_x = (margin_at(at, left, right, shift) for at in (BRACKET_AT, GROUP_AT))
+    # The labels of other sets follow the axes' right edge; the brackets and the groups' names stay put, or move left
+    # by shift (0.16.1).
     extras_x = margin_at(EXTRAS_AT, left) if right == RIGHT else 1 + (EXTRAS_AT - 1) * (RIGHT - LEFT) / (right - left)
     pairs = {key: [] for key in sets}
     for i, lane in enumerate(lanes):
@@ -232,8 +263,8 @@ def page(data, k, left=None, right=None):
 
 def write(data, folder):
     """measure_timeline.pdf, every page, and measure_timeline_p<k>.png for each page. Returns the number of pages."""
-    left, right = label_left(data["lanes"]), label_right(data["lanes"])
-    pages = [page(data, k, left, right) for k in range(page_count(len(data["lanes"])))]
+    left, right, shift = label_left(data["lanes"]), label_right(data["lanes"]), group_overflow(data["lanes"])
+    pages = [page(data, k, left, right, shift) for k in range(page_count(len(data["lanes"])))]
     style.save_pdf(pages, folder / "measure_timeline.pdf")
     for k, fig in enumerate(pages, 1):
         style.save_png(fig, folder / f"measure_timeline_p{k}.png")

@@ -11,14 +11,19 @@ whose lanes are only the subjects with at least one visit with the set, whose ce
 no chain lines and no groups, and whose lane labels at the right give the visits with the set and the span from the
 first to the last. Its x axis is timelines.pdf's, so the timelines compare.
 
-The cells (0.13.0). Every box has the same outer size on the page: a filled or gray box has no edge, and a hollow box
-is drawn inside the same outline, its line included (HOLLOW_PT). On the master data a box is filled in the modality's
+The cells (0.13.0). Every box has the same outer size on the page: a filled box has no edge, and a hollow box is
+drawn inside the same outline, its line included (HOLLOW_PT). On the master data a box is filled in the modality's
 colour for a 3D acquisition (any acquisition, for a modality that is never 3D) and hollow (white, with an outline in
 the modality's colour) when every acquisition is 2D; a modality with none gets no box. On a select folder: filled
 for a chosen or kept scan, hollow for a chosen 2D scan, gray for one waiting for review, no box when missing or not
-eligible, and a circle for a visit not converted yet. The legend shows, for each modality top to bottom, its name
-and its own symbols (cell_keys). The lines (chain, chain after review, follow-up) come with criteria only, and the
-chain after review on a select folder only.
+eligible, and a circle for a visit not converted yet. Since 0.16.1 the gray box has an INK2 outline (REVIEW_EDGE),
+drawn inside as the hollow box's is, so it never depends on its gray alone. The legend shows, for each modality top
+to bottom, its name and its own symbols (cell_keys). The lines (chain, chain after review, follow-up) come with
+criteria only, and the chain after review on a select folder only.
+
+The colours (0.16.1): a cell takes its modality's colour (style.cell_colors, style.MODALITY_COLORS), the same in
+every timeline: T1 blue, FLAIR green, T2 aqua, DWI yellow, SWI magenta, QSM violet, T1_POST red, and a modality
+outside the seven orange. Until 0.16.0 a cell took its row's colour.
 
 A full page is PAGE_IN tall. The last page, or the only one, is only as tall as its lanes need (0.10.1): its header,
 legends, lane height and x axis are those of a full page, and every page has the same width. Since 0.13.0 the legends
@@ -29,8 +34,7 @@ Since 0.15.0 there is also a timeline with seven modalities (plots.tables.modali
 timelines_modalities.pdf, timelines.pdf's lanes without criteria, each visit with seven cells. Two settings of a plot
 make room for them, both read from plot.data and absent from every other timeline, which draws as before: its lanes a
 page (lanes_per_page: 18, not LANES) and the outer size of its boxes (boxes_like: timelines.pdf's Plot, whose boxes'
-width, height and gap in inches it takes, as a full page of timelines.pdf draws them). The cells take their colours from
-style.CELL_COLORS, whose first four are style.SLOTS.
+width, height and gap in inches it takes, as a full page of timelines.pdf draws them).
 
 Since 0.16.0 there is also the problem timeline (plots.tables.problem_timeline), on the master data:
 timelines_problems.pdf, a lane per subject with a problem visit (summarize.health.problem_lanes), first the subjects
@@ -38,7 +42,8 @@ of subjects.csv ("row N"), then those with no described visit ("other N", their 
 a plain box in a neutral gray when it is described, and below it a mark per problem kind (style.PROBLEM_MARKS), so a
 problem on a described visit's date leaves both visible. Its boxes take timelines.pdf's size (boxes_like), 30 lanes a
 page; its x is years since the subject's first described or problem visit, with its own x_max. data["problems"] marks
-it; every other timeline draws as before.
+it; every other timeline draws as before. Since 0.16.1 the marks of one visit sit side by side on the row of a single
+mark, centred on the visit's x (_problem_marks).
 """
 
 from __future__ import annotations
@@ -64,7 +69,8 @@ LABEL_PAD = 0.012  # the widest lane label's room from the page's left edge: the
 # A select folder's box for a scan waiting for review (0.13.0). The brief named the light gray that "none" used
 # (style.MISSING, #f1f1f1); at a cell's size it can't be told from the page, so it is style.OTHER's mid gray.
 REVIEW = OTHER
-HOLLOW_PT = 1.0  # a hollow box's outline, drawn inside the box's outer size
+HOLLOW_PT = 1.0  # a hollow box's outline, drawn inside the box's outer size; the review box's too (0.16.1)
+REVIEW_EDGE = INK2  # the review box's outline (0.16.1): under CVD its gray comes close to T2's aqua and SWI's magenta
 KEY_IN = 0.11  # a legend key's side
 CELL_WORDS = {"master": {"filled": "3D", "hollow": "2D only", "never_3d": "acquired"},
               "derivative": {"filled": "selected", "hollow": "selected, 2D", "never_3d": "selected"}}
@@ -77,6 +83,7 @@ PROBLEM_KEYS = (("filled", style.DESCRIBED, "described visit"),
                 *((kind if kind != "not converted" else "circle", style.PROBLEM_MARKS[kind][0], PROBLEM_WORDS[kind])
                   for kind in style.PROBLEM_MARKS))
 MARK_STATES = {"held": "held", "damaged": "damaged", "other": "other"}  # legend states drawn as a kind's mark
+MARK_GAP_PT = 1.0  # between one visit's problem marks, side by side (0.16.1)
 
 
 def files(plot):
@@ -181,14 +188,14 @@ def label_left(plot, ids):
 
 def cell_keys(plotted, kind):
     """The cells' legend (0.13.0): [(modality or None, [(state, colour, words)])], one group per plotted modality, top
-    to bottom: filled and hollow for a modality that can be 3D, filled alone for one that never is. A select folder
-    ends with the review box and the not-converted circle, once. Nothing for no box."""
+    to bottom: filled and hollow for a modality that can be 3D, filled alone for one that never is; each in its
+    modality's colour (0.16.1: style.cell_colors, as the boxes). A select folder ends with the review box and the
+    not-converted circle, once. Nothing for no box."""
     if kind == "problems":  # 0.16.0: the problem timeline's box and marks, one group
         return [(None, list(PROBLEM_KEYS))]
     words = CELL_WORDS[kind]
     groups = []
-    for j, m in enumerate(plotted):
-        color = style.CELL_COLORS[j]
+    for m, color in zip(plotted, style.cell_colors(plotted)):
         keys = [("filled", color, words["filled"]), ("hollow", color, words["hollow"])] if m in THREE_D \
             else [("filled", color, words["never_3d"])]
         groups.append((m, keys))
@@ -212,9 +219,10 @@ def _key(fig, x, y, state, color):
         fig.lines.append(Line2D([x + w / 2], [y], transform=fig.transFigure, ls="none", marker="o", ms=7,
                                 mfc=SURFACE, mec=color, mew=1, figure=fig))
         return
-    if state == "hollow":  # the outline's outer edge on the key's
+    if state in ("hollow", "review"):  # the outline's outer edge on the key's (0.16.1: the review box's too)
         dx, dy = HOLLOW_PT / 144 / style.WIDTH_IN, HOLLOW_PT / 144 / fig.get_figheight()
-        patch = Rectangle((x + dx, y - h / 2 + dy), w - 2 * dx, h - 2 * dy, fc=SURFACE, ec=color, lw=HOLLOW_PT)
+        face, edge = (SURFACE, color) if state == "hollow" else (color, REVIEW_EDGE)
+        patch = Rectangle((x + dx, y - h / 2 + dy), w - 2 * dx, h - 2 * dy, fc=face, ec=edge, lw=HOLLOW_PT)
     else:
         patch = Rectangle((x, y - h / 2), w, h, fc=color, lw=0)
     patch.set(transform=fig.transFigure, figure=fig, joinstyle="miter")
@@ -349,18 +357,53 @@ def _problem_notes(data):
     return text
 
 
+def mark_edge(kind):
+    """A problem kind's mark's edge width in points: the hollow circle's 1, the filled marks' 0.5."""
+    return 1.0 if kind == "not converted" else 0.5
+
+
+def mark_width(kind):
+    """A problem kind's mark's width in points, its edge included (0.16.1): the marker's own extent at its size, so
+    the diamond, whose corners reach past its size, takes its true width."""
+    from matplotlib.markers import MarkerStyle
+    _, marker, size = style.PROBLEM_MARKS[kind]
+    shape = MarkerStyle(marker)
+    return shape.get_path().transformed(shape.get_transform()).get_extents().width * size + mark_edge(kind)
+
+
+def mark_offsets(kinds):
+    """The x offsets in points, from the visit's x, of one visit's marks side by side (0.16.1): in kinds' order
+    (style.PROBLEM_MARKS'), each MARK_GAP_PT from the one before, the row centred on the visit's x. A single mark's
+    offset is 0."""
+    widths = [mark_width(kind) for kind in kinds]
+    left = -(sum(widths) + MARK_GAP_PT * (len(kinds) - 1)) / 2
+    found = []
+    for w in widths:
+        found.append(left + w / 2)
+        left += w + MARK_GAP_PT
+    return found
+
+
 def _problem_marks(ax, fig, marks, lane_in):
-    """Each problem kind's marks (0.16.0): marks {kind: [(x, top of the mark, its row below the box)]}, the marks of
-    one visit stacked downward, each as tall as its size; lane_in: a lane's inches."""
+    """Each problem kind's marks (0.16.0): marks [(x, top of the marks, the visit's kinds in PROBLEM_MARKS' order)];
+    lane_in: a lane's inches. Since 0.16.1 the marks of one visit sit side by side (mark_offsets) on the row of a
+    single mark: each centred where a single mark of the visit's largest size is, so a single mark is where 0.16.0
+    put it and no mark sits lower. Until 0.16.0 they were stacked downward, toward the next lane."""
     per_point = 1 / (lane_in * 72)
+    position, (x0, x1) = ax.get_position(), ax.get_xlim()
+    x_per_point = (x1 - x0) / (position.width * style.WIDTH_IN * 72)
+    found = {}
+    for x, top, kinds in marks:
+        y = top - max(style.PROBLEM_MARKS[kind][2] for kind in kinds) * per_point * 0.5
+        for kind, dx in zip(kinds, mark_offsets(kinds)):
+            found.setdefault(kind, []).append((x + dx * x_per_point, y))
     for kind, (color, marker, size) in style.PROBLEM_MARKS.items():
-        found = marks.get(kind)
-        if not found:
+        if kind not in found:
             continue
-        ys = [top - size * per_point * (k + 0.5) for _, top, k in found]
         hollow = kind == "not converted"
-        ax.plot([x for x, _, _ in found], ys, marker, ms=size, mfc=SURFACE if hollow else color, mec=color,
-                mew=1 if hollow else 0.5, ls="none", zorder=4, gid=f"problem {kind}")
+        ax.plot([x for x, _ in found[kind]], [y for _, y in found[kind]], marker, ms=size,
+                mfc=SURFACE if hollow else color, mec=color, mew=mark_edge(kind), ls="none", zorder=4, clip_on=False,
+                gid=f"problem {kind}")
 
 
 def _cells(ax, fig, boxes, width, height):
@@ -377,10 +420,11 @@ def _cells(ax, fig, boxes, width, height):
         ax.add_collection(PatchCollection(
             [Rectangle((x - width / 2, y), width, height) for x, y, _ in boxes["filled"]],
             facecolors=[color for *_, color in boxes["filled"]], linewidths=0, zorder=3, gid="filled"))
-    if boxes["review"]:
+    if boxes["review"]:  # 0.16.1: an REVIEW_EDGE outline, drawn inside as the hollow box's
         ax.add_collection(PatchCollection(
-            [Rectangle((x - width / 2, y), width, height) for x, y, _ in boxes["review"]],
-            facecolors=REVIEW, linewidths=0, zorder=3, gid="review"))
+            [Rectangle((x - width / 2 + dx, y + dy), width - 2 * dx, height - 2 * dy) for x, y, _ in boxes["review"]],
+            facecolors=REVIEW, edgecolors=REVIEW_EDGE, linewidths=HOLLOW_PT, joinstyle="miter", zorder=3,
+            gid="review"))
     if boxes["hollow"]:
         ax.add_collection(PatchCollection(
             [Rectangle((x - width / 2 + dx, y + dy), width - 2 * dx, height - 2 * dy)
@@ -418,9 +462,10 @@ def page(plot, k, ids=False, shared=None):
         box_w, box_h, box_gap = shared["box"]
         width, cell, gap = box_w / (position.width * style.WIDTH_IN) * (x1 - x0), box_h / lane_in, box_gap / lane_in
     stack = len(plotted) * cell + (len(plotted) - 1) * gap
+    colors = style.cell_colors(plotted)  # 0.16.1: by modality, as the legend's (cell_keys)
     follow, after, chain, circles = [], [], [], []
     boxes = {"filled": [], "hollow": [], "review": []}
-    problems, marks = data.get("problems"), {}
+    problems, marks = data.get("problems"), []
     for i, lane in enumerate(lanes):
         y = rows - i
         follow.append([(0, y), (max(lane["follow"], 0.004 * x_max), y)])
@@ -432,8 +477,8 @@ def page(plot, k, ids=False, shared=None):
             if problems is not None:  # 0.16.0: the box above the lane's line, the marks below it
                 if visit["described"]:
                     boxes["filled"].append((visit["x"], y + gap / 2, style.DESCRIBED))
-                for k, kind in enumerate(visit["problems"]):
-                    marks.setdefault(kind, []).append((visit["x"], y - gap / 2, k))
+                if visit["problems"]:
+                    marks.append((visit["x"], y - gap / 2, visit["problems"]))
                 continue
             if visit["not_ready"]:
                 circles.append((visit["x"], y))
@@ -441,7 +486,7 @@ def page(plot, k, ids=False, shared=None):
             for j, state in enumerate(visit["cells"]):
                 if state in boxes:  # "none": no box
                     cy = y + stack / 2 - j * (cell + gap) - cell
-                    boxes[state].append((visit["x"], cy, style.CELL_COLORS[j]))
+                    boxes[state].append((visit["x"], cy, colors[j]))
         ax.text(LABEL_X * x_max, y, lane_label(lane, ids), ha="right", va="center", fontsize=8, color=INK2)
         ax.text(x_max * RIGHT_X, y, _right_label(data, lane), ha="left", va="center", fontsize=8, color=INK2,
                 clip_on=False)

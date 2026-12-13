@@ -607,3 +607,134 @@ def test_select_outcomes_lists_every_outcome_and_draws_review_in_the_review_gray
     assert {'700', '210', '50', '650', '320'} <= set(texts) and '10' not in texts  # too narrow for its count
     assert [t for t in texts if t in summary.OUTCOME_ORDER] == ['selected', 'selected_fallback', 'review_required',
                                                                'no_eligible_candidate', 'missing']
+
+
+# ---- 0.16.1: a failed new session gets one mark, and one visit's marks sit side by side --------------------------
+
+def failed_state(tmp_path, monkeypatch):
+    """S1: a new session whose prepare failed for want of free space, as prepare writes it: a session entry with
+    status failed and a prepare: issue with the same subject and label, its text check_free_space's own. S2: a ready,
+    described session, and a ZIP of the same date held because its contents differ from that session's."""
+    from collections import namedtuple
+    source = tmp_path / 'S1_20200101.zip'
+    with zipfile.ZipFile(source, 'w') as archive:
+        archive.writestr('a.dcm', b'x' * 100)
+    usage = namedtuple('usage', 'total used free')
+    monkeypatch.setattr(prepare.shutil, 'disk_usage', lambda root: usage(1000, 1000, 0))
+    with pytest.raises(ValueError) as error:
+        prepare.check_free_space(source, tmp_path, tmp_path)
+    failed = prepare.hold_issue('prepare:' + str(source), 'S1', '20200101', error.value, source)
+    path = tmp_path / 'DicomUploads/HELD_FOR_REVIEW/S2_20190301.zip'
+    text = next(t for _, t in code_texts(prepare) if t.startswith('Different DICOM contents'))  # prepare_one's
+    conflict = prepare.hold_issue('prepare:' + str(path), 'S2', '20190301', prepare.HoldError(text), path)
+    sessions = {'S1/20200101': {'subject_id': 'S1', 'label': '20200101', 'date': '20200101', 'status': 'failed'},
+                'S2/20190301': session('S2', '20190301', conversion=converted('converted'))}
+    seen = [('S2/20190301', sessions['S2/20190301'], date(2019, 3, 1), True, '', False),
+            ('S1/20200101', sessions['S1/20200101'], date(2020, 1, 1), False, 'not_converted', False)]
+    state = state_of(sessions, [failed, conflict])
+    scope = [{'subject_id': 'S2', 'visits': [{'day': date(2019, 3, 1).toordinal()}]}]
+    return state, data.session_rows(state, seen), scope
+
+
+def test_a_failed_new_session_is_one_other_problem(tmp_path, monkeypatch):
+    """0.16.1: the failed session's row is placed as other (not prepared), and the issue with its subject and label
+    is not placed again: one other mark, the right label "1 other". pipeline_status's ZIP panel and the held, why line
+    still count the issue, as they count ZIPs; the unplaced count is unchanged. S2's held ZIP of an existing, ready
+    session still gets a held mark beside its described box."""
+    state, rows, scope = failed_state(tmp_path, monkeypatch)
+    assert [health.session_cause(r) for r in rows] == [None, health.NOT_PREPARED]
+    assert health.text_category(state.data['issues']['prepare:' + str(tmp_path / 'S1_20200101.zip')]['reason']) \
+        == OTHER
+    cfg = cfg_at(tmp_path)
+    found = health.problems(state, rows, cfg)
+    d1, d2 = date(2020, 1, 1).toordinal(), date(2019, 3, 1).toordinal()
+    assert found == {'placed': {'S1': {d1: {'other'}}, 'S2': {d2: {'held'}}}, 'unplaced': 0}
+    lanes = health.problem_lanes(scope, found['placed'])
+    plot = tables.problem_timeline(lanes, HEAD, None, found['unplaced'])
+    from mri_dicom_pipeline.plots import timelines
+    assert [(timelines.lane_label(lane, False), timelines._right_label(plot.data, lane)) for lane in lanes] == [
+        ('row 1', '1 described · 1 held'), ('other 1', '1 other')]
+    status = {'zips': [('held for review', 1), ('damaged', 0), (('duplicate to delete', 'duplicates to delete'), 0)]}
+    counts = health.pipeline_counts(state, rows, cfg, status)
+    assert counts['zips'] == Counter({(OTHER, 'elsewhere'): 1, (CONFLICT, 'HELD_FOR_REVIEW'): 1})
+    assert health.held_why(counts) == ['1 conflicts with a prepared session', '1 other']
+    assert counts['sessions'] == Counter({health.NOT_PREPARED: 1})
+    pytest.importorskip('matplotlib')
+    with style.context():
+        fig = timelines.page(plot, 0)
+    ax = fig.axes[0]
+    marks = {line.get_gid(): list(zip(line.get_xdata(), line.get_ydata())) for line in ax.get_lines()
+             if (line.get_gid() or '').startswith('problem ')}
+    assert sorted(marks) == ['problem held', 'problem other']
+    assert len(marks['problem other']) == 1 and marks['problem other'][0][1] < 1  # S1, the lower lane
+    (held_x, held_y), = marks['problem held']
+    boxes = next(c for c in ax.collections if c.get_gid() == 'filled')
+    (box,) = [path.get_extents() for path in boxes.get_paths()]
+    assert held_x == (box.x0 + box.x1) / 2 == 0.0 and box.y0 > 2 > held_y > 1  # S2's lane, its box above the mark
+
+
+def drawn_marks(fig):
+    """A problem timeline page's marks: [(kind, x, y)], sorted by y then x."""
+    ax = fig.axes[0]
+    return sorted(((line.get_gid()[len('problem '):], x, y) for line in ax.get_lines()
+                   if (line.get_gid() or '').startswith('problem ') for x, y in zip(line.get_xdata(),
+                                                                                       line.get_ydata())),
+                  key=lambda m: (m[2], m[1]))
+
+
+def test_one_visits_marks_sit_side_by_side_on_a_single_marks_row():
+    """0.16.1: the marks of one visit sit on the row of a single mark, centred on the visit's x, in PROBLEM_MARKS'
+    order, MARK_GAP_PT apart, at the y of a single mark of their largest size; a single mark is where 0.16.0 put it:
+    at the visit's x, half its size below the top of the marks (the lane's line less half a box gap). Until 0.16.0 the
+    second mark sat below the first, toward the next lane."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import timelines
+    visits = [{'x': 0.0, 'described': True, 'problems': ['held', 'damaged']},
+              {'x': 1.5, 'described': False, 'problems': ['held', 'not converted', 'other']},
+              {'x': 3.0, 'described': True, 'problems': ['held']},
+              {'x': 4.5, 'described': False, 'problems': ['other']}]
+    lanes = [{'row': 1, 'other': None, 'subject': 'S1', 'group': '', 'follow': 4.5, 'chain': None, 'after': None,
+              'visits': visits, 'counts': {'described': 2, 'held': 3, 'damaged': 1, 'not converted': 1, 'other': 2}},
+             {'row': 2, 'other': None, 'subject': 'S2', 'group': '', 'follow': 4.5, 'chain': None, 'after': None,
+              'visits': [{'x': 4.5, 'described': True, 'problems': []}],
+              'counts': {'described': 1, 'held': 0, 'damaged': 0, 'not converted': 0, 'other': 0}}]
+    plot = tables.problem_timeline(lanes, HEAD, None, 0)
+    with style.context():
+        fig = timelines.page(plot, 0)
+    ax = fig.axes[0]
+    position, (x0, x1) = ax.get_position(), ax.get_xlim()
+    x_pt = position.width * style.WIDTH_IN * 72 / (x1 - x0)  # points per year
+    lane_in = position.height * fig.get_figheight() / (len(lanes) + 0.2)
+    top = 2 - timelines.CELL_GAP / 2  # S1's lane is y 2; no boxes_like, so the gap is CELL_GAP of a lane
+
+    per_point = 1 / (lane_in * 72)
+
+    def single_y(kind):
+        return top - style.PROBLEM_MARKS[kind][2] * per_point * 0.5
+
+    marks = drawn_marks(fig)
+    assert all(1.5 < y < 2 for _, _, y in marks)  # all on S1's lane, below its line
+    by_visit = {}
+    for kind, x, y in marks:
+        visit = min(visits, key=lambda v: abs(v['x'] - x))
+        by_visit.setdefault(visit['x'], []).append((kind, x, y))
+    for v in visits:
+        found = sorted(by_visit[v['x']], key=lambda m: m[1])
+        kinds = v['problems']
+        assert [kind for kind, _, _ in found] == kinds  # left to right in PROBLEM_MARKS' order
+        assert len({y for _, _, y in found}) == 1  # one row
+        assert found[0][2] == single_y(max(kinds, key=lambda k: style.PROBLEM_MARKS[k][2]))
+        widths = [timelines.mark_width(kind) for kind in kinds]
+        offsets = [(x - v['x']) * x_pt for _, x, _ in found]
+        left_end, right_end = offsets[0] - widths[0] / 2, offsets[-1] + widths[-1] / 2
+        assert abs(left_end + right_end) < 1e-6  # symmetric about the visit's x
+        for k in range(1, len(kinds)):  # each next to the one before, MARK_GAP_PT apart
+            gap = (offsets[k] - widths[k] / 2) - (offsets[k - 1] + widths[k - 1] / 2)
+            assert abs(gap - timelines.MARK_GAP_PT) < 1e-6
+        if len(kinds) == 1:
+            assert found == [(kinds[0], v['x'], single_y(kinds[0]))]  # where 0.16.0 put it
+    lowest = min(single_y(kind) for kind in style.PROBLEM_MARKS)
+    assert min(y for _, _, y in marks) >= lowest  # no mark sits lower than a single mark does
+    assert timelines.mark_offsets(['held']) == [0.0]
+    assert timelines.mark_width('other') == pytest.approx(5.5 * 2 ** 0.5 + 0.5)  # the diamond's corners
+    assert timelines.mark_width('not converted') == 8.0

@@ -209,8 +209,13 @@ def problems(state, rows, cfg):
     date}. A session that is not described has its visit's day (its kind: not converted for a conversion not done,
     partial or failed, else other); a session waiting for another of its visit is left out, the visit being placed
     by that session. An open prepare: issue with a subject and a session label is at the label's date (held, or
-    damaged for that category), when that date is inside --visits-from/--visits-to."""
-    placed, unplaced = {}, 0
+    damaged for that category), when that date is inside --visits-from/--visits-to.
+
+    0.16.1: a new session whose prepare failed for a reason other than a hold (no free space, an unreadable object)
+    has a session entry (failed or interrupted) and a prepare: issue for its ZIP. Its session row is placed as other
+    (not prepared), so the issue with the same subject and session label is not placed again: the visit gets one
+    mark. pipeline_status and the held, why line still count the issue, as they count ZIPs."""
+    placed, unplaced, failed = {}, 0, set()
     for row in rows:
         cause = session_cause(row)
         if cause is None or cause == WAITING_WORDS:
@@ -220,8 +225,12 @@ def problems(state, rows, cfg):
             continue
         day = date.fromisoformat(row["visit"]).toordinal()
         placed.setdefault(row["subject_id"], {}).setdefault(day, set()).add(_kind(cause))
+        if cause == NOT_PREPARED and row["session"]:
+            failed.add((row["subject_id"], row["session"]))
     for issue in held(state):
         subject, label = issue.get("subject") or "", issue.get("session") or ""
+        if (subject, label) in failed:
+            continue
         day = study.visit_day(label.split("_", 1)[0]) if label else None
         if not subject or day is None:
             unplaced += 1
