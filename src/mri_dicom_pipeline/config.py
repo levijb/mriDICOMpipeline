@@ -269,7 +269,8 @@ def export_parser():
     m = p.add_argument_group("an outside measure (--measure)",
                              "The tests of exported subjects, in measures/<name>.tsv (one row per test) and "
                              "phenotype/<name>.tsv (one row per subject)")
-    m.add_argument("--measure", type=Path, metavar="CSV", help="The CSV of tests: a subject, a date and a value per row")
+    m.add_argument("--measure", type=Path, metavar="CSV",
+                   help="The CSV of tests: a subject, a date and a value per row")
     m.add_argument("--measure-column", metavar="COL", help="The column that holds the test's value (required)")
     m.add_argument("--measure-name", metavar="NAME",
                    help="The file name of the tables (required): letters, digits, - and _")

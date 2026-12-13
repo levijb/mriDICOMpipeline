@@ -333,9 +333,27 @@ def phenotype_json(name, mode, most):
     return as_json(data)
 
 
-def readme(mode, renumbered, people, measure_name, defaced=None):
+def defaced_lines(versions):
+    """The README's Defacing section for a defaced export: the tools, their versions and the files' SHA-256
+    (fsl.FslTools.versions), and the rules. No date and no path."""
+    return [f"Every scan was defaced with the face mask of pydeface {versions['pydeface']}, registered with FSL's "
+            f"`flirt` (FSL {versions['fsl']}, {versions['flirt']}). The voxels under the mask, the face, were set to "
+            "0; every other voxel is unchanged.", "",
+            "* **Per visit:** pydeface's template was registered to one structural scan (T1, T2 or FLAIR), and that "
+            "scan rigidly to each other scan's grid; the mask went through both registrations into each grid. A visit "
+            "without a structural scan had the template registered to each of its scans.",
+            "* **Every scan,** structural or not, was defaced, since most head scans show the face.",
+            "* **Left out:** a scan whose defacing failed a check (a mask that removed nothing or most of the head, "
+            "or was not at the face, or a registration that moved the head implausibly far), the other parts or "
+            "echoes of its set, and projections (`rec-mip`), which can't be masked.",
+            f"* **The files:** pydeface's template, SHA-256 `{versions['template_sha256']}`; its face mask, SHA-256 "
+            f"`{versions['facemask_sha256']}`."]
+
+
+def readme(mode, renumbered, people, measure_name, defaced=None, conventional=True):
     """The README: the mode, what was kept, removed or changed, defacing, and the rules for days and ages. It holds no
-    study code, no date and no path."""
+    study code, no date and no path. defaced: defaced_lines' lines for a defaced export; conventional: whether an
+    SWI, minIP or QSM file is exported (the Not standard BIDS section)."""
     dua = mode == "dua"
     lines = ["# About this dataset", "",
              f"This copy was written by mri-dicom-pipeline {__version__} (`export --mode {mode}`) from a BIDS dataset "
@@ -351,8 +369,10 @@ def readme(mode, renumbered, people, measure_name, defaced=None):
     lines += ["* **Sessions** are numbered `ses-01`, `ses-02`, ... in date order. Each subject's sessions file gives "
               "`days_since_first_visit`, whole days from the subject's first session in this dataset"
               + (", and `visit_date`, the real date." if dua else "."),
-              "* **Images** are NIfTI files with their voxel data unchanged. The text fields of each NIfTI header "
-              "(where the converter writes the time of day) are cleared, and its extensions removed.",
+              ("* **Images** are NIfTI files whose voxel data are unchanged except the face, set to 0 (Defacing, "
+               "below)." if defaced else "* **Images** are NIfTI files with their voxel data unchanged.")
+              + " The text fields of each NIfTI header (where the converter writes the time of day) are cleared, and "
+              "its extensions removed.",
               "* **Sidecars** keep technical acquisition fields only.",
               "* **Not included:** the DICOM files, the pipeline's records and reports, and any table or text added "
               "to the source dataset.", ""]
@@ -379,7 +399,8 @@ def readme(mode, renumbered, people, measure_name, defaced=None):
                   f"* `phenotype/{measure_name}.tsv`: the same tests, one row per participant: `value_1`, "
                   "`days_since_first_visit_1`" + (", `test_date_1`" if dua else "") + ", `value_2` and so on, in "
                   "date order, `n/a` where a subject has fewer tests.", ""]
-    lines += ["## Not standard BIDS", "",
-              "The scanner's processed SWI (`_acq-swi_swi`), minimum-intensity projections (`_acq-swi_minIP`) and "
-              "QSM maps (`_acq-qsm_QSM`) are listed in `.bidsignore`: BIDS has no names for them yet.", ""]
+    if conventional:
+        lines += ["## Not standard BIDS", "",
+                  "The scanner's processed SWI (`_acq-swi_swi`), minimum-intensity projections (`_acq-swi_minIP`) and "
+                  "QSM maps (`_acq-qsm_QSM`) are listed in `.bidsignore`: BIDS has no names for them yet.", ""]
     return "\n".join(lines).encode("utf-8")

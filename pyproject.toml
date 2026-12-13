@@ -38,6 +38,10 @@ dev = ["pytest>=8,<10", "pytest-xdist>=3.6,<4", "build>=1,<2", "twine>=6.1,<7"]
 acceptance = ["nibabel==5.5.0", "hypothesis==6.170.17", "coverage==7.17.5", "pytest-cov==7.1.0"]
 # The plots of summarize (0.10.0). Without it summarize writes its text and tables and draws nothing.
 plots = ["matplotlib>=3.8,<4"]
+# Defacing for export --deface and --mode public (0.18.0): pydeface's template and face mask, which export registers
+# itself with FSL's flirt (FSL is no Python package: load it, for example with module load fsl). export imports numpy
+# and nibabel itself. pydeface 2.1.0 needs Python 3.10 or later, and FSL runs on Linux and macOS only.
+deface = ["pydeface==2.1.0", "nibabel>=5.3", "numpy>=2"]
 
 [project.scripts]
 mri-dicom-pipeline = "mri_dicom_pipeline.cli:main"

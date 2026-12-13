@@ -253,6 +253,9 @@ Switches (environment variables):
                           time of day), and a 16-byte header extension, so export has something to clear
   FAKE_CONVERTER_SCANNER  the sidecar's Manufacturer, ManufacturersModelName and MagneticFieldStrength from the
                           DICOM, as dcm2niix writes them
+  FAKE_CONVERTER_GEOMETRY  an sform: "<mm>[,<series number>:<mm>,...]" gives every voxel that size (a listed series
+                          its own), RAS, the volume centred on 0, so export's defacing tests have a head with a
+                          front, and series of different sizes different grids
 """
 import json, os, pathlib, shutil, struct, subprocess, sys, time
 import pydicom
@@ -299,6 +302,17 @@ for uid, ds in series.items():
         h[328:344] = ('S%d' % int(ds.get('SeriesNumber', 1))).encode().ljust(16, b'\\0')
     elif mark == 'voxels':
         data = struct.pack('<h', int(ds.get('SeriesNumber', 1))) * voxels
+    geometry = os.environ.get('FAKE_CONVERTER_GEOMETRY')
+    if geometry:
+        sizes = dict(pair.split(':') for pair in geometry.split(',')[1:])
+        mm = float(sizes.get(str(ds.get('SeriesNumber', 1)), geometry.split(',')[0]))
+        struct.pack_into('<8f', h, 76, 1, mm, mm, mm, 1, 1, 1, 1)
+        h[123] = 2  # millimetres
+        struct.pack_into('<h', h, 254, 1)  # sform_code
+        for axis in range(3):
+            row = [0.0, 0.0, 0.0, -(shape[axis] - 1) / 2 * mm]
+            row[axis] = mm
+            struct.pack_into('<4f', h, 280 + 16 * axis, *row)
     if os.environ.get('FAKE_CONVERTER_HEADER_TEXT'):
         h[4:14] = b'FAKE_TYPE\\0'
         h[14:32] = b'FAKE_DB_NAME'.ljust(18, b'\\0')

@@ -99,7 +99,8 @@ jobs:
 
   bids:
     # select --bids output: the published synthetic dataset must pass the BIDS validator with
-    # zero errors, and the pre-contrast filter file must work with pybids. So must export's copies of it (0.18.0).
+    # zero errors, and the pre-contrast filter file must work with pybids. So must export's copies of it (0.18.0), in
+    # collaborator mode and in public mode, defaced by test_export_deface.py's stand-in for FSL.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -112,7 +113,7 @@ jobs:
           bids-validator-deno --version
           python -c "import bids.layout"
       - run: python -m pytest tests/test_bids_export.py -rs
-      - run: python -m pytest tests/test_export.py -m bids_tools -rs
+      - run: python -m pytest tests/test_export.py tests/test_export_deface.py -m bids_tools -rs
       - run: python -m pytest tests/acceptance -m bids_tools -rs
 
   calibration:

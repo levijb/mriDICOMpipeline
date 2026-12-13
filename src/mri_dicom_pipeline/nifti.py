@@ -119,8 +119,14 @@ def same_image(first, second):
     The voxel digests and every GEOMETRY_FIELD must be equal, except scl_slope and scl_inter, which match
     within SCALING_REL_TOL; NaN matches only NaN. Header free text, extensions and the gzip stream may differ.
     """
-    (fields_a, digest_a), (fields_b, digest_b) = first, second
-    if digest_a != digest_b or fields_a.keys() != fields_b.keys():
+    return first[1] == second[1] and same_geometry(first, second)
+
+
+def same_geometry(first, second):
+    """same_image without the voxels: every GEOMETRY_FIELD of two image_signature results (the geometry, the data
+    type and the scaling) matches. A defaced copy (export, 0.18.0) keeps its source's geometry, not its voxels."""
+    (fields_a, _), (fields_b, _) = first, second
+    if fields_a.keys() != fields_b.keys():
         return False
     for name, values in fields_a.items():
         other = fields_b[name]
@@ -219,14 +225,57 @@ class SourceChanged(ValueError):
     """A file no longer matches the SHA-256 its inventory records."""
 
 
-def write_clean(source, destination, sha256=None):
+def volume_layout(header):
+    """(bytes per 3D volume, number of volumes) of a read_header result: the volumes are every index of dims 4 to 7,
+    in file order; a 2D or 3D image is one volume."""
+    dims = header["dims"]
+    spatial = math.prod(int(d) if i < dims[0] else 1 for i, d in enumerate(dims[1:4]))
+    count = math.prod(int(d) for d in dims[4:dims[0] + 1]) if dims[0] > 3 else 1
+    return (spatial * header["bitpix"] + 7) // 8, count
+
+
+def _skip_extensions(src, header):
+    skip = header["vox_offset"] - header["size"]
+    while skip:
+        block = src.read(min(skip, 1024 * 1024))
+        if not block:
+            raise ValueError("Truncated NIfTI extension area")
+        skip -= len(block)
+
+
+def _read_exactly(src, size):
+    data = src.read(size)
+    if len(data) != size:
+        raise ValueError("Truncated NIfTI pixel data")
+    return data
+
+
+def voxel_blocks(path):
+    """A gzipped single-file NIfTI image read volume by volume, never whole in memory: yields read_header's result,
+    then each volume's stored bytes (volume_layout), then the bytes after the last volume (b"" when none). Raises
+    ValueError for a file that can't be read as such an image."""
+    try:
+        with gzip.open(path, "rb") as src:
+            header = read_header(src)
+            _skip_extensions(src, header)
+            yield header
+            size, count = volume_layout(header)
+            for _ in range(count):
+                yield _read_exactly(src, size)
+            yield src.read()
+    except (zlib.error, struct.error, EOFError, gzip.BadGzipFile) as e:
+        raise ValueError(f"Unreadable NIfTI data ({type(e).__name__})") from None
+
+
+def write_clean(source, destination, sha256=None, volume=None):
     """Copy a gzipped single-file NIfTI image with clean_header's header (export, 0.18.0).
 
-    The voxel data are copied byte for byte; the header's text and extensions are not. The gzip stream has no file
-    name, an mtime of 0 and level 6, as validate_and_gzip writes. The source is hashed as it is read: when sha256 is
-    given and differs, SourceChanged is raised. Returns {"size", "sha256"} of the written file and "signature", the
-    source's image_signature, computed on the way, for same_image against the copy. The destination is deleted on
-    any failure.
+    The voxel data are copied byte for byte; the header's text and extensions are not. With volume (defacing), each
+    3D volume's stored bytes (volume_layout) pass through volume(data), which returns as many bytes; the bytes after
+    the last volume, if any, are copied unchanged. The gzip stream has no file name, an mtime of 0 and level 6, as
+    validate_and_gzip writes. The source is hashed as it is read: when sha256 is given and differs, SourceChanged is
+    raised. Returns {"size", "sha256"} of the written file and "signature", the source's image_signature, computed on
+    the way, for same_image (or, defaced, same_geometry) against the copy. The destination is deleted on any failure.
     """
     destination = Path(destination)
     try:
@@ -235,12 +284,7 @@ def write_clean(source, destination, sha256=None):
             try:
                 with gzip.GzipFile(fileobj=reading, mode="rb") as src:
                     header = read_header(src)
-                    skip = header["vox_offset"] - header["size"]
-                    while skip:
-                        block = src.read(min(skip, 1024 * 1024))
-                        if not block:
-                            raise ValueError("Truncated NIfTI extension area")
-                        skip -= len(block)
+                    _skip_extensions(src, header)
                     dims = header["dims"]
                     required = (math.prod(dims[1:dims[0] + 1]) * header["bitpix"] + 7) // 8
                     voxels, count = hashlib.sha256(), 0
@@ -248,6 +292,16 @@ def write_clean(source, destination, sha256=None):
                         writing = _Writing(raw_out)
                         with gzip.GzipFile(filename="", fileobj=writing, mode="wb", mtime=0, compresslevel=6) as out:
                             out.write(clean_header(header))
+                            if volume is not None:
+                                size, n = volume_layout(header)
+                                for _ in range(n):
+                                    data = _read_exactly(src, size)
+                                    voxels.update(data)
+                                    count += len(data)
+                                    changed = volume(data)
+                                    if len(changed) != size:
+                                        raise ValueError("A defaced volume changed size")
+                                    out.write(changed)
                             for block in iter(lambda: src.read(1024 * 1024), b""):
                                 voxels.update(block)
                                 count += len(block)

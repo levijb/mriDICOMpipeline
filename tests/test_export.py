@@ -1,7 +1,9 @@
 """The export command (0.18.0) on a synthetic BIDS root made by select --bids --publish with the fake converter.
 
-Step 2a: collaborator mode without defacing, the key, every table, the NIfTI and gzip rewriting, the leak check and the
-refusals. Public mode and --deface refuse until defacing is built. Every code, date and value here is made up.
+Collaborator mode without defacing, the key, every table, the NIfTI and gzip rewriting, the leak check and the
+refusals; public mode and --deface refuse without FSL and pydeface. The defacing itself is in test_export_deface.py.
+These tests need no numpy, nibabel or matplotlib (the no-plots CI job runs them). Every code, date and value here is
+made up.
 """
 import csv
 from datetime import date
@@ -154,7 +156,8 @@ def test_collaborator_export_writes_new_tables_and_clean_images(root, tmp_path, 
     assert sorted({f.split('/')[1] for f in files if f.startswith('sub-7702/ses-')}) == ['ses-01', 'ses-02']
     p = 'sub-7701/ses-01/anat/sub-7701_ses-01'
     assert {f'{p}_T1w.nii.gz', f'{p}_ce-gadolinium_T1w.nii.gz', f'{p}_FLAIR.json',
-            'sub-7701/ses-01/dwi/sub-7701_ses-01_dwi.bval', 'sub-7701/ses-01/fmap/sub-7701_ses-01_acq-dwi_dir-j_epi.json',
+            'sub-7701/ses-01/dwi/sub-7701_ses-01_dwi.bval',
+            'sub-7701/ses-01/fmap/sub-7701_ses-01_acq-dwi_dir-j_epi.json',
             'sub-7701/ses-02/anat/sub-7701_ses-02_acq-swi_part-phase_T2starw.nii.gz',
             'sub-7701/ses-02/anat/sub-7701_ses-02_rec-mip_angio.nii.gz', 'code/bids_filter_precontrast.json',
             'measures/SDMT.tsv', 'phenotype/SDMT.json', 'README', 'dataset_description.json'} <= set(files)
@@ -329,7 +332,7 @@ def test_a_malformed_key_is_refused(root, tmp_path, capsys, text, message):
 @pytest.mark.parametrize('extra, message', [
     (['--key', 'k.csv'], '--key needs --renumber or --mode public'),
     (['--renumber'], '--renumber needs --key FILE'),
-    (['--deface'], '--deface: defacing is not built yet'),
+    (['--deface'], '--deface: defacing needs '),
     (['--subject-column', 'id'], '--subject-column needs --subjects'),
     (['--sex-column', 'sex'], '--sex-column needs --demographics'),
     (['--measure-name', 'SDMT'], '--measure-name needs --measure'),
@@ -346,9 +349,10 @@ def test_option_refusals(root, tmp_path, capsys, extra, message):
     assert not (tmp_path / 'out').exists() and not (tmp_path / 'Reports').exists()
 
 
-def test_public_mode_refuses_until_defacing_is_built(root, tmp_path, capsys):
+def test_public_mode_refuses_without_the_defacing_tools(root, tmp_path, capsys):
+    """No FSL or pydeface here: on Windows the refusal says defacing needs Linux or macOS, elsewhere what is missing."""
     assert run_export(tmp_path, root, '--key', tmp_path / 'key.csv', mode='public') == 2
-    assert '--mode public: defacing is not built yet' in capsys.readouterr().err
+    assert '--mode public: defacing needs ' in capsys.readouterr().err
     assert run_export(tmp_path, root, mode='public') == 2  # the key comes first
     assert not (tmp_path / 'out').exists() and not (tmp_path / 'key.csv').exists()
 
@@ -406,6 +410,25 @@ def test_a_file_changed_in_place_stops_the_copy(root, tmp_path, capsys):
     report = reports(tmp_path)[0]
     assert json.loads((report / 'options.json').read_text())['outcome'] == 'error'
     assert 'RUN ABORTED' in (report / 'export.log').read_text()
+
+
+@pytest.mark.parametrize('dry_run', [False, True])
+def test_an_unreadable_file_of_the_root_is_refused_without_its_path(root, tmp_path, capsys, monkeypatch, dry_run):
+    """A read error while planning (a sidecar here) names no path: its path holds a study code and a date."""
+    original = export.source.fsutil.retry_locked
+
+    def denied(action):
+        path = getattr(action, '__self__', None)
+        if isinstance(path, Path) and path.name == 'sub-7701_ses-20160415_T1w.json':
+            raise PermissionError(13, 'Permission denied', str(path))
+        return original(action)
+    monkeypatch.setattr(export.source.fsutil, 'retry_locked', denied)
+    capsys.readouterr()
+    assert run_export(tmp_path, root, *(['--dry-run'] if dry_run else [])) == 2
+    err = capsys.readouterr().err
+    assert "ERROR: the BIDS root can't be read (Permission denied)" in err
+    assert_no_identifiers(err.replace(str(tmp_path), ''))
+    assert not (tmp_path / 'out').exists() and not (tmp_path / 'Reports').exists()
 
 
 def test_demographics_and_measure_refusals(root, tmp_path, capsys):
@@ -545,8 +568,8 @@ def with_file_name(original):
 
 
 def with_stray_file(original):
-    def write_tables(cfg, plan, building):
-        written = original(cfg, plan, building)
+    def write_tables(cfg, plan, building, *rest):
+        written = original(cfg, plan, building, *rest)
         (building / '.DS_Store').write_bytes(b'x')
         return written
     return write_tables

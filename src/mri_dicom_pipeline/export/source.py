@@ -183,7 +183,10 @@ def read_root(cfg, log):
     subjects = {v["code"] for v in visits}
     listed_missing = 0
     if cfg.subjects is not None:
-        listed = load_subjects(cfg.subjects, cfg.subject_column)
+        try:
+            listed = load_subjects(cfg.subjects, cfg.subject_column)
+        except OSError as e:
+            raise ValueError(f"--subjects: the file can't be read ({e.strerror or type(e).__name__})") from None
         listed_missing = len(listed - subjects)
         if not listed & subjects:
             raise ValueError("No subject --subjects lists has a visit in the BIDS root")

@@ -85,7 +85,7 @@ def main(phase, argv=None):
             # the BIDS root, so no select --publish changes it mid-export; a dry run takes none. The root's marker is
             # checked first, so the lock never creates a folder or lock file in a folder that is no BIDS root.
             from . import export
-            export.refuse_defacing(cfg)
+            export.check_defacing(cfg)  # FSL and pydeface, with --deface and in public mode
             if cfg.dry_run:
                 return export.run(cfg, stopper)
             export.check_marker(cfg)
