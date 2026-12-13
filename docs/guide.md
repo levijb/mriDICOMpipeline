@@ -908,7 +908,7 @@ file is outside the project.
 | `--visits-from DATE`, `--visits-to DATE` | Describe only the visits in this range, inclusive (`YYYYMMDD` or `YYYY-MM-DD`); the others are counted as outside the dates, and on the master data their headers are not read |
 | `--require`, `--min-visits`, `--min-interval`, `--max-interval`, `--min-span` | The criteria across visits (below) |
 | `--no-plots` | Write the text and the tables; draw nothing |
-| `--no-data` | Leave out `data/`, the CSV files with subject IDs and visit dates (below), the subject list and the copy of the timelines labelled with subject IDs included; the folder then holds counts only |
+| `--no-data` | Leave out everything with subject IDs or dates: `data/`, the CSV files with subject IDs and visit dates (below), the subject list included, and from `plots/` the timelines labelled with subject IDs and the measure timeline. `plots/` then holds the other plots, and `plots/deidentified/` is complete as always; the folder holds counts only |
 | `--measure CSV` and its options | Match an outside test to the visits (see "Matching an outside measure" below) |
 | `--dry-run` | Print the summary; write nothing (no cache entry, no folder, no history row) and take no lock |
 
@@ -965,22 +965,47 @@ criteria). Then:
 
 It ends with the `Plots:` line, the `Data:` line, a line that names the new
 folder, and with criteria a publish line (below). The `Plots:` line counts
-the files drawn in `plots/`, with the timelines' PDFs and their pages, and
-names each plot not drawn with its reason, for example
-`Plots: 27 written in plots/ (timelines: 9 PDFs, 38 pages), with their tables in tables/; skipped: 3D T1 + FLAIR + QSM timeline (no subject has a visit with the set)`.
-The `Data:` line reads
-`Data: 4 CSV files and the subject timelines (9 PDFs, 38 pages) in data/ (subject IDs and visit dates; share summary.txt, plots/ and tables/ only)`
-on the master data, or `Data: not written (--no-data)`. When the timelines
-are not drawn in `data/`, it counts the CSV files only and says why, for
-example `...; subject timelines not drawn (--no-plots)`. A `select` folder's
+the files in `plots/`, which holds subject IDs and visit dates, with the
+timelines' PDFs and their pages, and the files in `plots/deidentified/`, the
+copy to share (see "The plots" below), and names each plot not drawn with
+its reason, for example
+`Plots: 27 written in plots/ (subject IDs and visit dates; timelines: 9 PDFs, 38 pages), 27 in plots/deidentified/ to share, with their tables in tables/; skipped: 3D T1 + FLAIR + QSM timeline (no subject has a visit with the set)`.
+With `--no-data`, `plots/` holds no timeline and says so, and the timelines
+are counted with `plots/deidentified/`:
+`Plots: 9 written in plots/ (no subject IDs or dates: --no-data), 27 in plots/deidentified/ to share (timelines: 9 PDFs, 38 pages), with their tables in tables/; ...`.
+The `Data:` line counts the CSV files in `data/`, which holds nothing else,
+and reads
+`Data: 4 CSV files in data/ (subject IDs and visit dates; share summary.txt, tables/ and plots/deidentified/ only)`
+on the master data, or `Data: not written (--no-data)`. A `select` folder's
 says that it writes no `pipeline_sessions.csv`, and why `scans.csv` lacks the
 volume facts when it does. With criteria it counts `qualifying_subjects.csv`
-too, and with `--measure` the measure's files (below).
+too, and with `--measure` the measure's files (below). Until 0.16.1
+`plots/` was the copy to share, and the `Data:` line named the timelines
+labelled by subject ID that `data/` then held.
 
 #### The plots
 
 Each run draws its plots into `summary/<date_time>/plots/`, with each plot's
-numbers in `tables/`:
+numbers in `tables/`, and since 0.17.0 a copy to share into
+`plots/deidentified/`:
+
+* **`plots/` is for the team.** Its timelines are labelled by subject ID and
+  drawn on calendar years ("The calendar axis" below), and with `--measure`
+  it holds the measure timeline, so it holds subject IDs and visit dates:
+  keep it private, like `data/`. Each timeline's note names its copy to
+  share: `Lanes are labelled by subject ID; plots/deidentified/timelines.pdf is the copy to share`.
+* **`plots/deidentified/` is the copy to share,** complete on its own: each
+  timeline labelled `row N` (and the problem timeline's `other N`), x in
+  years since the subject's first visit, and every other plot of `plots/`
+  copied byte for byte. It has no measure timeline, which shows dates, and
+  holds no subject ID and no date.
+
+`--no-data` leaves the timelines and the measure timeline out of `plots/`,
+which then holds the other plots; `plots/deidentified/` is the same whatever
+the options. With `--no-plots`, or without the `plots` extra, there is no
+`plots/` folder. Until 0.16.1 `plots/` held what `plots/deidentified/` holds
+now, and `data/` held the timelines labelled by subject ID and the measure
+timeline. The plots:
 
 * `modality_combinations`: seven bars, one per scan set's modalities (T1;
   T1 + FLAIR; T1 + FLAIR + T2, + SWI, + DWI, + QSM and + T1_POST), whatever
@@ -1037,14 +1062,18 @@ numbers in `tables/`:
   `(none)`, or `no evaluated visit`.
 * `timelines.pdf`, with page 1 also as `timelines_p1.png`: one lane per
   subject in scope, 30 lanes a page, in `subjects.csv` order (with criteria,
-  grouped by result as the overview groups them). x is years since the
-  subject's first visit. At each visit a stack of boxes, one per modality
-  (the first 4 of `--modalities`, so by default T1 and FLAIR, or the required
-  modalities), every box the same size:
-  * on the master data, filled in the modality's colour for a 3D acquisition
-    (any acquisition, for a modality that is never 3D, such as DWI), hollow
-    (white, outlined in the modality's colour) when every acquisition of the
-    modality is 2D, and no box for none;
+  grouped by result as the overview groups them). In `plots/deidentified/`
+  x is years since the subject's first visit; in `plots/` it is the visit's
+  date ("The calendar axis" below). At each visit a stack of boxes, one per
+  modality (the first 4 of `--modalities`, so by default T1 and FLAIR, or the
+  required modalities), every box the same size:
+  * on the master data, filled in the modality's colour when an acquisition
+    is recorded as 3D (any acquisition, for a modality that is never 3D, such
+    as DWI), hollow (white, outlined in the modality's colour) when the
+    modality has acquisitions and none is recorded as 3D: 2D, or no
+    acquisition type in the header, as the scan sets count it; and no box
+    for none. Until 0.16.1 an acquisition with no type in its header drew a
+    filled box, so a visit could look like a scan set it does not have;
   * on a `select` folder, filled for a chosen or kept scan, hollow for a
     chosen 2D scan, gray with a dark gray outline when it waits for review
     (since 0.16.1: the outline tells it from a filled box, and its gray
@@ -1061,13 +1090,15 @@ numbers in `tables/`:
   not a modality.
 
   The legend shows each modality's own symbols, top to bottom, for example
-  `T1` filled `3D`, hollow `2D only`, and `DWI` filled `acquired`; on a
-  `select` folder `selected` and `selected, 2D`, then the outlined gray box
-  `waiting for review` and the circle `not converted yet`. Each lane is
-  labelled `row N`, its row in `data/subjects.csv`, never the ID, and ends
-  with its visits and follow-up, or with criteria its result. The last page,
-  or the only one, is only as tall as its lanes need. The same pages are
-  drawn into `data/` with each lane labelled by its subject ID (below).
+  `T1` filled `3D`, hollow `not 3D` (2D, or no type in the header; `2D only`
+  until 0.16.1), and `DWI` filled `acquired`; on a `select` folder
+  `selected` and `selected, 2D`, then the outlined gray box
+  `waiting for review` and the circle `not converted yet`. In
+  `plots/deidentified/` each lane is labelled `row N`, its row in
+  `data/subjects.csv`, never the ID; in `plots/` by its subject ID, the left
+  margin growing to fit the longest ID, the same on every page. Each lane
+  ends with its visits and follow-up, or with criteria its result. The last
+  page, or the only one, is only as tall as its lanes need.
 * `timelines_modalities.pdf`, with page 1 also as
   `timelines_modalities_p1.png`: the subject timelines with seven modalities,
   so that every visit's modalities show at once. Its boxes, top to bottom,
@@ -1079,8 +1110,8 @@ numbers in `tables/`:
   (`12 visits · 9.4 y`), and x is on the same axis as `timelines.pdf`. On a
   `select` folder it is drawn only when `select` listed all seven, and
   otherwise skipped, named in the `Plots:` line as
-  `seven-modality timeline (select did not list all seven modalities)`. It
-  is drawn into `data/` too, labelled by subject ID.
+  `seven-modality timeline (select did not list all seven modalities)`. In
+  `plots/` it is labelled by subject ID, on the calendar axis.
 * `timelines_problems.pdf` (the master data only, since 0.16.0), with page 1
   also as `timelines_problems_p1.png`: the subjects with a problem visit, 30
   lanes a page, `timelines.pdf`'s box size. Each lane shows the subject's
@@ -1095,26 +1126,49 @@ numbers in `tables/`:
   `prepare` issue is the same visit, so it gets no held mark too, though
   `pipeline_status` and the `held, why` line still count the ZIP. First come
   the subjects of `subjects.csv`, in its order (`row N`), then the subjects
-  with no described visit, by ID, labelled `other N` here and by their ID in
-  `data/`. Each lane ends with its counts, for example
-  `4 described · 2 held · 1 not converted`; x is years since the subject's
-  first described or problem visit. The subtitle counts the problems that
+  with no described visit, by ID, labelled `other N` in
+  `plots/deidentified/` and by their ID in `plots/`. Each lane ends with its
+  counts, for example `4 described · 2 held · 1 not converted`; in
+  `plots/deidentified/` x is years since the subject's first described or
+  problem visit, and in `plots/` the calendar axis, which the problem
+  timeline shares with the others. The subtitle counts the problems that
   have no subject or date and are not drawn, and with criteria how many more
   subjects could qualify (below). Skipped as `no visit has a problem`.
 * `timelines_<key>.pdf`, with page 1 also as `timelines_<key>_p1.png`, one
   per scan set (`t1`, `t1_flair`, `t1_flair_t2`, `t1_flair_swi`,
-  `t1_flair_dwi`, `t1_flair_qsm` and `t1_flair_t1post`): the timelines of the subjects with at
-  least one visit with the set only, in `subjects.csv` order, each visit of
-  theirs with the set's modalities as boxes (T1; T1, FLAIR; T1, FLAIR, T2;
-  ...), each in its modality's colour, so SWI is magenta here as in
-  `timelines_modalities.pdf`; a visit with none of them shows no box. x is
-  years since the subject's first visit, on the same axis as
-  `timelines.pdf`. There is no chain line and no group, with criteria or
-  without; each lane ends with its visits with the set and the years from
-  the first to the last (`3 visits with the set · 4.2 y`), as `scan_sets` counts them. A set's
-  timeline is skipped, and named in the `Plots:` line, when no subject has a
-  visit with it, or on a `select` folder when `select` did not list one of
-  its modalities. Each is drawn into `data/` too, labelled by subject ID.
+  `t1_flair_dwi`, `t1_flair_qsm` and `t1_flair_t1post`): the timelines of
+  the subjects with at least one visit with the set only, in `subjects.csv`
+  order, and of their visits only those with the set (since 0.17.0; until
+  0.16.1 every visit of theirs, so with the default cells the 3D T1 + FLAIR
+  timeline looked almost like `timelines.pdf`), each with the set's
+  modalities as boxes (T1; T1, FLAIR; T1, FLAIR, T2; ...), each in its
+  modality's colour, so SWI is magenta here as in
+  `timelines_modalities.pdf`. On the master data every visit drawn has a
+  filled T1 box. The follow-up line runs from the first visit drawn to the
+  last. In `plots/deidentified/` x is years since the subject's first visit,
+  on the same axis as `timelines.pdf`, so a lane may start after 0. There is
+  no chain line and no group, with criteria or without; each lane ends with
+  its visits with the set and the years from the first to the last
+  (`3 visits with the set · 4.2 y`), as `scan_sets` counts them: the visits
+  drawn are that number. The legend is `timelines.pdf`'s, for the set's
+  modalities. A set's timeline is skipped, and named in the `Plots:` line,
+  when no subject has a visit with it, or on a `select` folder when `select`
+  did not list one of its modalities. In `plots/` each is labelled by
+  subject ID, on the calendar axis.
+
+**The calendar axis** (0.17.0). In `plots/`, every timeline, the problem
+timeline's included, is drawn on one axis of calendar years: a visit sits at
+its date (1 January 2016 is 2016.0), and so do the ends of a chain and of the
+follow-up line, a not-converted circle and a problem mark. The axis runs from
+1 January of the earliest year of any visit drawn to 1 January after the
+latest, the same for every timeline of the run: visits from 2011 to 2024 give
+2011 to 2025. It is labelled `year`, with a tick every year when it spans 18
+years or fewer (2005 to 2023 is 18 years, 19 labels) and every second year
+when it spans more, as the measure timeline's; the subtitle says
+`x is the visit's date`. Everything else is as in `plots/deidentified/`: the
+right labels (`7 visits · 6.0 y`, `3 visits with the set · 1.7 y`, the
+problem counts), the lane order, the boxes and their size, the colours, the
+legends and the page breaks.
 
 With criteria, eight more (below); with `--measure`, one per scan set and
 one per minimum span (see "Matching an outside measure" below).
@@ -1130,8 +1184,10 @@ A plot of one kind of data is not built on the other: no `pipeline_status`,
 what `summarize` already reads: the pipeline state (its sessions and its open
 issues), the upload folders' listing, and `data/pipeline_sessions.csv`'s rows,
 so the plots, that file and the Pipeline status block agree. No reason text,
-path, subject ID or date of an issue reaches `plots/`, `tables/` or
-`summary.txt`; `Reports/issues.csv`, `Reports/session_status.csv` and
+path, subject ID or date of an issue reaches `plots/deidentified/`, `tables/`
+or `summary.txt`, and no reason text or path reaches `plots/`, whose problem
+timeline is labelled by subject ID on calendar years (0.17.0);
+`Reports/issues.csv`, `Reports/session_status.csv` and
 `data/pipeline_sessions.csv` remain the worklists, with the IDs.
 
 **Sessions not in the summary.** Every session that is neither described
@@ -1222,10 +1278,11 @@ In `summary/<date_time>/`:
 | `summary.txt` | The printed summary |
 | `criteria.json` | The data set; the options as given (path options only as given or not) and as resolved; on the master data the identity settings; on a `select` folder the SHA-256 of `selection.csv`, whether `selection_volumes.csv` was read and matched, the run record's scope and profile hash, and the warnings; the criteria; whether plots were drawn and with which matplotlib, and which `data/` files were written |
 | `tables/*.csv` | One table per plot, with exactly the numbers the plot draws; written also with `--no-plots` or without matplotlib (below) |
-| `plots/*.png`, `plots/timelines.pdf`, `plots/timelines_modalities.pdf`, `plots/timelines_problems.pdf`, `plots/timelines_<key>.pdf` | The plots |
-| `data/*.csv` | The rows behind the counts, with subject IDs and visit dates (below); left out with `--no-data` |
-| `data/timelines.pdf`, `data/timelines_p1.png`, `data/timelines_modalities.pdf`, `data/timelines_modalities_p1.png`, `data/timelines_problems.pdf`, `data/timelines_problems_p1.png`, `data/timelines_<key>.pdf`, `data/timelines_<key>_p1.png` | The subject timelines again, and the seven-modality timeline, the problem timeline and each scan set's drawn into `plots/`, each lane labelled with its subject ID (below); drawn whenever they are drawn into `plots/`, and left out with `--no-data` |
-| `data/measure_*` | With `--measure`: the matched tests, every subject's pairs, and the measure timeline at calendar dates (below) |
+| `plots/*.png` | The plots but the timelines, for the team; each copied into `plots/deidentified/` |
+| `plots/timelines.pdf`, `plots/timelines_p1.png`, `plots/timelines_modalities.pdf`, `plots/timelines_modalities_p1.png`, `plots/timelines_problems.pdf`, `plots/timelines_problems_p1.png`, `plots/timelines_<key>.pdf`, `plots/timelines_<key>_p1.png` | The subject timelines, the seven-modality timeline, the problem timeline and each scan set's, each lane labelled with its subject ID, on calendar years (since 0.17.0; in `data/` from 0.12.1 to 0.16.1); left out with `--no-data` |
+| `plots/measure_timeline.pdf`, `plots/measure_timeline_p<k>.png` | With `--measure`: the measure timeline, at calendar dates, its rows labelled with the subject IDs (below; since 0.17.0, in `data/` until 0.16.1); left out with `--no-data` |
+| `plots/deidentified/` | The copy to share (since 0.17.0): every plot of `plots/` but the measure timeline, the timelines labelled `row N` with x in years since the subject's first visit, the other plots byte for byte; complete whatever the options |
+| `data/*.csv` | The rows behind the counts, with subject IDs and visit dates (below), and with `--measure` the matched tests and every subject's pairs; nothing but CSV files since 0.17.0; left out with `--no-data` |
 
 **The tables of 0.16.0's plots** have fixed rows, so a script can read
 them whatever the data:
@@ -1239,9 +1296,9 @@ them whatever the data:
 **The data files** in `data/` hold the rows behind every count, so that
 further analyses and plots need no new run. Unlike the rest of the folder,
 they hold subject IDs, session labels, visit dates and NIfTI paths, as
-`select`'s reports do: share `summary.txt`, `plots/` and `tables/`, not
-`data/`. They come from what `summarize` has already read: no header is read
-for them.
+`select`'s reports do: share `summary.txt`, `tables/` and
+`plots/deidentified/`, not `data/` or `plots/`. They come from what
+`summarize` has already read: no header is read for them.
 
 * **They join `select`'s reports.** A column that holds a fact `selection.csv`
   or `selection_volumes.csv` also holds has the same name and format there:
@@ -1264,14 +1321,16 @@ for them.
 | `pipeline_sessions.csv` | Session in the pipeline state, described or not (master data only) | `subject_id`; `session` (its label, such as `20160415_2`); `visit` (`YYYY-MM-DD`); `prepared` (its status in the state: `ready` once prepared); `conversion` (for a ready session: `converted`, `partial`, `failed`, `not converted` or `output modified`) and `accepted_partial`; `described`; `reason`, when it is not described, in the summary's terms (`not_converted`, `output_modified`, `needs_conversion`, `extraction_invalid`, `recovery_open`, `accepted_partial`, `metadata_read_failed`, `undated`), or `other_session_not_ready` when it is ready but another session of its visit is not, or `not_identified` when the state gives it no subject ID or no label, so it belongs to no visit; `outside_dates` |
 | `visits.csv` | Described visit (master data), or visit of `selection.csv` | `subject_id`; `session` (as `select` names the visit: its date, which same-day sessions share); `visit`; `sessions`; on a `select` folder `counted` (inside the dates and evaluated by `select`); `visit_number` (1 for the subject's first visit in scope) and `days_since_first`; `year`; `scanner`, `field_t` and `manufacturer` (the most common among its series, or chosen scans); `modalities`; for each modality `n_<modality>` (its units, as the summary counts them: acquisitions, volumes for the derived maps and kept roles, or chosen scans) and `quality_<modality>` (their best bin; empty when the visit has none); on a `select` folder `outcome_<modality>` (`select`'s outcome; empty when `select` did not list it); per scan set `set_3d_t1`, `set_3d_t1_flair`, `set_3d_t1_flair_t2`, `set_3d_t1_flair_swi`, `set_3d_t1_flair_dwi`, `set_3d_t1_flair_qsm` and `set_3d_t1_flair_t1_post` (empty for a set a `select` folder can't see); with criteria `status`, `missing` and `in_chain`, and on a `select` folder `review` and `in_chain_after_review` (below). A visit that is not counted has no scanner, modalities or units |
 | `scans.csv` | NIfTI volume of a described visit (master data), or modality `select` chose or kept, per counted visit | `subject_id`, `session`, `visit`; `volume_id`, `series_number`, `role`, `family`, `kind`, `part`, `acquisition_id`; `counted` (whether the summary counts it: the first-echo magnitude volume of an acquisition, or a volume of a derived map or kept role; always true in a `select` folder) and `quality` (its bin); `source` (the NIfTI file, relative to `Niftis/`); `select`'s header facts: `image_type`, `mr_acq`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `orientation`, `grid_mm`, `native_mm`, `gap_mm`, `n_slices`, `n_volumes`, `b_max`, `n_dirs`, `pe_dir`, `contrast_phase`, `contrast_evidence`, `manufacturer`, `model`, `field_t`, `software`; on a `select` folder `outcome`, `decided_by`, `reasons` and `candidate_id`. In a `select` folder the volume columns (`volume_id` to `acquisition_id`, `image_type`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `grid_mm`, `gap_mm`, `n_slices`, `n_volumes`, `pe_dir`) come from `selection_volumes.csv`, and are empty without it, or for a `kept_all` modality, whose volumes are in `selection_volumes.csv` with fate `kept`. No series description |
-| `subjects.csv` | Subject in scope | `row` (each lane's `row N` in `plots/timelines.pdf`, the seven-modality timeline and the scan sets' timelines), `subject_id`, `visits` (counted), `first_visit`, `last_visit`, `span_days`, `span_years`; per scan set (seven) `<set>_visits` and `<set>_span_days` (from its first visit with the set to its last; empty without one, or for a set a `select` folder can't see); on a `select` folder `visits_not_ready` and `visits_excluded`; with criteria the subject's result (below) |
+| `subjects.csv` | Subject in scope | `row` (each lane's `row N` in `plots/deidentified/timelines.pdf`, the seven-modality timeline and the scan sets' timelines), `subject_id`, `visits` (counted), `first_visit`, `last_visit`, `span_days`, `span_years`; per scan set (seven) `<set>_visits` and `<set>_span_days` (from its first visit with the set to its last; empty without one, or for a set a `select` folder can't see); on a `select` folder `visits_not_ready` and `visits_excluded`; with criteria the subject's result (below) |
 | `qualifying_subjects.csv` | Subject who qualifies now (with criteria only) | One column, the one `select --publish --subjects` reads: the run record's `--subject-column` in a `select` folder, else `subject_id` |
-| `timelines.pdf`, `timelines_p1.png`; `timelines_modalities.pdf`, `timelines_modalities_p1.png`; `timelines_problems.pdf`, `timelines_problems_p1.png`; `timelines_<key>.pdf`, `timelines_<key>_p1.png` | Lane: subject in scope; subject in scope; subject with a problem visit; subject with a visit with the set | Not a table: the pages of `plots/timelines.pdf`, and of the seven-modality timeline, the problem timeline and each scan set's timeline drawn there, in the same order and split, with each lane labelled by its subject ID instead of `row N` (or the problem timeline's `other N`). The left margin grows to fit the longest ID, the same on every page of a file. Drawn only when they are drawn into `plots/`: not with `--no-plots`, without the `plots` extra, or when no lane has a subject. The copies in `plots/` are the ones to share |
 
-`subjects.csv`'s `row` is the label of each lane in `plots/timelines.pdf`,
-the seven-modality timeline and the scan sets' timelines only: their copies in `data/` and the measure
-timeline label their lanes and rows with the subject ID. `measure_subjects.csv` has a `row` of its own,
-its timeline's order (below). Join the two files on `subject_id`.
+`subjects.csv`'s `row` is the label of each lane in
+`plots/deidentified/timelines.pdf`, the seven-modality timeline and the scan
+sets' timelines only: their copies in `plots/` and the measure timeline
+label their lanes and rows with the subject ID. `measure_subjects.csv` has a
+`row` of its own, its timeline's order (below). Join the two files on
+`subject_id`. From 0.12.1 to 0.16.1 `data/` also held the timelines labelled
+by subject ID; since 0.17.0 they are in `plots/`.
 
 #### Criteria across visits
 
@@ -1536,7 +1595,10 @@ subject IDs of `selection.csv`.
 the rows read and how each was counted, the subjects matched and unmatched,
 the described subjects with no test, the rule and the windows. Then one
 block per set: the funnel, the spans at the main window, the windows and the
-minimum spans. It holds counts only, under `--measure-name`.
+minimum spans. It holds counts only, under `--measure-name`. The spans line
+counts "at least", as the span panel below (since 0.17.0), for example
+`span at 90 d    any: 52, 1+ y: 50, 2+ y: 41, 5+ y: 23`; until 0.16.1 it
+gave the bins, `<1 y`, `1-2 y`, `2-5 y` and `5+ y`.
 
 **More plots**, in `plots/` with one table each in `tables/`:
 
@@ -1544,8 +1606,15 @@ minimum spans. It holds counts only, under `--measure-name`.
   * the funnel, "Subjects by visits with the scans": all subjects, then
     those with `1+ visits w/ scan set` up to `5+ visits w/ scan set`; no
     test (0.13.0: the windows panel has every window);
-  * the span from the earlier visit to the later one, at the main window
-    (under 1, 1-2, 2-5 and 5+ years);
+  * "Years apart, at 90 d" (the main window): the span from the earlier
+    visit to the later one, counted "at least", as the funnel beside it
+    counts: `any` (every subject with a pair at the main window, the windows
+    panel's main bar), `1+ y`, `2+ y` and `5+ y` (a span of 365, 730 or 1826
+    days or more). A set inside another (3D T1 + FLAIR inside 3D T1, each
+    set that adds a modality inside 3D T1 + FLAIR) never has a higher bar.
+    Until 0.16.1 the bars were bins (under 1, 1-2, 2-5 and 5+ years), each
+    subject in one, so a subject whose first visit with 3D T1 lacked FLAIR
+    could move down a bin with 3D T1 + FLAIR, and the panel's title wrapped;
   * those who qualify at 30, 60, 90, 180 and 365 days and at every given
     window, the main window shaded and labelled `main`.
 * `measure_spans_<N>y`, one per minimum span (`measure_spans_3y`,
@@ -1589,13 +1658,18 @@ a test or no subject has two visits with a set.
     doesn't qualify.
   * One `true`/`false` flag per bar: `<set>_visits_1plus` to
     `<set>_visits_5plus`; `<set>_w<days>` for every window of the
-    sensitivity panel; `<set>_span_under_1y`, `_span_1_2y`, `_span_2_5y`
-    and `_span_5y_plus`; `<set>_ge<years>y` (the first bar of each spans
+    sensitivity panel; `<set>_span_any`, `_span_1y_plus`, `_span_2y_plus`
+    and `_span_5y_plus` (since 0.17.0, "at least"; until 0.16.1
+    `_span_under_1y`, `_span_1_2y`, `_span_2_5y` and `_span_5y_plus`, the
+    bins); `<set>_ge<years>y` (the first bar of each spans
     figure) and `<set>_ge<years>y_w<days>`. Every bar of the measure's
     figures is the sum of a flag column, apart from the funnel's first,
     which is the number of rows.
-* `measure_timeline_p1.png` (one per page) and `measure_timeline.pdf` (every
-  page): the timeline.
+
+**In `plots/`** (since 0.17.0; in `data/` until 0.16.1), beside the
+timelines labelled by subject ID, the measure adds the measure timeline:
+`measure_timeline_p1.png` (one per page) and `measure_timeline.pdf` (every
+page). It has no copy in `plots/deidentified/`.
   * **Rows:** one per described subject, up to 150 a page, labelled with
     the subject ID, in the order of `measure_subjects.csv`'s `row`; the left
     margin grows to fit the longest ID, the same on every page. They are
@@ -1615,14 +1689,15 @@ a test or no subject has two visits with a set.
     a qualifying subject, a line joins the earlier and the later visit of
     its group's set, and the paired test is filled.
   * **Dates:** it shows each subject's visits and tests at their calendar
-    dates, so it stays with the project like the CSVs. It is drawn only
-    when `data/` is written, and only with the `plots` extra and without
-    `--no-plots`.
+    dates and no measure value, so it stays with the project like `data/`.
+    It is drawn only without `--no-data`, and only with the `plots` extra
+    and without `--no-plots`; skipped, with its reason in the `Plots:` line,
+    when no subject has a test.
 
-The `Data:` line then reads, for example,
-`Data: 6 CSV files, the subject timelines (8 PDFs, 36 pages) and the measure timeline (1 page) in data/ (subject IDs, dates and measure values; share summary.txt, plots/ and tables/ only)`,
-or says why a timeline was not drawn, once for both when the reason is the
-same: `...; subject and measure timelines not drawn (--no-plots)`.
+The `Plots:` line then gives its pages, for example
+`Plots: 31 written in plots/ (subject IDs and visit dates; timelines: 8 PDFs, 30 pages; measure timeline: 1 page), 29 in plots/deidentified/ to share, with their tables in tables/`,
+and the `Data:` line reads, for example,
+`Data: 6 CSV files in data/ (subject IDs, dates and measure values; share summary.txt, tables/ and plots/deidentified/ only)`.
 
 **`criteria.json`** records the measure options as given and as resolved,
 the column names, and the file's SHA-256, encoding, separator and counts:
@@ -1671,21 +1746,28 @@ pipeline does not de-identify any of them:
   folders that 0.9.0 to 0.11.0 wrote hold subject IDs and visit dates in
   their CSVs; delete the ones you no longer need. With
   `summarize --measure`, it also holds the measure's tests (subject IDs,
-  dates and values, for the subjects of the summary only) and the measure
-  timeline, which shows visits and tests at calendar dates. Since 0.12.1 it
-  also holds a copy of the subject timelines with each lane labelled by its
-  subject ID (since 0.13.0 also of each scan set's, and since 0.15.0 of the
-  seven-modality timeline), and the measure
-  timeline labels its rows with the IDs.
-  `summarize --no-data` leaves it out.
+  dates and values, for the subjects of the summary only). From 0.12.1 to
+  0.16.1 it also held the timelines labelled by subject ID and the measure
+  timeline; since 0.17.0 they are in `plots/`. `summarize --no-data` leaves
+  it out.
+* the `plots/` folder of a summary folder (since 0.17.0), apart from its
+  `deidentified/`: its timelines label each lane with the subject ID and
+  place each visit at its date, and with `summarize --measure` its measure
+  timeline shows each subject's visits and tests at calendar dates, its rows
+  labelled with the IDs (no measure value). Keep it private, like `data/`;
+  `plots/deidentified/` is the copy to share. `summarize --no-data` leaves
+  these figures out of `plots/`.
 * summary folders (`Reports/summary/<date_time>/`, `summary/<date_time>/` in
   a `select` output folder, or the `--summary-root` folder) apart from their
-  `data/`, and every plot and table of `summarize`, hold counts only: no
-  subject ID, no visit date and no path,
-  apart from the `--visits-from` and `--visits-to` dates as typed. Calendar time is the
-  year, time across visits is years since a subject's first visit or a gap in
-  months, and a timeline lane in `plots/` is a row number, which
-  `subjects.csv` maps to a subject ID.
+  `data/` and `plots/`, that is `summary.txt`, `criteria.json`, `tables/`
+  and `plots/deidentified/`, hold counts only: no subject ID, no visit date
+  and no path, apart from the `--visits-from` and `--visits-to` dates as
+  typed. Calendar time is the year, time across visits is years since a
+  subject's first visit or a gap in months, and a timeline lane in
+  `plots/deidentified/` is a row number, which `subjects.csv` maps to a
+  subject ID. Summary folders written before 0.17.0 keep their layout: their
+  `plots/` is the copy to share, and their `data/` holds the timelines with
+  the IDs.
   `selection_run.json` holds `select`'s options and the names of the files it
   read (relative to the project, or by base name), and no subject ID.
 
@@ -1716,8 +1798,8 @@ No timestamped report folder is created, apart from the review sheets that
 | Selected/selection.csv | One row per session and modality: the selection outcome and why (in the `--output-root` folder) |
 | Selected/selection_volumes.csv | One row per converted volume: its role, acquisition, fate and folder |
 | Selected/selection_run.json | How the `select` run that wrote `selection.csv` ran: its options, scope and counts, and the SHA-256 of that `selection.csv` (read by `summarize --output-root`) |
-| Selected/summary/<date_time>/ | A `summarize --output-root` run on that folder: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds subject IDs and visit dates, a copy of the timelines labelled with the IDs, and with criteria `qualifying_subjects.csv`; the rest holds counts only |
-| Reports/summary/<date_time>/ | A `summarize` run on the master data: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds subject IDs and visit dates, a copy of the timelines labelled with the IDs, with criteria `qualifying_subjects.csv`, and with `--measure` the measure's tests and its timeline; the rest holds counts only |
+| Selected/summary/<date_time>/ | A `summarize --output-root` run on that folder: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds the CSV files with subject IDs and visit dates, with criteria `qualifying_subjects.csv`; `plots/` the timelines labelled with the IDs on calendar years; `plots/deidentified/` is the copy to share; the rest holds counts only |
+| Reports/summary/<date_time>/ | A `summarize` run on the master data: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds the CSV files with subject IDs and visit dates, with criteria `qualifying_subjects.csv`, and with `--measure` the measure's tests; `plots/` the timelines labelled with the IDs on calendar years, and with `--measure` the measure timeline; `plots/deidentified/` is the copy to share; the rest holds counts only |
 | Reports/.selection_cache | Normalized header facts per session for `select` and `summarize`; safe to delete |
 | Reports/review/<date_time>/ | A review sheet (`review`): a page per open choice, `decisions.csv` to fill in, `sheet.json` for `--apply`, `review.log`; private |
 

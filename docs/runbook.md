@@ -291,10 +291,14 @@ it after them. The summary is in `summarize_<job id>.out` and in
 `/path/to/study/Reports/summary/<date_time>/`, with `summary.txt`, the plots
 in `plots/`, their numbers in `tables/`, and in `data/` the rows behind them
 as CSV files (every session, visit, scan and subject), for analyses of your
-own. `summary.txt`, `plots/` and `tables/` hold counts only, so they can be
-shared. `data/` holds subject IDs and visit dates: keep it with the project,
-and don't share it. `--no-data` leaves it out. `--modalities all` describes
-every modality present; the default is T1 and FLAIR.
+own. Since 0.17.0 the timelines in `plots/` are labelled with subject IDs on
+calendar years, and `plots/deidentified/` holds the copy to share.
+`summary.txt`, `tables/` and `plots/deidentified/` hold counts only, so they
+can be shared. `data/` and `plots/` hold subject IDs and visit dates: keep
+them with the project, and don't share them. `--no-data` leaves out `data/`
+and every figure of `plots/` with IDs or dates. `--modalities all` describes
+every modality present; the default is the scan sets' seven (T1, FLAIR, T2,
+DWI, SWI, QSM and T1_POST), with T1 and FLAIR as the timeline cells.
 
 The first run reads every converted session's DICOM headers, about as long
 as a first `select` (about 2 hours for 700 sessions). It fills `select`'s
@@ -706,6 +710,51 @@ If the state folder is lost entirely, or a run points at the wrong
 published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
+
+## Upgrading to 0.17.0
+
+0.17.0 changes only `summarize`: its folder layout and four of its plots.
+Install it and run the usual commands:
+
+* `select` and `prepare` are unchanged, and nothing is republished: each
+  visit's `selection.json` still names `selector_version` `0.14.0+rules6`.
+* **`plots/` now holds subject IDs and visit dates,** so share
+  `plots/deidentified/`, not `plots/`. `plots/` is for the team: its
+  timelines are labelled with the subject IDs and drawn on calendar years,
+  one axis for every timeline of the run (from 1 January of the earliest
+  year of any visit to 1 January after the latest), and with `--measure` it
+  holds the measure timeline. `plots/deidentified/` is the copy to share,
+  complete on its own: the timelines labelled `row N`, x in years since the
+  first visit, as `plots/` had them until 0.16.1, and every other plot
+  copied byte for byte. With `--no-data`, `plots/` holds no timeline and no
+  measure timeline, and `plots/deidentified/` is complete as always.
+* **`data/` holds the CSV files only:** the timelines labelled with the
+  subject IDs moved to `plots/`, and the measure timeline too. Scripts that
+  read them from `data/` read them from `plots/`.
+* **`summary.txt`'s Plots and Data lines change.** The Plots line counts the
+  files in `plots/` and in `plots/deidentified/`, for example
+  `Plots: 31 written in plots/ (subject IDs and visit dates; timelines: 8 PDFs, 30 pages; measure timeline: 1 page), 29 in plots/deidentified/ to share, with their tables in tables/`;
+  the Data line counts the CSV files only and ends
+  `share summary.txt, tables/ and plots/deidentified/ only`. `criteria.json`'s
+  `data.files` lists `data/`'s CSV files only.
+* **The measure block's `span at 90 d` line is now cumulative,** as the
+  funnel: `any: 52, 1+ y: 50, 2+ y: 41, 5+ y: 23` where 0.16.1 gave the bins
+  `<1 y`, `1-2 y`, `2-5 y` and `5+ y`. The span panel of each
+  `measure_pairs_<key>` plot counts the same way, so a set inside another
+  never has a higher bar, and `tables/measure_pairs_*.csv`'s span bins are
+  renamed `any`, `1+ y`, `2+ y` and `5+ y`. `data/measure_subjects.csv`'s
+  span flags follow: `<set>_span_any`, `_span_1y_plus`, `_span_2y_plus` and
+  `_span_5y_plus`.
+* **A box is filled only for a scan recorded as 3D:** on the master data an
+  acquisition with no type in its header no longer draws a filled ("3D")
+  box. The legend's word for the hollow box is `not 3D` (2D, or no type in
+  the header), no longer `2D only`. This reaches `timelines.pdf`, the
+  seven-modality timeline and the scan sets' timelines, in both folders.
+* **A scan set's timeline draws only the visits with the set,** so each lane
+  shows the visits its label counts (`3 visits with the set · 1.7 y`); its
+  follow-up line runs from the first of them to the last.
+* Summary folders written before 0.17.0 keep their layout: their `plots/` is
+  the copy to share, and their `data/` holds the timelines with the IDs.
 
 ## Upgrading to 0.16.1
 
