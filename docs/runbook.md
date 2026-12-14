@@ -156,7 +156,10 @@ they are too.
   after its subject, there or in `Uploads/`. Renames are listed in
   `Reports/renamed_uploads.csv`; a `second session on this date` note means
   two different studies share that date, so check that both belong to the
-  subject.
+  subject. For an exam downloaded one scan at a time the note is expected,
+  once for each ZIP after the first: each export is a different study to
+  the archive, and `select` joins them again as one exam (guide: "Exams
+  downloaded one scan at a time").
 * **`prepare:` issue, "Different DICOM contents for an existing session".**
   An upload carries different images under an existing session name. The ZIP
   waits in `HELD_FOR_REVIEW/`. Rename it with an `_N` suffix if it is a
@@ -796,6 +799,40 @@ If the state folder is lost entirely, or a run points at the wrong
 published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
+
+## Upgrading to 0.19.0
+
+0.19.0 brings selection rules revision 7: the sessions of a visit that come
+from one sitting (the same StudyDate and StudyTime, as separate exports of
+one exam keep them) are analysed as one exam. Install it and run the usual
+commands:
+
+* **The first `select` republishes every visit once,** because each
+  visit's `selection.json` now names `selector_version` `0.19.0+rules7`, so
+  plan a long run. The next run reports every visit unchanged.
+* **Visits of more than one session have their headers read once more,**
+  to record each session's sitting in the header cache (as a hash and an
+  offset in seconds: no date or time of day is stored). Visits of one
+  session keep their cache entries as they are. Whichever of `select` and
+  `summarize` runs first does this reading; the other finds it cached.
+* **`prepare`, `convert`, `summarize` and `export` are unchanged.**
+* **Decisions that can change** are in visits of several sessions from one
+  sitting only; visits of one session, and two studies on one day (each its
+  own StudyTime), keep theirs:
+  * a scan in two of the sessions is a duplicate copy, so an automatic
+    choice (`decided_by` `duplicate_copy`) can replace a
+    `repeat_needs_review`;
+  * a repeat split across the sessions is ordered by its scan times, so
+    the rule's recommendation can change;
+  * a post-contrast scan exported alone can be `post` by `agent_tag` where
+    it was `unknown` (`agent_tag_exam_wide`), and timing compares the
+    scans across the sessions.
+* **`review`'s timeline** shows the sessions of one sitting under one
+  heading, in minutes from the sitting's first series, with the scanner's
+  series numbers.
+* Before publishing, run `select` without `--publish` into a new folder
+  (`--output-root`) and compare its `selection.csv` with the current one, so
+  that every changed decision is seen before the files change.
 
 ## Upgrading to 0.18.0
 
