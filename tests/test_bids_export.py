@@ -85,8 +85,8 @@ def test_publish_builds_a_bids_dataset(project, tmp_path, converter):
             'code/bids_filter_precontrast.json', 'selection.csv', 'selection_volumes.csv', 'selection_run.json',
             'sub-S001/sub-S001_sessions.tsv', 'sub-S001/sub-S001_sessions.json'} <= files
     # The run record and cohort folders (0.9.0) and summarize --output-root's folders (0.12.0) are not BIDS: listed in
-    # .bidsignore's marked block.
-    assert {'selection_run.json', 'cohort/', 'summary/'} <= set(
+    # .bidsignore's marked block, the folders without a trailing slash (0.18.0).
+    assert {'selection_run.json', 'cohort', 'summary'} <= set(
         (root / '.bidsignore').read_text(encoding='utf-8').splitlines())
     out = root / 'sub-S001/ses-20260725'
     fmap = sidecar(out / f'fmap/{P}_acq-dwi_dir-j_epi.json')
@@ -269,6 +269,11 @@ def test_published_dataset_passes_the_bids_validator(project, tmp_path, converte
                                                     'S002_20260725_2.zip': second_study(tmp_path),
                                                     'S001_20260801.zip': susceptibility_exam(tmp_path, '20260801')})
     assert select(project, tmp_path, '--bids', '--publish') == 0
+    # A summarize --output-root folder and a cohort folder of 0.9.0 to 0.11.0, which .bidsignore hides (0.18.0: named
+    # without a trailing slash, which bids-validator-deno 3.0.2 needs to hide the folder itself).
+    for folder in ('summary/20261213_101500/data', 'cohort/20261101_090000'):
+        (project / 'BIDS' / folder).mkdir(parents=True)
+        (project / 'BIDS' / folder / 'notes.txt').write_text('counts only')
     # The pipeline's receipts, manifests, marker and lock files are dotfiles, which the validator skips.
     result = subprocess.run([exe, str(project / 'BIDS'), '--format', 'json'], capture_output=True, text=True,
                             timeout=600)

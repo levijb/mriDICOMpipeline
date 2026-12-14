@@ -249,6 +249,13 @@ Switches (environment variables):
                           unchanged), "voxels" as every voxel's value
   FAKE_CONVERTER_PATTERN  with FAKE_CONVERTER_DIMS, voxel values from their coordinates (x + 10 y + 100 z
                           + 1000 * volume) instead of zeros, so review pages show an image
+  FAKE_CONVERTER_HEADER_TEXT  header text in every field, descrip as dcm2niix writes it (TE=...;Time=..., the
+                          time of day), and a 16-byte header extension, so export has something to clear
+  FAKE_CONVERTER_SCANNER  the sidecar's Manufacturer, ManufacturersModelName and MagneticFieldStrength from the
+                          DICOM, as dcm2niix writes them
+  FAKE_CONVERTER_GEOMETRY  an sform: "<mm>[,<series number>:<mm>,...]" gives every voxel that size (a listed series
+                          its own), RAS, the volume centred on 0, so export's defacing tests have a head with a
+                          front, and series of different sizes different grids
 """
 import json, os, pathlib, shutil, struct, subprocess, sys, time
 import pydicom
@@ -295,6 +302,25 @@ for uid, ds in series.items():
         h[328:344] = ('S%d' % int(ds.get('SeriesNumber', 1))).encode().ljust(16, b'\\0')
     elif mark == 'voxels':
         data = struct.pack('<h', int(ds.get('SeriesNumber', 1))) * voxels
+    geometry = os.environ.get('FAKE_CONVERTER_GEOMETRY')
+    if geometry:
+        sizes = dict(pair.split(':') for pair in geometry.split(',')[1:])
+        mm = float(sizes.get(str(ds.get('SeriesNumber', 1)), geometry.split(',')[0]))
+        struct.pack_into('<8f', h, 76, 1, mm, mm, mm, 1, 1, 1, 1)
+        h[123] = 2  # millimetres
+        struct.pack_into('<h', h, 254, 1)  # sform_code
+        for axis in range(3):
+            row = [0.0, 0.0, 0.0, -(shape[axis] - 1) / 2 * mm]
+            row[axis] = mm
+            struct.pack_into('<4f', h, 280 + 16 * axis, *row)
+    if os.environ.get('FAKE_CONVERTER_HEADER_TEXT'):
+        h[4:14] = b'FAKE_TYPE\\0'
+        h[14:32] = b'FAKE_DB_NAME'.ljust(18, b'\\0')
+        h[148:228] = ('TE=30;Time=%s.000' % ds.get('SeriesTime', '101500')).encode().ljust(80, b'\\0')
+        h[328:344] = b'FAKE_INTENT'.ljust(16, b'\\0')
+        struct.pack_into('<f', h, 108, 368)
+        h[348:352] = struct.pack('<i', 1)
+        h += struct.pack('<ii', 16, 6) + b'FAKE_EXT'  # esize, ecode (a comment), 8 bytes of data
     (out / (stem + '.nii')).write_bytes(bytes(h) + data)
     for pair in filter(None, os.environ.get('FAKE_CONVERTER_COMPANIONS', '').split(',')):
         number, _, suffix = pair.partition(':')
@@ -323,6 +349,12 @@ for uid, ds in series.items():
                 sidecar[key] = value if isinstance(value, str) else '_'.join(value)
         if 'EchoNumbers' in ds:
             sidecar['EchoNumber'] = int(ds.EchoNumbers)
+        if os.environ.get('FAKE_CONVERTER_SCANNER'):
+            for key, name in (('Manufacturer', 'Manufacturer'), ('ManufacturerModelName', 'ManufacturersModelName'),
+                              ('MagneticFieldStrength', 'MagneticFieldStrength')):
+                if key in ds:
+                    value = ds.get(key)
+                    sidecar[name] = float(value) if key == 'MagneticFieldStrength' else str(value)
         sidecar.update(extra.get('sidecar', {}))
     (out / (stem + '.json')).write_text(json.dumps(sidecar))
     if not dims_mode:

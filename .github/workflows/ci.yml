@@ -34,7 +34,7 @@ jobs:
 
   no-plots:
     # summarize, on the master data and a select folder, without matplotlib: it writes its text and tables, says
-    # "plots skipped", and exits 0.
+    # "plots skipped", and exits 0. export (0.18.0) without defacing needs neither matplotlib nor numpy.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -46,7 +46,7 @@ jobs:
       - run: python -m pip install -e ".[test]"
       - name: Fail here rather than test with matplotlib present
         run: python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('matplotlib') is not None)"
-      - run: python -m pytest tests/test_summarize.py tests/test_plots.py tests/test_derivative.py -rs
+      - run: python -m pytest tests/test_summarize.py tests/test_plots.py tests/test_derivative.py tests/test_export.py -rs
 
   real-converter:
     name: real-converter (${{ matrix.os }}, dcm2niix ${{ matrix.version }})
@@ -99,7 +99,8 @@ jobs:
 
   bids:
     # select --bids output: the published synthetic dataset must pass the BIDS validator with
-    # zero errors, and the pre-contrast filter file must work with pybids.
+    # zero errors, and the pre-contrast filter file must work with pybids. So must export's copies of it (0.18.0), in
+    # collaborator mode and in public mode, defaced by test_export_deface.py's stand-in for FSL.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -112,6 +113,7 @@ jobs:
           bids-validator-deno --version
           python -c "import bids.layout"
       - run: python -m pytest tests/test_bids_export.py -rs
+      - run: python -m pytest tests/test_export.py tests/test_export_deface.py -m bids_tools -rs
       - run: python -m pytest tests/acceptance -m bids_tools -rs
 
   calibration:
@@ -164,6 +166,7 @@ jobs:
       - run: mri-dicom-pipeline --help
       - run: python -m mri_dicom_pipeline prepare --help
       - run: mri-dicom-pipeline summarize --help
+      - run: mri-dicom-pipeline export --help
       # Round 4 R-PRV-4: dependency vulnerability scan, pinned to the version recorded at Gate G0;
       # reported, never gating.
       - name: pip-audit

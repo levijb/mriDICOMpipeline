@@ -10,7 +10,7 @@ leaves to a person into a page. An optional companion changes no pipeline
 data: `summarize` describes the whole study after `convert` (it writes its own
 report folder and fills `select`'s header cache), or, read-only, the scans a
 `select` run chose; with criteria across time it counts the subjects and visits
-that meet them.
+that meet them. `export` writes a copy of a BIDS dataset to give away.
 Python 3.11+ and `pydicom` are required. Conversion also requires `dcm2niix`
 on PATH, or an explicit `--dcm2niix-bin /path/to/dcm2niix`. Linux and Windows
 are supported; macOS is not tested. Detailed operating procedures (first production run,
@@ -30,6 +30,8 @@ resolving holds, crash recovery, Slurm settings) are in
 - [Scan selection](#scan-selection)
   - [Deciding the open choices](#deciding-the-open-choices)
   - [BIDS output](#bids-output)
+  - [Exporting a copy to share](#exporting-a-copy-to-share)
+    - [Defacing (public mode and `--deface`)](#defacing-public-mode-and---deface)
   - [Summarizing the study](#summarizing-the-study)
     - [Criteria across visits](#criteria-across-visits)
 - [Privacy](#privacy)
@@ -50,6 +52,10 @@ The plots of `summarize` need matplotlib, as the `plots` extra:
 `python -m pip install ".[plots]"` from a checkout, or
 `pip install "mri-dicom-pipeline[plots]"`. Without it, `summarize` writes its
 text and tables and draws nothing.
+
+Defacing, in `export --mode public` and `export --deface`, needs the `deface`
+extra (`pip install "mri-dicom-pipeline[deface]"`) and FSL, on Linux or macOS
+([Defacing](#defacing-public-mode-and---deface)).
 
 Keep study data separate from the code checkout when starting a new project.
 Create `sessions.csv` in your study directory using the synthetic example in
@@ -777,7 +783,294 @@ BIDS/
   `dataset_description.json`, and lines outside the marked block of
   `.bidsignore` are kept.
 * **Validation:** CI runs `bids-validator-deno` on a published synthetic
-  dataset and requires zero errors. Images are not defaced.
+  dataset and requires zero errors. Images are not defaced: to share a copy,
+  use `export` (below).
+
+### Exporting a copy to share
+
+`export` writes a copy of a BIDS root that `select --bids --publish` made, to
+give to someone outside the project. It only reads the root. The copy is a
+new folder, valid BIDS, of NIfTI files and tables written new; a DICOM file
+is never exported. This is the one way the pipeline writes a copy meant to
+leave the project.
+
+```bash
+mri-dicom-pipeline export --mode dua --bids-root BIDS --output export_lab_b --name "MRI study, collaborator copy" \
+    --demographics demographics.csv --sex-column sex --birth-date-column birth_date \
+    --measure scores.csv --measure-column score --measure-name SDMT
+```
+
+**The two modes.** Public mode, and collaborator mode with `--deface`,
+deface every scan, which needs FSL and runs on Linux or macOS only
+([Defacing](#defacing-public-mode-and---deface), below).
+
+| | Collaborator (`--mode dua`) | Public (`--mode public`) |
+|---|---|---|
+| For | A collaborator under a data use agreement: a HIPAA limited data set | Anyone: HIPAA Safe Harbor de-identification |
+| Subject labels | The study codes (`sub-S001`), or with `--renumber` new labels (`sub-001`, ...) | Always new labels |
+| Sessions | `ses-01`, `ses-02`, ... in date order | The same |
+| Visit timing | `visit_date`, the real date, and `days_since_first_visit` | `days_since_first_visit` only; no date anywhere |
+| Age at each session (`--demographics`) | Years, rounded down to one decimal | The same, but 90 or older is written as 90 |
+| Sex (`--demographics`) | `M`, `F`, `O` or `n/a` | The same |
+| Scanner per session | Manufacturer, model and field strength | The same |
+| Tests (`--measure`) | Each test's value, date, and days since the first visit | Value and days only |
+| Defacing | With `--deface` | Always |
+
+The software doesn't decide what a data use agreement or a repository
+allows: your IRB or privacy office does. A limited data set must still leave
+out "full face photographic images and any comparable images"; IRBs differ on
+whether a head MRI counts, so collaborator mode leaves defacing to each
+export. Public mode doesn't claim everything Safe Harbor asks: it also
+requires that the sender has no actual knowledge that the rest could identify
+someone, which only the sender can judge.
+
+**What the copy holds:**
+
+* **Images:** every data file of each exported visit, with its sidecar and,
+  for dwi, its `.bval` and `.bvec`, under the new names. Without defacing,
+  the voxel data are copied byte for byte, and each copy is checked to hold
+  its source's image. Defaced, every voxel under the face mask is set to 0
+  and every other voxel is copied unchanged, and each copy is checked for
+  exactly that. The NIfTI header's text fields (where dcm2niix writes the time
+  of day) are cleared and its extensions dropped; the geometry, the data type
+  and the scaling are unchanged.
+  Each `.nii.gz` has no file name in its gzip header and a time of 0. Each
+  source file is checked against its visit's inventory as it is read: a file
+  that changed since `select` published it stops the run.
+* **Sidecars:** the technical fields `select` keeps, and its three additions
+  (`Units`, `IntendedFor` and `ContrastBolusIngredient`); `IntendedFor` names
+  the new files.
+* **`participants.tsv`:** `participant_id`, and with `--demographics`, `sex`.
+  No age: the BIDS validator refuses an age of 89 or more there.
+* **`sub-<label>_sessions.tsv`:** `session_id`, `days_since_first_visit`
+  (whole days from the subject's first exported visit), `visit_date`
+  (collaborator mode), `age` (with `--demographics`), and
+  `scanner_manufacturer`, `scanner_model` and `field_strength`, the most
+  common values among the visit's sidecars. A `.json` describes each column.
+* **`sub-<label>_ses-<nn>_scans.tsv`:** `filename` only, one row per standard
+  data file.
+* **With `--measure`:** the same tests twice. `measures/<name>.tsv` has one
+  row per test (`participant_id`, `value`, `days_since_first_visit`, negative
+  before the first visit, and in collaborator mode `test_date`); it is outside
+  BIDS and listed in `.bidsignore`, because BIDS allows one row per
+  participant in `phenotype/`. `phenotype/<name>.tsv` has one row per subject:
+  `value_1`, `days_since_first_visit_1`, `test_date_1`, `value_2`, ... in date
+  order, `n/a` where a subject has fewer tests.
+* **`dataset_description.json`** (`Name` from `--name`), a generated
+  `README` (the mode, what was kept, removed or changed, the defacing tool
+  with its versions, and the rules for days and ages; no study code, date or
+  path), `.bidsignore`, and
+  `code/bids_filter_precontrast.json` when a post-contrast T1w is exported.
+* **Never copied:** hidden files (the root's marker, manifests and receipts),
+  `select`'s reports, `summary/` and `cohort/`, and the root's own tables,
+  `README`, `dataset_description.json` and `code/`. Nothing a person added to
+  the root reaches the copy.
+
+A visit with no data file in the root (every modality in review, or none
+listed) is not exported. `--subjects CSV` exports only the subjects it lists,
+as it limits `select`.
+
+**Demographics and the measure** are read as `summarize --measure` reads its
+file: UTF-8 or Windows-1252, commas or semicolons, and dates written
+`YYYY-MM-DD`, `YYYYMMDD`, or with `--demographics-date-order` (or
+`--measure-date-order`) `mdy` or `dmy` as `M/D/YYYY` or `D/M/YYYY`. A subject
+matches as text, or as an equal number (a spreadsheet drops leading zeros).
+Only the rows of exported subjects are used.
+
+* `--demographics` takes a row per subject: `--sex-column`, and either
+  `--birth-date-column`, or `--age-column` with `--age-date-column` (the date
+  the age was recorded). Sex is `male`, `female`, `other` or `unknown`, or
+  `M`, `F`, `O`, `U`, `n/a` or blank, in any letter case; any other value
+  refuses the run, with the number of rows. An age is the days since the
+  birth date divided by 365.25, or the recorded age plus the days since it
+  was recorded divided by 365.25, rounded down to one decimal. In public
+  mode, a subject who is 90 or older at any exported visit has every age
+  written as 90, as Safe Harbor requires: their earlier ages and the days
+  between visits would otherwise give the later ones away. Ask your privacy
+  office whether it wants whole years instead.
+* `--measure` takes a row per test, as `summarize --measure` does, with
+  `--measure-column` and `--measure-name` (letters, digits, `-` and `_`; it
+  names the files). A row is left out, and counted on the console, when its
+  subject isn't exported, its value is blank or not a number, its date can't
+  be read, or it repeats a test of the same subject and date (the first
+  stays). A value that is not a number is left out so that no free text
+  reaches the copy.
+
+**The key.** With `--renumber` (and always in public mode), each exported
+subject gets a new label: `sub-001`, `sub-002`, ... in a random order, so a
+label says nothing about the study code it replaces. `--key FILE` is the
+private file that maps them, with two columns, `study_code` and
+`export_label`.
+
+* When the file exists, its labels are reused: a later export keeps each
+  subject's label, and a new subject gets the next free number.
+* A subject in the key but not in an export keeps its number, so the key has
+  no gaps but one export can skip numbers. **Use one key per recipient**, and
+  a new key file for a release that should number its subjects 1 to N. Two
+  releases made with one key can be linked subject by subject.
+* The key is written only after the leak check passes, and the run refuses a
+  key inside the copy or the BIDS root. Keep it with the study's private
+  files.
+
+**The leak check.** Before the copy is put in place, every file written is
+read again. File and folder names, every TSV, JSON, `README` and
+`.bidsignore`, every gradient file, every NIfTI header and every gzip header
+are checked for:
+
+* an absolute path, and the paths of the BIDS root, the project, the reports,
+  the copy, the key and your home folder, in both modes;
+* a study code, with `--renumber` and in public mode;
+* a date of an exported subject, or any calendar date since 1900, in public
+  mode; a birth date, in both modes;
+* header text, a header extension, a gzip file name or time, a second gzip
+  member, a gradient file holding more than numbers, a hidden file, a link,
+  or a file the export didn't plan.
+
+It is a safety net: the writing code should never trip it. If it finds
+anything, the unfinished copy is removed, the key is left as it was, the
+console prints counts only (for example `Leak check: 1 file holds a study
+code; nothing was written`), and the run exits 1. A study code that also
+appears as an ordinary word or number in the copy, for example inside a
+scanner model's name, stops the run the same way: that is the check failing
+closed. Its counts say which check fired, and the private report's
+`leaks.csv` names the files.
+
+**The private report.** Each run that writes anything writes a folder
+`Reports/export/<date_time>/` (or under `--report-root`), kept whatever the
+outcome: `export.log` (with each `flirt` call's output), `options.json` (the
+options, the versions, with defacing the tools' versions, the SHA-256 of
+pydeface's two files and the check numbers, the seconds of each phase, and
+the outcome), `files.csv` (each file's source in the root, its path in the
+copy and its SHA-256), `omitted.csv` (each scan left out, with its reason),
+with defacing `defacing.csv` and `qc/` (above), and after a failed leak
+check `leaks.csv`. It holds study codes and dates, like the rest of
+`Reports/`; the copy never names it. The defacing's working images, which
+show faces, are removed after each visit and at the end of the run.
+
+**The rules for the run:**
+
+* `--output` must not exist, or be an empty folder, and may not overlap the
+  BIDS root, the reports or the project's data folders. The copy is built as
+  `.building_<name>` beside it and renamed only when complete: a stop, an
+  error or a failed leak check leaves nothing, and the key unchanged. A
+  `.building_<name>` folder left by a killed run is refused: delete it.
+* `export` takes `select`'s lock on the BIDS root, so no `select --publish`
+  changes it during the copy. `--workers N` copies (and defaces) N visits at
+  once (default: `min(4, SLURM_CPUS_PER_TASK)`, or 1 outside Slurm).
+* `--dry-run` checks every input, prints the counts, and writes nothing: no
+  folder, no key, no report and no lock.
+* The console prints counts only, and the two folders. A refusal exits 2 with
+  one `ERROR:` line that never shows a cell of an input file or a path inside
+  the BIDS root; a stop exits 130 or 143; a failed leak check exits 1.
+* Two runs with the same inputs write the same bytes, with two exceptions.
+  New labels are drawn at random, so with `--renumber` this holds only when
+  the key already holds every exported subject. And a defaced copy is the
+  same only as far as FSL's registrations repeat.
+
+#### Defacing (public mode and `--deface`)
+
+Every scan of every exported visit is defaced, not only the structural
+ones: SWI magnitude images and a DWI's b0 volumes show the face too.
+
+**What it needs:** Linux or macOS, FSL (`flirt` on the `PATH` and `FSLDIR`
+set; on the cluster, `module load FSL`, where the module's name depends on
+the cluster: `module avail` lists it), and the `deface` extra:
+`pip install "mri-dicom-pipeline[deface]"`, which brings pydeface 2.1.0,
+numpy and nibabel. Without them, public mode and `--deface` refuse to start
+with one line naming what is missing; on Windows the line says that
+defacing needs Linux or macOS. A dry run checks the same, so run it where
+the job will run, with FSL loaded.
+
+**How:** with pydeface's template and face mask, and FSL's `flirt`, per
+visit:
+
+* Scans whose grids match (the same matrix, every corner within half a
+  voxel) share one mask.
+* **The reference** is the visit's first structural scan, in the order
+  pre-contrast T1, post-contrast T1, T2, FLAIR. pydeface's template is
+  registered to it as pydeface does (mutual information, 12 degrees of
+  freedom), and the face mask follows into its grid.
+* **Every other grid:** the reference is registered to it rigidly (6 degrees
+  of freedom), starting from the headers without a search: the scans of one
+  exam share the scanner's coordinates, so their headers already agree to
+  within the few mm a patient moves. The cost is mutual information, as for
+  the template: on the pilot it stayed closer to the headers than the
+  correlation ratio, with fewer moves of 10 mm or more. The face mask is
+  carried from the template through both registrations into that grid in one
+  nearest-neighbour resampling, so the mask stays 0 or 1.
+* **Outside the template's field of view** (176 x 251 x 251 mm), the mask
+  continues from its edges, for 80 mm past each one: the face band goes on
+  forward and down, and the back of the neck is kept, so a scan that covers
+  the neck keeps its lower neck and cervical cord. Past those 80 mm the mask
+  removes.
+* **A rigid registration that fails** (see below) gets a second chance: the
+  template is registered to that grid's own image, with the template checks,
+  as pydeface does for every image. A visit can join two exams of one day,
+  with the patient repositioned, so a large move can be real.
+* **A visit with no structural scan,** or whose structural scans all fail a
+  check, has the template registered to each grid's own image.
+* **Grids finer than about 1 mm** (some scanners interpolate to 0.23 mm in
+  plane) are registered on a block-averaged copy: each axis whose voxels are
+  under 0.75 mm is averaged in blocks of about 1 mm. A face mask needs
+  nothing finer, and `flirt`'s time grows with the voxels. The mask is still
+  resampled straight into the scan's own grid, and the checks and the
+  masking use that grid.
+* A 4D scan is registered on its first volume (a DWI on its first b0) and
+  masked in every volume. The voxels under the mask are set to a stored 0;
+  every other voxel is unchanged.
+
+**Fail-closed:** a scan whose defacing fails a check is left out of the
+copy, never copied undefaced, and counted on the console by reason. The run
+still exits 0. "Head" is the voxels at or above 10% of an image's 99th
+percentile. A scan is left out when:
+
+* `flirt` fails, or runs longer than 30 minutes;
+* a template registration's mask removes less than 1% of the head, or its
+  removed voxels' centre lies less than 20 mm in front of the head's centre
+  (a registration that landed on the back of the head);
+* any mask removes more than 35% of the head;
+* a rigid registration moves a corner of the head more than 20 mm from where
+  the headers put it;
+* the image registered has no signal (its 99th percentile is 0 or less);
+* the mask's grid doesn't match the scan's, or the scan can't be read or
+  holds a data type other than integers or floats;
+* it is a phase image in a grid with nothing else to register (a phase image
+  shows no anatomy), or a TOF projection (`rec-mip`), which can't be masked.
+
+A rigid registration that fails (its `flirt` fails or runs out of time, it
+moves more than 20 mm, or its mask removes more than 35%) leaves its grid out
+only when the template registered to that grid's own image then fails a
+check too, and the reason counted is that second one.
+
+The rest of a part or echo set goes with a scan left out, and so does a field
+map whose `IntendedFor` target goes. A rigidly registered scan whose mask
+removes nothing is kept and counted ("had no face in view"): its field of
+view holds no part of the face, as for a brain-only slab. A visit that loses
+every scan keeps its row in the sessions file. The numbers above are starting
+values, to be checked on the pilot.
+
+**The QC sheet:** one page per visit in the private report,
+`qc/<study code>_<date>.png`. Each defaced scan gets a row: its mid-sagittal
+slice with the removed region in red, and a side view (the maximum-intensity
+projection from left to right) as exported. Look at it before giving the copy
+away: no nose, lips or chin should remain, and no brain should be cut.
+pydeface's mask crosses the eye sockets, so the top of each eyeball can
+remain. It shows as a bright spot in front on T2-weighted, SWI and diffusion
+side views. `defacing.csv` in the same folder lists each scan's method, % of
+the head removed and displacement, and in `first_try` the first registration
+that failed, if any (`rigid: registration_implausible (41.3 mm)`, or
+`template: mask_not_at_face` for a structural scan that lost the reference to
+a later one): sort it to open the oddest pages first. The console counts the
+scans defaced by their own template registration after a rigid one failed.
+Without matplotlib (the `plots` extra) the sheet is skipped with a line and
+the defacing goes on.
+
+**Time:** grows with a grid's size: the registrations work on copies of
+about 1 mm, but the masking and the checks read every voxel of the scan's own
+grid. On the pilot, on one core of a cluster node, a template registration
+took about 5 minutes, a rigid one with its resampling and writing one to two
+minutes, and the slowest grid about 7 minutes. `--workers N` defaces N
+visits at once. A second export repeats every registration.
 
 ### Summarizing the study
 
@@ -1706,7 +1999,10 @@ never its name or its path.
 ## Privacy
 
 The outputs carry identifiers and dates through these channels, and the
-pipeline does not de-identify any of them:
+pipeline does not de-identify any of them. The one way it writes a copy meant
+to leave the project is `export` ([Exporting a copy to share](#exporting-a-copy-to-share)),
+which writes new tables and clears the NIfTI header text; what it may give
+away is for your IRB or privacy office to decide.
 
 * file and folder names (subject ID and session date);
 * the paths of upload ZIPs below `Uploads/`, `HELD_FOR_REVIEW/`,
@@ -1732,7 +2028,15 @@ pipeline does not de-identify any of them:
   the converter's own output;
 * the `Name` in a BIDS export's `dataset_description.json`, which is taken
   from the project folder's name. Edit it before sharing the dataset if the
-  name identifies anyone; later runs keep the edited file;
+  name identifies anyone; later runs keep the edited file. An `export` copy
+  takes its `Name` from `--name` instead;
+* `export`'s private report folders (`Reports/export/<date_time>/`, or under
+  `--report-root`), whose `export.log`, `files.csv`, `omitted.csv`,
+  `defacing.csv`, `options.json` and `leaks.csv` hold study codes, visit dates
+  and paths by design, and whose QC sheet (`qc/`) shows each visit's faces and
+  names it by study code and date; and the `--key` file, which maps each new
+  label to its study code. Keep both with the study's private files; the copy
+  never names them;
 * review sheets (`Reports/review/`, or the `--review-root` folder), whose
   pages show subject IDs, dates, series descriptions and images to the
   reviewer by design; their `decisions.csv` and `sheet.json` hold subject IDs

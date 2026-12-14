@@ -121,6 +121,32 @@ def new_folder(root, stem):
         raise
 
 
+def building_name(destination):
+    """The folder building() builds destination in: <parent>/.building_<name>."""
+    destination = Path(destination)
+    return destination.with_name(".building_" + destination.name)
+
+
+@contextlib.contextmanager
+def building(destination):
+    """new_folder's pattern for a fixed name (export, 0.18.0): yields <parent>/.building_<name>, which must not exist.
+    When the block ends well, an empty destination folder is removed and the building folder renamed to it; any
+    exception, a stop included, removes the building folder instead."""
+    destination = Path(destination)
+    parent = destination.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    folder = building_name(destination)
+    folder.mkdir()
+    try:
+        yield folder
+        if destination.exists():
+            retry_locked(destination.rmdir)  # only an empty folder can be removed
+        retry_locked(lambda: folder.rename(destination))
+    except BaseException:
+        remove_tree(folder, parent)
+        raise
+
+
 def swap_names(destination):
     """The sibling .incoming_ and .previous_ paths used to publish destination."""
     destination = Path(destination)

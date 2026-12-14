@@ -24,8 +24,8 @@ CATALOG_OF = {e["id"]: name for name, data in catalog.load_all().items() for e i
 DWI_EXAMS = sorted({(c, e) for c, e, _ in e2e.exam_cases({"R-BID-5", "R-BID-4", "R-IDN-7"})})
 # bids-output-research.md 5.3: the block lists selection.csv, selection_volumes.csv and the three
 # conventional suffix patterns; 0.9.0 adds select's run record and the cohort command's folders, 0.12.0 the folders of
-# summarize --output-root.
-IGNORE_BLOCK = {"selection.csv", "selection_volumes.csv", "selection_run.json", "cohort/", "summary/", "**/*_swi.*",
+# summarize --output-root. 0.18.0 names the folders without a trailing slash, which the validator needs to hide them.
+IGNORE_BLOCK = {"selection.csv", "selection_volumes.csv", "selection_run.json", "cohort", "summary", "**/*_swi.*",
                 "**/*_minIP.*", "**/*_QSM.*"}
 
 

@@ -1558,7 +1558,7 @@ def test_select_then_summarize_then_publish_the_qualifying_subjects(project, tmp
     assert sorted(p.name for p in bids_root.glob('sub-*') if p.is_dir()) == ['sub-S001']
     assert tree_digest(bids_root / 'summary') == summary_files
     ignored = (bids_root / '.bidsignore').read_text(encoding='utf-8').splitlines()
-    assert {'selection_run.json', 'cohort/', 'summary/'} <= set(ignored)
+    assert {'selection_run.json', 'cohort', 'summary'} <= set(ignored)
 
 
 def test_a_scan_has_the_same_size_bin_in_the_master_data_and_a_select_folder(tmp_path, converter, capsys):

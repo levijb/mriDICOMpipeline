@@ -863,8 +863,9 @@ def test_selector_version_does_not_follow_the_package_version():
     which changes only summarize (the plots of what holds data back and of select's outcomes); prepare's texts are
     unchanged. 0.16.1 changes only how summarize's timelines are drawn (a colour per modality) and keeps it too, and
     so does 0.17.0, which changes only summarize's folder layout and plots (plots/ with the subject IDs and
-    plots/deidentified/ to share)."""
-    assert __version__ == '0.17.0'
+    plots/deidentified/ to share), and 0.18.0, which adds the export command, which only reads a BIDS root, and
+    writes .bidsignore's folder lines without a trailing slash, a dataset file."""
+    assert __version__ == '0.18.0'
     assert selection.SELECTION_RELEASE == '0.14.0'
     assert selection.SELECTOR_VERSION == '0.14.0+rules6'
 
@@ -1011,7 +1012,7 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
     0.11.0) reads the selection.csv that 0.8.0 wrote, warning that it has no run record and requiring nothing. The
     new release then hashes and extracts no ZIP and converts nothing, and republishes each visit once (0.14.0+rules6):
     each root keeps every image, sidecar and dataset file, apart from the new run record and the three lines
-    .bidsignore gains (selection_run.json, cohort/ and summary/). The next run republishes nothing."""
+    .bidsignore gains (selection_run.json, cohort and summary). The next run republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_8_0, '0.8.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -1050,7 +1051,7 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
     assert log_path.read_text(encoding='utf-8')[seen:].count('published=0 unchanged=2 ') == 2
     assert all((project / root / selection.RUN_RECORD).is_file() for root in ('Selected', 'BIDS'))
     lines = set((project / 'BIDS/.bidsignore').read_text(encoding='utf-8').splitlines())
-    assert {'selection_run.json', 'cohort/', 'summary/'} <= lines
+    assert {'selection_run.json', 'cohort', 'summary'} <= lines
     capsys.readouterr()
     assert runner.main('summarize', [*selected, '--min-visits', '1', '--no-plots']) == 0
     assert 'WARNING' not in capsys.readouterr().out
@@ -1065,8 +1066,8 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
     nothing; summarize reads every visit from 0.9.0's header cache, opening no DICOM file; summarize --output-root
     reads 0.9.0's selection.csv and run record with no warning, and writes its plots. 0.10.0 to 0.13.1 republished
     nothing; 0.14.0 (0.14.0+rules6) republishes each visit once, still from the header cache, and of the published
-    files only the reports, manifests and receipts change, and .bidsignore, which gains summary/ (0.12.0). The next
-    run republishes nothing."""
+    files only the reports, manifests and receipts change, and .bidsignore, which gains summary (0.12.0; written
+    summary/ until 0.17.0). The next run republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_9_0, '0.9.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -1114,4 +1115,4 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
     log = log_path.read_text(encoding='utf-8')[seen:]
     assert log.count('evaluated=2 cached=2 ') == 2 and log.count('published=0 unchanged=2 ') == 2
     lines = (project / 'BIDS/.bidsignore').read_text(encoding='utf-8').splitlines()
-    assert 'summary/' in lines and lines.index('summary/') == lines.index('cohort/') + 1
+    assert 'summary' in lines and lines.index('summary') == lines.index('cohort') + 1

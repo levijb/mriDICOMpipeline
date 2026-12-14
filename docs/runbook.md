@@ -665,6 +665,92 @@ mri-dicom-pipeline select --bids --publish --bids-contrast-agent gadolinium
 * Write app outputs outside the root or under `BIDS/derivatives/`, which
   `select` never touches.
 
+## Exporting for a collaborator or a repository
+
+`export` writes a copy of a BIDS root that `select --bids --publish` made, to
+give away (guide, ["Exporting a copy to share"](guide.md#exporting-a-copy-to-share)).
+Collaborator mode without `--deface` runs anywhere. Public mode and
+`--deface` deface every scan, which needs FSL (Linux or macOS) and the
+`deface` extra in the same venv:
+
+```bash
+"/path/to/venv/bin/python" -m pip install "mri-dicom-pipeline[deface]"
+```
+
+(or `".[deface]"` from a checkout; it brings pydeface 2.1.0, numpy and
+nibabel). Load FSL before every command that defaces, dry runs included, for
+example with `module load FSL`, and check it with `which flirt` and
+`echo "$FSLDIR"`. The module's name depends on the cluster: `module avail`
+lists it.
+
+Check the inputs first; a dry run writes nothing and takes no lock. Without
+defacing it runs on any node. With defacing, run it where FSL is loaded: it
+refuses, naming what is missing, as the job would.
+
+```bash
+mri-dicom-pipeline export --mode dua --project-root /path/to/study --bids-root /path/to/study/BIDS \
+    --output /path/to/share/lab_b --name "MRI study, collaborator copy" --renumber --key /path/to/private/lab_b_key.csv \
+    --demographics /path/to/demographics.csv --sex-column sex --birth-date-column birth_date \
+    --measure /path/to/scores.csv --measure-column score --measure-name SDMT --dry-run
+```
+
+Then run it as a job. `--workers` copies, and defaces, that many visits at
+once. Start the command with `exec`, so that Slurm's `--signal` reaches it
+and a job stopped at its time limit removes its unfinished copy ([Slurm time
+limits](#slurm-time-limits)):
+
+```bash
+sbatch --job-name=export --constraint=cpu4mem16a --cpus-per-task=4 --output=%x_%j.out \
+    --signal=B:TERM@120 \
+    --wrap 'exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode dua --project-root /path/to/study --bids-root /path/to/study/BIDS --output /path/to/share/lab_b --name "MRI study, collaborator copy" --renumber --key /path/to/private/lab_b_key.csv --workers "$SLURM_CPUS_PER_TASK"'
+```
+
+Public mode, or `--deface`, needs FSL loaded in the job, so write a job
+script, for example `export_public.sbatch`, and submit it with
+`sbatch export_public.sbatch`:
+
+```bash
+#!/bin/bash -l
+#SBATCH --job-name=export_public
+#SBATCH --constraint=cpu8mem64a
+#SBATCH --cpus-per-task=8
+#SBATCH --output=%x_%j.out
+#SBATCH --signal=B:TERM@120
+module load FSL  # before set -u: some module scripts read unset variables
+set -euo pipefail
+exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode public --project-root /path/to/study \
+    --bids-root /path/to/study/BIDS --output /path/to/share/public_release --name "MRI study, public release" \
+    --key /path/to/private/public_key.csv --workers "$SLURM_CPUS_PER_TASK" \
+    --demographics /path/to/demographics.csv --sex-column sex --birth-date-column birth_date
+```
+
+* **The copy is a full copy** of every scan it exports: give `--output` the
+  disk space of the BIDS root's exported visits.
+* **Defacing** registers pydeface's template to each visit with `flirt`, on
+  copies of about 1 mm; its time grows with the scans' size, and `--workers`
+  defaces that many visits at once. The console counts the scans defaced, by
+  type (and those defaced by their own template registration after a rigid
+  one failed), and those left out, by reason; the run still exits 0. **Look
+  at the QC sheet** (`Reports/export/<date_time>/qc/`, one page per visit)
+  before giving the copy away; `defacing.csv` beside it, sorted by
+  `removed_percent`, `displacement_mm` or `first_try`, shows which pages to
+  open first. A second export repeats every registration.
+* **It takes `select`'s lock on the BIDS root:** a `select` run on that root
+  is refused while it runs, and it is refused while one runs.
+* **The console prints counts only** and the two folders: the copy, and the
+  private report `Reports/export/<date_time>/`, which maps each file to its
+  source (`files.csv`). Keep the report and the key with the study's private
+  files; give away only the copy.
+* **Use one key file per recipient,** and a new one for a release that
+  should number its subjects 1 to N. Reusing a key keeps each subject's
+  label, so two exports made with it can be linked.
+* **Exit 1 means the leak check found something:** nothing was written and
+  the key is unchanged. The console says which check fired, and the
+  report's `leaks.csv` names the files.
+* **Rerunning:** the output folder must not exist, or be empty. A stopped or
+  failed run leaves nothing to delete, unless the job was killed outright:
+  then delete the `.building_<name>` folder beside `--output`.
+
 ## Explicit reconversion
 
 A complete session is never reconverted automatically. To reconvert one, for
@@ -710,6 +796,24 @@ If the state folder is lost entirely, or a run points at the wrong
 published folders: each canonical ZIP is hashed once and its extraction and
 NIfTI folders are adopted after the file check. Nothing is extracted or
 converted again, but hashing takes time on a large project.
+
+## Upgrading to 0.18.0
+
+0.18.0 adds the `export` command (above). Install it and run the usual
+commands; nothing else changes:
+
+* `prepare`, `convert`, `select`, `review` and `summarize` work as before,
+  and nothing is republished: each visit's `selection.json` still names
+  `selector_version` `0.14.0+rules6`.
+* **To deface** (`export --mode public` or `--deface`), install the `deface`
+  extra into the venv and load FSL ([Exporting for a collaborator or a
+  repository](#exporting-for-a-collaborator-or-a-repository)). Nothing else
+  needs it.
+* **`.bidsignore`'s `cohort/` and `summary/` lines become `cohort` and
+  `summary`.** bids-validator-deno 3.0.2 hides a folder only when its line
+  has no trailing slash, so a BIDS root holding a `summarize --output-root`
+  folder failed validation (`NOT_INCLUDED`). The next `select --bids
+  --publish` rewrites the marked block; nothing else in the root changes.
 
 ## Upgrading to 0.17.0
 
