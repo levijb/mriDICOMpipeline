@@ -973,7 +973,8 @@ Every scan of every exported visit is defaced, not only the structural
 ones: SWI magnitude images and a DWI's b0 volumes show the face too.
 
 **What it needs:** Linux or macOS, FSL (`flirt` on the `PATH` and `FSLDIR`
-set; on the cluster, `module load fsl`), and the `deface` extra:
+set; on the cluster, `module load FSL`, where the module's name depends on
+the cluster: `module avail` lists it), and the `deface` extra:
 `pip install "mri-dicom-pipeline[deface]"`, which brings pydeface 2.1.0,
 numpy and nibabel. Without them, public mode and `--deface` refuse to start
 with one line naming what is missing; on Windows the line says that
@@ -990,11 +991,24 @@ visit:
   registered to it as pydeface does (mutual information, 12 degrees of
   freedom), and the face mask follows into its grid.
 * **Every other grid:** the reference is registered to it rigidly (6 degrees
-  of freedom, starting from the headers, within 20 degrees), and the face
-  mask is carried from the template through both registrations into that
-  grid in one nearest-neighbour resampling, so the mask stays 0 or 1.
+  of freedom), starting from the headers without a search: the scans of one
+  exam share the scanner's coordinates, so their headers already agree to
+  within the few mm a patient moves. The cost is the correlation ratio,
+  `flirt`'s default for different contrasts. The face mask is carried from
+  the template through both registrations into that grid in one
+  nearest-neighbour resampling, so the mask stays 0 or 1.
+* **A rigid registration that fails** (see below) gets a second chance: the
+  template is registered to that grid's own image, with the template checks,
+  as pydeface does for every image. A visit can join two exams of one day,
+  with the patient repositioned, so a large move can be real.
 * **A visit with no structural scan,** or whose structural scans all fail a
   check, has the template registered to each grid's own image.
+* **Grids finer than about 1 mm** (some scanners interpolate to 0.23 mm in
+  plane) are registered on a block-averaged copy: each axis whose voxels are
+  under 0.75 mm is averaged in blocks of about 1 mm. A face mask needs
+  nothing finer, and `flirt`'s time grows with the voxels. The mask is still
+  resampled straight into the scan's own grid, and the checks and the
+  masking use that grid.
 * A 4D scan is registered on its first volume (a DWI on its first b0) and
   masked in every volume. The voxels under the mask are set to a stored 0;
   every other voxel is unchanged.
@@ -1017,6 +1031,11 @@ percentile. A scan is left out when:
 * it is a phase image in a grid with nothing else to register (a phase image
   shows no anatomy), or a TOF projection (`rec-mip`), which can't be masked.
 
+A rigid registration that fails (its `flirt` fails or runs out of time, it
+moves more than 20 mm, or its mask removes more than 35%) leaves its grid out
+only when the template registered to that grid's own image then fails a
+check too, and the reason counted is that second one.
+
 The rest of a part or echo set goes with a scan left out, and so does a field
 map whose `IntendedFor` target goes. A rigidly registered scan whose mask
 removes nothing is kept and counted ("had no face in view"): its field of
@@ -1030,14 +1049,18 @@ slice with the removed region in red, and a side view (the maximum-intensity
 projection from left to right) as exported. Look at it before giving the copy
 away: no nose, lips or front of the eyes should remain, and no brain should
 be cut. `defacing.csv` in the same folder lists each scan's method, % of the
-head removed and displacement: sort it to open the oddest pages first.
+head removed and displacement, and in `first_try` the first registration
+that failed, if any (`rigid: registration_implausible (41.3 mm)`, or
+`template: mask_not_at_face` for a structural scan that lost the reference to
+a later one): sort it to open the oddest pages first. The console counts the
+scans defaced by their own template registration after a rigid one failed.
 Without matplotlib (the `plots` extra) the sheet is skipped with a line and
 the defacing goes on.
 
-**Time:** about one to three minutes for a visit's template registration
-and tens of seconds for each other grid, on one core (estimates, not yet
-measured); `--workers N` defaces N visits at once. A second export repeats
-every registration.
+**Time:** grows with a grid's size: the registrations work on copies of
+about 1 mm, but the masking and the checks read every voxel of the scan's own
+grid. `--workers N` defaces N visits at once. A second export repeats every
+registration.
 
 ### Summarizing the study
 

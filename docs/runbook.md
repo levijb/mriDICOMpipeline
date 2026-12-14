@@ -679,8 +679,9 @@ Collaborator mode without `--deface` runs anywhere. Public mode and
 
 (or `".[deface]"` from a checkout; it brings pydeface 2.1.0, numpy and
 nibabel). Load FSL before every command that defaces, dry runs included, for
-example with `module load fsl`, and check it with `which flirt` and
-`echo "$FSLDIR"`.
+example with `module load FSL`, and check it with `which flirt` and
+`echo "$FSLDIR"`. The module's name depends on the cluster: `module avail`
+lists it.
 
 Check the inputs first; a dry run writes nothing and takes no lock. Without
 defacing it runs on any node. With defacing, run it where FSL is loaded: it
@@ -715,7 +716,7 @@ script, for example `export_public.sbatch`, and submit it with
 #SBATCH --cpus-per-task=8
 #SBATCH --output=%x_%j.out
 #SBATCH --signal=B:TERM@120
-module load fsl  # before set -u: some module scripts read unset variables
+module load FSL  # before set -u: some module scripts read unset variables
 set -euo pipefail
 exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode public --project-root /path/to/study \
     --bids-root /path/to/study/BIDS --output /path/to/share/public_release --name "MRI study, public release" \
@@ -725,15 +726,15 @@ exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode public --project-root 
 
 * **The copy is a full copy** of every scan it exports: give `--output` the
   disk space of the BIDS root's exported visits.
-* **Defacing** registers pydeface's template to each visit with `flirt`: about
-  one to three minutes for a visit's structural scan and tens of seconds for
-  each other grid, per worker (estimates; the pilot measures them), and about
-  1 GB of memory per worker. The console counts the scans defaced, by type,
-  and those left out, by reason; the run still exits 0. **Look at the QC
-  sheet** (`Reports/export/<date_time>/qc/`, one page per visit) before giving
-  the copy away; `defacing.csv` beside it, sorted by `removed_percent` or
-  `displacement_mm`, shows which pages to open first. A second export repeats
-  every registration.
+* **Defacing** registers pydeface's template to each visit with `flirt`, on
+  copies of about 1 mm; its time grows with the scans' size, and `--workers`
+  defaces that many visits at once. The console counts the scans defaced, by
+  type (and those defaced by their own template registration after a rigid
+  one failed), and those left out, by reason; the run still exits 0. **Look
+  at the QC sheet** (`Reports/export/<date_time>/qc/`, one page per visit)
+  before giving the copy away; `defacing.csv` beside it, sorted by
+  `removed_percent`, `displacement_mm` or `first_try`, shows which pages to
+  open first. A second export repeats every registration.
 * **It takes `select`'s lock on the BIDS root:** a `select` run on that root
   is refused while it runs, and it is refused while one runs.
 * **The console prints counts only** and the two folders: the copy, and the
