@@ -993,10 +993,16 @@ visit:
 * **Every other grid:** the reference is registered to it rigidly (6 degrees
   of freedom), starting from the headers without a search: the scans of one
   exam share the scanner's coordinates, so their headers already agree to
-  within the few mm a patient moves. The cost is the correlation ratio,
-  `flirt`'s default for different contrasts. The face mask is carried from
-  the template through both registrations into that grid in one
+  within the few mm a patient moves. The cost is mutual information, as for
+  the template: on the pilot it stayed closer to the headers than the
+  correlation ratio, with fewer moves of 10 mm or more. The face mask is
+  carried from the template through both registrations into that grid in one
   nearest-neighbour resampling, so the mask stays 0 or 1.
+* **Outside the template's field of view** (176 x 251 x 251 mm), the mask
+  continues from its edges, for 80 mm past each one: the face band goes on
+  forward and down, and the back of the neck is kept, so a scan that covers
+  the neck keeps its lower neck and cervical cord. Past those 80 mm the mask
+  removes.
 * **A rigid registration that fails** (see below) gets a second chance: the
   template is registered to that grid's own image, with the template checks,
   as pydeface does for every image. A visit can join two exams of one day,
@@ -1047,9 +1053,11 @@ values, to be checked on the pilot.
 `qc/<study code>_<date>.png`. Each defaced scan gets a row: its mid-sagittal
 slice with the removed region in red, and a side view (the maximum-intensity
 projection from left to right) as exported. Look at it before giving the copy
-away: no nose, lips or front of the eyes should remain, and no brain should
-be cut. `defacing.csv` in the same folder lists each scan's method, % of the
-head removed and displacement, and in `first_try` the first registration
+away: no nose, lips or chin should remain, and no brain should be cut.
+pydeface's mask crosses the eye sockets, so the top of each eyeball can
+remain. It shows as a bright spot in front on T2-weighted, SWI and diffusion
+side views. `defacing.csv` in the same folder lists each scan's method, % of
+the head removed and displacement, and in `first_try` the first registration
 that failed, if any (`rigid: registration_implausible (41.3 mm)`, or
 `template: mask_not_at_face` for a structural scan that lost the reference to
 a later one): sort it to open the oddest pages first. The console counts the
@@ -1059,8 +1067,10 @@ the defacing goes on.
 
 **Time:** grows with a grid's size: the registrations work on copies of
 about 1 mm, but the masking and the checks read every voxel of the scan's own
-grid. `--workers N` defaces N visits at once. A second export repeats every
-registration.
+grid. On the pilot, on one core of a cluster node, a template registration
+took about 4 to 6 minutes, a rigid one about a minute (a median of 65 s with
+mutual information), and the slowest grid about 6 minutes. `--workers N`
+defaces N visits at once. A second export repeats every registration.
 
 ### Summarizing the study
 
