@@ -55,12 +55,31 @@ LABEL_FAMILIES = frozenset({"T1_3D_TSE", "T1_2D_GRE", "FLAIR_3D_LOWTI"})
 # series numbers shared by series acquired further apart than NUMBER_SPREAD_S cannot order series.
 TIMING_MIN_GAP_S = 300
 NUMBER_SPREAD_S = 60
-# In a visit, each later session's series numbers are moved past the earlier ones' by this much (command.py).
+# In a visit, each later sitting's series numbers are moved past the earlier ones' by this much (command.py).
 VISIT_NUMBER_GAP = 1_000_000
 
 
 def short_hash(text):
     return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def sitting_of(record):
+    """The sitting of a series record in its visit (command.visit_series): visit_sitting, else visit_part (records
+    merged before 0.19.0, and hand-made ones), else 0."""
+    record = record or {}
+    for key in ("visit_sitting", "visit_part"):
+        if record.get(key) is not None:
+            return record[key]
+    return 0
+
+
+def _other_session_of_sitting(a, b):
+    """True when two series records come from different sessions of one sitting (command.visit_series): separate
+    exports of one exam, each of which renames the frame of reference."""
+    a, b = a or {}, b or {}
+    if any(r.get(key) is None for r in (a, b) for key in ("visit_sitting", "visit_part")):
+        return False
+    return a["visit_sitting"] == b["visit_sitting"] and a["visit_part"] != b["visit_part"]
 
 
 def _tokens(text):
@@ -434,8 +453,13 @@ def setup_volume(v, min_tensor_directions):
 
 
 def _identity_match(a, b):
-    """True when two native volumes of different series share one acquisition's identity (5.5, rule 2)."""
-    if a.s("for_hash") is None or a.s("for_hash") != b.s("for_hash"):
+    """True when two native volumes of different series share one acquisition's identity (5.5, rule 2).
+
+    The frames of reference must match, except between volumes from different sessions of one sitting, whose
+    exports rename them (rules revision 7).
+    """
+    if not _other_session_of_sitting(a.series, b.series) and (
+            a.s("for_hash") is None or a.s("for_hash") != b.s("for_hash")):
         return False
     ta, tb = a.s("acq_rel_s"), b.s("acq_rel_s")
     if ta is None or tb is None or abs(ta - tb) > 1:
@@ -568,7 +592,9 @@ def _rung_filter(rung, s, candidates):
     if rung == "frame_of_reference":
         if not s.get("for_hash"):
             return None
-        return [a for a in candidates if p(a, "for_hash") == s["for_hash"]]
+        # A candidate from another session of the same sitting passes: its export renamed the frame (revision 7).
+        return [a for a in candidates
+                if p(a, "for_hash") == s["for_hash"] or _other_session_of_sitting(s, a.primary.series)]
     if rung == "geometry":
         if s.get("orientation") is None or s.get("pos_min") is None:
             return None
@@ -632,17 +658,18 @@ def link_group(group, acquisitions):
 def series_phases(series_records):
     """Contrast rules 1-3 for every series (5.7): {series_key: (phase, evidence)}."""
     records = [s for s in series_records if not s.get("mixed")]
-    # An agent tag on every series of an exam says nothing per series; in a visit, each session is an exam.
+    # An agent tag on every series of an exam says nothing per series; in a visit, each sitting is an exam (rules
+    # revision 7: the sessions of one sitting are one exam).
     exams = {}
     for s in records:
-        exams.setdefault(s.get("visit_part"), []).append(s)
-    exam_wide = {part: all(s.get("contrast_agent") for s in exam) for part, exam in exams.items()}
+        exams.setdefault(sitting_of(s), []).append(s)
+    exam_wide = {sitting: all(s.get("contrast_agent") for s in exam) for sitting, exam in exams.items()}
     phases = {}
     for s in records:
         if s.get("bolus_rel_s") is not None and s.get("acq_rel_s") is not None:
             phases[s["series_key"]] = ("post" if s["bolus_rel_s"] < s["acq_rel_s"] else "pre", "bolus_time")
         elif s.get("contrast_agent"):
-            phases[s["series_key"]] = (("unknown", "agent_tag_exam_wide") if exam_wide[s.get("visit_part")]
+            phases[s["series_key"]] = (("unknown", "agent_tag_exam_wide") if exam_wide[sitting_of(s)]
                                        else ("post", "agent_tag"))
         elif s.get("desc_phase"):
             phases[s["series_key"]] = (s["desc_phase"], "description")
@@ -661,17 +688,17 @@ def usable_numbers(series_records, spread_s=NUMBER_SPREAD_S):
     """{series_key: series number, or None when it cannot order series} for rule 5 (5.7, rules revision 5).
 
     A number is unusable when it is missing, 0 (a placeholder: real exports give it to many series) or shared with
-    a series of the same session acquired more than spread_s apart (the numbering restarted). Copies acquired at one
-    time keep their number.
+    a series of the same sitting acquired more than spread_s apart (the numbering restarted). Copies acquired at one
+    time keep their number, also in two sessions of one sitting.
     """
     times = {}
     for s in series_records:
-        times.setdefault((s.get("visit_part", 0), s.get("series_number")), []).append(s.get("acq_rel_s"))
+        times.setdefault((sitting_of(s), s.get("series_number")), []).append(s.get("acq_rel_s"))
     usable = {}
     for s in series_records:
-        number, part = s.get("series_number"), s.get("visit_part", 0)
-        known = [t for t in times[(part, number)] if t is not None]
-        unusable = number is None or number - part * VISIT_NUMBER_GAP == 0 or (
+        number, sitting = s.get("series_number"), sitting_of(s)
+        known = [t for t in times[(sitting, number)] if t is not None]
+        unusable = number is None or number - sitting * VISIT_NUMBER_GAP == 0 or (
             len(known) > 1 and max(known) - min(known) > spread_s)
         usable[s["series_key"]] = None if unusable else number
     return usable

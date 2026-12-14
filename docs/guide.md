@@ -22,6 +22,7 @@ resolving holds, crash recovery, Slurm settings) are in
 - [Installation and first pilot](#installation-and-first-pilot)
 - [Input and identity](#input-and-identity)
   - [Unnamed ZIPs in subject folders](#unnamed-zips-in-subject-folders)
+  - [Exams downloaded one scan at a time](#exams-downloaded-one-scan-at-a-time)
   - [Uploads and canonical ZIPs](#uploads-and-canonical-zips)
   - [Held ZIPs](#held-zips)
 - [Fast repeated runs](#fast-repeated-runs)
@@ -136,7 +137,12 @@ processes it as usual in the same run:
   `--allow-unlisted-dates` uses an unlisted StudyDate as it is;
 * a different study on a date that already has a session (prepared, or named
   in the same run) gets the next suffix, `_2`, `_3`, numbered in order of
-  StudyTime; the log says so in a warning;
+  StudyTime; the log says so in a warning. Separate exports of one exam,
+  such as scans downloaded one at a time, are different studies to the
+  archive, so each takes the next suffix too (in path order, as they share
+  the StudyTime), and `select` joins them again (see "Sessions on one date
+  are one visit" under [Scan selection](#scan-selection), and [Exams
+  downloaded one scan at a time](#exams-downloaded-one-scan-at-a-time));
 * a re-export of a study that already has a session gets that session's name,
   and preparation then finds it a duplicate and sets it aside in
   `DUPLICATES/` (or holds a conflict) as usual.
@@ -189,6 +195,25 @@ unlisted date belonging to a known ID, pass `--allow-unlisted-dates` to both
 commands or update the reference. `prepare` checks the reference only for ZIPs
 it is about to work on; `convert` checks every session again before converting
 it.
+
+### Exams downloaded one scan at a time
+
+Some exams are too big to export whole from the image archive. Export the
+scans you need one at a time, one ZIP each, and:
+
+* put every ZIP in the subject's folder below `Uploads/`, unnamed, as above;
+* the exam's date must be listed for the subject, as for any ZIP;
+* expect one `second session on this date` warning for each ZIP after the
+  first: each export is a different study to the archive, so each becomes a
+  session (`20260725`, `20260725_2`, ...);
+* the visit waits until every ZIP of that date is converted, so prepare and
+  convert all of them before relying on `select`.
+
+`select` then treats the sessions as the one exam they are (they keep the
+exam's StudyDate and StudyTime): one clock and the scanner's series
+numbers, a scan exported twice as a duplicate copy, and the contrast rules
+over the whole exam (see "Sessions on one date are one visit" under [Scan
+selection](#scan-selection)).
 
 ### Uploads and canonical ZIPs
 
@@ -573,6 +598,16 @@ Selected/Subjects/S001/20260725/
   For contrast timing and repeat order, the `_2` session's scans count as
   later. In the reports, `session` is the date and `sessions` lists the
   visit's sessions; overrides also name the date as `session`.
+  Sessions from one sitting (the same StudyDate and StudyTime, which
+  separate exports of one exam keep) are one exam on one clock (0.19.0):
+  * a scan in two of them (one series exported twice) is a duplicate copy,
+    decided as above;
+  * a repeat is ordered by its real scan times, whichever ZIP holds it;
+  * the contrast rules see the whole exam: an agent tag on a scan exported
+    alone still counts, and timing compares scans across the ZIPs.
+
+  Sessions from different sittings work as before: the later study counts
+  as later.
 
 What to select and copy:
 

@@ -234,6 +234,8 @@ class Visit:
             self.parts.append(part)
         self.cached = all(p["cache"] for p in self.parts)
         self.records = command.visit_series([p["cache"]["series"] for p in self.parts]) if self.cached else {}
+        # Each session's sitting (one exam: command.visit_series); without the cache, each session is its own.
+        self.sitting = {r.get("visit_part", 0): identity.sitting_of(r) for r in self.records.values()}
         self.series_of = {}  # NIfTI relpath -> series key
         for p in self.parts:
             for v in (p["cache"] or {}).get("volumes", []):
@@ -340,8 +342,11 @@ EVIDENCE_WORDS = {"bolus_time": "bolus time", "agent_tag": "agent tag", "descrip
 
 
 def timeline(visit, volume_rows, row_candidates):
-    """The visit's series in acquisition order, each session's minutes from its first series, with the post
+    """The visit's series in acquisition order, each sitting's minutes from its first series, with the post
     evidence of each series (identity.series_phases) and what each became.
+
+    A sitting is one exam (command.visit_series): a session, or the sessions that separate exports of one exam
+    made. Its series share one clock and keep the scanner's numbers; each line still names its own session.
 
     marker is the first acquired post series: the earliest, by time then series number, of the series with post
     evidence that were acquired on the scanner and have a usable number. It is a fact about the timeline, shown to
@@ -367,14 +372,15 @@ def timeline(visit, volume_rows, row_candidates):
                 became[key].append(text)
     lines, posts = [], []
     for r in records:
-        key, part = r["series_key"], r.get("visit_part", 0)
+        key, part, sitting = r["series_key"], r.get("visit_part", 0), identity.sitting_of(r)
         t = _time(r)
         number = r.get("series_number")
         phase, evidence = phases.get(key, ("", ""))
         acquired = not r.get("mixed") and identity.acquired_series(r)
-        line = {"key": key, "part": part, "label": visit.sessions[part] if part < len(visit.sessions) else "",
-                "minutes": None if t is None else round((t - part * command.VISIT_GAP_S) / 60, 1),
-                "number": None if number is None else number - part * command.VISIT_NUMBER_GAP,
+        line = {"key": key, "part": part, "sitting": sitting,
+                "label": visit.sessions[part] if part < len(visit.sessions) else "",
+                "minutes": None if t is None else round((t - sitting * command.VISIT_GAP_S) / 60, 1),
+                "number": None if number is None else number - sitting * command.VISIT_NUMBER_GAP,
                 "mr_acq": r.get("mr_acq") or "", "image_type": "\\".join((r.get("image_type") or [])[:4]),
                 "mixed": bool(r.get("mixed")), "phase": phase, "evidence": EVIDENCE_WORDS.get(evidence, evidence),
                 "acquired": acquired, "usable": numbers.get(key) is not None,
@@ -385,8 +391,8 @@ def timeline(visit, volume_rows, row_candidates):
             posts.append((t, numbers[key], line))
     if posts:
         min(posts, key=lambda p: (p[0], p[1]))[2]["marker"] = True
-    lines.sort(key=lambda x: (x["part"], x["minutes"] is None, x["minutes"] or 0, x["number"] is None,
-                              x["number"] or 0))
+    lines.sort(key=lambda x: (x["sitting"], x["minutes"] is None, x["minutes"] or 0, x["number"] is None,
+                              x["number"] or 0, x["part"]))
     return lines
 
 
@@ -518,14 +524,15 @@ def build(cfg, stopper, rows, volumes_by_visit, folder):
 
 
 def order_candidates(cfg, visit, r):
-    """Letters in acquisition order (the cached time, then the series number), so they match the timeline."""
+    """Letters in acquisition order (the sitting, the cached time, then the series number), so they match the
+    timeline."""
     def key(c):
         p = c["primary"]
         series = visit.records.get(visit.series_key(cfg, p["source"])) if visit.cached else None
         t = _time(series) if series else None
         part = visit.part_of(p["source"])
         number = _number_key(p["series_number"] or "")
-        return part, t is None, t or 0, number, c["id"]
+        return visit.sitting.get(part, part), t is None, t or 0, number, part, c["id"]
 
     ordered = sorted(r["found"].values(), key=key)
     for c, letter in zip(ordered, letters(len(ordered))):

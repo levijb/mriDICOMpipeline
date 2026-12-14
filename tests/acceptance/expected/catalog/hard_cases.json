@@ -2004,7 +2004,9 @@
        "field_t",
        "n_instances",
        "n_stacks",
-       "mixed"
+       "mixed",
+       "sitting_key",
+       "t0_after_study_s"
       ]
      },
      "oracle": "P",

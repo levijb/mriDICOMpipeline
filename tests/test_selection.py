@@ -112,8 +112,9 @@ def digest(root, skip=()):
 
 RECORD = (selection.RUN_RECORD,)
 # The files a republish rewrites when no decision changes: the reports, the manifests and the receipts (and the run
-# record, RECORD). 0.14.0 (rules revision 6) republishes once every visit that 0.6.0 to 0.13.1 published; every
-# image, sidecar, gradient file and BIDS dataset file keeps its bytes.
+# record, RECORD). 0.14.0 (rules revision 6) republishes once every visit that 0.6.0 to 0.13.1 published, and
+# 0.19.0 (rules revision 7) every visit again; every image, sidecar, gradient file and BIDS dataset file keeps
+# its bytes.
 REPUBLISHED = ('selection.csv', 'selection_volumes.csv', 'selection.json', '.selection.json',
                '.pipeline_complete.json', '.inventory.json')
 
@@ -458,12 +459,281 @@ def test_visit_series_orders_the_later_session_after_the_earlier():
     second = {'b': {'series_key': 'b', 'series_number': 3, 'acq_rel_s': 60.0, 'bolus_rel_s': 30.0}}
     assert selection.visit_series([first]) is first  # one session: records unchanged
     merged = selection.visit_series([first, second])
-    assert merged['a'] == dict(first['a'], visit_part=0)
+    # Records without a sitting (cached before 0.19.0, or no StudyTime): each session is its own sitting.
+    assert merged['a'] == dict(first['a'], visit_part=0, visit_sitting=0)
     assert (merged['b']['acq_rel_s'], merged['b']['bolus_rel_s'], merged['b']['series_number'],
-            merged['b']['visit_part']) == (86460.0, 86430.0, 1_000_003, 1)
+            merged['b']['visit_part'], merged['b']['visit_sitting']) == (86460.0, 86430.0, 1_000_003, 1, 1)
     assert second['b']['acq_rel_s'] == 60.0  # the cached records are not changed
     assert sorted(['20260725_10', '20260725_2', '20260725'], key=selection.session_order) == \
         ['20260725', '20260725_2', '20260725_10']
+
+
+# ---- one sitting in several ZIPs (0.19.0, rules revision 7) -------------------------------------------------------
+
+STUDY = {'StudyDate': '20260725', 'StudyTime': '083000'}  # 08:30:00 is 30,600 s after midnight
+LOCALIZER = {'ImageType': ['ORIGINAL', 'PRIMARY', 'LOCALIZER']}
+
+
+def exam_export(tmp_path, scans, when=STUDY):
+    """One export of an exam, as the archive makes it when scans are downloaded one at a time: its own study, series
+    and frame UIDs, the exam's StudyDate and StudyTime, and the scanner's times and series numbers. scans: (series
+    number, description, acquisition time, fields)."""
+    study, frame = generate_uid(), generate_uid()
+    objects = []
+    for number, description, time, fields in scans:
+        objects += series(tmp_path, study, frame, number, description, time, dict(fields, **when))
+    return objects
+
+
+def sitting(key, number, acq, offset, sitting_key='K', **fields):
+    """One session's records, with the sitting fields metadata.read_series writes."""
+    return {key: dict({'series_key': key, 'series_number': number, 'acq_rel_s': acq, 'series_rel_s': acq,
+                       'bolus_rel_s': None, 'sitting_key': sitting_key, 't0_after_study_s': offset}, **fields)}
+
+
+def merged_facts(merged, key):
+    r = merged[key]
+    return r['acq_rel_s'], r['series_number'], r['visit_part'], r['visit_sitting']
+
+
+def test_visit_series_gives_the_sessions_of_one_sitting_one_clock():
+    """Two exports of one exam (one sitting_key): the first-named one's first series was acquired 900 s after the
+    other's, by their offsets from the StudyTime. Both keep the scanner's series numbers."""
+    later = sitting('flair', 5, 0.0, 1500.0)
+    earlier = sitting('t1', 3, 60.0, 600.0, bolus_rel_s=30.0)
+    before = json.dumps([later, earlier])
+    merged = selection.visit_series([later, earlier])
+    assert merged_facts(merged, 'flair') == (900.0, 5, 0, 0) and merged['flair']['series_rel_s'] == 900.0
+    assert merged_facts(merged, 't1') == (60.0, 3, 1, 0) and merged['t1']['bolus_rel_s'] == 30.0
+    assert json.dumps([later, earlier]) == before  # the cached records are not changed
+    one = sitting('t1', 3, 60.0, 600.0)
+    assert selection.visit_series([one]) is one and 'visit_sitting' not in one['t1']  # one session: unchanged
+
+
+def test_visit_series_keeps_0_18_0s_numbers_for_different_sittings():
+    """Sessions of different sittings (two studies on one day) move by k x 86,400 s and k x 1,000,000 as in 0.18.0,
+    whatever their offsets."""
+    first = sitting('a', 3, 300.0, 1800.0, 'K')
+    second = sitting('b', 3, 60.0, 120.0, 'L', bolus_rel_s=30.0)
+    merged = selection.visit_series([first, second])
+    assert merged['a'] == dict(first['a'], visit_part=0, visit_sitting=0)
+    assert merged_facts(merged, 'b') == (86460.0, 1_000_003, 1, 1) and merged['b']['bolus_rel_s'] == 86430.0
+
+
+def test_visit_series_numbers_sittings_by_first_appearance():
+    """A session without a sitting is its own; sittings are numbered in session order by first appearance."""
+    def facts(parts):
+        merged = selection.visit_series(parts)
+        return [merged[key]['visit_sitting'] for key in ('x', 'y', 'z')]
+
+    assert facts([sitting('x', 2, 0.0, 0.0, 'K'), sitting('y', 3, 0.0, 0.0, 'L'),
+                  sitting('z', 4, 0.0, 600.0, 'K')]) == [0, 1, 0]
+    assert facts([sitting('x', 2, 0.0, 0.0, 'K'), sitting('y', 3, 0.0, 600.0, 'K'),
+                  sitting('z', 4, 0.0, 0.0, 'L')]) == [0, 0, 1]
+    no_time = sitting('y', 3, 0.0, None, None)  # no StudyTime in its headers
+    no_offset = sitting('z', 4, 0.0, None, 'K')  # no acquisition or series time
+    merged = selection.visit_series([sitting('x', 2, 0.0, 0.0, 'K'), no_time, no_offset])
+    assert [merged_facts(merged, key) for key in ('x', 'y', 'z')] == \
+        [(0.0, 2, 0, 0), (86400.0, 1_000_003, 1, 1), (172800.0, 2_000_004, 2, 2)]
+    mixed = {**sitting('x', 2, 0.0, 0.0, 'K'), **sitting('w', 9, 5.0, 300.0, 'K')}  # records disagree: none
+    merged = selection.visit_series([sitting('v', 1, 0.0, 0.0, 'K'), mixed])
+    assert [merged[key]['visit_sitting'] for key in ('v', 'x', 'w')] == [0, 1, 1]
+
+
+def read_records(tmp_path, objects, name='extraction'):
+    root = tmp_path / name
+    (root / 'dicom').mkdir(parents=True)
+    files = []
+    for i, data in enumerate(objects, 1):
+        (root / 'dicom' / f'{i:05d}').write_bytes(data)
+        files.append({'name': f'dicom/{i:05d}'})
+    return selection_metadata.read_series(root, {'files': files})
+
+
+HASHED = {'series_key', 'for_hash', 'sitting_key', 'ref_series_keys', 'source_series_key', 'sha256', 'json_sha256',
+          'extraction_content_sha256', 'conversion_receipt_id'}
+
+
+def plain_values(data):
+    """Every value of a cache file or record as text, without the hashes (whose hex digits could hold any number)."""
+    if isinstance(data, dict):
+        return [x for k, v in data.items() if k not in HASHED for x in plain_values(v)]
+    if isinstance(data, list):
+        return [x for v in data for x in plain_values(v)]
+    return [json.dumps(data)]
+
+
+def test_header_records_keep_the_sitting_as_a_hash_and_an_offset(tmp_path):
+    from support import dicom_bytes
+    study, frame = generate_uid(), generate_uid()
+    objects = series(tmp_path, study, frame, 2, '3-pl Localizer', '090000', dict(LOCALIZER, **STUDY), slices=3)
+    objects += series(tmp_path, study, frame, 3, 'SAG 3D T1 BRAVO', '090500', dict(T1, **STUDY))
+    mixed = generate_uid()  # two orientations in one series: a mixed record
+    objects += [dicom_bytes(tmp_path, study=study, series=mixed, slice_index=i, series_number=1,
+                            fields=dict(STUDY, ImageOrientationPatient=[1, 0, 0, 0, 0, -1] if i % 2 else
+                                        [1, 0, 0, 0, 1, 0])) for i in range(4)]
+    records = read_records(tmp_path, objects)
+    assert sum(bool(r.get('mixed')) for r in records.values()) == 1
+    key = selection_metadata._hash('20260725 30600.000')
+    assert {(r['sitting_key'], r['t0_after_study_s']) for r in records.values()} == {(key, 1800.0)}
+    assert len(key) == 20 and not any('20260725' in x or '0830' in x or '30600' in x
+                                      for x in plain_values(records))
+
+
+@pytest.mark.parametrize('case', ['no StudyTime', 'two StudyTimes', 'no StudyDate'])
+def test_header_records_without_one_sitting_have_none(tmp_path, case):
+    study, frame = generate_uid(), generate_uid()
+    first = {'no StudyTime': {}, 'two StudyTimes': STUDY, 'no StudyDate': dict(STUDY, StudyDate=None)}[case]
+    second = dict(STUDY, StudyTime='140000') if case == 'two StudyTimes' else first
+    objects = series(tmp_path, study, frame, 3, 'SAG 3D T1 BRAVO', '090500', dict(T1, **first))
+    objects += series(tmp_path, study, frame, 5, 'SAG 3D FLAIR', '091000', dict(FLAIR, **second))
+    records = read_records(tmp_path, objects)
+    assert [(r['sitting_key'], r['t0_after_study_s']) for r in records.values()] == [(None, None)] * 2
+
+
+@pytest.mark.parametrize('study_time, first, offset', [('235500', '000500', 600.0), ('090000', '085950', -10.0)])
+def test_header_record_offset_across_midnight(tmp_path, study_time, first, offset):
+    """An exam that starts before midnight and scans after it is a day later; a scan just before its StudyTime is
+    not."""
+    study, frame = generate_uid(), generate_uid()
+    objects = series(tmp_path, study, frame, 3, 'SAG 3D T1 BRAVO', first, dict(T1, **dict(STUDY, StudyTime=study_time)))
+    [record] = read_records(tmp_path, objects).values()
+    assert record['t0_after_study_s'] == offset
+
+
+def test_a_copy_in_another_export_of_the_exam_is_a_duplicate(project, tmp_path, converter):
+    """The FLAIR exported alone, and again in the export of the rest of the exam (other study, series and frame
+    UIDs; the same times, numbers and pixels): copies of one acquisition, so the duplicate path selects one."""
+    flair = (5, 'SAG 3D FLAIR', '101000', FLAIR)
+    alone = exam_export(tmp_path, [flair])
+    rest = exam_export(tmp_path, [(2, '3-pl Localizer', '100000', LOCALIZER), (3, 'SAG 3D T1 BRAVO', '100500', T1),
+                                  flair])
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': alone, 'S001_20260725_2.zip': rest})
+    assert select(project, tmp_path, '--publish') == 0
+    row = roles(project)[('S001', '20260725', 'FLAIR')]
+    assert (row['outcome'], row['decided_by'], row['reasons'], row['sessions']) == \
+        ('selected', 'duplicate_copy', '', '20260725;20260725_2')
+    assert 'duplicate_copy_tiebreak' in row['warnings'].split(';')
+    copies = [v for v in rows(project / 'Selected/selection_volumes.csv') if v['role'] == 'FLAIR']
+    assert sorted(v['fate'] for v in copies) == ['alternative', 'selected']
+    assert {v['series_number'] for v in copies} == {'5'}
+    first, second = copies
+    assert (first['duplicate_of'], second['duplicate_of']) == (second['acquisition_id'], first['acquisition_id'])
+    assert len(list((project / SELECTED / 'FLAIR').glob('*.nii.gz'))) == 1
+
+
+def test_a_repeat_split_across_exports_is_ordered_by_its_scan_times(project, tmp_path, converter):
+    """The later T1 sits in the first-named ZIP: the rule recommends it, by the scan times, not by the ZIP order."""
+    later = exam_export(tmp_path, [(11, 'SAG 3D T1 BRAVO', '102000', T1)])
+    rest = exam_export(tmp_path, [(2, '3-pl Localizer', '100000', LOCALIZER), (3, 'SAG 3D T1 BRAVO', '100500', T1),
+                                  (5, 'SAG 3D FLAIR', '101000', FLAIR)])
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': later, 'S001_20260725_2.zip': rest})
+    assert select(project, tmp_path) == 2
+    t1 = roles(project)[('S001', '20260725', 'T1')]
+    assert (t1['outcome'], t1['reasons']) == ('review_required', 'repeat_needs_review')
+    volumes = {v['candidate_id']: v for v in rows(project / 'Selected/selection_volumes.csv') if v['role'] == 'T1'}
+    assert len(volumes) == 2
+    recommended = volumes[t1['rule_recommendation']]
+    assert recommended['series_number'] == '11' and '/20260725/' in recommended['source']
+
+
+def test_contrast_rules_see_the_whole_exam_across_exports(project, tmp_path, converter):
+    """The post T1 (agent tag) alone in the first-named ZIP; the pre T1, acquired earlier, with the FLAIR in _2. The
+    tag is on one series of the exam, not on every series of its ZIP, and timing finds the T1 before it."""
+    post = exam_export(tmp_path, [(8, 'SAG 3D T1 BRAVO', '103000', dict(T1, ContrastBolusAgent='GADAVIST'))])
+    pre = exam_export(tmp_path, [(3, 'SAG 3D T1 BRAVO', '100500', T1), (5, 'SAG 3D FLAIR', '101000', FLAIR)])
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': post, 'S001_20260725_2.zip': pre})
+    assert select(project, tmp_path) == 0
+    decided = roles(project)
+    t1, t1_post = decided[('S001', '20260725', 'T1')], decided[('S001', '20260725', 'T1_POST')]
+    assert (t1['outcome'], t1_post['outcome']) == ('selected', 'selected')
+    assert '/20260725_2/' in t1['source'] and '/20260725/' in t1_post['source']
+    assert (t1['contrast_phase'], t1['contrast_evidence']) == ('pre', 'timing')
+    assert (t1_post['contrast_phase'], t1_post['contrast_evidence']) == ('post', 'agent_tag')
+
+
+def sitting_visit(project, tmp_path, converter):
+    """A visit of two exports of one exam."""
+    convert_sessions(project, tmp_path, converter, {
+        'S001_20260725.zip': exam_export(tmp_path, [(5, 'SAG 3D FLAIR', '101000', FLAIR)]),
+        'S001_20260725_2.zip': exam_export(tmp_path, [(2, '3-pl Localizer', '100000', LOCALIZER),
+                                                      (3, 'SAG 3D T1 BRAVO', '100500', T1)])})
+
+
+def cache_files(project):
+    return {p.relative_to(project).as_posix(): p.read_bytes()
+            for p in sorted((project / 'Reports/.selection_cache').rglob('*.json'))}
+
+
+def strip_sitting(project):
+    """Each cache entry as 0.18.0 wrote it: the same keys, records without the sitting fields."""
+    for path in (project / 'Reports/.selection_cache').rglob('*.json'):
+        data = json.loads(path.read_text())
+        for record in data['series'].values():
+            for field in selection_metadata.SITTING_FIELDS:
+                del record[field]
+        fsutil.atomic_json(path, data)
+
+
+def test_the_header_cache_keeps_no_study_date_or_time(project, tmp_path, converter):
+    sitting_visit(project, tmp_path, converter)
+    assert select(project, tmp_path) == 0
+    found = cache_files(project)
+    assert len(found) == 2
+    for data in found.values():
+        cache = json.loads(data)
+        records = list(cache['series'].values())
+        assert {(r['sitting_key'], r['t0_after_study_s']) for r in records} <= {
+            (selection_metadata._hash('20260725 30600.000'), offset) for offset in (5400.0, 6000.0)}
+        assert not any('0830' in x or '08:30' in x or '30600' in x for x in plain_values(cache))
+        assert not any('20260725' in x for x in plain_values(cache['series']))  # volume paths name the session
+
+
+def test_a_cache_without_the_sitting_is_read_again_once_for_a_visit_of_several_sessions(project, tmp_path, converter,
+                                                                                        monkeypatch, capsys):
+    import pydicom
+    sitting_visit(project, tmp_path, converter)
+    assert select(project, tmp_path) == 0
+    fresh = cache_files(project)
+    strip_sitting(project)
+    reads, original = [], pydicom.dcmread
+    monkeypatch.setattr(pydicom, 'dcmread', lambda *a, **k: reads.append(1) or original(*a, **k))
+    capsys.readouterr()
+    assert select(project, tmp_path) == 0
+    assert reads and 'evaluated=1 cached=0 ' in capsys.readouterr().out
+    assert cache_files(project) == fresh  # written again with the fields, as a first read writes them
+    monkeypatch.setattr(pydicom, 'dcmread', lambda *a, **k: pytest.fail('read a DICOM header again'))
+    assert select(project, tmp_path) == 0
+    assert 'evaluated=1 cached=1 ' in capsys.readouterr().out
+
+
+def test_a_one_session_visit_keeps_its_cache_without_the_sitting(project, tmp_path, converter, monkeypatch, capsys):
+    import pydicom
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': exam_export(
+        tmp_path, [(3, 'SAG 3D T1 BRAVO', '100500', T1)])})
+    assert select(project, tmp_path) == 0
+    strip_sitting(project)
+    old = cache_files(project)
+    monkeypatch.setattr(pydicom, 'dcmread', lambda *a, **k: pytest.fail('read a DICOM header again'))
+    capsys.readouterr()
+    assert select(project, tmp_path) == 0
+    assert 'evaluated=1 cached=1 ' in capsys.readouterr().out
+    assert cache_files(project) == old
+
+
+def test_summarize_writes_the_cache_select_writes_for_a_sitting(project, tmp_path, converter):
+    """summarize fills the header cache through select's function: the same bytes, read new or read again because
+    the entries lack the sitting fields."""
+    sitting_visit(project, tmp_path, converter)
+    assert select(project, tmp_path) == 0
+    fresh = cache_files(project)
+    for path in (project / 'Reports/.selection_cache').rglob('*.json'):
+        path.unlink()
+    assert runner.main('summarize', ['--project-root', str(project), '--no-plots']) == 0
+    assert cache_files(project) == fresh
+    strip_sitting(project)
+    assert runner.main('summarize', ['--project-root', str(project), '--no-plots']) == 0
+    assert cache_files(project) == fresh
 
 
 def test_select_waits_for_a_running_convert(project, tmp_path, converter):
@@ -569,7 +839,9 @@ def test_header_records_echoes_and_mixed_series(tmp_path):
     assert echoes['n_positions'] == 4 and not echoes.get('mixed')
     mixed = records[1]
     assert mixed['mixed'] and mixed['n_stacks'] == 2 and set(mixed) == {
-        'series_key', 'series_number', 'manufacturer', 'model', 'field_t', 'n_instances', 'n_stacks', 'mixed'}
+        'series_key', 'series_number', 'manufacturer', 'model', 'field_t', 'n_instances', 'n_stacks', 'mixed',
+        'sitting_key', 't0_after_study_s'}  # the session's sitting, on every record (0.19.0): none here
+    assert (mixed['sitting_key'], mixed['t0_after_study_s']) == (None, None)
 
 
 def test_modalities_limit_reports_and_copies(project, tmp_path, converter):
@@ -752,7 +1024,7 @@ def test_select_writes_a_run_record_that_nothing_reads(project, tmp_path, conver
     assert record['selection_csv'] == {'file': 'selection.csv', 'rows': 2,
                                        'sha256': hashlib.sha256((out / 'selection.csv').read_bytes()).hexdigest()}
     assert (record['format'], record['kind'], record['package_version'], record['selector_version']) == \
-        (1, 'select_run', __version__, '0.14.0+rules6')
+        (1, 'select_run', __version__, '0.19.0+rules7')
     assert (record['complete'], record['publish'], record['layout']) == (True, True, 'selected')
     assert record['scope'] == {'modalities': ['FLAIR', 'T1'], 'sessions': None,
                                'subjects': {'file': 'lists/ids.csv', 'in_project': True, 'ids': 1}}
@@ -864,10 +1136,13 @@ def test_selector_version_does_not_follow_the_package_version():
     unchanged. 0.16.1 changes only how summarize's timelines are drawn (a colour per modality) and keeps it too, and
     so does 0.17.0, which changes only summarize's folder layout and plots (plots/ with the subject IDs and
     plots/deidentified/ to share), and 0.18.0, which adds the export command, which only reads a BIDS root, and
-    writes .bidsignore's folder lines without a trailing slash, a dataset file."""
-    assert __version__ == '0.18.0'
-    assert selection.SELECTION_RELEASE == '0.14.0'
-    assert selection.SELECTOR_VERSION == '0.14.0+rules6'
+    writes .bidsignore's folder lines without a trailing slash, a dataset file. 0.19.0 brings rules revision 7
+    (one sitting in several ZIPs: the sessions of one sitting share one clock and the scanner's series numbers,
+    and are one exam for duplicates, contrast and linking), so it is 0.19.0+rules7, and every visit is
+    republished once."""
+    assert __version__ == '0.19.0'
+    assert selection.SELECTION_RELEASE == '0.19.0'
+    assert selection.SELECTOR_VERSION == '0.19.0+rules7'
 
 
 def old_release(tmp_path, commit, release):
@@ -905,8 +1180,8 @@ def run_release(env, tmp_path, phase, project, *extra):
 
 def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(project, tmp_path, converter,
                                                                           monkeypatch, capsys):
-    """After the 0.3.0 release prepared, converted and published (both layouts), 0.14.0 hashes no ZIP and converts
-    no session. Its manifests name 0.14.0+rules6, so each visit is republished once: every image, sidecar, gradient
+    """After the 0.3.0 release prepared, converted and published (both layouts), 0.19.0 hashes no ZIP and converts
+    no session. Its manifests name 0.19.0+rules7, so each visit is republished once: every image, sidecar, gradient
     file and BIDS dataset file keeps its bytes (apart from .bidsignore, which gains two lines in 0.9.0), and the T1
     reslice that 0.3.0 copied into T1/ is gone. The next run reports every visit unchanged; only the run record
     (0.9.0) is rewritten."""
@@ -929,7 +1204,7 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
     monkeypatch.setattr(fsutil, 'sha256', lambda *args, **kwargs: hashed.append(args[0]) or original(*args, **kwargs))
     assert call(project, 'prepare') == 0
     assert hashed == []
-    monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.14.0 converted a session'))
+    monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.19.0 converted a session'))
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
     log_path = project / 'Reports/pipeline.log'
     seen = len(log_path.read_text(encoding='utf-8'))
@@ -947,7 +1222,7 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
         now = {p: h for p, h in republished[root].items() if p.rsplit('/', 1)[-1] not in rewritten}
         assert now == kept
     manifest = json.loads((project / 'Selected/Subjects/S001/20260725/selection.json').read_text())
-    assert manifest['selector_version'] == '0.14.0+rules6'
+    assert manifest['selector_version'] == '0.19.0+rules7'
     seen = len(log_path.read_text(encoding='utf-8'))
     for layout in ((), ('--bids',)):
         assert select(project, tmp_path, *layout, '--publish') == 0
@@ -960,8 +1235,8 @@ def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(pro
                                                                             monkeypatch, capsys):
     """0.7.0 left two copies of prepared sessions in Uploads/, cached as duplicates: the same archive, and the same
     objects in another archive. 0.8.0 sets both aside in DUPLICATES/ from its cache, reading no ZIP, and converts
-    nothing. 0.8.0 to 0.13.1 republished nothing (SELECTOR_VERSION 0.6.0+rules5); 0.14.0 (0.14.0+rules6) republishes
-    each visit once with the same images, and then nothing."""
+    nothing. 0.8.0 to 0.13.1 republished nothing (SELECTOR_VERSION 0.6.0+rules5); 0.14.0 (0.14.0+rules6) republished
+    each visit once, and so does 0.19.0 (0.19.0+rules7), with the same images, and then nothing."""
     env = old_release(tmp_path, RELEASE_0_7_0, '0.7.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -1010,7 +1285,7 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
                                                                         monkeypatch, capsys):
     """After 0.8.0 prepared, converted and published (both layouts), summarize --output-root (cohort in 0.9.0 to
     0.11.0) reads the selection.csv that 0.8.0 wrote, warning that it has no run record and requiring nothing. The
-    new release then hashes and extracts no ZIP and converts nothing, and republishes each visit once (0.14.0+rules6):
+    new release then hashes and extracts no ZIP and converts nothing, and republishes each visit once (0.19.0+rules7):
     each root keeps every image, sidecar and dataset file, apart from the new run record and the three lines
     .bidsignore gains (selection_run.json, cohort and summary). The next run republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_8_0, '0.8.0')
@@ -1065,9 +1340,10 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
     """After 0.9.0 prepared, converted and published (both layouts), 0.10.0 hashes and extracts no ZIP and converts
     nothing; summarize reads every visit from 0.9.0's header cache, opening no DICOM file; summarize --output-root
     reads 0.9.0's selection.csv and run record with no warning, and writes its plots. 0.10.0 to 0.13.1 republished
-    nothing; 0.14.0 (0.14.0+rules6) republishes each visit once, still from the header cache, and of the published
-    files only the reports, manifests and receipts change, and .bidsignore, which gains summary (0.12.0; written
-    summary/ until 0.17.0). The next run republishes nothing."""
+    nothing; 0.14.0 (0.14.0+rules6) republished each visit once, and so does 0.19.0 (0.19.0+rules7), still from the
+    header cache (one-session visits keep 0.9.0's entries), and of the published files only the reports, manifests
+    and receipts change, and .bidsignore, which gains summary (0.12.0; written summary/ until 0.17.0). The next run
+    republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_9_0, '0.9.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))

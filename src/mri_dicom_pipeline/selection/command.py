@@ -57,8 +57,10 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # does 0.17.0, which changes only summarize's folder layout and plots (plots/ with the subject IDs and
 # plots/deidentified/ to share, calendar years, the box fill, the set timelines' visits, the span panel). 0.18.0 adds
 # the export command, which only reads a BIDS root, and keeps it; its one change to select is .bidsignore's folder
-# lines (cohort and summary, without a trailing slash), a dataset file that no manifest or receipt records.
-SELECTION_RELEASE = "0.14.0"
+# lines (cohort and summary, without a trailing slash), a dataset file that no manifest or receipt records. 0.19.0:
+# rules revision 7 (one sitting in several ZIPs: the sessions of one sitting share a clock and the scanner's series
+# numbers, and are one exam for duplicates, contrast and linking), so every visit is republished once.
+SELECTION_RELEASE = "0.19.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",
@@ -81,9 +83,10 @@ CHANGE_FIELDS = ("manufacturer", "model", "field_t", "family", "mr_acq")
 # Written after selection.csv, never read back by select.
 RUN_RECORD = "selection_run.json"
 RUN_RECORD_FORMAT = 1
-# Header times are seconds after each session's first scan. In a visit, each later session's times and
-# series numbers are moved past the earlier ones', so timing rules (contrast phase, repeat order) see the
-# _2 session as the later one, as preparation names it, without storing times of day.
+# Header times are seconds after each session's first scan. In a visit, each later sitting's times and series
+# numbers are moved past the earlier ones', so timing rules (contrast phase, repeat order) see the _2 study as the
+# later one, as preparation names it, without storing times of day. The sessions of one sitting share its clock and
+# keep the scanner's series numbers (visit_series).
 VISIT_GAP_S = 86400
 VISIT_NUMBER_GAP = identity.VISIT_NUMBER_GAP  # rule 5 needs it to tell a session's series number 0
 
@@ -94,23 +97,55 @@ def session_order(label):
     return int(suffix) if suffix.isdigit() else 1
 
 
-def visit_series(parts):
-    """One visit's series records, from each session's records in session order.
+def _session_sitting(series):
+    """(sitting_key, t0_after_study_s) shared by every record of one session, or None (metadata.read_series)."""
+    found = {(r.get("sitting_key"), r.get("t0_after_study_s")) for r in series.values()}
+    if len(found) != 1:
+        return None
+    [(key, offset)] = found
+    return None if key is None or offset is None else (key, offset)
 
-    Each record of a multi-session visit names its session's position as visit_part.
+
+def visit_series(parts):
+    """One visit's series records, from each session's records in session order. The records are not changed: a
+    multi-session visit's are copies.
+
+    A sitting is one exam on the scanner. Separate exports of one exam (scans downloaded one at a time) are separate
+    studies to the archive, so preparation makes each a session, but they keep the exam's StudyDate and StudyTime:
+    sessions whose records share one sitting_key are one sitting. A session without a sitting is a sitting of its
+    own. Sittings are numbered in session order, by first appearance ([a, b, a] gives 0, 1, 0).
+
+    Each record of a multi-session visit names its session's position as visit_part and its sitting's as
+    visit_sitting. Session k in sitting s gets s x VISIT_GAP_S added to its times, plus its t0_after_study_s minus
+    the smallest among that sitting's sessions, so a sitting's sessions share one clock from its first series; and
+    s x VISIT_NUMBER_GAP added to its series numbers, so they keep the scanner's numbers within the sitting. When
+    every session is its own sitting, s is k and every number is 0.18.0's.
     """
     if len(parts) == 1:
         return parts[0]
+    own = [_session_sitting(series) for series in parts]
+    order = {}
+    for k, found in enumerate(own):
+        order.setdefault(found[0] if found else ("session", k), len(order))
+    sittings = [order[found[0] if found else ("session", k)] for k, found in enumerate(own)]
+    start = {}
+    for s, found in zip(sittings, own):
+        if found:
+            start[s] = min(start.get(s, found[1]), found[1])
     merged = {}
     for k, series in enumerate(parts):
+        s = sittings[k]
+        delta = own[k][1] - start[s] if own[k] else 0
         for key, record in series.items():
-            record = dict(record, visit_part=k)
-            if k:
-                for field in ("acq_rel_s", "series_rel_s", "bolus_rel_s"):
-                    if record.get(field) is not None:
-                        record[field] += k * VISIT_GAP_S
-                if record.get("series_number") is not None:
-                    record["series_number"] += k * VISIT_NUMBER_GAP
+            record = dict(record, visit_part=k, visit_sitting=s)
+            for field in ("acq_rel_s", "series_rel_s", "bolus_rel_s"):
+                if record.get(field) is not None:
+                    if delta:
+                        record[field] = round(record[field] + delta, 3)
+                    if s:
+                        record[field] += s * VISIT_GAP_S
+            if s and record.get("series_number") is not None:
+                record["series_number"] += s * VISIT_NUMBER_GAP
             merged[key] = record
     return merged
 
@@ -264,7 +299,8 @@ def read_visit(cfg, members, blocked, intent_keys, profile, stop, on_error):
         reason, conversion = readiness(entry, cfg, blocked, intent_keys, profile)
         if not reason:
             try:
-                parts.append((conversion, *meta.session_metadata(entry, conversion, cfg, stop)))
+                # A visit of several sessions needs each session's sitting (visit_series).
+                parts.append((conversion, *meta.session_metadata(entry, conversion, cfg, stop, len(members) > 1)))
             except InterruptedError:
                 raise
             except Exception as e:  # one unreadable session never stops the run (7.6)

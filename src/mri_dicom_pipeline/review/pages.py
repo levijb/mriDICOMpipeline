@@ -252,16 +252,28 @@ TIMELINE = (("min", 6), ("series", 7), ("description", 17), ("2D/3D", 8), ("imag
             ("acquired", 10), ("number usable", 10), ("became", 14))  # share of the page width, as INDEX
 
 
+def _sitting_title(labels):
+    """The heading of one sitting's lines: its session, or its sessions (separate exports of one exam, 0.19.0)."""
+    if len(labels) == 1:
+        return f"session {e(labels[0])}: minutes from its first series"
+    return f"sessions {e(', '.join(labels[:-1]))} and {e(labels[-1])}, one sitting: minutes from its first series"
+
+
 def _timeline(r):
     lines = r["timeline"]
     head = "".join(f"<th width=\"{w}%\">{e(name)}</th>" for name, w in TIMELINE)
-    body, part = [], None
+    body, sitting = [], None
     many = len(r["sessions"]) > 1
+    labels = {}
+    for line in sorted(lines, key=lambda x: x["part"]):
+        found = labels.setdefault(line.get("sitting", line["part"]), [])
+        if line["label"] not in found:
+            found.append(line["label"])
     for line in lines:
-        if many and line["part"] != part:
-            part = line["part"]
-            body.append(f"<tr class=\"part\"><td colspan=\"{len(TIMELINE)}\" bgcolor=\"{PART_COLOUR}\"><b>session "
-                        f"{e(line['label'])}: minutes from its first series</b></td></tr>")
+        if many and line.get("sitting", line["part"]) != sitting:
+            sitting = line.get("sitting", line["part"])
+            body.append(f"<tr class=\"part\"><td colspan=\"{len(TIMELINE)}\" bgcolor=\"{PART_COLOUR}\"><b>"
+                        f"{_sitting_title(labels[sitting])}</b></td></tr>")
         evidence = f"{line['phase']}: {line['evidence']}" if line["phase"] else ""
         description = soft(line["description"]) if not line["words_only"] else \
             f"<span class=\"words\">(words only) {soft(line['description'])}</span>"
@@ -274,7 +286,8 @@ def _timeline(r):
                  ("", "yes" if line["acquired"] else "no"), ("", "yes" if line["usable"] else "no"), ("", became)]
         body.append(f"<tr{css}>" + "".join(f"<td{cls}{tint}>{value}</td>" for cls, value in cells) + "</tr>")
     return (f"<h2>Exam timeline</h2><p class=\"words\">Every series of the visit in acquisition order, in minutes from "
-            f"the first series of its session. Post evidence is the series' own (bolus time, agent tag, description, "
+            f"the first series of its session, or of its sitting when separate exports of one exam made several "
+            f"sessions. Post evidence is the series' own (bolus time, agent tag, description, "
             f"or a linked reformat's description). {MARKED if any(x['marker'] for x in lines) else UNMARKED}</p>"
             f"<table {GRID}><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>")
 

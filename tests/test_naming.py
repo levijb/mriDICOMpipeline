@@ -96,6 +96,17 @@ def test_second_session_on_the_same_day_gets_the_next_suffix(project, tmp_path, 
     assert 'second session' in capsys.readouterr().out
 
 
+def test_separate_exports_of_one_exam_take_the_next_suffix_in_path_order(project, tmp_path, capsys):
+    """Scans downloaded one at a time: each export is a different study with the exam's StudyTime, so the order is
+    the path's. select joins them again as one sitting (0.19.0)."""
+    upload(project, 'batch/S001/b_flair.zip', exam(tmp_path, time='083000'))
+    upload(project, 'batch/S001/a_rest.zip', exam(tmp_path, time='083000'))
+    assert call(project, 'prepare') == 0
+    by_old = {r['old_path'].rsplit('/', 1)[1]: r for r in renames(project)}
+    assert by_old['a_rest.zip']['session'] == '20260725' and by_old['b_flair.zip']['session'] == '20260725_2'
+    assert 'second session' in by_old['b_flair.zip']['note'] and 'second session' in capsys.readouterr().out
+
+
 def test_later_upload_of_a_new_study_on_a_prepared_date_gets_the_next_suffix(project, tmp_path):
     upload(project, 'batch1/S001/a.zip', exam(tmp_path))
     assert call(project, 'prepare') == 0
