@@ -16,22 +16,31 @@ image. Its own command handles 4D images and other grids poorly, so the export r
 4. The reference: the first structural group, in role order, whose template registration (tools.template_mask)
    passes the checks below.
 5. Every other group: the reference registered rigidly to the group's 3D image (6 degrees of freedom, starting from
-   the headers), and pydeface's face mask carried through both transforms into the group's grid in one resampling
-   (tools.rigid_mask). So a group's mask never ends at the reference's field of view.
-6. A visit with no structural scan, or whose structural scans all fail: template registration on each group's own
+   the headers, no search), and pydeface's face mask carried through both transforms into the group's grid in one
+   resampling (tools.rigid_mask). So a group's mask never ends at the reference's field of view.
+6. A rigid registration that fails (FALLBACK: flirt fails or times out, the move is implausible, or the mask removes
+   too much) gets a second, independent chance: the template registered to the group's own 3D image, with the
+   template checks (template_per_scan). A visit can join two exams of one day, with the patient repositioned. Only
+   when that fails too is the group left out, with its reason; defacing.csv's first_try keeps the rigid one's. A
+   structural group whose template registration already failed (before a later group became the reference) gets no
+   second template registration: it would repeat the first.
+7. A visit with no structural scan, or whose structural scans all fail: template registration on each group's own
    3D image (template_per_scan).
-7. Sets stay whole (cascade): a file left out takes the rest of its part or echo set with it (set_member_left_out),
+8. Sets stay whole (cascade): a file left out takes the rest of its part or echo set with it (set_member_left_out),
    and a field map whose IntendedFor target is left out goes too (target_not_exported).
+
+flirt registers copies no finer than about 1 mm (fsl.block_average); the masks, the checks and the copies' proof are
+on the native grid.
 
 The checks are fail-closed: a scan that fails one is left out of the export, never copied undefaced. "Head" is the
 voxels of the 3D image at or above HEAD_FRACTION of its 99th percentile; "removed" is the head voxels the mask sets to
 0. A template registration must remove at least MIN_REMOVED of the head, and the removed voxels' centre must lie at
 least FACE_FRONT_MM in front of the head's centre (RAS, from the header): a registration that lands on the back of the
 head would pass the size checks alone. Every mask may remove at most MAX_REMOVED of the head. A rigid registration may
-move no corner of the reference's head box more than MAX_DISPLACEMENT_MM from where the headers put it. A rigidly
-registered group whose mask removes nothing is kept and counted: its field of view holds no part of the face, as for a
-brain-only slab. Every flirt call has a time limit (fsl.FLIRT_TIMEOUT). The numbers are starting values for the
-owner's pilot; options.json records them (CHECKS).
+move no corner of the reference's head box more than MAX_DISPLACEMENT_MM from where the headers put it (else step 6).
+A rigidly registered group whose mask removes nothing is kept and counted: its field of view holds no part of the
+face, as for a brain-only slab. Every flirt call has a time limit (fsl.FLIRT_TIMEOUT). The numbers are the pilot's
+starting values; options.json records them (CHECKS).
 
 The mask is resampled by nearest neighbour, so it is 0 or 1: every kept voxel is unchanged, and every removed voxel is
 set to a stored 0 in the file's own data type, volume by volume (nifti.write_clean's volume hook). check_copy then reads
@@ -67,6 +76,8 @@ MAX_DISPLACEMENT_MM = 20.0
 B0_MOST = 50.0
 CHECKS = {"head_fraction_of_p99": HEAD_FRACTION, "min_removed": MIN_REMOVED, "max_removed": MAX_REMOVED,
           "face_front_mm": FACE_FRONT_MM, "max_displacement_mm": MAX_DISPLACEMENT_MM, "b0_most": B0_MOST}
+# A rigid registration that fails for one of these reasons gets a second chance: the group's own template registration.
+FALLBACK = ("deface_tool_failed", "registration_implausible", "mask_removes_too_much")
 STRUCTURAL = ("T1", "T1_POST", "T2", "FLAIR")
 MAGNITUDE = ("T2starw", "MEGRE", "angio", "swi")
 # NIfTI data type code -> numpy type (the integer and float types review/images.TYPES shows).
@@ -93,19 +104,22 @@ def missing():
     if sys.platform.startswith("win"):
         return "defacing needs Linux or macOS (FSL has no Windows build)"
     from . import fsl
-    lacking = []
-    if not all(_importable(name) for name in ("numpy", "nibabel")):
-        lacking.append("numpy and nibabel")
+    package = [] if all(_importable(name) for name in ("numpy", "nibabel")) else ["numpy and nibabel"]
     if fsl.pydeface_data() is None:
-        lacking.append("pydeface (or its template or face mask)")
-    if shutil.which("flirt") is None:
-        lacking.append("flirt on PATH")
+        package.append("pydeface (or its template or face mask)")
+    tools = [] if shutil.which("flirt") else ["flirt on PATH"]
     if not os.environ.get("FSLDIR"):
-        lacking.append("FSLDIR")
-    if lacking:
-        return (f"defacing needs {', '.join(lacking)}: install mri-dicom-pipeline[deface] and load FSL "
-                "(for example module load fsl)")
+        tools.append("FSLDIR")
+    fixes = (["install mri-dicom-pipeline[deface]"] if package else []) + (
+        ["load FSL (the module's name depends on the cluster: module avail lists it)"] if tools else [])
+    if fixes:
+        return f"defacing needs {_and(package + tools)}: {_and(fixes)}"
     return None
+
+
+def _and(items):
+    """'a', 'a and b', 'a, b and c'."""
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def _importable(name):
@@ -252,29 +266,54 @@ def _array3d(img):
     return data.reshape(data.shape[:3]) if data.ndim > 3 and int(np.prod(data.shape[3:])) == 1 else data
 
 
+def head_of(image):
+    """(the head of an image: its voxels at or above HEAD_FRACTION of its 99th percentile, as booleans; its affine).
+    Read as float32 with the scaling applied. Raises Failed("no_signal") when the 99th percentile is 0 or less."""
+    import nibabel as nib
+    import numpy as np
+    img = nib.load(str(image))
+    data = img.get_fdata(caching="unchanged", dtype=np.float32)
+    if data.ndim > 3 and int(np.prod(data.shape[3:])) == 1:
+        data = data.reshape(data.shape[:3])
+    np.nan_to_num(data, copy=False)
+    top = float(np.percentile(data, 99))
+    if not top > 0:
+        raise Failed("no_signal")
+    return data >= HEAD_FRACTION * top, img.affine
+
+
+def _profiles(mask):
+    """A 3D mask's count of voxels at each index of each axis: three 1D arrays, small, and enough for its centre and
+    its box without np.argwhere's (voxels x 3) array."""
+    return [mask.sum(axis=tuple(b for b in range(3) if b != a)) for a in range(3)]
+
+
+def _centre(profiles, affine):
+    import numpy as np
+    ijk = np.array([float(np.dot(p, np.arange(p.size))) / float(p.sum()) for p in profiles])
+    return affine[:3, :3] @ ijk + affine[:3, 3]
+
+
 def measure(image, mask_path):
     """The facts of a mask on a 3D image: {"keep": the mask as booleans (x, y, z), "head": head voxels, "removed":
     the share of them the mask removes, "front_mm": how far the removed voxels' centre lies in front of the head's
     (RAS; None when nothing is removed), "corners": the head box's 8 corners in world millimetres (4 x 8)}."""
     import nibabel as nib
     import numpy as np
-    img = nib.load(str(image))
-    data = np.nan_to_num(np.asarray(_array3d(img), dtype=np.float64))
+    head, affine = head_of(image)
     keep = _array3d(nib.load(str(mask_path))) > 0.5
-    if keep.shape != data.shape or data.ndim != 3:
+    if keep.shape != head.shape or head.ndim != 3:
         raise Failed("mask_grid_mismatch")
-    top = float(np.percentile(data, 99))
-    if not top > 0:
-        raise Failed("no_signal")
-    head = data >= HEAD_FRACTION * top
     removed = head & ~keep
-    affine = img.affine
-    centre = lambda mask: affine[:3, :3] @ np.argwhere(mask).mean(axis=0) + affine[:3, 3]  # noqa: E731
-    front = float((centre(removed) - centre(head))[1]) if removed.any() else None
-    low, high = np.argwhere(head).min(axis=0), np.argwhere(head).max(axis=0)
+    of_head, of_removed = _profiles(head), _profiles(removed)
+    del removed
+    count = int(of_head[0].sum())
+    front = (float((_centre(of_removed, affine) - _centre(of_head, affine))[1]) if of_removed[0].any() else None)
+    low = [int(np.flatnonzero(p)[0]) for p in of_head]
+    high = [int(np.flatnonzero(p)[-1]) for p in of_head]
     corners = np.array([[x, y, z, 1.0] for x in (low[0], high[0]) for y in (low[1], high[1])
                         for z in (low[2], high[2])]).T
-    return {"keep": keep, "head": int(head.sum()), "removed": float(removed.sum()) / float(head.sum()),
+    return {"keep": keep, "head": count, "removed": float(of_removed[0].sum()) / float(count),
             "front_mm": front, "corners": affine @ corners}
 
 
@@ -295,15 +334,26 @@ def displacement(world, corners):
     return float(np.max(np.linalg.norm((np.asarray(world) @ corners - corners)[:3], axis=0)))
 
 
+def tried(method, reason, moved=None):
+    """defacing.csv's first_try: '<method>: <reason>', with the displacement for an implausible move."""
+    if reason == "registration_implausible" and moved is not None:
+        return f"{method}: {reason} ({moved:.1f} mm)"
+    return f"{method}: {reason}"
+
+
 # ---- one visit ---------------------------------------------------------------------------------------------------
 
 def run_visit(planned, groups, tools, work, stop):
     """Deface one visit's groups (plan's). Returns (done, left, rows):
     - done: {export name: {"keep": the mask as booleans in file order, "method", "group", "image", "head", "removed",
-      "displacement", "no_face", "seconds", "volume": the volume the QC sheet shows}} for each file to write;
+      "displacement", "no_face", "first_try", "seconds", "volume": the volume the QC sheet shows}} for each file to
+      write;
     - left: {export name: reason} for each file left out here (cascade applied);
-    - rows: defacing.csv's rows, one per file tried.
-    The work folder holds 3D images, matrices and masks, which show faces: the caller removes it."""
+    - rows: defacing.csv's rows, one per file tried, named with the visit's folder as files.csv names them
+      (sub-X/ses-Y/anat/...). method and outcome are the last try's; first_try is empty, or the first try that
+      failed ('rigid: registration_implausible (41.3 mm)', 'template: mask_not_at_face'), and displacement_mm is a
+      rigid registration's even when it failed.
+    The work folder holds 3D images, copies, matrices and masks, which show faces: the caller removes it."""
     folder, work = planned["visit"]["folder"], Path(work)
     left, seconds, outcome = {}, {}, {}
 
@@ -340,6 +390,11 @@ def run_visit(planned, groups, tools, work, stop):
         check_stop()
         return mask, measure(g["image3d"], mask), displacement(world, facts["corners"])
 
+    def own_template(n, g):
+        """(mask, facts, the template checks' reason or None) of a template registration to the group's image."""
+        result, facts = timed(n, lambda: by_template(n, g))
+        return result["mask"], facts, template_reason(facts)
+
     # The reference: the first structural group, in role order, whose template registration passes the checks.
     reference, failed = None, {}
     for n, g in sorted(((n, g) for n, g in enumerate(groups) if g["structural"] is not None),
@@ -355,29 +410,37 @@ def run_visit(planned, groups, tools, work, stop):
             reference = (n, g, result, facts)
             break
         failed[n] = (reason, facts)
-    # Every group: the reference's mask, a rigid registration from the reference, or a template registration of its
-    # own when the visit has no reference.
+    # Every group: the reference's mask, a rigid registration from the reference (and when it fails, a template
+    # registration of the group's own), or a template registration of its own when the visit has no reference.
     for n, g in enumerate(groups):
         check_stop()
         facts, moved, method, mask = None, None, None, None
+        first = tried("template", failed[n][0]) if reference is not None and n in failed else ""
         try:
             if reference is not None and n == reference[0]:
                 method, mask, facts = "template", reference[2]["mask"], reference[3]
             elif reference is not None:
                 method = "rigid"
-                mask, facts, moved = timed(n, lambda: by_rigid(n, g))
-                if moved > MAX_DISPLACEMENT_MM:
-                    raise Failed("registration_implausible")
-                if facts["removed"] > MAX_REMOVED:
-                    raise Failed("mask_removes_too_much")
+                try:
+                    mask, facts, moved = timed(n, lambda: by_rigid(n, g))
+                    if moved > MAX_DISPLACEMENT_MM:
+                        raise Failed("registration_implausible")
+                    if facts["removed"] > MAX_REMOVED:
+                        raise Failed("mask_removes_too_much")
+                except Failed as e:
+                    if e.reason not in FALLBACK or n in failed:  # n in failed: its own template already failed
+                        raise
+                    first = tried("rigid", e.reason, moved)
+                    method, facts = "template_per_scan", None
+                    mask, facts, reason = own_template(n, g)
+                    if reason is not None:
+                        raise Failed(reason) from None
             elif n in failed:
                 method, facts = "template", failed[n][1]
                 raise Failed(failed[n][0])
             else:
                 method = "template_per_scan"
-                result, facts = timed(n, lambda: by_template(n, g))
-                mask = result["mask"]
-                reason = template_reason(facts)
+                mask, facts, reason = own_template(n, g)
                 if reason is not None:
                     raise Failed(reason)
         except Failed as e:
@@ -393,26 +456,26 @@ def run_visit(planned, groups, tools, work, stop):
                 outcome[f["export"]] = {
                     "keep": keep, "method": "reference" if method == "template" and f is not g["image"] else method,
                     "group": n, "image": g["image"]["export"], "head": facts["head"], "removed": facts["removed"],
-                    "displacement": moved, "no_face": not bool((~facts["keep"]).any()),
+                    "displacement": moved, "no_face": not bool((~facts["keep"]).any()), "first_try": first,
                     "seconds": seconds.get(n, 0.0), "volume": volume_index(f, path)}
         for f in g["files"]:
             outcome.setdefault(f["export"], {"method": method or "", "group": n, "image": g["image"]["export"],
                                              "head": facts["head"] if facts else None,
                                              "removed": facts["removed"] if facts else None, "displacement": moved,
                                              "no_face": bool(facts) and not bool((~facts["keep"]).any()),
-                                             "seconds": seconds.get(n, 0.0)})
+                                             "first_try": first, "seconds": seconds.get(n, 0.0)})
     cascade(planned, left)
-    rows = []
+    rows, folder_name = [], planned["folder"]
     for n, g in enumerate(groups):
         for f in g["files"]:
             o = outcome[f["export"]]
-            rows.append({"export": f["export"], "suffix": suffix(f["export"]), "group": n,
+            rows.append({"export": folder_name + f["export"], "suffix": suffix(f["export"]), "group": n,
                          "method": "reference" if o["method"] == "template" and f is not g["image"] else o["method"],
-                         "image": o["image"], "head_voxels": "" if o["head"] is None else o["head"],
+                         "image": folder_name + o["image"], "head_voxels": "" if o["head"] is None else o["head"],
                          "removed_percent": "" if o["removed"] is None else round(100 * o["removed"], 2),
                          "displacement_mm": "" if o["displacement"] is None else round(o["displacement"], 2),
                          "no_face_in_view": o["no_face"], "seconds": round(o["seconds"], 2),
-                         "outcome": left.get(f["export"], "defaced")})
+                         "outcome": left.get(f["export"], "defaced"), "first_try": o["first_try"]})
     done = {name: o for name, o in outcome.items() if name not in left and "keep" in o}
     return done, left, rows
 

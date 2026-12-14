@@ -13,10 +13,12 @@ made up.
 import csv
 from datetime import date
 import gzip
+import importlib.util
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -232,7 +234,10 @@ def test_every_scan_is_defaced_under_the_mask_and_unchanged_elsewhere(root, tmp_
     assert method['sub-7701_ses-01_acq-dwi_dir-j_epi.nii.gz'] == 'rigid'
     assert method['sub-7701_ses-02_acq-swi_part-phase_T2starw.nii.gz'] == 'reference'
     assert method['sub-7702_ses-02_dwi.nii.gz'] == 'template_per_scan'
-    assert {r['outcome'] for r in rows.values()} == {'defaced'}
+    assert {r['outcome'] for r in rows.values()} == {'defaced'} and {r['first_try'] for r in rows.values()} == {''}
+    assert set(rows) == set(sources) and {r['image'] for r in rows.values()} <= set(sources)
+    assert rows['sub-7701/ses-01/anat/sub-7701_ses-01_ce-gadolinium_T1w.nii.gz']['image'] == (
+        'sub-7701/ses-01/anat/sub-7701_ses-01_T1w.nii.gz')
     assert all(0 < float(r['removed_percent']) < 35 for r in rows.values())
     assert {r['displacement_mm'] for r in rows.values() if r['method'] == 'rigid'} == {'0'}
     assert sorted(call for call in tools.calls if call[0] == 'template') == [
@@ -288,9 +293,10 @@ def test_public_mode_writes_no_date_and_caps_ages(root, tmp_path, capsys, standi
 @pytest.mark.parametrize('fail, lost', [
     ({('template', '_T1w'): 'nothing'}, {'mask_removes_nothing': 7}),
     ({('template', '_T1w'): 'back'}, {'mask_not_at_face': 7}),
-    ({('rigid', '_FLAIR'): 'tool'}, {'deface_tool_failed': 2}),
-    ({('rigid', '_FLAIR'): 'everything'}, {'mask_removes_too_much': 2}),
-    ({('rigid', '_dwi'): 'moved'}, {'registration_implausible': 4}),
+    # A failed rigid registration falls back to the grid's own template registration; these fail that too.
+    ({('rigid', '_FLAIR'): 'tool', ('template', '_FLAIR'): 'tool'}, {'deface_tool_failed': 2}),
+    ({('rigid', '_FLAIR'): 'everything', ('template', '_FLAIR'): 'everything'}, {'mask_removes_too_much': 2}),
+    ({('rigid', '_dwi'): 'moved', ('template', '_dwi'): 'back'}, {'mask_not_at_face': 6}),
     ({('template', '_dwi'): 'tool'}, {'deface_tool_failed': 2}),
 ])
 def test_a_scan_whose_defacing_fails_is_left_out_and_counted(root, tmp_path, capsys, standin, fail, lost):
@@ -306,20 +312,61 @@ def test_a_scan_whose_defacing_fails_is_left_out_and_counted(root, tmp_path, cap
     assert f'Left out: {total} scans (' in console and all(f'{reason} {n}' in console for reason, n in lost.items())
     assert not any((out / r['export']).exists() for r in omitted)
     assert len(source_of(tmp_path)) == 19 - sum(lost.values())
-    assert {r['outcome'] for r in report_rows(report / 'defacing.csv')} == {'defaced', *lost}
+    rows = report_rows(report / 'defacing.csv')
+    assert {r['outcome'] for r in rows} == {'defaced', *lost}
+    # Each scan left out while defacing is one row of defacing.csv and one of omitted.csv, under the same name.
+    assert {r['export'] for r in omitted} == {r['export'] for r in rows if r['outcome'] != 'defaced'}
+
+
+def test_a_failed_rigid_registration_falls_back_to_the_grids_own_template(root, tmp_path, capsys, standin):
+    """A rigid registration that moves too far, or whose flirt fails, gets a second chance: the template registered to
+    the grid's own image. defacing.csv keeps the first try; the console counts the scans defaced that way."""
+    tools = standin({('rigid', '_dwi'): 'moved', ('rigid', '_FLAIR'): 'tool'})
+    capsys.readouterr()
+    assert run_export(tmp_path, root, '--deface') == 0
+    console = capsys.readouterr().out
+    report = reports(tmp_path)[0]
+    assert ('Defaced: 19 scans (T1w 5, dwi 3, epi 3, FLAIR 2, T2starw 2, QSM 1, angio 1, minIP 1, swi 1; 6 by their '
+            'own template registration after a rigid one failed)') in console
+    assert 'Left out: 1 scan (projection_not_defaceable 1)' in console
+    rows = {r['export']: r for r in report_rows(report / 'defacing.csv')}
+    dwi = rows['sub-7701/ses-01/dwi/sub-7701_ses-01_dwi.nii.gz']
+    assert (dwi['method'], dwi['outcome'], dwi['displacement_mm']) == ('template_per_scan', 'defaced', '30')
+    assert dwi['first_try'] == 'rigid: registration_implausible (30.0 mm)'
+    epi = rows['sub-7701/ses-01/fmap/sub-7701_ses-01_acq-dwi_dir-j_epi.nii.gz']
+    assert (epi['method'], epi['first_try'], epi['image']) == (
+        'template_per_scan', 'rigid: registration_implausible (30.0 mm)',
+        'sub-7701/ses-01/dwi/sub-7701_ses-01_dwi.nii.gz')
+    flair = rows['sub-7702/ses-01/anat/sub-7702_ses-01_FLAIR.nii.gz']
+    assert (flair['method'], flair['first_try'], flair['displacement_mm']) == (
+        'template_per_scan', 'rigid: deface_tool_failed', '')
+    assert sum(bool(r['first_try']) for r in rows.values()) == 6
+    assert all(r['outcome'] == 'defaced' for r in rows.values())
+    # The fallback registered the template to each failed grid's own image: the two FLAIRs and the two DWI b0s (and
+    # the DWI-only visit's b0, which has no reference).
+    fallbacks = [name for method, name in tools.calls if method == 'template' and ('FLAIR' in name or 'dwi' in name)]
+    assert sorted(fallbacks) == ['sub-7701_ses-01_dwi_volume0.nii.gz', 'sub-7701_ses-20150310_FLAIR.nii.gz',
+                                 'sub-7702_ses-01_dwi_volume0.nii.gz', 'sub-7702_ses-02_dwi_volume0.nii.gz',
+                                 'sub-7702_ses-20160415_FLAIR.nii.gz']
+    # defacing.csv names each scan as files.csv does.
+    files = {r['export'] for r in report_rows(report / 'files.csv') if r['kind'] == 'data'}
+    assert set(rows) == files
 
 
 def test_a_failed_t1_hands_the_reference_to_the_flair(root, tmp_path, standin):
     """The T1 group's template registration removes nothing: in a full visit the FLAIR becomes the reference and the
-    T1 group is registered rigidly from it; the susceptibility visit, whose only structural scan is the T1, loses
-    every scan and keeps its session row."""
+    T1 group is registered rigidly from it, with its first try recorded; the susceptibility visit, whose only
+    structural scan is the T1, loses every scan and keeps its session row."""
     standin({('template', '_T1w'): 'nothing'})
     assert run_export(tmp_path, root, '--deface') == 0
     rows = {r['export'].split('/')[-1]: r for r in report_rows(reports(tmp_path)[0] / 'defacing.csv')}
     assert rows['sub-7701_ses-01_FLAIR.nii.gz']['method'] == 'template'
+    assert rows['sub-7701_ses-01_FLAIR.nii.gz']['first_try'] == ''
     assert rows['sub-7701_ses-01_T1w.nii.gz']['method'] == 'rigid'
     assert rows['sub-7701_ses-01_T1w.nii.gz']['outcome'] == 'defaced'
+    assert rows['sub-7701_ses-01_T1w.nii.gz']['first_try'] == 'template: mask_removes_nothing'
     assert rows['sub-7701_ses-02_T1w.nii.gz']['outcome'] == 'mask_removes_nothing'
+    assert rows['sub-7701_ses-02_T1w.nii.gz']['first_try'] == ''  # its only try: no reference in that visit
     out = tmp_path / 'out'
     assert [s['session_id'] for s in table(out / 'sub-7701/sub-7701_sessions.tsv')] == ['ses-01', 'ses-02']
     assert not (out / 'sub-7701/ses-02').exists()
@@ -382,11 +429,27 @@ def test_defacing_refuses_without_its_tools(root, tmp_path, capsys, monkeypatch)
     monkeypatch.setattr(deface.shutil, 'which', lambda name: None)
     monkeypatch.delenv('FSLDIR', raising=False)
     monkeypatch.setattr(fsl, 'pydeface_data', lambda: None)
-    assert deface.missing() == ('defacing needs pydeface (or its template or face mask), flirt on PATH, FSLDIR: '
-                                'install mri-dicom-pipeline[deface] and load FSL (for example module load fsl)')
-    monkeypatch.setattr(deface.shutil, 'which', lambda name: '/opt/fsl/bin/flirt')
-    monkeypatch.setenv('FSLDIR', '/opt/fsl')
+    load = "load FSL (the module's name depends on the cluster: module avail lists it)"
+    assert deface.missing() == ('defacing needs pydeface (or its template or face mask), flirt on PATH and FSLDIR: '
+                                f'install mri-dicom-pipeline[deface] and {load}')
+    monkeypatch.setattr(deface, '_importable', lambda name: False)
+    assert deface.missing() == ('defacing needs numpy and nibabel, pydeface (or its template or face mask), flirt '
+                                f'on PATH and FSLDIR: install mri-dicom-pipeline[deface] and {load}')
     monkeypatch.setattr(fsl, 'pydeface_data', lambda: (Path('t.nii.gz'), Path('m.nii.gz')))
+    monkeypatch.setenv('FSLDIR', '/opt/fsl')
+    assert deface.missing() == ('defacing needs numpy and nibabel and flirt on PATH: install '
+                                f'mri-dicom-pipeline[deface] and {load}')
+    monkeypatch.undo()
+    monkeypatch.setattr(deface.sys, 'platform', 'linux')
+    monkeypatch.setattr(deface.shutil, 'which', lambda name: '/opt/fsl/bin/flirt')
+    monkeypatch.setattr(fsl, 'pydeface_data', lambda: None)
+    monkeypatch.setenv('FSLDIR', '/opt/fsl')
+    assert deface.missing() == ('defacing needs pydeface (or its template or face mask): install '
+                                'mri-dicom-pipeline[deface]')
+    monkeypatch.setattr(fsl, 'pydeface_data', lambda: (Path('t.nii.gz'), Path('m.nii.gz')))
+    monkeypatch.delenv('FSLDIR')
+    assert deface.missing() == f'defacing needs FSLDIR: {load}'
+    monkeypatch.setenv('FSLDIR', '/opt/fsl')
     assert deface.missing() is None
 
 
@@ -482,8 +545,10 @@ def test_the_flirt_command_lines():
     assert fsl.template_command('flirt', 'T', 'I', 'M') == ['flirt', '-in', 'T', '-ref', 'I', '-omat', 'M', '-cost',
                                                             'mutualinfo']
     assert fsl.rigid_command('flirt', 'R', 'I', 'M') == [
-        'flirt', '-in', 'R', '-ref', 'I', '-omat', 'M', '-dof', '6', '-cost', 'mutualinfo', '-usesqform',
-        '-searchrx', '-20', '20', '-searchry', '-20', '20', '-searchrz', '-20', '20']
+        'flirt', '-in', 'R', '-ref', 'I', '-omat', 'M', '-dof', '6', '-usesqform', '-nosearch', '-cost', 'corratio']
+    assert fsl.rigid_command('flirt', 'R', 'I', 'M', 'mutualinfo', search=True) == [
+        'flirt', '-in', 'R', '-ref', 'I', '-omat', 'M', '-dof', '6', '-usesqform', '-searchrx', '-20', '20',
+        '-searchry', '-20', '20', '-searchrz', '-20', '20', '-cost', 'mutualinfo']
     assert fsl.resample_command('flirt', 'F', 'I', 'M', 'O') == [
         'flirt', '-in', 'F', '-ref', 'I', '-applyxfm', '-init', 'M', '-interp', 'nearestneighbour', '-out', 'O']
 
@@ -514,6 +579,114 @@ def test_a_flirt_matrix_that_keeps_the_headers_is_the_identity_in_world_space(tm
     assert deface.displacement(shifted, corners) == pytest.approx(30.0)
 
 
+# ---- registration on copies of about 1 mm ----------------------------------------------------------------------------
+
+def fine_image(path, data, zooms, origin, slope=None):
+    """A NIfTI file with a diagonal affine, x stored right to left (as scanners write it), sform and qform code 1."""
+    affine = np.diag([-zooms[0], zooms[1], zooms[2], 1.0])
+    affine[:3, 3] = origin
+    img = nib.Nifti1Image(data, affine)
+    img.set_sform(affine, code=1)
+    img.set_qform(affine, code=1)
+    if slope is not None:
+        img.header.set_slope_inter(*slope)
+    nib.save(img, str(path))
+    return Path(path)
+
+
+def test_block_factors_bring_a_fine_axis_to_about_1_mm():
+    assert fsl.block_factors((0.23, 0.31, 0.45)) == (4, 3, 2)
+    assert fsl.block_factors((0.5, 0.74, 0.75)) == (2, 1, 1)
+    assert fsl.block_factors((0.94, 1.0, 4.0)) == (1, 1, 1)
+
+
+def test_a_block_averaged_copy_holds_block_means_at_block_centres(tmp_path):
+    """0.23 x 0.45 x 1.2 mm voxels become blocks of 4 x 2 x 1: each copy voxel is its block's mean, with the scaling
+    applied, and sits at its block's centre in world millimetres; the voxels left over at an axis's end are dropped."""
+    rng = np.random.default_rng(7)
+    data = rng.integers(0, 1000, size=(13, 10, 7)).astype(np.int16)
+    native = fine_image(tmp_path / 'fine.nii.gz', data, (0.23, 0.45, 1.2), (30.0, -20.0, 5.0), slope=(2.0, 3.0))
+    copy = fsl.block_average(native, tmp_path / 'fine_coarse.nii.gz')
+    assert copy == tmp_path / 'fine_coarse.nii.gz'
+    small, big = nib.load(str(copy)), nib.load(str(native))
+    assert small.shape == (3, 5, 7) and small.get_data_dtype() == np.float32
+    assert np.allclose(small.header.get_zooms(), (0.92, 0.9, 1.2))
+    assert (int(small.header['sform_code']), int(small.header['qform_code'])) == (1, 1)
+    assert np.allclose(small.get_qform(), small.affine) and np.allclose(small.get_sform(), small.affine)
+    values, scaled = small.get_fdata(), big.get_fdata()
+    for i, j, k in np.ndindex(small.shape):
+        block = [(a, b, k) for a in range(4 * i, 4 * i + 4) for b in range(2 * j, 2 * j + 2)]
+        assert values[i, j, k] == pytest.approx(np.mean([scaled[v] for v in block]), rel=1e-6)
+        centre = np.mean([big.affine @ [*v, 1] for v in block], axis=0)
+        assert np.allclose(small.affine @ [i, j, k, 1], centre)
+
+
+def test_an_image_no_finer_than_075_mm_is_not_copied_and_its_matrices_stay(tmp_path):
+    native = fine_image(tmp_path / 'a.nii.gz', np.ones((6, 6, 6), dtype=np.int16), (0.9, 0.9, 4.0), (1.0, 2.0, 3.0))
+    other = fine_image(tmp_path / 'b.nii.gz', np.ones((5, 5, 5), dtype=np.int16), (1.0, 1.0, 1.0), (0.0, 0.0, 0.0))
+    assert fsl.block_average(native, tmp_path / 'a_coarse.nii.gz') == native
+    assert not (tmp_path / 'a_coarse.nii.gz').exists()
+    matrix = np.array([[1.0, 0.02, 0, 3.5], [-0.02, 1.0, 0, -1.25], [0, 0, 1.0, 7.0], [0, 0, 0, 1]])
+    assert fsl.native_matrix(matrix, native, other, native, other) is matrix
+
+
+def test_a_world_transform_and_back_is_the_same_flirt_matrix(tmp_path):
+    moving = fine_image(tmp_path / 'm.nii.gz', np.zeros((8, 9, 10), dtype=np.int16), (0.5, 0.5, 1.2), (4, -5, 6))
+    fixed = fine_image(tmp_path / 'f.nii.gz', np.zeros((6, 5, 4), dtype=np.int16), (2.0, 2.5, 3.0), (7, -3, 1))
+    angle = np.radians(4.0)
+    matrix = np.array([[np.cos(angle), -np.sin(angle), 0, 3.5], [np.sin(angle), np.cos(angle), 0, -1.25],
+                       [0, 0, 1, 7.0], [0, 0, 0, 1]])
+    assert np.allclose(fsl.flirt_matrix(fsl.world_transform(matrix, moving, fixed), moving, fixed), matrix)
+
+
+def test_a_matrix_found_on_copies_is_the_native_one_for_a_pure_translation(tmp_path):
+    """For images stored right to left with diagonal affines, FSL's scaled millimetres are -(x - origin), y - origin
+    and z - origin, so a world translation t is the flirt matrix that moves by S (origin_moving + t - origin_fixed),
+    S = diag(-1, 1, 1), whatever the voxel sizes. Found on the copies (their own origins), it must come back to the
+    native images' matrix."""
+    t = np.array([3.0, -2.0, 5.0])
+
+    def expected(moving, fixed):
+        out = np.eye(4)
+        out[:3, 3] = np.array([-1.0, 1.0, 1.0]) * (nib.load(str(moving)).affine[:3, 3] + t
+                                                    - nib.load(str(fixed)).affine[:3, 3])
+        return out
+    moving = fine_image(tmp_path / 'm.nii.gz', np.ones((24, 20, 9), dtype=np.int16), (0.23, 0.45, 3.0),
+                        (30.0, -20.0, 5.0))
+    fixed = fine_image(tmp_path / 'f.nii.gz', np.ones((20, 20, 9), dtype=np.int16), (0.5, 0.31, 1.0), (1.0, 2.0, -4.0))
+    moving_copy = fsl.block_average(moving, tmp_path / 'm_coarse.nii.gz')
+    fixed_copy = fsl.block_average(fixed, tmp_path / 'f_coarse.nii.gz')
+    assert moving_copy != moving and fixed_copy != fixed
+    on_copies = expected(moving_copy, fixed_copy)  # what flirt gives for t on the copies
+    assert not np.allclose(on_copies, expected(moving, fixed))  # the copies' origins moved to their blocks' centres
+    assert np.allclose(fsl.native_matrix(on_copies, moving_copy, fixed_copy, moving, fixed), expected(moving, fixed))
+    world = np.eye(4)
+    world[:3, 3] = t
+    assert np.allclose(fsl.world_transform(on_copies, moving_copy, fixed_copy), world)
+
+
+def test_measure_finds_the_centres_and_the_head_box_as_argwhere_does(tmp_path):
+    rng = np.random.default_rng(3)
+    data = (rng.random((9, 11, 7)) * 100).astype(np.float32)
+    data[:2], data[:, -1] = 0, 0
+    image = fine_image(tmp_path / 'i.nii.gz', data, (1.0, 1.2, 2.0), (5.0, -6.0, 7.0))
+    keep = np.ones(data.shape, dtype=np.uint8)
+    keep[4:, 6:, :3] = 0
+    nib.save(nib.Nifti1Image(keep, nib.load(str(image)).affine), str(tmp_path / 'k.nii.gz'))
+    facts = deface.measure(image, tmp_path / 'k.nii.gz')
+    affine = nib.load(str(image)).affine
+    head = data >= 0.1 * np.percentile(data, 99)
+    removed = head & (keep == 0)
+    centre = lambda mask: affine[:3, :3] @ np.argwhere(mask).mean(axis=0) + affine[:3, 3]  # noqa: E731
+    low, high = np.argwhere(head).min(axis=0), np.argwhere(head).max(axis=0)
+    corners = affine @ np.array([[x, y, z, 1.0] for x in (low[0], high[0]) for y in (low[1], high[1])
+                                 for z in (low[2], high[2])]).T
+    assert facts['head'] == int(head.sum()) and facts['removed'] == pytest.approx(removed.sum() / head.sum())
+    assert facts['front_mm'] == pytest.approx(float((centre(removed) - centre(head))[1]))
+    assert np.allclose(facts['corners'], corners)
+    assert np.array_equal(facts['keep'], keep > 0)
+
+
 FAKE_FLIRT = """#!{python}
 import os, sys, time
 import nibabel as nib, numpy as np
@@ -521,13 +694,31 @@ args = sys.argv[1:]
 if args == ['-version']:
     print('FLIRT version 6.0')
     sys.exit(0)
+if os.environ.get('FAKE_FLIRT_LOG'):
+    open(os.environ['FAKE_FLIRT_LOG'], 'a').write(' '.join(args) + '\\n')
 time.sleep(float(os.environ.get('FAKE_FLIRT_SLEEP', '0')))
 if os.environ.get('FAKE_FLIRT_EXIT'):
     sys.exit(int(os.environ['FAKE_FLIRT_EXIT']))
 assert os.environ['FSLOUTPUTTYPE'] == 'NIFTI_GZ'
 value = lambda name: args[args.index(name) + 1]
+
+
+def scaled(img):  # FSL's scaled millimetres: voxel sizes, x flipped for an image stored neurologically
+    zooms = [abs(float(z)) for z in img.header.get_zooms()[:3]]
+    out = np.diag(zooms + [1.0])
+    if np.linalg.det(img.affine[:3, :3]) > 0:
+        flip = np.eye(4)
+        flip[0, 0], flip[0, 3] = -1.0, (img.shape[0] - 1) * zooms[0]
+        out = flip @ out
+    return out
+
+
 if '-omat' in args:
-    open(value('-omat'), 'w').write('1 0 0 0\\n0 1 0 0\\n0 0 1 0\\n0 0 0 1\\n')
+    matrix = np.eye(4)
+    if '-usesqform' in args:  # a registration that keeps what the headers say
+        moving, fixed = nib.load(value('-in')), nib.load(value('-ref'))
+        matrix = scaled(fixed) @ np.linalg.inv(fixed.affine) @ moving.affine @ np.linalg.inv(scaled(moving))
+    open(value('-omat'), 'w').write(''.join(' '.join(repr(float(x)) for x in row) + '\\n' for row in matrix))
 if '-applyxfm' in args:
     ref = nib.load(value('-ref'))
     keep = np.ones(ref.shape[:3], dtype=np.uint8)
@@ -536,8 +727,12 @@ if '-applyxfm' in args:
 """
 
 
-@pytest.mark.skipif(os.name == 'nt', reason='a fake flirt on PATH needs POSIX (FSL has no Windows build)')
-def test_fsl_tools_run_flirt_with_a_stop_a_time_limit_and_its_failures(tmp_path, monkeypatch):
+@pytest.fixture
+def fake_flirt(tmp_path, monkeypatch):
+    """FAKE_FLIRT on PATH, FSLDIR with a version file, and pydeface's two files (small NIfTI images): what export's
+    defacing needs, without FSL. POSIX only. Returns the log file the fake flirt writes each call's arguments to."""
+    if os.name == 'nt':
+        pytest.skip('a fake flirt on PATH needs POSIX (FSL has no Windows build)')
     bin_ = tmp_path / 'bin'
     bin_.mkdir()
     (bin_ / 'flirt').write_text(FAKE_FLIRT.format(python=sys.executable))
@@ -549,8 +744,14 @@ def test_fsl_tools_run_flirt_with_a_stop_a_time_limit_and_its_failures(tmp_path,
     data = tmp_path / 'pydeface'
     data.mkdir()
     for name in (fsl.TEMPLATE, fsl.FACEMASK):
-        (data / name).write_bytes(name.encode())
+        fine_image(data / name, np.ones((10, 12, 10), dtype=np.uint8), (2.0, 2.0, 2.0), (90.0, -126.0, -72.0))
     monkeypatch.setattr(fsl, 'pydeface_data', lambda: (data / fsl.TEMPLATE, data / fsl.FACEMASK))
+    log = tmp_path / 'flirt_calls.log'
+    monkeypatch.setenv('FAKE_FLIRT_LOG', str(log))
+    return log
+
+
+def test_fsl_tools_run_flirt_with_a_stop_a_time_limit_and_its_failures(tmp_path, monkeypatch, fake_flirt):
     image = tmp_path / 'image.nii.gz'
     nib.save(nib.Nifti1Image(np.ones((6, 6, 6), dtype=np.int16), np.diag([20.0, 20.0, 20.0, 1.0])), str(image))
     stop = export._Stop(threading.Event())
@@ -559,8 +760,32 @@ def test_fsl_tools_run_flirt_with_a_stop_a_time_limit_and_its_failures(tmp_path,
     work.mkdir()
     registered = tools.template_mask(image, work)
     assert not np.asanyarray(nib.load(str(registered['mask'])).dataobj)[:, -2:, :2].any()
+    assert registered['copy'] == image  # 20 mm voxels: no copy
     mask, world = tools.rigid_mask(image, registered, image, work)
     assert Path(mask).is_file() and np.allclose(world, np.eye(4))
+    calls = [line.split() for line in fake_flirt.read_text().splitlines()]
+    assert [c[c.index('-ref') + 1] for c in calls] == [str(image)] * 4
+    assert '-nosearch' in calls[2] and calls[2][calls[2].index('-cost') + 1] == 'corratio'
+    # A 0.5 mm image: flirt registers its copy (blocks of 2), and the mask is resampled into the native grid through
+    # the matrix carried back: the copy's identity is a shift of half a native voxel, 0.25 mm on each axis (x stored
+    # right to left, so FSL's x runs the other way).
+    fine = fine_image(tmp_path / 'fine.nii.gz', np.ones((12, 12, 12), dtype=np.int16), (0.5, 0.5, 0.5), (3, -3, 0))
+    fine_work = tmp_path / 'fine_work'
+    fine_work.mkdir()
+    fake_flirt.write_text('')
+    registered = tools.template_mask(fine, fine_work)
+    assert registered['copy'] == fine_work / 'fine_coarse.nii.gz'
+    assert nib.load(str(registered['copy'])).shape == (6, 6, 6)
+    shift = np.eye(4)
+    shift[:3, 3] = 0.25
+    assert np.allclose(fsl.read_matrix(registered['matrix']), shift, atol=1e-6)
+    mask, world = tools.rigid_mask(fine, registered, fine, fine_work)
+    assert nib.load(str(mask)).shape == (12, 12, 12) and np.allclose(world, np.eye(4), atol=1e-6)
+    calls = [line.split() for line in fake_flirt.read_text().splitlines()]
+    assert [Path(c[c.index('-ref') + 1]).name for c in calls] == [
+        'fine_coarse.nii.gz', 'fine.nii.gz', 'fine_coarse.nii.gz', 'fine.nii.gz']
+    assert calls[2][calls[2].index('-in') + 1] == str(registered['copy'])
+    assert np.allclose(fsl.read_matrix(fine_work / 'rigid_mask.mat'), shift, atol=1e-6)
     versions = tools.versions()
     assert (versions['fsl'], versions['flirt']) == ('6.0.7.18', 'FLIRT version 6.0')
     monkeypatch.setenv('FAKE_FLIRT_EXIT', '1')
@@ -575,6 +800,118 @@ def test_fsl_tools_run_flirt_with_a_stop_a_time_limit_and_its_failures(tmp_path,
     stop.event.set()
     with pytest.raises(deface.Stopped):
         tools.template_mask(image, work)
+
+
+# ---- the pilot tools (tools/realdata) --------------------------------------------------------------------------------
+
+def realdata_tool(name):
+    path = Path(__file__).resolve().parents[1] / 'tools' / 'realdata' / f'{name}.py'
+    spec = importlib.util.spec_from_file_location(f'realdata_{name}', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def write_rows(path, rows):
+    with Path(path).open('w', newline='', encoding='utf-8') as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def test_the_pilot_summary_counts_each_scan_once_and_describes_the_grids(tmp_path, capsys):
+    """A report as 2c writes it: defacing.csv and omitted.csv name scans alike, so a scan left out while defacing is
+    counted once; with --export and --bids-root the grids' sizes come from the headers."""
+    report, out, root = tmp_path / 'report', tmp_path / 'out', tmp_path / 'BIDS'
+    report.mkdir()
+    visit, source_visit = 'sub-001/ses-01/', 'sub-7701/ses-20150310/'
+    names = {'T1w': 'anat/sub-001_ses-01_T1w.nii.gz', 'ce': 'anat/sub-001_ses-01_ce-gadolinium_T1w.nii.gz',
+             'FLAIR': 'anat/sub-001_ses-01_FLAIR.nii.gz', 'dwi': 'dwi/sub-001_ses-01_dwi.nii.gz',
+             'epi': 'fmap/sub-001_ses-01_acq-dwi_dir-j_epi.nii.gz', 'T2w': 'anat/sub-001_ses-01_T2w.nii.gz'}
+
+    def row(key, group, method, image, seconds, outcome='defaced', moved='', first=''):
+        return {'export': visit + names[key], 'suffix': names[key][:-7].rsplit('_', 1)[1], 'group': group,
+                'method': method, 'image': visit + names[image], 'head_voxels': 1000, 'removed_percent': 8.5,
+                'displacement_mm': moved, 'no_face_in_view': 'false', 'seconds': seconds, 'outcome': outcome,
+                'first_try': first}
+    implausible = 'rigid: registration_implausible (41.3 mm)'
+    write_rows(report / 'defacing.csv', [
+        row('T1w', 0, 'template', 'T1w', 300), row('ce', 0, 'reference', 'T1w', 2),
+        row('FLAIR', 1, 'rigid', 'FLAIR', 120, moved=3.2),
+        row('dwi', 2, 'template_per_scan', 'dwi', 500, moved=41.3, first=implausible),
+        row('epi', 2, 'template_per_scan', 'dwi', 3, moved=41.3, first=implausible),
+        row('T2w', 3, 'template_per_scan', 'T2w', 1800, outcome='mask_not_at_face', first='rigid: deface_tool_failed')])
+    write_rows(report / 'omitted.csv', [
+        {'source': source_visit + 'anat/sub-7701_ses-20150310_rec-mip_angio.nii.gz',
+         'export': visit + 'anat/sub-001_ses-01_rec-mip_angio.nii.gz', 'reason': 'projection_not_defaceable'},
+        {'source': source_visit + 'anat/sub-7701_ses-20150310_T2w.nii.gz', 'export': visit + names['T2w'],
+         'reason': 'mask_not_at_face'}])
+    (report / 'options.json').write_text(json.dumps({
+        'outcome': 'ok', 'options': {'mode': 'dua', 'defacing': True, 'workers': 8}, 'seconds': 2900.5,
+        'counts': {'subjects': 1, 'sessions': 1, 'files': 15, 'defaced': 5, 'omitted': 2},
+        'seconds_by_phase': {'plan': 1.5, 'copy': 2800.0, 'tables': 0.5, 'leak_check': 98.5}}))
+    for key, shape, zooms in (('T1w', (12, 16, 20), (1.0, 0.5, 0.5)), ('FLAIR', (16, 16, 5), (0.45, 0.45, 4.0)),
+                              ('dwi', (8, 8, 5, 3), (2.0, 2.0, 4.0))):
+        (out / visit / names[key]).parent.mkdir(parents=True, exist_ok=True)
+        fine_image(out / visit / names[key], np.zeros(shape, dtype=np.int16), zooms, (0, 0, 0))
+    (root / source_visit / 'anat').mkdir(parents=True)
+    fine_image(root / source_visit / 'anat/sub-7701_ses-20150310_T2w.nii.gz', np.zeros((20, 20, 6), dtype=np.int16),
+               (0.57, 0.57, 5.0), (0, 0, 0))
+    summary = realdata_tool('export_pilot_summary')
+    assert summary.main([str(report), '--export', str(out), '--bids-root', str(root)]) == 0
+    printed = capsys.readouterr().out
+    lines = [' '.join(line.split()) for line in printed.splitlines()]
+    assert 'Counts: subjects 1, sessions 1, files 15, defaced 5, omitted 2' in lines
+    # Each scan once: the T2w is left out by its fallback's reason, and the TOF projection before defacing.
+    assert 'T2w 0 0 1' in lines and 'angio 0 1 0' in lines
+    assert 'rigid: deface_tool_failed 0 1' in lines and 'rigid: registration_implausible 2 0' in lines
+    assert 'T1w, template 1 1 0 300 300 0.00 1' in lines
+    assert 'FLAIR, rigid 1 1 0 120 120 0.00 4' in lines
+    assert 'dwi, rigid, then template 1 1 0 500 500 0.00 4' in lines
+    assert 'T2w, rigid, then template 1 0 1 1800 1800 0.00 5' in lines
+    assert 'over 3 mm 0 1 0 0 1' in lines and 'up to 1.5 mm 0 0 0 0 0' in lines
+    slowest = lines[lines.index('The 4 slowest grids') + 1:]
+    assert slowest[0] == 'T2w, rigid, then template: 20 x 20 x 6, 0.57 x 0.57 x 5 mm: 1800 s, mask_not_at_face'
+    assert slowest[3] == 'FLAIR, rigid: 16 x 16 x 5, 0.45 x 0.45 x 4 mm: 120 s, defaced, moved 3.2 mm'
+    assert '7701' not in printed and 'sub-' not in printed and '2015' not in printed
+    # A report from Step 2b named the scans of defacing.csv without the visit's folder: read alike.
+    rows = report_rows(report / 'defacing.csv')
+    write_rows(report / 'defacing.csv', [dict(r, export=r['export'][len(visit):], image=r['image'][len(visit):])
+                                         for r in rows])
+    assert summary.main([str(report), '--export', str(out), '--bids-root', str(root)]) == 0
+    assert capsys.readouterr().out == printed
+
+
+def test_compare_registration_runs_every_variant_and_removes_its_work_folder(root, tmp_path, capsys, monkeypatch,
+                                                                             fake_flirt):
+    compare = realdata_tool('compare_registration')
+    work = tmp_path / 'compare_work'
+    assert compare.main(['--bids-root', str(root), '--work', str(root / 'work')]) == 2
+    assert compare.main(['--bids-root', str(root), '--work', str(tmp_path)]) == 2  # not empty
+    assert 'inside the BIDS root' in capsys.readouterr().err and not (root / 'work').exists()
+    assert compare.main(['--bids-root', str(root), '--work', str(work), '--workers', '2']) == 0
+    printed = capsys.readouterr().out
+    lines = [' '.join(line.split()) for line in printed.splitlines()]
+    assert lines[0] == ('Visits: 3 compared, 1 without a reference (skipped); 4 grids compared, 0 not measured (no '
+                        'signal or unreadable)')
+    # The fake flirt keeps the headers and draws one mask: every variant moves nothing and matches (d).
+    for name in 'abc':
+        table = lines[lines.index(next(line for line in lines if line.startswith(f'({name}) '))) + 1:][:4]
+        assert sum(int(line.split()[-6]) for line in table[1:]) == 4  # the 0-2 column
+    assert '(a) 4 0 0 0' in lines and '(c) 4 0 0 0' in lines
+    assert '(a) and (b) disagree by more than 5 mm: 0 of 4 grids where both registered' in lines
+    assert not work.exists()
+    assert_no_identifiers(printed)
+    assert 'sub-' not in printed and str(tmp_path) not in printed
+
+    class Stopping(compare.Stop):  # a SIGTERM before the first visit is compared
+        def __init__(self):
+            super().__init__()
+            self(signal.SIGTERM, None)
+    monkeypatch.setattr(compare, 'Stop', Stopping)
+    assert compare.main(['--bids-root', str(root), '--work', str(work)]) == 143
+    assert capsys.readouterr().out.startswith('Stopped after 0 of 4 visits; the counts below cover those.')
+    assert not work.exists()
 
 
 # ---- the BIDS validator (CI job bids) ------------------------------------------------------------------------------

@@ -8,10 +8,17 @@ compute node:
   defaults (12 degrees of freedom), as pydeface does; then pydeface's face mask is resampled into the image's grid
   through that matrix, by nearest neighbour, so it stays 0 or 1.
 - rigid (rigid_mask): flirt registers the visit's reference image to another 3D image with 6 degrees of freedom,
-  starting from the headers (-usesqform; scans of one visit share the scanner's space) and searching only +-20
-  degrees, which absorbs head motion. The face mask is then resampled straight from the template into the image's
-  grid through both matrices at once (template to reference, reference to image), so it never ends at the
-  reference's field of view.
+  starting from the headers with no search (-usesqform -nosearch: scans of one exam share the scanner's space, so
+  their headers agree to within the few mm a patient moves) and the correlation ratio, flirt's default cost, which is
+  smoother than mutual information on a few thick slices. The face mask is then resampled straight from the template
+  into the image's grid through both matrices at once (template to reference, reference to image), so it never ends
+  at the reference's field of view.
+
+flirt never sees an image finer than about 1 mm (block_average): each axis whose voxel side is under FINE_MM is
+averaged in blocks of round(1 mm / side) voxels, in a copy written to the work folder. Some scanners interpolate a
+matrix to 0.23 mm in plane (hundreds of millions of voxels), flirt's time grows with it, and a face mask needs nothing
+finer. A matrix found on copies is carried to the native images through world millimetres (native_matrix), and the face
+mask is still resampled straight into the native grid in one step. The template is never copied.
 
 Each call runs through convert.run_converter: its own process group, the run's stop, and FLIRT_TIMEOUT. Its output goes
 to the private export.log. A non-zero exit, a timeout or a matrix that can't be read is Failed("deface_tool_failed").
@@ -37,7 +44,10 @@ from .deface import Failed, Stopped
 LOGGER = logging.getLogger("mri_dicom_pipeline.export")
 FLIRT_TIMEOUT = 30 * 60
 TEMPLATE, FACEMASK = "mean_reg2mean.nii.gz", "facemask.nii.gz"
+# 2b's rigid search, kept for tools/realdata/compare_registration.py: +-20 degrees about each axis.
 SEARCH = ("-searchrx", "-20", "20", "-searchry", "-20", "20", "-searchrz", "-20", "20")
+FINE_MM = 0.75  # a voxel side under this is block-averaged before flirt sees the image
+COARSE_MM = 1.0  # ... in blocks of round(COARSE_MM / side) voxels
 VERSION_TEXT = re.compile(r"[^0-9A-Za-z._ -]")
 
 
@@ -59,9 +69,11 @@ def template_command(flirt, template, image, matrix):
     return [flirt, "-in", str(template), "-ref", str(image), "-omat", str(matrix), "-cost", "mutualinfo"]
 
 
-def rigid_command(flirt, reference, image, matrix):
-    return [flirt, "-in", str(reference), "-ref", str(image), "-omat", str(matrix), "-dof", "6", "-cost",
-            "mutualinfo", "-usesqform", *SEARCH]
+def rigid_command(flirt, reference, image, matrix, cost="corratio", search=False):
+    """export's rigid registration: from the headers, no search, the correlation ratio. cost and search (2b's +-20
+    degrees) are for compare_registration.py only."""
+    return [flirt, "-in", str(reference), "-ref", str(image), "-omat", str(matrix), "-dof", "6", "-usesqform",
+            *(SEARCH if search else ("-nosearch",)), "-cost", cost]
 
 
 def resample_command(flirt, facemask, image, matrix, out):
@@ -110,6 +122,73 @@ def world_transform(matrix, moving, fixed):
     return a_fixed @ np.linalg.inv(s_fixed) @ matrix @ s_moving @ np.linalg.inv(a_moving)
 
 
+def flirt_matrix(world, moving, fixed):
+    """world_transform's inverse: a transform between two headers' world millimetres as a flirt matrix (moving's
+    scaled millimetres to fixed's)."""
+    import nibabel as nib
+    import numpy as np
+    s_moving, a_moving = scaled(nib.load(str(moving)))
+    s_fixed, a_fixed = scaled(nib.load(str(fixed)))
+    return s_fixed @ np.linalg.inv(a_fixed) @ world @ a_moving @ np.linalg.inv(s_moving)
+
+
+def native_matrix(matrix, moving_copy, fixed_copy, moving, fixed):
+    """A flirt matrix found between two copies (block_average's, or the images themselves), as the matrix between the
+    native images: through world millimetres, with the copies' headers and then the native ones. Unchanged when
+    neither image was copied."""
+    if Path(moving_copy) == Path(moving) and Path(fixed_copy) == Path(fixed):
+        return matrix
+    return flirt_matrix(world_transform(matrix, moving_copy, fixed_copy), moving, fixed)
+
+
+def block_factors(zooms):
+    """Each axis's block: round(COARSE_MM / side) for a voxel side under FINE_MM (0.23 mm by 4, 0.31 by 3, 0.45 and
+    0.5 by 2), else 1."""
+    return tuple(max(1, int(round(COARSE_MM / z))) if 0 < z < FINE_MM else 1 for z in zooms)
+
+
+def block_average(image, out):
+    """The image flirt registers: image itself when no voxel side is under FINE_MM, else a copy written to out whose
+    voxels are the means of blocks of block_factors voxels (the voxels left over at an axis's far end are dropped),
+    as float32 with the image's scaling applied. Its affine is the native one times a matrix that scales each axis by
+    its block and moves the origin by (block - 1) / 2 voxels along it, so each copy voxel sits at its block's centre;
+    the sform and qform keep the native codes, and the zooms are the native ones times the blocks. Read one block of
+    slices at a time, so memory stays near the stored image's size. numpy only."""
+    import nibabel as nib
+    import numpy as np
+    img = nib.load(str(image))
+    if len(img.shape) < 3 or int(np.prod(img.shape[3:])) != 1:
+        return Path(image)
+    zooms = [abs(float(z)) for z in img.header.get_zooms()[:3]]
+    k = block_factors(zooms)
+    counts = [n // f for n, f in zip(img.shape[:3], k)]
+    if k == (1, 1, 1) or min(counts) == 0:
+        return Path(image)
+    raw = np.asanyarray(img.dataobj.get_unscaled())
+    raw = raw.reshape(raw.shape[:3])
+    (nx, ny, nz), (kx, ky, kz) = counts, k
+    data = np.empty(counts, dtype=np.float32)
+    for j in range(nz):
+        block = np.asarray(raw[:nx * kx, :ny * ky, j * kz:(j + 1) * kz], dtype=np.float64)
+        data[:, :, j] = block.reshape(nx, kx, ny, ky, kz).mean(axis=(1, 3, 4))
+    del raw
+    slope, inter = float(img.dataobj.slope), float(img.dataobj.inter)
+    if (slope, inter) != (1.0, 0.0):
+        data *= np.float32(slope)
+        data += np.float32(inter)
+    np.nan_to_num(data, copy=False)
+    blocks = np.diag([*map(float, k), 1.0])
+    blocks[:3, 3] = [(f - 1) / 2 for f in k]
+    affine = img.affine @ blocks
+    copy = nib.Nifti1Image(data, affine)
+    copy.set_sform(affine, code=int(img.header["sform_code"]))
+    copy.set_qform(affine, code=int(img.header["qform_code"]))
+    copy.header.set_zooms([z * f for z, f in zip(zooms, k)])
+    copy.header.set_xyzt_units(*img.header.get_xyzt_units())
+    nib.save(copy, str(out))
+    return Path(out)
+
+
 class FslTools:
     """deface's tools in a real run. stop: the run's stop (is_set and wait), shared by every worker."""
 
@@ -141,24 +220,43 @@ class FslTools:
             raise Failed("deface_tool_failed")
         return Path(path)
 
+    @staticmethod
+    def coarse(image, work):
+        """The copy of image that flirt registers (block_average's, or image itself), made once per work folder."""
+        out = Path(work) / (Path(image).name[:-7] + "_coarse.nii.gz")
+        return out if out.is_file() else block_average(image, out)
+
     def template_mask(self, image, work):
-        """pydeface's face mask in image's grid: {"mask": its path, "matrix": the template-to-image matrix}."""
-        matrix, mask = Path(work) / "template.mat", Path(work) / "template_mask.nii.gz"
-        self._run(template_command(self.flirt, self.template, image, matrix), work, "template")
-        read_matrix(matrix)
+        """pydeface's face mask in image's grid: {"mask": its path, "matrix": the template-to-image matrix (native),
+        "copy": the copy registered}."""
+        small = self.coarse(image, work)
+        found, matrix = Path(work) / "template_coarse.mat", Path(work) / "template.mat"
+        mask = Path(work) / "template_mask.nii.gz"
+        self._run(template_command(self.flirt, self.template, small, found), work, "template")
+        write_matrix(matrix, native_matrix(read_matrix(found), self.template, small, self.template, image))
         self._run(resample_command(self.flirt, self.facemask, image, matrix, mask), work, "template_mask")
-        return {"mask": self._output(mask), "matrix": matrix}
+        return {"mask": self._output(mask), "matrix": matrix, "copy": small}
+
+    def rigid_world(self, reference_copy, image_copy, work, cost="corratio", search=False, name="rigid"):
+        """flirt's rigid registration of the reference's copy to the image's copy (rigid_command), as a transform in
+        world millimetres."""
+        found = Path(work) / f"{name}.mat"
+        self._run(rigid_command(self.flirt, reference_copy, image_copy, found, cost, search), work, name)
+        return world_transform(read_matrix(found), reference_copy, image_copy)
+
+    def carried_mask(self, world, reference, registered, image, work, name="rigid_mask"):
+        """pydeface's face mask resampled into image's grid in one step, through the template-to-reference matrix and
+        a reference-to-image transform in world millimetres, both carried to the native images."""
+        both, mask = Path(work) / f"{name}.mat", Path(work) / f"{name}.nii.gz"
+        write_matrix(both, flirt_matrix(world, reference, image) @ read_matrix(registered["matrix"]))
+        self._run(resample_command(self.flirt, self.facemask, image, both, mask), work, name)
+        return self._output(mask)
 
     def rigid_mask(self, reference, registered, image, work):
         """pydeface's face mask in image's grid, through the reference: (its path, the reference-to-image transform
         in world millimetres). registered: template_mask's result for the reference."""
-        rigid, both = Path(work) / "rigid.mat", Path(work) / "template_rigid.mat"
-        mask = Path(work) / "rigid_mask.nii.gz"
-        self._run(rigid_command(self.flirt, reference, image, rigid), work, "rigid")
-        to_image = read_matrix(rigid)
-        write_matrix(both, to_image @ read_matrix(registered["matrix"]))
-        self._run(resample_command(self.flirt, self.facemask, image, both, mask), work, "rigid_mask")
-        return self._output(mask), world_transform(to_image, reference, image)
+        world = self.rigid_world(registered["copy"], self.coarse(image, work), work)
+        return self.carried_mask(world, reference, registered, image, work), world
 
     def versions(self):
         """pydeface's version and its two files' SHA-256, FSL's version and flirt's: for options.json and the README.

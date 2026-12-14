@@ -22,8 +22,9 @@ fields only (source.sidecar); .bval and .bvec unchanged; and tables written new 
 README, code/ or report of the root. The console prints counts and the two folders only. The private report holds
 study codes and dates, as Reports/ does: export.log, options.json (with the defacing tools' versions and checks, and
 the seconds of each phase), files.csv (each file's source and export path), omitted.csv (each scan left out, with its
-reason), defacing.csv (each scan defacing tried: its group, method, head voxels, % removed, displacement and seconds),
-qc/ (a page per visit) and, after a failed leak check, leaks.csv.
+reason), defacing.csv (each scan defacing tried, named as files.csv names it: its group, method, head voxels, %
+removed, displacement, seconds, outcome and first failed try), qc/ (a page per visit) and, after a failed leak check,
+leaks.csv.
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ FILE_FIELDS = ["source", "export", "kind", "defaced", "sha256"]
 OMITTED_FIELDS = ["source", "export", "reason"]
 LEAK_FIELDS = ["file", "check", "count"]
 DEFACING_FIELDS = ["export", "suffix", "group", "method", "image", "head_voxels", "removed_percent",
-                   "displacement_mm", "no_face_in_view", "seconds", "outcome"]
+                   "displacement_mm", "no_face_in_view", "seconds", "outcome", "first_try"]
 
 
 class LeakFound(Exception):
@@ -179,7 +180,7 @@ def copy_visit(planned, building, stop, defacing=None):
                 result = nifti.write_clean(v["folder"] / d["path"], destination, d["hashes"][d["path"]],
                                            volume=deface.masker(keep, f["endian"], f["datatype"]))
                 deface.check_copy(v["folder"] / d["path"], destination, keep)
-                row = by_name[f["export"]]
+                row = by_name[planned["folder"] + f["export"]]
                 row["seconds"] = round(row["seconds"] + time.monotonic() - started, 2)
             else:
                 result = nifti.write_clean(v["folder"] / d["path"], destination, d["hashes"][d["path"]])
@@ -379,9 +380,11 @@ def _defacing_lines(cfg, plan, written):
     rows = [r for r in plan["defacing"]["rows"] if r["outcome"] == "defaced"]
     kinds = Counter(r["suffix"] for r in rows)
     no_face = sum(1 for r in rows if r["no_face_in_view"])
+    fallbacks = sum(1 for r in rows if r["first_try"].startswith("rigid:"))
     lines = [f"Defaced: {_n(len(rows), 'scan')}" + (" (" + ", ".join(
-        f"{k} {n}" for k, n in sorted(kinds.items(), key=lambda item: (-item[1], item[0]))) + ")" if rows else "")
-        + (f"; {no_face:,} had no face in view" if no_face else "")]
+        f"{k} {n}" for k, n in sorted(kinds.items(), key=lambda item: (-item[1], item[0])))
+        + (f"; {fallbacks:,} by their own template registration after a rigid one failed" if fallbacks else "")
+        + ")" if rows else "") + (f"; {no_face:,} had no face in view" if no_face else "")]
     if rows:
         seconds = [r["seconds"] for r in rows]
         lines.append(f"Defacing time per scan: median {median(seconds):.0f} s, longest {max(seconds):.0f} s")

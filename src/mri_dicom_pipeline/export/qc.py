@@ -6,8 +6,9 @@ A row per defaced scan, with two panels, so the owner can check that no face rem
 
 A 4D scan shows the volume its registration used (deface.volume_index). The images are reoriented to RAS (nibabel's
 as_closest_canonical), so the face is on the right, and shown from the 1st to the 99th percentile. Each row's title
-gives the export name, the method, the % of the head removed and, for a rigid registration, the displacement. The
-scans left out are listed at the foot by reason, with no image.
+gives the export name, the method, the % of the head removed, for a rigid registration the displacement, and the
+first try that failed, if any (defacing.csv's first_try). The scans left out are listed at the foot by reason, with no
+image.
 
 The page names the visit by its study code and date: it is private, like the rest of the report, and never goes into
 the export. Drawn in the worker thread with matplotlib's object API (Figure on an Agg canvas), not pyplot, which is
@@ -58,8 +59,8 @@ def _canonical(data, affine):
 
 
 def page(path, title, rows, left_out):
-    """Draw one visit's page to path (PNG). rows: [{"name", "method", "removed", "displacement", "no_face", "source",
-    "volume", "keep"}]; left_out: [(export name, reason)]."""
+    """Draw one visit's page to path (PNG). rows: [{"name", "method", "removed", "displacement", "first_try",
+    "no_face", "source", "volume", "keep"}]; left_out: [(export name, reason)]."""
     import numpy as np
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.colors import ListedColormap
@@ -83,8 +84,10 @@ def page(path, title, rows, left_out):
         aspect = zooms[2] / zooms[1] if zooms[1] else 1.0
         top = 1 - (TOP_IN + ROW_IN * k) / height
         text = f"{row['name']}  ·  {row['method']}  ·  {100 * row['removed']:.1f}% of the head removed"
-        if row["displacement"] is not None:
+        if row["displacement"] is not None and row["method"] == "rigid":
             text += f"  ·  moved {row['displacement']:.1f} mm"
+        if row.get("first_try"):
+            text += f"  ·  first try {row['first_try']}"
         if row["no_face"]:
             text += "  ·  no face in view"
         fig.text(0.015, top - 0.06 / height, text, ha="left", va="top", fontsize=8.5, color=INK, family=FONT)
