@@ -1068,9 +1068,9 @@ the defacing goes on.
 **Time:** grows with a grid's size: the registrations work on copies of
 about 1 mm, but the masking and the checks read every voxel of the scan's own
 grid. On the pilot, on one core of a cluster node, a template registration
-took about 4 to 6 minutes, a rigid one about a minute (a median of 65 s with
-mutual information), and the slowest grid about 6 minutes. `--workers N`
-defaces N visits at once. A second export repeats every registration.
+took about 5 minutes, a rigid one with its resampling and writing one to two
+minutes, and the slowest grid about 7 minutes. `--workers N` defaces N
+visits at once. A second export repeats every registration.
 
 ### Summarizing the study
 
