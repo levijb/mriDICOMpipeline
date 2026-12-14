@@ -16,8 +16,10 @@ image. Its own command handles 4D images and other grids poorly, so the export r
 4. The reference: the first structural group, in role order, whose template registration (tools.template_mask)
    passes the checks below.
 5. Every other group: the reference registered rigidly to the group's 3D image (6 degrees of freedom, starting from
-   the headers, no search), and pydeface's face mask carried through both transforms into the group's grid in one
-   resampling (tools.rigid_mask). So a group's mask never ends at the reference's field of view.
+   the headers, no search, mutual information), and pydeface's face mask carried through both transforms into the
+   group's grid in one resampling (tools.rigid_mask). So a group's mask never ends at the reference's field of view;
+   and outside the template's own field it continues from its edges (fsl.pad_face_mask, FACE_MASK_PAD_MM on every
+   side), so the back of the neck is kept.
 6. A rigid registration that fails (FALLBACK: flirt fails or times out, the move is implausible, or the mask removes
    too much) gets a second, independent chance: the template registered to the group's own 3D image, with the
    template checks (template_per_scan). A visit can join two exams of one day, with the patient repositioned. Only
@@ -46,9 +48,9 @@ The mask is resampled by nearest neighbour, so it is 0 or 1: every kept voxel is
 set to a stored 0 in the file's own data type, volume by volume (nifti.write_clean's volume hook). check_copy then reads
 the source and the copy again and proves it.
 
-Tests replace the tools (tools(stop) gives fsl.FslTools) and missing() with pytest's monkeypatch; no option, variable
-or file selects anything else. numpy and nibabel are imported inside the functions, so export without defacing needs
-neither.
+Tests replace the tools (tools(stop, work) gives fsl.FslTools) and missing() with pytest's monkeypatch; no option,
+variable or file selects anything else. numpy and nibabel are imported inside the functions, so export without
+defacing needs neither.
 """
 
 from __future__ import annotations
@@ -74,8 +76,10 @@ MAX_REMOVED = 0.35
 FACE_FRONT_MM = 20.0
 MAX_DISPLACEMENT_MM = 20.0
 B0_MOST = 50.0
+FACE_MASK_PAD_MM = 80.0  # the face mask continues from its edges this far outside the template's field of view
 CHECKS = {"head_fraction_of_p99": HEAD_FRACTION, "min_removed": MIN_REMOVED, "max_removed": MAX_REMOVED,
-          "face_front_mm": FACE_FRONT_MM, "max_displacement_mm": MAX_DISPLACEMENT_MM, "b0_most": B0_MOST}
+          "face_front_mm": FACE_FRONT_MM, "max_displacement_mm": MAX_DISPLACEMENT_MM, "b0_most": B0_MOST,
+          "face_mask_pad_mm": FACE_MASK_PAD_MM}
 # A rigid registration that fails for one of these reasons gets a second chance: the group's own template registration.
 FALLBACK = ("deface_tool_failed", "registration_implausible", "mask_removes_too_much")
 STRUCTURAL = ("T1", "T1_POST", "T2", "FLAIR")
@@ -129,10 +133,11 @@ def _importable(name):
         return False
 
 
-def tools(stop):
-    """The registration tools of a real run: FSL's flirt with pydeface's files."""
+def tools(stop, work):
+    """The registration tools of a real run: FSL's flirt with pydeface's files. work: the run's private work folder,
+    which gets the edge-padded face mask (fsl.pad_face_mask)."""
     from . import fsl
-    return fsl.FslTools(stop)
+    return fsl.FslTools(stop, work)
 
 
 # ---- the plan: what is defaced, in which groups -------------------------------------------------------------------

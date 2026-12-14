@@ -146,7 +146,7 @@ def standin(monkeypatch):
 
     def install(fail=None):
         tools = ZeroBlock(fail)
-        monkeypatch.setattr(deface, 'tools', lambda stop: tools)
+        monkeypatch.setattr(deface, 'tools', lambda stop, work: tools)
         return tools
     return install
 
@@ -253,6 +253,7 @@ def test_every_scan_is_defaced_under_the_mask_and_unchanged_elsewhere(root, tmp_
     assert not (report / '.work').exists()
     options = json.loads((report / 'options.json').read_text())
     assert options['defacing']['pydeface'] == '2.1.0' and options['defacing']['checks'] == deface.CHECKS
+    assert options['defacing']['checks']['face_mask_pad_mm'] == 80.0
     assert set(options['seconds_by_phase']) == {'plan', 'copy', 'tables', 'leak_check'}
     readme = (out / 'README').read_text()
     assert 'pydeface 2.1.0' in readme and 'except the face, set to 0' in readme and 'not defaced' not in readme
@@ -545,7 +546,8 @@ def test_the_flirt_command_lines():
     assert fsl.template_command('flirt', 'T', 'I', 'M') == ['flirt', '-in', 'T', '-ref', 'I', '-omat', 'M', '-cost',
                                                             'mutualinfo']
     assert fsl.rigid_command('flirt', 'R', 'I', 'M') == [
-        'flirt', '-in', 'R', '-ref', 'I', '-omat', 'M', '-dof', '6', '-usesqform', '-nosearch', '-cost', 'corratio']
+        'flirt', '-in', 'R', '-ref', 'I', '-omat', 'M', '-dof', '6', '-usesqform', '-nosearch', '-cost', 'mutualinfo']
+    assert fsl.rigid_command('flirt', 'R', 'I', 'M', 'corratio')[-3:] == ['-nosearch', '-cost', 'corratio']  # 2c's
     assert fsl.rigid_command('flirt', 'R', 'I', 'M', 'mutualinfo', search=True) == [
         'flirt', '-in', 'R', '-ref', 'I', '-omat', 'M', '-dof', '6', '-usesqform', '-searchrx', '-20', '20',
         '-searchry', '-20', '20', '-searchrz', '-20', '20', '-cost', 'mutualinfo']
@@ -755,7 +757,14 @@ def test_fsl_tools_run_flirt_with_a_stop_a_time_limit_and_its_failures(tmp_path,
     image = tmp_path / 'image.nii.gz'
     nib.save(nib.Nifti1Image(np.ones((6, 6, 6), dtype=np.int16), np.diag([20.0, 20.0, 20.0, 1.0])), str(image))
     stop = export._Stop(threading.Event())
-    tools = fsl.FslTools(stop)
+    run_work = tmp_path / 'run_work'
+    tools = fsl.FslTools(stop, run_work)
+    # The edge-padded face mask, written once into the run's work folder: 40 voxels of 2 mm on every side, so P moves
+    # 80 mm back along each axis.
+    assert tools.padded == run_work / fsl.PADDED and nib.load(str(tools.padded)).shape == (90, 92, 90)
+    pad = np.eye(4)
+    pad[:3, 3] = -80.0
+    assert np.allclose(tools.padded_to_mask, pad)
     work = tmp_path / 'work'
     work.mkdir()
     registered = tools.template_mask(image, work)
@@ -765,7 +774,13 @@ def test_fsl_tools_run_flirt_with_a_stop_a_time_limit_and_its_failures(tmp_path,
     assert Path(mask).is_file() and np.allclose(world, np.eye(4))
     calls = [line.split() for line in fake_flirt.read_text().splitlines()]
     assert [c[c.index('-ref') + 1] for c in calls] == [str(image)] * 4
-    assert '-nosearch' in calls[2] and calls[2][calls[2].index('-cost') + 1] == 'corratio'
+    assert '-nosearch' in calls[2] and calls[2][calls[2].index('-cost') + 1] == 'mutualinfo'
+    # Each resampling reads the padded copy, through the template's matrix times P (and the rigid one before them).
+    assert [calls[k][calls[k].index('-in') + 1] for k in (1, 3)] == [str(tools.padded)] * 2
+    assert calls[1][calls[1].index('-init') + 1] == str(work / 'template_mask.mat')
+    template = fsl.read_matrix(registered['matrix'])
+    assert np.allclose(fsl.read_matrix(work / 'template_mask.mat'), template @ pad, atol=1e-6)
+    assert np.allclose(fsl.read_matrix(work / 'rigid_mask.mat'), template @ pad, atol=1e-6)  # the rigid move: none
     # A 0.5 mm image: flirt registers its copy (blocks of 2), and the mask is resampled into the native grid through
     # the matrix carried back: the copy's identity is a shift of half a native voxel, 0.25 mm on each axis (x stored
     # right to left, so FSL's x runs the other way).
@@ -785,7 +800,7 @@ def test_fsl_tools_run_flirt_with_a_stop_a_time_limit_and_its_failures(tmp_path,
     assert [Path(c[c.index('-ref') + 1]).name for c in calls] == [
         'fine_coarse.nii.gz', 'fine.nii.gz', 'fine_coarse.nii.gz', 'fine.nii.gz']
     assert calls[2][calls[2].index('-in') + 1] == str(registered['copy'])
-    assert np.allclose(fsl.read_matrix(fine_work / 'rigid_mask.mat'), shift, atol=1e-6)
+    assert np.allclose(fsl.read_matrix(fine_work / 'rigid_mask.mat'), shift @ pad, atol=1e-6)
     versions = tools.versions()
     assert (versions['fsl'], versions['flirt']) == ('6.0.7.18', 'FLIRT version 6.0')
     monkeypatch.setenv('FAKE_FLIRT_EXIT', '1')
@@ -794,12 +809,193 @@ def test_fsl_tools_run_flirt_with_a_stop_a_time_limit_and_its_failures(tmp_path,
     monkeypatch.delenv('FAKE_FLIRT_EXIT')
     monkeypatch.setenv('FAKE_FLIRT_SLEEP', '30')
     monkeypatch.setattr(fsl, 'FLIRT_TIMEOUT', 1)
-    tools = fsl.FslTools(stop)
+    tools = fsl.FslTools(stop, run_work)
     with pytest.raises(deface.Failed, match='deface_tool_failed'):
         tools.template_mask(image, work)
     stop.event.set()
     with pytest.raises(deface.Stopped):
         tools.template_mask(image, work)
+
+
+# ---- the face mask beyond the template's field of view ---------------------------------------------------------------
+
+def fsl_mm(img):
+    """FSL's scaled millimetres of a nibabel image, written here apart from fsl.scaled: voxel sizes, and x flipped for
+    an image stored neurologically (a positive determinant)."""
+    zooms = [abs(float(z)) for z in img.header.get_zooms()[:3]]
+    out = np.diag(zooms + [1.0])
+    if np.linalg.det(img.affine[:3, :3]) > 0:
+        flip = np.eye(4)
+        flip[0, 0], flip[0, 3] = -1.0, (img.shape[0] - 1) * zooms[0]
+        out = flip @ out
+    return out
+
+
+def flirt_resample(source, ref, matrix, out):
+    """flirt -applyxfm -interp nearestneighbour in numpy: each voxel of ref's grid takes the value of source's nearest
+    voxel through matrix (source's FSL millimetres to ref's), and 0 outside source's field of view, as flirt fills."""
+    src, grid = nib.load(str(source)), nib.load(str(ref))
+    data = np.asanyarray(src.dataobj)
+    ijk = np.indices(grid.shape[:3]).reshape(3, -1)
+    to_source = np.linalg.inv(fsl_mm(src)) @ np.linalg.inv(matrix) @ fsl_mm(grid)
+    uvw = np.rint(to_source[:3, :3] @ ijk + to_source[:3, 3:]).astype(int)
+    inside = np.all((uvw >= 0) & (uvw < np.array(data.shape[:3])[:, None]), axis=0)
+    values = np.zeros(ijk.shape[1], dtype=data.dtype)
+    values[inside] = data[tuple(uvw[:, inside])]
+    nib.save(nib.Nifti1Image(values.reshape(grid.shape[:3]), grid.affine), str(out))
+    return Path(out)
+
+
+def flirt_in_process(calls):
+    """convert.run_converter for FslTools without FSL, on any platform: a registration keeps what the headers say, and
+    a resampling is flirt_resample. Each call's arguments are added to calls."""
+    def run(command, log, env, stop, timeout):
+        args = [str(a) for a in command[1:]]
+        calls.append(args)
+        value = lambda name: args[args.index(name) + 1]  # noqa: E731
+        if '-omat' in args:
+            moving, fixed = nib.load(value('-in')), nib.load(value('-ref'))
+            fsl.write_matrix(value('-omat'), fsl_mm(fixed) @ np.linalg.inv(fixed.affine) @ moving.affine
+                             @ np.linalg.inv(fsl_mm(moving)))
+        if '-applyxfm' in args:
+            flirt_resample(value('-in'), value('-ref'), fsl.read_matrix(value('-init')), value('-out'))
+        return 0, None
+    return run
+
+
+def world_grid(img):
+    """Each voxel's world x, y and z in millimetres: (3, *shape)."""
+    ijk = np.indices(img.shape[:3]).reshape(3, -1)
+    return (img.affine[:3, :3] @ ijk + img.affine[:3, 3:4]).reshape((3,) + img.shape[:3])
+
+
+def saved(path, data, affine):
+    img = nib.Nifti1Image(data, affine)
+    img.set_sform(affine, code=1)
+    img.set_qform(affine, code=1)
+    nib.save(img, str(path))
+    return Path(path)
+
+
+@pytest.mark.parametrize('flip', [False, True])
+def test_the_padded_face_mask_keeps_every_voxel_in_place_and_repeats_its_edges(tmp_path, flip):
+    """pad 10 mm on 1 x 0.98 x 2.5 mm voxels: 10, 10 and 4 voxels. Stored either way along x (FSL flips x of a
+    neurological image), P is the same translation, minus the pad in mm on each axis."""
+    rng = np.random.default_rng(5)
+    data = rng.integers(0, 2, size=(6, 7, 5)).astype(np.float32)
+    affine = np.diag([-1.0 if flip else 1.0, 0.98, 2.5, 1.0])
+    affine[:3, 3] = (12.0, -30.0, -20.0)
+    mask = saved(tmp_path / 'facemask.nii.gz', data, affine)
+    padded, P = fsl.pad_face_mask(mask, tmp_path / 'padded.nii.gz', 10.0)
+    img = nib.load(str(padded))
+    pad = np.array([10, 10, 4])
+    assert padded == tmp_path / 'padded.nii.gz' and img.shape == (26, 27, 13) and img.get_data_dtype() == np.uint8
+    assert np.allclose(img.header.get_zooms(), (1.0, 0.98, 2.5))
+    assert (int(img.header['sform_code']), int(img.header['qform_code'])) == (1, 1)
+    values = np.asanyarray(img.dataobj)
+    # Every original voxel keeps its world position and its value.
+    ijk = np.indices(data.shape).reshape(3, -1)
+    assert np.allclose(img.affine[:3, :3] @ (ijk + pad[:, None]) + img.affine[:3, 3:], affine[:3, :3] @ ijk
+                       + affine[:3, 3:])
+    assert np.array_equal(values[10:16, 10:17, 4:9], data.astype(np.uint8))
+    # Every other voxel holds the value of the nearest edge voxel, on each side of each axis (and in the corners).
+    nearest = [np.clip(np.arange(n) - p, 0, m - 1) for n, p, m in zip(values.shape, pad, data.shape)]
+    assert np.array_equal(values, data[np.ix_(*nearest)].astype(np.uint8))
+    assert (values[:10] == values[10]).all() and (values[-10:] == values[-11]).all()
+    assert (values[:, :, :4] == values[:, :, 4:5]).all() and (values[:, :, -4:] == values[:, :, -5:-4]).all()
+    # P: the closed form for a diagonal affine, and S_mask A_mask^-1 A_padded S_padded^-1 with this file's own FSL mm.
+    closed = np.eye(4)
+    closed[:3, 3] = -pad * np.array([1.0, 0.98, 2.5])
+    assert np.allclose(P, closed)
+    assert np.allclose(P, fsl_mm(nib.load(str(mask))) @ np.linalg.inv(affine) @ img.affine
+                       @ np.linalg.inv(fsl_mm(img)))
+
+
+def test_beyond_the_templates_field_the_mask_continues_from_its_edges(tmp_path, monkeypatch):
+    """A template of 2 mm (stored RAS, as pydeface's) whose face band is y > 10 mm and z < 10 mm: it touches the front,
+    the front of the bottom and both sides, not the back or the top. The target (4 mm, stored right to left) reaches
+    24 mm below the template's field and 14 mm in front of it, and its head goes on down into a neck behind the band.
+    With flirt's zero fill, everything outside the field is removed and the front check fails; from the padded copy,
+    the rows below take the edge values (the front band removed, the back kept), and the check passes."""
+    affine = np.diag([2.0, 2.0, 2.0, 1.0])
+    affine[:3, 3] = (-19.0, -29.0, -9.0)  # voxel centres x -19..19, y -29..29, z -9..39 mm
+    shape = (20, 30, 25)
+    x, y, z = world_grid(nib.Nifti1Image(np.zeros(shape, dtype=np.uint8), affine))
+    data = tmp_path / 'pydeface'
+    data.mkdir()
+    saved(data / fsl.TEMPLATE, np.full(shape, 100, dtype=np.int16), affine)
+    saved(data / fsl.FACEMASK, (~((y > 10) & (z < 10))).astype(np.uint8), affine)
+    monkeypatch.setattr(fsl, 'pydeface_data', lambda: (data / fsl.TEMPLATE, data / fsl.FACEMASK))
+    calls = []
+    monkeypatch.setattr(fsl.convert, 'run_converter', flirt_in_process(calls))
+    target_affine = np.diag([-4.0, 4.0, 4.0, 1.0])
+    target_affine[:3, 3] = (17.0, -29.0, -33.0)  # centres x 17..-19, y -29..43, z -33..39 mm
+    grid = nib.Nifti1Image(np.zeros((10, 19, 19), dtype=np.int16), target_affine)
+    X, Y, Z = world_grid(grid)
+    head = ((Z >= -9) & (Y <= 29)) | ((Z >= -9) & (Z <= 15) & (Y <= 33)) | ((Z < -9) & (Y >= -25) & (Y <= -5))
+    target = saved(tmp_path / 'target.nii.gz', np.where(head, 100, 0).astype(np.int16), target_affine)
+    tools = fsl.FslTools(export._Stop(threading.Event()), tmp_path / 'run_work')
+    work = tmp_path / 'work'
+    work.mkdir()
+    registered = tools.template_mask(target, work)
+    template = fsl.read_matrix(registered['matrix'])
+    assert np.allclose(fsl.read_matrix(work / 'template_mask.mat'), template @ tools.padded_to_mask, atol=1e-6)
+    assert calls[1][calls[1].index('-in') + 1] == str(tools.padded)
+    keep = np.asanyarray(nib.load(str(registered['mask'])).dataobj) > 0
+    below, in_front = Z < -10, Y > 30  # outside the template's field (its voxels reach 1 mm past their centres)
+    assert below.any() and in_front.any()
+    assert np.array_equal(keep[below], (Y <= 10)[below])  # the front band removed, the back of the neck kept
+    assert np.array_equal(keep[in_front], (Z >= 10)[in_front])  # the band goes on forward, the forehead kept
+    inside = ~below & ~in_front
+    assert np.array_equal(keep[inside], ~((Y > 10) & (Z < 10))[inside])
+    # What 2c did: the face mask itself through the template's matrix, zero filled outside its field.
+    zero = flirt_resample(data / fsl.FACEMASK, target, template, tmp_path / 'zero_filled.nii.gz')
+    zero_keep = np.asanyarray(nib.load(str(zero)).dataobj) > 0
+    assert not zero_keep[below].any() and not zero_keep[in_front].any()
+    assert np.array_equal(zero_keep[inside], keep[inside])
+    before, after = deface.measure(target, zero), deface.measure(target, registered['mask'])
+    assert before['front_mm'] < deface.FACE_FRONT_MM and deface.template_reason(before) == 'mask_not_at_face'
+    assert after['front_mm'] >= deface.FACE_FRONT_MM and deface.template_reason(after) is None
+    assert after['removed'] < before['removed']
+    # The rigid step carries the mask the same way into another grid (2 mm, stored RAS, with no move).
+    other_affine = np.diag([2.0, 2.0, 2.0, 1.0])
+    other_affine[:3, 3] = (-17.0, -27.0, -31.0)
+    other = saved(tmp_path / 'other.nii.gz', np.ones((18, 36, 36), dtype=np.int16), other_affine)
+    mask = tools.carried_mask(np.eye(4), target, registered, other, work)
+    assert np.allclose(fsl.read_matrix(work / 'rigid_mask.mat'),
+                       fsl.flirt_matrix(np.eye(4), target, other) @ template @ tools.padded_to_mask, atol=1e-6)
+    ox, oy, oz = world_grid(nib.load(str(other)))
+    carried = np.asanyarray(nib.load(str(mask)).dataobj) > 0
+    assert np.array_equal(carried, ~((oy > 10) & (oz < 10)))
+
+
+def test_a_long_qc_title_wraps_and_its_row_grows(tmp_path):
+    """A fallback row's title carries its first try: it goes on to a second line, broken between its parts, and the
+    row grows by a line. No line drawn is longer than its size allows."""
+    affine = np.diag([2.0, 2.0, 2.0, 1.0])
+    source = saved(tmp_path / 'source.nii.gz', np.arange(8 * 8 * 8, dtype=np.int16).reshape((8, 8, 8)), affine)
+    keep = np.ones(8 * 8 * 8, dtype=bool)
+    keep[:64] = False
+    long = {'name': 'sub-001_ses-01_acq-swi_part-mag_T2starw.nii.gz', 'method': 'template_per_scan',
+            'removed': 0.123, 'displacement': 597.0, 'first_try': 'rigid: registration_implausible (597.0 mm)',
+            'no_face': True, 'source': source, 'volume': 0, 'keep': keep}
+    short = dict(long, name='sub-001_ses-01_T1w.nii.gz', method='template', first_try='', no_face=False)
+    left = [('sub-001_ses-01_acq-swi_part-phase_T2starw.nii.gz', 'set_member_left_out')]
+    pages = {}
+    for name, row in (('long', long), ('short', short)):
+        drawn = qc.page(tmp_path / f'{name}.png', 'sub-7701  ses-20150310', [row], left)
+        assert drawn and all(len(text) <= qc.fits(size) for text, size in drawn)
+        titles = [text for text, size in drawn if size == qc.TITLE_PT]
+        assert qc.SEPARATOR.join(titles) == qc.SEPARATOR.join(qc.title_parts(row))  # nothing cut
+        pages[name] = (titles, (tmp_path / f'{name}.png').read_bytes())
+    titles, png = pages['long']
+    assert len(titles) == 2 and len(pages['short'][0]) == 1
+    assert titles[1] == 'first try rigid: registration_implausible (597.0 mm)  ·  no face in view'
+    height = int.from_bytes(png[20:24], 'big')  # the PNG's IHDR: width, then height
+    assert abs(height - int.from_bytes(pages['short'][1][20:24], 'big') - round(100 * qc.LINE_IN)) <= 1
+    # A part longer than a line is broken inside it; parts that fit stay whole.
+    assert [len(line) for line in qc.wrap(['x' * 250], qc.TITLE_PT)] == [105, 105, 40]
+    assert qc.wrap(['a', 'b'], qc.TITLE_PT) == ['a  ·  b']
 
 
 # ---- the pilot tools (tools/realdata) --------------------------------------------------------------------------------

@@ -8,8 +8,8 @@ visit, it plans the grid groups as export does (deface.plan), registers pydeface
 1 mm, as export does), and then for every other grid runs four variants of the rigid step, each with the face mask
 resampled into the grid as export does:
 
-  (a) export's: copies of about 1 mm, from the headers, no search, the correlation ratio;
-  (b) the same with mutual information;
+  (a) copies of about 1 mm, from the headers, no search, the correlation ratio (2c's);
+  (b) the same with mutual information (export's since Step 2d);
   (c) copies with 2b's +-20 degree search and mutual information;
   (d) the headers alone: the identity in world millimetres, no flirt.
 
@@ -44,8 +44,8 @@ from mri_dicom_pipeline.export import deface, source
 
 # (name, description, cost, search); (d) has no flirt. (d) runs first, so each other mask is compared and dropped.
 VARIANTS = (("d", "the headers alone (no flirt)", None, False),
-            ("a", "copies, no search, correlation ratio (export's)", "corratio", False),
-            ("b", "copies, no search, mutual information", "mutualinfo", False),
+            ("a", "copies, no search, correlation ratio", "corratio", False),
+            ("b", "copies, no search, mutual information (export's)", "mutualinfo", False),
             ("c", "copies, +-20 degree search, mutual information (2b's)", "mutualinfo", True))
 MOVED_BINS = (0, 2, 5, 10, 20)
 THICKEST = ("up to 1.5 mm", "1.5 to 3 mm", "over 3 mm")
@@ -235,7 +235,7 @@ def main(argv=None):
     work.mkdir(parents=True, exist_ok=True)
     grids, done, no_reference, stopped = [], 0, 0, False
     try:
-        tools = deface.tools(stop)
+        tools = deface.tools(stop, work)
         with futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
             jobs = [pool.submit(compare_visit, v, tools, work / f"visit_{k}", stop) for k, v in enumerate(visits)]
             try:

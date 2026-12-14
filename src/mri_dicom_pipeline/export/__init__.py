@@ -460,7 +460,7 @@ def _export(cfg, plan, stopper, report, final, record):
     stop = _Stop(stopper.event)
     defacing, defaced_lines = None, None
     if cfg.defacing:
-        tools = deface.tools(stop)
+        tools = deface.tools(stop, report / ".work")  # writes the edge-padded face mask there, once
         versions = tools.versions()
         record["defacing"] = {"tool": "pydeface's template and face mask, registered with FSL's flirt",
                               **versions, "checks": deface.CHECKS}
