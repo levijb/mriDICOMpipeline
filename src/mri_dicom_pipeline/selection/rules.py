@@ -21,7 +21,10 @@ from .identity import KEPT_ROLES, LABEL_FAMILIES, close, family_role, native_sam
 # time alone behind a gap and a naming condition; label and family pairs that agree; label-scoped fallback
 # families; MPRAGE TR 3000 ms. 6: 3D T1 slices up to 1.5 mm (2026-12-11): the T1 tiers 3d_ir_gre and 3d_gre and the
 # T1_POST tier 3d take slices up to 1.5 mm, as FLAIR's and T2's 3D tiers do; their in-plane limit stays 1.3 mm.
-RULES_REVISION = 6
+# 7: one sitting in several ZIPs (2026-12-14): the sessions of a visit with one StudyDate and StudyTime share one
+# clock and the scanner's series numbers (command.visit_series), and are one exam for the agent-tag rule, series
+# numbers, and the frame of reference of duplicates and links (identity.py). The rules in this file are unchanged.
+RULES_REVISION = 7
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
 REPORT_ROLES = ("LOCALIZER", "T1", "T1_POST", "T2", "FLAIR", "DWI", "ADC", "EADC", "SWI", "SWI_MINIP", "QSM", "GRE",

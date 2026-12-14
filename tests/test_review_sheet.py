@@ -17,8 +17,8 @@ from mri_dicom_pipeline import __version__, locks, runner
 from mri_dicom_pipeline.review import apply as review_apply, images, pages, sheet as review_sheet, wording
 from mri_dicom_pipeline.selection import command as selection
 from support import archive_objects, call, child_env
-from test_selection import (FLAIR, T1, convert_sessions, digest, exam, first_study, roles, rows, second_study, select,
-                            series)
+from test_selection import (FLAIR, LOCALIZER, T1, convert_sessions, digest, exam, exam_export, first_study, roles, rows,
+                            second_study, select, series)
 
 KEY = ('S001', '20260725')
 REPEAT = [(11, 'SAG 3D T1 BRAVO', '103000', T1)]
@@ -244,6 +244,26 @@ def test_two_session_visit_timeline_restarts_per_session(project, tmp_path, conv
     assert [m[0] for m in minutes[first + 1:second]] == ['0.0', '5.0']
     assert [m[0] for m in minutes[second + 1:]] == ['0.0', '5.0', '10.0']
     assert 'post: agent tag' in lines[second + 1] and 'first acquired post series' in lines[second + 1]
+
+
+def test_one_sitting_in_two_sessions_has_one_clock_and_the_scanners_numbers(project, tmp_path, converter):
+    """Two exports of one exam (0.19.0): the post T1 alone in the first-named ZIP, the rest of the exam in _2. One
+    heading names both sessions; minutes run from the sitting's first series, and each number is the scanner's."""
+    post = exam_export(tmp_path, [(8, 'SAG 3D T1 BRAVO', '103000', dict(T1, ContrastBolusAgent='GADAVIST'))])
+    rest = exam_export(tmp_path, [(2, '3-pl Localizer', '100000', LOCALIZER), (3, DESCRIPTION, '100500', T1),
+                                  (5, 'SAG 3D FLAIR', '101000', FLAIR)])
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': post, 'S001_20260725_2.zip': rest})
+    assert select(project, tmp_path) == 0
+    assert 'contrast_by_timing' in roles(project)[(*KEY, 'T1')]['warnings']
+    assert review(project, '--warnings', 'contrast_by_timing', '--roles', 't1') == 0
+    page = (only_sheet(project) / 'rows/R001.html').read_text(encoding='utf-8')
+    [timeline] = [x for x in Tables(page).tables if 'compare' not in x['attrs']['class']]
+    heading, *lines = timeline['rows'][1:]
+    assert [cell['text'] for cell in heading] == \
+        ['sessions 20260725 and 20260725_2, one sitting: minutes from its first series']
+    assert [(row[0]['text'], row[1]['text']) for row in lines] == \
+        [('0.0', '2'), ('5.0', '3'), ('10.0', '5'), ('30.0', '8')]
+    assert 'post: agent tag' in lines[-1][5]['text'] and 'first acquired post series' in lines[-1][-1]['text']
 
 
 def test_warnings_add_spot_checks_and_roles_and_sessions_filter(project, tmp_path, converter, capsys):
@@ -750,4 +770,4 @@ def test_review_leaves_every_published_visit_unchanged(project, tmp_path, conver
     assert 'unchanged=1' in capsys.readouterr().out
     assert digest(project / 'Selected/Subjects') == published
     receipt = json.loads((project / 'Selected/Subjects/S001/20260725/.pipeline_complete.json').read_text())
-    assert receipt['provenance']['selector_version'] == '0.14.0+rules6' != __version__
+    assert receipt['provenance']['selector_version'] == '0.19.0+rules7' != __version__

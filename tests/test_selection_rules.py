@@ -191,6 +191,29 @@ def test_agent_tag_on_every_series_is_judged_per_session_of_a_visit():
     assert si.series_phases(visit)['b'] == ('unknown', 'agent_tag_exam_wide')
 
 
+def test_agent_tag_on_every_series_is_judged_per_sitting():
+    """Rules revision 7: the sessions of one sitting (separate exports of one exam) are one exam. A tagged series
+    alone in its session is post when the sitting holds an untagged one; sittings stay separate exams."""
+    plain = {'series_key': 'a', 'contrast_agent': False}
+    tagged = [{'series_key': k, 'contrast_agent': True} for k in ('b', 'c')]
+    one = [dict(plain, visit_part=0, visit_sitting=0), *(dict(s, visit_part=1, visit_sitting=0) for s in tagged)]
+    assert si.series_phases(one)['b'] == ('post', 'agent_tag')
+    two = [dict(plain, visit_part=0, visit_sitting=0), *(dict(s, visit_part=1, visit_sitting=1) for s in tagged)]
+    assert si.series_phases(two)['b'] == ('unknown', 'agent_tag_exam_wide')
+
+
+def test_usable_numbers_group_and_unshift_by_sitting():
+    """A sitting keeps the scanner's numbers across its sessions: a copy at one time keeps its number, a number
+    shared by series of one sitting acquired apart cannot order series, and 0 is a placeholder in every sitting."""
+    def r(key, number, t, part, sitting):
+        return {'series_key': key, 'series_number': number, 'acq_rel_s': t, 'visit_part': part,
+                'visit_sitting': sitting}
+
+    records = [r('a', 5, 600.0, 0, 0), r('b', 5, 600.0, 1, 0), r('c', 7, 100.0, 0, 0), r('d', 7, 900.0, 1, 0),
+               r('e', 1_000_000, 86400.0, 2, 1), r('f', 1_000_007, 86500.0, 2, 1)]
+    assert si.usable_numbers(records) == {'a': 5, 'b': 5, 'c': None, 'd': None, 'e': None, 'f': 1_000_007}
+
+
 def test_native_sampling_phase_direction_and_missing_fields():
     flair = rec("f", 1, rows=256, cols=224, pixel_mm=[1.0, 1.0], acq_matrix=[256, 0, 0, 202], phase_dir="ROW",
                 thick_mm=1.05)
@@ -502,6 +525,54 @@ def t1_copies(*numbers, **kw):
 
 def acq_of(session, key):
     return by_series(session, key)[0].acq.id
+
+
+def in_sitting(r, part, sitting=0, **fields):
+    """A record as command.visit_series merges it: from session part, in sitting sitting."""
+    return dict(copy.deepcopy(r), visit_part=part, visit_sitting=sitting, **fields)
+
+
+def test_copies_in_two_sessions_of_one_sitting_are_duplicates():
+    """Each export of an exam renames its frame of reference (rules revision 7): a copy in another session of the
+    sitting is the same acquisition all the same. Every other identity test stays, and elsewhere so does the frame."""
+    t1 = ge_t1()
+    other = dict(copy.deepcopy(t1), series_key="t1copy", for_hash="F2")
+    a, b = vol(in_sitting(t1, 0), "T1"), vol(in_sitting(other, 1), "T1")
+    assert si._identity_match(a, b)
+    assert not si._identity_match(a, vol(in_sitting(other, 1, acq_rel_s=302.0), "T1"))  # times 2 s apart
+    assert not si._identity_match(a, vol(in_sitting(other, 1, pos_max=87.5), "T1"))  # positions 0.5 mm apart
+    assert not si._identity_match(a, vol(in_sitting(other, 0), "T1"))  # one session: one frame
+    assert not si._identity_match(a, vol(in_sitting(other, 1, 1), "T1"))  # two sittings: two exams
+    assert not si._identity_match(vol(dict(t1, visit_part=0), "T1"), vol(dict(other, visit_part=1), "T1"))
+    same = Comparer()
+    session, decisions, fates, _ = decide([a, b], same_image=same)
+    assert by_series(session, "t1")[0].acq.duplicate_of == {acq_of(session, "t1copy")}
+    d = decisions["T1"]
+    assert (d["outcome"], d["decided_by"], d["reasons"]) == ("selected", "duplicate_copy", [])
+    assert len(same.calls) == 1
+
+
+def test_the_same_pair_in_two_sittings_is_a_repeat_as_before():
+    """Two studies on one day (two sittings): the later sitting's times and numbers are moved, and the frames differ,
+    so the pair is a repeat as in 0.18.0."""
+    t1 = ge_t1()
+    later = in_sitting(dict(t1, series_key="t1b", for_hash="F2"), 1, 1, acq_rel_s=86700.0, series_number=1_000_003)
+    session, decisions, *_ = decide([vol(in_sitting(t1, 0), "T1"), vol(later, "T1")])
+    assert len(session.acquisitions) == 2 and not any(a.duplicate_of for a in session.acquisitions)
+    d = decisions["T1"]
+    assert (d["outcome"], d["reasons"], d["rule_recommendation"]) == \
+        ("review_required", ["repeat_needs_review"], acq_of(session, "t1b"))
+
+
+def test_frame_of_reference_rung_passes_a_parent_in_another_session_of_the_sitting():
+    t1 = ge_t1("t1", 3, acq_rel_s=300.0)
+    ref = in_sitting(reformat_of(t1, "ref", 300, for_hash="F2"), 1)
+    session, *_ = decide([vol(in_sitting(t1, 0), "T1"), vol(ref, "T1")])
+    [group] = session.groups
+    assert (group.link_state, group.link_rung) == ("linked", "frame_of_reference")
+    assert group.parent.primary.series["series_key"] == "t1"
+    session, *_ = decide([vol(in_sitting(t1, 0), "T1"), vol(dict(ref, visit_sitting=1), "T1")])
+    assert (session.groups[0].link_state, session.groups[0].link_rung) == ("unlinked", "frame_of_reference")
 
 
 def test_duplicate_copies_select_the_lower_series_once_compared():
@@ -1257,7 +1328,7 @@ REVISION_5 = sr.load_profile({"roles": {role: {"tiers": revision_5(role)} for ro
 def test_revision_6_changes_only_the_3d_t1_slice_limits():
     """The T1 tiers 3d_ir_gre and 3d_gre and the T1_POST tier 3d take slices up to 1.5 mm; their in-plane limit stays
     1.3 mm. Put back to 1.3, the default profile is revision 5's byte for byte (its SHA-256 as 0.13.1 had it)."""
-    assert sr.RULES_REVISION == 6
+    assert sr.RULES_REVISION == 7  # revision 7 (one sitting in several ZIPs, 0.19.0) changes no tier
     roles = sr.DEFAULT_PROFILE["roles"]
     assert {(role, t["name"]): (t.get("max_in_plane_mm"), t.get("max_slice_mm")) for role in ("T1", "T1_POST")
             for t in roles[role]["tiers"]} == {

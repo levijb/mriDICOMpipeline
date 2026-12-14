@@ -246,13 +246,13 @@ def anchor_items(series_records, acquisitions, first, exclude=frozenset()):
         found = first.get(s["series_key"])
         if found and found[0] == "post":
             items.append({"key": s["series_key"], "t": s.get("acq_rel_s"), "n": s.get("series_number"),
-                          "evidence": found[1], "part": s.get("visit_part", 0), "acquired": acquired(s), "acq": None,
+                          "evidence": found[1], "part": identity.sitting_of(s), "acquired": acquired(s), "acq": None,
                           "word": post_word(s)})
     for a in acquisitions:
         keys = {m.series["series_key"] for m in a.members if m.series and not m.mixed}
         if a.phase == "post" and a.evidence == "reformat_description" and not keys & exclude:
             items.append({"key": None, "t": a.primary.s("acq_rel_s"), "n": a.primary.s("series_number"),
-                          "evidence": "reformat_description", "part": a.primary.s("visit_part", 0), "acquired": True,
+                          "evidence": "reformat_description", "part": sitting(a.primary), "acquired": True,
                           "acq": a, "word": post_word(None if a.primary.mixed else a.primary.series)})
     return items
 
@@ -270,16 +270,21 @@ def post_items(session, series, exclude=frozenset()):
     return items
 
 
+def sitting(v):
+    """A volume's sitting in its visit (identity.sitting_of; 0 for a mixed series or one without a record)."""
+    return identity.sitting_of(None if v.mixed else v.series)
+
+
 def clean_numbers(series_records, spread_s=60):
     """{series_key: series number or None}: None when the number can't order series: missing, 0 (a placeholder:
-    real exports share it between many series), or shared with a series of the same session acquired more than
+    real exports share it between many series), or shared with a series of the same sitting acquired more than
     spread_s apart (numbering restarted). Copies at one time keep their number."""
     times = defaultdict(list)
     for s in series_records:
-        times[(s.get("visit_part", 0), s.get("series_number"))].append(s.get("acq_rel_s"))
+        times[(identity.sitting_of(s), s.get("series_number"))].append(s.get("acq_rel_s"))
     out = {}
     for s in series_records:
-        n, part = s.get("series_number"), s.get("visit_part", 0)
+        n, part = s.get("series_number"), identity.sitting_of(s)
         known = [t for t in times[(part, n)] if t is not None]
         bad = n is None or n - part * command.VISIT_NUMBER_GAP == 0 or (
             len(known) > 1 and max(known) - min(known) > spread_s)
@@ -290,7 +295,7 @@ def clean_numbers(series_records, spread_s=60):
 def number_status(s, series):
     if not s or s.get("mixed"):
         return "no record"
-    n, part = s.get("series_number"), s.get("visit_part", 0)
+    n, part = s.get("series_number"), identity.sitting_of(s)
     if n is None:
         return "missing"
     if n - part * command.VISIT_NUMBER_GAP == 0:
@@ -499,19 +504,20 @@ def contrast_facts(acq, session, series, exclude_own=False):
             rule_today(t, n_clean, clean_items) or rule(t, n_clean, clean_items, own_word=own_word) or "none",
             rule(t, None, timeless, own_word=own_word) or "none",
             gated(combined, gap * 60, mode, always=True)(t, n_clean, clean_items, own_word=own_word) or "none")
-    own_part = p.s("visit_part", 0)
-    session_series = [s for s in series.values() if s.get("visit_part", 0) == own_part]
+    # The T1's exam is its sitting (rules revision 7): its session, or the sessions of one exam's separate exports.
+    own_part = sitting(p)
+    session_series = [s for s in series.values() if identity.sitting_of(s) == own_part]
     zeros = sum(1 for s in session_series if s.get("series_number") is not None
                 and s["series_number"] - own_part * command.VISIT_NUMBER_GAP == 0)
     restarted = sum(1 for s in session_series if numbers.get(s["series_key"]) is None and s.get("series_number")
                     and s["series_number"] - own_part * command.VISIT_NUMBER_GAP != 0)
-    part = p.s("visit_part", 0)
+    part = sitting(p)
     n_parts = len({s.get("visit_part", 0) for s in series.values()})
     return {
         "visit_sessions": n_parts,
         "anchor_source": f"{item['evidence']}:{','.join(sorted(item['roles']))}" if item else "-",
-        "anchor_session": "-" if item is None else "same session" if item["part"] == part else (
-            "anchor in an earlier session" if item["part"] < part else "anchor in a later session"),
+        "anchor_session": "-" if item is None else "same sitting" if item["part"] == part else (
+            "anchor in an earlier sitting" if item["part"] < part else "anchor in a later sitting"),
         "anchor_kind": "-" if item is None else "acquired" if item["acquired"] else "secondary or no MR type",
         "post_kinds": (f"acquired {len(acq_items)}, secondary or no MR type {len(items) - len(acq_items)}"),
         "post_sources": ", ".join(sorted({f"{it['evidence']}:{r}" for it in items for r in it["roles"]})) or "none",
@@ -930,7 +936,7 @@ def convention(session, series):
             continue
         own = {m.series["series_key"] for m in acq.members if m.series and not m.mixed}
         items = [it for it in anchor_items(list(series.values()), session.acquisitions, first, frozenset(own))
-                 if it["acquired"] and it["part"] == p.s("visit_part", 0)]
+                 if it["acquired"] and it["part"] == sitting(p)]
         if not any(it["word"] and it["t"] is not None and it["t"] < p.s("acq_rel_s") for it in items):
             continue
         own_word = post_word(p.series)

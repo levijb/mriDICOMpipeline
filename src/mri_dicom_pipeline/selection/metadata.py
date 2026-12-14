@@ -3,7 +3,9 @@
 The header pass reads each extracted DICOM once, before pixel data, and keeps
 technical fields only. Descriptions are reduced to vocabulary tokens and a
 contrast hint in memory (D6); times of day become seconds relative to the
-session's first series; UIDs are kept only as hash prefixes.
+session's first series; UIDs are kept only as hash prefixes. The session's
+sitting (its one StudyDate and StudyTime, 0.19.0) is kept as a hash and as the
+first series' seconds after the StudyTime, so no date or time of day is stored.
 """
 
 from __future__ import annotations
@@ -20,8 +22,11 @@ from statistics import median
 from .. import fsutil, receipts
 from .identity import PART_TOKENS, description_phase, description_tokens, gradient_stats, orientation
 
-# 2: positions on the full-precision slice normal (R4-F-023), one-position step and extent (R4-F-024), has_b_value
+# 2: positions on the full-precision slice normal (R4-F-023), one-position step and extent (R4-F-024), has_b_value.
+# 0.19.0 adds two optional fields to every record (SITTING_FIELDS) and keeps 2: a session cached without them is read
+# again only when its visit has more than one session (session_metadata).
 CACHE_VERSION = 2
+SITTING_FIELDS = ("sitting_key", "t0_after_study_s")
 IMAGE_TYPE_TEXT = 0x00211175  # Siemens XA ImageTypeText
 GE_COMPLEX = 0x0043102F       # GE magnitude/phase/real/imaginary flag
 GE_PARTS = {0: "mag", 1: "phase", 2: "real", 3: "imag"}
@@ -36,7 +41,8 @@ SELECT_TAGS = [
     "SpacingBetweenSlices", "AcquisitionMatrix", "InPlanePhaseEncodingDirection", "PercentPhaseFieldOfView",
     "ImageOrientationPatient", "ImagePositionPatient", "FrameOfReferenceUID", "AcquisitionTime", "SeriesTime",
     "ContrastBolusAgent", "ContrastBolusStartTime", "NumberOfFrames", "SeriesDescription", "ProtocolName",
-    "ReferencedImageSequence", "SourceImageSequence", IMAGE_TYPE_TEXT, GE_COMPLEX, *B_VALUE_TAGS]
+    "ReferencedImageSequence", "SourceImageSequence", "StudyDate", "StudyTime", IMAGE_TYPE_TEXT, GE_COMPLEX,
+    *B_VALUE_TAGS]
 ENHANCED_MR = {"1.2.840.10008.5.1.4.1.1.4.1", "1.2.840.10008.5.1.4.1.1.4.3"}
 SIDECAR_FIELDS = ("source_series_key", "SeriesNumber", "EchoTime", "EchoNumber", "ImageType", "RepetitionTime",
                   "InversionTime", "FlipAngle", "MRAcquisitionType", "ScanningSequence", "SequenceVariant",
@@ -158,6 +164,8 @@ def _instance(ds):
         "seq_name": _text(get("SequenceName")), "for": _text(get("FrameOfReferenceUID")),
         "acq_t": _seconds(get("AcquisitionTime")), "ser_t": _seconds(get("SeriesTime")),
         "bolus_t": _seconds(get("ContrastBolusStartTime")), "agent": bool(_text(get("ContrastBolusAgent"))),
+        # In memory only: read_series keeps the session's sitting as a hash and an offset (0.19.0).
+        "study_date": _text(get("StudyDate")), "study_t": _seconds(get("StudyTime")),
         "series_number": int(_float(get("SeriesNumber"))) if _float(get("SeriesNumber")) is not None else None,
         "multiframe": (_float(get("NumberOfFrames")) or 1) > 1 or str(get("SOPClassUID") or "") in ENHANCED_MR,
         "desc": description_tokens(description, protocol)[0], "desc_phase": description_phase(description, protocol),
@@ -299,14 +307,38 @@ def read_series(root, inventory, stop=None):
     times = [i["acq_t"] if i["acq_t"] is not None else i["ser_t"] for group in by_series.values() for i in group]
     times = [t for t in times if t is not None]
     t0 = min(times) if times else None
+    sitting = dict(zip(SITTING_FIELDS, _sitting([i for group in by_series.values() for i in group], t0)))
     records = {}
     for key, instances in sorted(by_series.items()):
         record = _series_record(key, instances, t0)
         if not record.get("mixed"):
             refs = {sop_to_series[uid] for i in instances for uid in i["refs"] if uid in sop_to_series}
             record["ref_series_keys"] = sorted(refs - {key})
-        records[key] = record
+        records[key] = record | sitting
     return records
+
+
+def _sitting(instances, t0):
+    """(sitting_key, t0_after_study_s) of a session, or (None, None) (0.19.0).
+
+    A session has a sitting when every instance holds the same StudyDate and StudyTime, both set: separate exports
+    of one exam keep them although each renames its UIDs. The key is a hash of the date and the time in seconds; the
+    offset is the session's t0 (its first series) in seconds after the StudyTime, None without a t0. An offset
+    below -43,200 s means the exam crossed midnight, so a day is added. Neither keeps a date or a time of day.
+    """
+    pairs = {(i["study_date"], i["study_t"]) for i in instances}
+    if len(pairs) != 1:
+        return None, None
+    [(date, seconds)] = pairs
+    if not date or seconds is None:
+        return None, None
+    offset = None
+    if t0 is not None:
+        offset = t0 - seconds
+        if offset < -43200:
+            offset += 86400
+        offset = round(offset, 3)
+    return _hash(f"{date} {seconds:.3f}"), offset
 
 
 def nifti_header(path):
@@ -402,8 +434,13 @@ def read_volumes(folder, nifti_root):
     return volumes
 
 
-def session_metadata(entry, conversion, cfg, stop=None):
-    """(series, volumes, cache_hit) for one ready session, from the cache when its keys match (7.3)."""
+def session_metadata(entry, conversion, cfg, stop=None, several=False):
+    """(series, volumes, cache_hit) for one ready session, from the cache when its keys match (7.3).
+
+    several: the session's visit has more than one session. Its sitting fields (SITTING_FIELDS, 0.19.0) are then
+    needed, so a cache entry written without them is read again, once, and written with them. A one-session visit
+    never needs them and keeps its entry as it is.
+    """
     sid, label = entry["subject_id"], entry["label"]
     path = cfg.reports / ".selection_cache" / sid / f"{label}.json"
     keys = {"cache_version": CACHE_VERSION, "extraction_content_sha256": entry["content_sha256"],
@@ -411,7 +448,8 @@ def session_metadata(entry, conversion, cfg, stop=None):
     if not cfg.audit:
         try:
             cached = fsutil.read_json(path)
-            if all(cached.get(k) == v for k, v in keys.items()):
+            if all(cached.get(k) == v for k, v in keys.items()) and (
+                    not several or all(f in r for r in cached["series"].values() for f in SITTING_FIELDS)):
                 return cached["series"], cached["volumes"], True
         except (OSError, ValueError, KeyError, AttributeError):
             pass
