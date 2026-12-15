@@ -95,6 +95,25 @@ def record(project):
     return json.loads((project / 'Reports' / setaside.RECORD).read_text(encoding='utf-8'))
 
 
+def assert_backup(project):
+    """After each finish, the backup is the record, byte for byte."""
+    reports = project / 'Reports'
+    assert (reports / setaside.BACKUP).read_bytes() == (reports / setaside.RECORD).read_bytes()
+
+
+def snapshot(project):
+    """Every folder and the bytes of every file below DicomUploads/ (Uploads/, the set-aside folders and their CSVs)
+    and Reports/.state/, the record, its backup and the naming cache."""
+    found = {}
+    for root in (uploads(project), project / 'Reports' / '.state'):
+        for path in sorted(root.rglob('*')):
+            found[path.relative_to(project).as_posix()] = path.read_bytes() if path.is_file() else 'folder'
+    for name in (setaside.RECORD, setaside.BACKUP, naming.CACHE):
+        path = project / 'Reports' / name
+        found[name] = path.read_bytes() if path.exists() else None
+    return found
+
+
 def prepare_log(project):
     return (project / 'Reports/latest_prepare.log').read_text(encoding='utf-8')
 
@@ -173,22 +192,122 @@ def test_the_csv_columns_encoding_and_line_endings(project, tmp_path):
     assert not uploads(project, CORRUPTED).exists() and not uploads(project, DUPLICATES).exists()  # made when needed
 
 
-@pytest.mark.parametrize('relative', ['b1/a.zip', 'b1/S0001/a.zip', 'a.zip'],
+@pytest.mark.parametrize('relative, waits', [('b1/a.zip', 'UNKNOWN_SUBJECT/b1/a.zip'),
+                                             ('b1/S0001/a.zip', 'UNKNOWN_SUBJECT/S0001/a.zip'),
+                                             ('a.zip', 'UNKNOWN_SUBJECT/a.zip')],
                          ids=['straight-in-a-batch-folder', 'mistyped-subject-folder', 'straight-in-Uploads'])
-def test_unnamed_zip_without_a_listed_subject_folder_waits_in_unknown_subject(project, tmp_path, relative):
+def test_unnamed_zip_without_a_listed_subject_folder_waits_in_unknown_subject(project, tmp_path, relative, waits):
+    """In UNKNOWN_SUBJECT/<its folder's name>/ (0.20.0 fix-up: the name is kept, so naming reads it again), or in
+    UNKNOWN_SUBJECT/ itself for a ZIP straight in Uploads/; with the hold NO_SUBJECT either way."""
     upload(project, relative, objects(tmp_path))
-    waiting = uploads(project, HELD, 'Subjects/UNKNOWN_SUBJECT/a.zip')
+    waiting = uploads(project, HELD, 'Subjects', waits)
     for _ in range(2):  # and stays there, with the same hold
         assert call(project, 'prepare') == 2
-        assert files(project, HELD) == ['Subjects/UNKNOWN_SUBJECT/a.zip']
+        assert files(project, HELD) == ['Subjects/' + waits]
         issue = state(project)['issues'][f'prepare:{waiting}']
         assert issue['reason'] == issue['held_reason'] == setaside.NO_SUBJECT
         assert health.hold_category(issue) == UNNAMED
         [row] = rows(project, HELD)
         assert (row['subject_id'], row['original_folder'], row['original_name'], row['reason']) == (
             'UNKNOWN_SUBJECT', ('Uploads/' + relative).rsplit('/', 1)[0], 'a.zip', setaside.NO_SUBJECT)
-    assert 'no subject folder: move it into Subjects/<ID>/ here, or name it ID_YYYYMMDD.zip' in setaside.NO_SUBJECT
+        assert_backup(project)
+    assert setaside.NO_SUBJECT.startswith('Unnamed ZIP in a folder that is not a subject ID in the reference CSV; ')
+    assert ("no subject folder: if the folder it waits in is named with its subject's ID, add that subject and date to "
+            "the reference CSV; otherwise move it into Subjects/<ID>/ here, or name it ID_YYYYMMDD.zip") \
+        in setaside.NO_SUBJECT
     assert not list(uploads(project, 'Uploads').iterdir())
+
+
+# ---- Unlisted subject folders (0.20.0 fix-up) -------------------------------------------------------------------
+
+@pytest.mark.parametrize('start', ['uploads', 'layout-0.19.0'])
+def test_unnamed_zip_in_an_unlisted_folder_keeps_its_name_and_a_roster_fix_releases_it(project, tmp_path, start):
+    """S003 is not in the reference CSV. Its unnamed ZIP waits in UNKNOWN_SUBJECT/S003/, where the naming step reads
+    S003 again, so once S003 and its date are listed the next prepare names and prepares it there, with no hand move,
+    and the emptied S003/ and UNKNOWN_SUBJECT/ go. The same from the 0.19.0 layout, through move_into_subjects."""
+    if start == 'uploads':
+        upload(project, 'b/S003/x.zip', objects(tmp_path))
+    else:
+        zip_at(uploads(project, HELD, 'b/S003/x.zip'), objects(tmp_path))  # where 0.19.0 kept it
+    assert call(project, 'prepare') == 2
+    waiting = uploads(project, HELD, 'Subjects/UNKNOWN_SUBJECT/S003/x.zip')
+    assert files(project, HELD) == ['Subjects/UNKNOWN_SUBJECT/S003/x.zip']
+    issue = state(project)['issues'][f'prepare:{waiting}']
+    assert issue['reason'] == setaside.NO_SUBJECT and health.hold_category(issue) == UNNAMED
+    [row] = rows(project, HELD)
+    assert (row['subject_id'], row['file'], row['original_folder'], row['original_name'], row['reason']) == (
+        'UNKNOWN_SUBJECT', 'Subjects/UNKNOWN_SUBJECT/S003/x.zip', 'Uploads/b/S003', 'x.zip', setaside.NO_SUBJECT)
+    assert not uploads(project, HELD, 'b').exists() and not any(uploads(project, 'Uploads').glob('*'))
+    assert_backup(project)
+    add_roster_row(project, 'S003', '7/25/2026')
+    assert call(project, 'prepare') == 0
+    assert uploads(project, 'SubjectsSorted/S003/S003_20260725.zip').exists() and not state(project)['issues']
+    with (project / 'Reports' / naming.NAME_LOG).open(newline='', encoding='utf-8') as f:
+        [renamed] = list(csv.DictReader(f))
+    assert (renamed['old_path'], renamed['new_path']) == (
+        'HELD_FOR_REVIEW/Subjects/UNKNOWN_SUBJECT/S003/x.zip',
+        'HELD_FOR_REVIEW/Subjects/UNKNOWN_SUBJECT/S003/S003_20260725.zip')
+    assert rows(project, HELD) == [] and not list(uploads(project, HELD, 'Subjects').iterdir())
+    assert record(project)[HELD] == {}
+    assert_backup(project)
+
+
+def test_unlisted_folders_with_one_zip_name_each_keep_their_own_folder(project, tmp_path):
+    """Two unlisted folders that each hold export.zip give two folders below UNKNOWN_SUBJECT/ and no ' (2)'; within
+    one folder a second export.zip takes ' (2)'. Listing S004 releases its ZIP alone."""
+    upload(project, 'b1/S003/export.zip', objects(tmp_path))
+    upload(project, 'b1/S004/export.zip', objects(tmp_path))
+    upload(project, 'b2/S003/export.zip', objects(tmp_path, date='20260801'))
+    assert call(project, 'prepare') == 2
+    waiting = ['Subjects/UNKNOWN_SUBJECT/S003/export (2).zip', 'Subjects/UNKNOWN_SUBJECT/S003/export.zip',
+               'Subjects/UNKNOWN_SUBJECT/S004/export.zip']
+    assert files(project, HELD) == waiting
+    assert [(r['file'], r['original_folder']) for r in rows(project, HELD)] == list(zip(
+        waiting, ['Uploads/b2/S003', 'Uploads/b1/S003', 'Uploads/b1/S004']))
+    add_roster_row(project, 'S004', '7/25/2026')
+    assert call(project, 'prepare') == 2  # S003's two still wait
+    assert uploads(project, 'SubjectsSorted/S004/S004_20260725.zip').exists()
+    assert files(project, HELD) == waiting[:2] and not uploads(project, HELD, 'Subjects/UNKNOWN_SUBJECT/S004').exists()
+
+
+def test_zip_in_an_unlisted_folder_whose_subject_is_listed_waits_there_with_its_own_hold(project, tmp_path):
+    """Once S003 is listed, a ZIP in UNKNOWN_SUBJECT/S003/ held for another reason (its StudyDate is not listed)
+    stays there, as any ZIP below Subjects/ does; its row gives S003, and its reason is that hold."""
+    upload(project, 'b/S003/a.zip', objects(tmp_path, date='20260710'))
+    assert call(project, 'prepare') == 2
+    add_roster_row(project, 'S003', '7/25/2026')
+    waiting = uploads(project, HELD, 'Subjects/UNKNOWN_SUBJECT/S003/a.zip')
+    for _ in range(2):
+        assert call(project, 'prepare') == 2
+        assert files(project, HELD) == ['Subjects/UNKNOWN_SUBJECT/S003/a.zip']
+        [row] = rows(project, HELD)
+        assert row['subject_id'] == 'S003' and row['original_folder'] == 'Uploads/b/S003'
+        assert row['reason'].startswith('StudyDate 20260710 is not listed for S003 in the reference CSV')
+        assert state(project)['issues'][f'prepare:{waiting}']['reason'] == row['reason']
+
+
+def test_damaged_unnamed_zip_in_an_unlisted_folder(project, tmp_path, monkeypatch):
+    """The naming step checks the folder before it opens the ZIP, so a damaged unnamed ZIP in an unlisted folder
+    waits in HELD_FOR_REVIEW/Subjects/UNKNOWN_SUBJECT/S003/ with NO_SUBJECT; once S003 is listed it is read, found
+    damaged, and moves to CORRUPTED_FILE/Subjects/S003/. Set aside as damaged (set_aside, as from move_into_subjects'
+    layout), it would wait in CORRUPTED_FILE/Subjects/UNKNOWN_SUBJECT/S003/."""
+    monkeypatch.setattr(prepare, 'QUIET_SECONDS', 0)
+    truncate(upload(project, 'b/S003/a.zip', objects(tmp_path)))
+    assert call(project, 'prepare') == 2
+    assert files(project, HELD) == ['Subjects/UNKNOWN_SUBJECT/S003/a.zip'] and not uploads(project, CORRUPTED).exists()
+    assert [r['reason'] for r in rows(project, HELD)] == [setaside.NO_SUBJECT]
+    add_roster_row(project, 'S003', '7/25/2026')
+    assert call(project, 'prepare') == 2
+    assert files(project, CORRUPTED) == ['Subjects/S003/a.zip'] and files(project, HELD) == []
+    [row] = rows(project, CORRUPTED)
+    assert (row['subject_id'], row['original_folder']) == ('S003', 'Uploads/b/S003')
+    assert row['reason'].startswith('Cut short or damaged ZIP (')
+    other = truncate(upload(project, 'b/S004/a.zip', objects(tmp_path)))
+    cfg = SimpleNamespace(uploads=uploads(project), reports=project / 'Reports', project_root=project, dry_run=False)
+    path, reason, where = prepare.set_aside(other, prepare.ZipDamaged('BadZipFile'), cfg, fsutil.signature(other),
+                                            ids=frozenset({'S001', 'S002', 'S003'}))
+    assert path == uploads(project, CORRUPTED, 'Subjects/UNKNOWN_SUBJECT/S004/a.zip') and path.exists()
+    assert where == '-> CORRUPTED_FILE/Subjects/UNKNOWN_SUBJECT' and reason.startswith('Cut short or damaged ZIP (')
 
 
 def test_emptied_folders_go_and_a_folder_with_another_file_stays(project, tmp_path):
@@ -356,7 +475,7 @@ def test_named_zips_with_one_name_the_second_stays_with_the_clash_reason(project
 def test_zip_moved_by_hand_out_of_unknown_subject_is_named_and_prepared_there(project, tmp_path):
     upload(project, 'b1/a.zip', objects(tmp_path))  # StudyDate 20260725, listed for S001; no subject folder
     assert call(project, 'prepare') == 2
-    waiting = uploads(project, HELD, 'Subjects/UNKNOWN_SUBJECT/a.zip')
+    waiting = uploads(project, HELD, 'Subjects/UNKNOWN_SUBJECT/b1/a.zip')
     fixed = uploads(project, HELD, 'Subjects/S001/a.zip')
     fixed.parent.mkdir()
     waiting.rename(fixed)
@@ -383,6 +502,23 @@ def test_note_follows_a_zip_the_owner_renamed_or_moved_within_the_folder(project
     assert (row['file'], row['notes'], row['original_folder'], row['original_name']) == (
         new, 'asked the site for the date', 'Uploads/b1/S001', 'a.zip')
     assert list(record(project)[HELD]) == [new]
+
+
+def test_a_zip_replaced_where_it_waits_keeps_its_note_and_origin(project, tmp_path):
+    """A note belongs to the ZIP's place in the folder: a fresh export put at a waiting ZIP's path keeps its row's
+    note, original_folder (for a ZIP in UNKNOWN_SUBJECT/, the record of its subject) and set_aside time."""
+    upload(project, 'b/S003/a.zip', objects(tmp_path))
+    assert call(project, 'prepare') == 2
+    write_notes(project, HELD, {'Subjects/UNKNOWN_SUBJECT/S003/a.zip': 'site re-exporting'})
+    [before] = rows(project, HELD)
+    waiting = uploads(project, HELD, 'Subjects/UNKNOWN_SUBJECT/S003/a.zip')
+    old = fsutil.signature(waiting)
+    waiting.unlink()
+    zip_at(waiting, objects(tmp_path, date='20260801'))
+    assert fsutil.signature(waiting) != old
+    assert call(project, 'prepare') == 2
+    assert rows(project, HELD) == [before]
+    assert before['notes'] == 'site re-exporting' and before['original_folder'] == 'Uploads/b/S003'
 
 
 def test_zip_already_below_subjects_is_never_moved(project, tmp_path):
@@ -455,6 +591,51 @@ def test_a_csv_that_cannot_be_written_is_a_warning_and_the_next_run_writes_it(pr
         ('Subjects/S001/S001_20260802.zip', 'Uploads/b1')]
 
 
+def saving_while_written(project, patch, notes):
+    """Patch read_notes so that, after each of its next len(notes) reads of held_for_review.csv, a spreadsheet saves
+    the CSV with the next note: a save that lands between the read and the replace. Returns the bytes of each save."""
+    original, pending, saved = setaside.read_notes, list(notes), []
+
+    def read_notes(path):
+        found = original(path)
+        if Path(path).name == setaside.CSV_NAMES[HELD] and pending:
+            write_notes(project, HELD, {'Subjects/S001/S001_20260802.zip': pending.pop(0)})
+            saved.append(Path(path).read_bytes())
+        return found
+    patch.setattr(setaside, 'read_notes', read_notes)
+    return saved
+
+
+def test_a_note_saved_while_the_csv_is_written_is_kept(project, tmp_path, monkeypatch):
+    upload(project, 'b1/S001_20260802.zip', objects(tmp_path, date='20260802'))
+    assert call(project, 'prepare') == 2
+    with monkeypatch.context() as patch:
+        saved = saving_while_written(project, patch, ['saved meanwhile'])
+        assert call(project, 'prepare') == 2
+    assert len(saved) == 1 and [r['notes'] for r in rows(project, HELD)] == ['saved meanwhile']
+    log = prepare_log(project)
+    assert 'Could not write' not in log and "Set-aside ZIPs listed in the folders' CSVs: 1 in HELD_FOR_REVIEW" in log
+
+
+def test_a_csv_saved_twice_while_it_is_written_is_left_as_saved(project, tmp_path, monkeypatch):
+    upload(project, 'b1/S001_20260802.zip', objects(tmp_path, date='20260802'))
+    assert call(project, 'prepare') == 2
+    before = record(project)
+    with monkeypatch.context() as patch:
+        saved = saving_while_written(project, patch, ['first save', 'second save'])
+        assert call(project, 'prepare') == 2
+    path = csv_path(project, HELD)
+    assert len(saved) == 2 and path.read_bytes() == saved[1] and not list(path.parent.glob('.tmp_*'))
+    log = prepare_log(project)
+    assert (f'WARNING Could not write {path} (it was saved twice while this run wrote it; is it open in another '
+            'program?); it is left as saved, notes included, and the next run writes it\n') in log
+    assert 'Set-aside ZIPs listed' not in log and record(project) == before  # its record entries as they were
+    assert last_history_row(project)['outcome'] == 'issues'
+    assert call(project, 'prepare') == 2
+    assert [r['notes'] for r in rows(project, HELD)] == ['second save']
+    assert "Set-aside ZIPs listed in the folders' CSVs: 1 in HELD_FOR_REVIEW" in prepare_log(project)
+
+
 def test_a_csv_that_cannot_be_read_is_left_as_it_is(project, tmp_path):
     upload(project, 'b1/S001_20260802.zip', objects(tmp_path, date='20260802'))
     assert call(project, 'prepare') == 2
@@ -464,6 +645,107 @@ def test_a_csv_that_cannot_be_read_is_left_as_it_is(project, tmp_path):
     assert path.read_bytes() == b'subject,comment\r\nS001,mine\r\n'
     assert (f'WARNING Could not read {path} (it has no file or notes column); it is left as it is, notes included, '
             'and the next run writes it\n') in prepare_log(project)
+
+
+# ---- The record (0.20.0 fix-up) ---------------------------------------------------------------------------------
+
+BAD_RECORDS = {
+    'truncated': (lambda raw: raw[:len(raw) // 2], 'it is not valid JSON; it may be cut short'),
+    'not-json': (lambda raw: b'S001 private text\n', 'it is not valid JSON; it may be cut short'),
+    'not-utf8': (lambda raw: b'{"S001": "\xff\xfe"}', 'it is not UTF-8 text'),
+    'wrong-shape': (lambda raw: json.dumps({HELD: [{'file': 'Subjects/S001/a.zip'}]}).encode(),
+                    'its HELD_FOR_REVIEW part is not a JSON object'),
+    'entry-not-an-object': (lambda raw: json.dumps({HELD: {'Subjects/S001/a.zip': 'S001'}}).encode(),
+                            'an entry in its HELD_FOR_REVIEW part is not a JSON object'),
+    'field-not-text': (lambda raw: json.dumps({HELD: {'Subjects/S001/a.zip': {'original_folder': 7}}}).encode(),
+                       'the original_folder of an entry in its HELD_FOR_REVIEW part is not text'),
+    'path-outside-the-folder': (lambda raw: json.dumps({HELD: {'../Uploads/S001/a.zip': {}}}).encode(),
+                                'an entry in its HELD_FOR_REVIEW part names no path below HELD_FOR_REVIEW'),
+    'read-error': (None, 'it could not be read: PermissionError'),
+}
+
+
+def with_waiting_zips(project, tmp_path):
+    """Two ZIPs set aside by a finished run (one in UNKNOWN_SUBJECT/S003/), and a new upload a run would move."""
+    upload(project, 'b1/S001_20260802.zip', objects(tmp_path, date='20260802'))
+    upload(project, 'b2/S003/a.zip', objects(tmp_path))
+    assert call(project, 'prepare') == 2
+    upload(project, 'b3/S001_20260803.zip', objects(tmp_path, date='20260803'))
+
+
+@pytest.mark.parametrize('dry_run', [False, True], ids=['run', 'dry-run'])
+@pytest.mark.parametrize('bad', BAD_RECORDS)
+def test_a_record_that_cannot_be_used_stops_prepare_and_changes_nothing(project, tmp_path, monkeypatch, capsys, bad,
+                                                                          dry_run):
+    with_waiting_zips(project, tmp_path)
+    path = project / 'Reports' / setaside.RECORD
+    damage, why = BAD_RECORDS[bad]
+    if damage:
+        path.write_bytes(damage(path.read_bytes()))
+    before = snapshot(project)
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        if bad == 'read-error':
+            original = Path.read_bytes
+
+            def read_bytes(self):
+                if self.name == setaside.RECORD:
+                    raise PermissionError(13, 'Permission denied (simulated)')
+                return original(self)
+            patch.setattr(Path, 'read_bytes', read_bytes)
+            patch.setattr(fsutil, 'LOCKED_RETRY_SECONDS', 0)
+        assert call(project, 'prepare', *(['--dry-run'] if dry_run else [])) == 2
+    out, err = capsys.readouterr()
+    assert snapshot(project) == before
+    [line] = err.splitlines()
+    assert line == (f'ERROR: The set-aside record Reports/.set_aside_record.json cannot be used ({why}); prepare '
+                    'changed nothing. To go on, copy Reports/.set_aside_record.json.bak over it, or, to start a new '
+                    'record, delete it (a new record gives every waiting ZIP the folder it waits in now as its '
+                    'original_folder)')
+    assert 'S001' not in line and 'private' not in line and 'Traceback' not in out + err
+    [logged] = [entry for entry in out.splitlines() if ' ERROR ' in entry]
+    assert logged.endswith(' ERROR RUN ABORTED: ' + line[len('ERROR: '):])
+    assert 'DRY RUN SUMMARY' not in out and 'Plan:' not in out
+
+
+def test_the_backup_brings_the_record_back(project, tmp_path):
+    with_waiting_zips(project, tmp_path)
+    assert call(project, 'prepare') == 2  # the new upload set aside too
+    assert_backup(project)
+    listed = rows(project, HELD)
+    assert [r['original_folder'] for r in listed] == ['Uploads/b1', 'Uploads/b3', 'Uploads/b2/S003']
+    reports = project / 'Reports'
+    (reports / setaside.RECORD).write_bytes((reports / setaside.RECORD).read_bytes()[:20])  # cut short
+    assert call(project, 'prepare') == 2
+    assert rows(project, HELD) == listed  # the CSV is not touched either
+    shutil.copyfile(reports / setaside.BACKUP, reports / setaside.RECORD)
+    assert call(project, 'prepare') == 2
+    assert rows(project, HELD) == listed  # original_folder and set_aside too
+    assert_backup(project)
+
+
+def test_a_missing_record_is_a_new_one_and_without_a_backup_the_message_says_so(project, tmp_path, capsys):
+    upload(project, 'b0/S001_20260725.zip', objects(tmp_path))  # a fresh project that sets nothing aside
+    assert call(project, 'prepare') == 0
+    reports = project / 'Reports'
+    assert not (reports / setaside.RECORD).exists() and not (reports / setaside.BACKUP).exists()
+    upload(project, 'b2/S003/a.zip', objects(tmp_path))
+    assert call(project, 'prepare') == 2
+    assert_backup(project)
+    (reports / setaside.BACKUP).unlink()
+    (reports / setaside.RECORD).write_text('[]')
+    capsys.readouterr()
+    assert call(project, 'prepare') == 2
+    assert ('cannot be used (it is not a JSON object); prepare changed nothing. To go on, there is no '
+            'Reports/.set_aside_record.json.bak: to start a new record, delete it (a new record gives every waiting '
+            'ZIP the folder it waits in now as its original_folder)\n') in capsys.readouterr().err
+    (reports / setaside.RECORD).unlink()  # a ZIP already below Subjects/ and no record: as before the fix-up
+    assert call(project, 'prepare') == 2
+    [row] = rows(project, HELD)
+    assert (row['subject_id'], row['file'], row['original_folder'], row['reason']) == (
+        'UNKNOWN_SUBJECT', 'Subjects/UNKNOWN_SUBJECT/S003/a.zip', 'HELD_FOR_REVIEW/Subjects/UNKNOWN_SUBJECT/S003',
+        setaside.NO_SUBJECT)
+    assert_backup(project)
 
 
 # ---- The dry run ------------------------------------------------------------------------------------------------
@@ -506,3 +788,41 @@ def test_dry_run_names_each_subject_folder_counts_the_move_into_subjects_and_wri
     assert re.search(r'\n  -> HELD_FOR_REVIEW +named ZIP: subject/date not in sessions\.csv +1\n', printed)
     assert re.search(r'\n  already in HELD_FOR_REVIEW +unnamed ZIP: StudyDate not in sessions\.csv +1\n', printed)
     assert 'S00' not in printed and 'b0' not in printed  # counts only
+
+
+def test_dry_run_of_unlisted_folders_keeps_its_destinations_and_reserves_names_in_their_folders(project, tmp_path,
+                                                                                                capsys, monkeypatch):
+    """The dry run's destination stays '-> HELD_FOR_REVIEW/Subjects/UNKNOWN_SUBJECT' for a ZIP bound for a folder
+    below it; it reserves each name in that folder, so export.zip from two unlisted folders takes no ' (2)'; it moves
+    nothing, and held_zips_summary.py counts as before."""
+    upload(project, 'b/S003/export.zip', objects(tmp_path))
+    upload(project, 'b/S004/export.zip', objects(tmp_path))
+    upload(project, 'export.zip', objects(tmp_path))  # straight in Uploads/
+    zip_at(uploads(project, HELD, 'old/S005/export.zip'), objects(tmp_path))  # the 0.19.0 layout
+    original, asked = setaside.free_name, []
+
+    def free_name(folder, name, keep, reserved=None):
+        found = original(folder, name, keep, reserved)
+        asked.append((Path(folder).relative_to(uploads(project)).as_posix(), found))
+        return found
+    monkeypatch.setattr(setaside, 'free_name', free_name)
+    before = listing(uploads(project))
+    capsys.readouterr()
+    assert call(project, 'prepare', '--dry-run') == 2
+    out = capsys.readouterr().out
+    assert listing(uploads(project)) == before and not (project / 'Reports').exists()
+    assert sorted(asked) == [(f'HELD_FOR_REVIEW/Subjects/UNKNOWN_SUBJECT{below}', 'export.zip')
+                             for below in ('', '/S003', '/S004', '/S005')]
+    summary = out.split('DRY RUN SUMMARY', 1)[1]
+    assert summary.count('\n        -> HELD_FOR_REVIEW/Subjects/UNKNOWN_SUBJECT\n') == 3
+    assert summary.count(f'\n        {setaside.NO_SUBJECT}\n') == 3
+    assert '\n      1  ZIPs in HELD_FOR_REVIEW outside Subjects/ would move into Subjects/<ID>/\n' in summary
+    assert '3 -> HELD_FOR_REVIEW, 0 -> CORRUPTED_FILE, 1 stay where they are' in summary
+    log = tmp_path / 'dry_run.out'
+    log.write_text(out, encoding='utf-8')
+    assert realdata_tool('held_zips_summary').main([str(log)]) == 0
+    printed = capsys.readouterr().out
+    assert re.search(r'\n  -> HELD_FOR_REVIEW +unnamed ZIP: folder not a subject ID +3\n', printed)
+    assert re.search(r'\n  already in HELD_FOR_REVIEW +unnamed ZIP: folder not a subject ID +1\n', printed)
+    assert 'set aside before 0.20.0, outside Subjects/: 1 in HELD_FOR_REVIEW would move into Subjects/<ID>/' in printed
+    assert 'S00' not in printed and 'export' not in printed and 'UNKNOWN_SUBJECT' not in printed  # counts only

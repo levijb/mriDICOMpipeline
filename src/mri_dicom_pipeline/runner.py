@@ -153,6 +153,10 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         logger.info("Current status: %s | Problems: %s", cfg.reports / "session_status.csv", cfg.reports / "issues.csv")
     for warning in roster_warnings:
         logger.warning(warning)
+    if phase == "prepare":
+        # The set-aside folders' record (setaside.Record), loaded and checked first: one that exists but cannot be
+        # used stops the run here (a ValueError: RUN ABORTED, exit 2), before naming, any move and any state write.
+        setaside.attach(cfg)
     state = State(cfg.reports, run_id)
     if state.recovered_from_backup:
         logger.error("State index %s could not be read; loaded %s and its journals instead. "
@@ -166,8 +170,6 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
     duplicates = []  # (subject, old, new, where) for each copy of a prepared session in an upload folder
     tidy, tidied = {}, []  # the set-aside ZIPs moved into Subjects/ (0.20.0): counts per folder, (old, new)
     if phase == "prepare":
-        # The set-aside folders' record, loaded before the run's first move (setaside.Record).
-        setaside.attach(cfg)
         # Unnamed ZIPs in subject folders get their ID_YYYYMMDD name first (owner request, 2026-11-18).
         # Both steps stop between ZIPs at a stop signal (both can read many ZIPs before any work starts).
         # One header-sample cache for both, saved once: it keeps only the ZIPs this run looked at.

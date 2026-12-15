@@ -285,20 +285,24 @@ def move_aside(source, folder, cfg, fingerprint, dry_run=False, ids=frozenset(),
     Until 0.20.0 the ZIP kept its path below the folder it was in (Uploads/a/b.zip became FOLDER/a/b.zip); from
     0.20.0 every set-aside ZIP waits in its subject's folder (owner request, 2026-12-14). The subject is
     setaside.subject_of's: the ID in the ZIP's name; for an unnamed ZIP, its folder's name when the reference CSV
-    lists that ID (ids); otherwise UNKNOWN_SUBJECT. An unnamed ZIP whose name is taken there gets ' (2)' and so on; a
+    lists that ID (ids); otherwise UNKNOWN_SUBJECT, where an unnamed ZIP waits in a folder with its folder's name
+    (setaside.waiting_folder: Uploads/b/S003/a.zip becomes Subjects/UNKNOWN_SUBJECT/S003/a.zip, which naming reads
+    as S003's once the reference CSV lists it). An unnamed ZIP whose name is taken there gets ' (2)' and so on; a
     named one stays where it is, apart from a copy in DUPLICATES, which takes ' (2)' too (setaside.keeps_name). Only
     ZIPs in Uploads, HELD_FOR_REVIEW or CORRUPTED_FILE move, never a link, and
     nothing ever overwrites a file. A ZIP already in the folder stays: anywhere below Subjects/ (the owner may have put
     it there), and outside it until the next run's move_into_subjects. The move is recorded for the folder's CSV first
     (reason: its reason column, setaside.record_move), then made by one rename on the filesystem of DicomUploads,
     checked like move_archive; a dry run records and moves nothing. Returns (the ZIP's path afterwards, where:
-    '-> FOLDER/Subjects/<subject>' when it moved or would move, or 'stays ...').
+    '-> FOLDER/Subjects/<subject>' when it moved or would move, or 'stays ...'; '-> FOLDER/Subjects/UNKNOWN_SUBJECT'
+    also for a ZIP in a folder below UNKNOWN_SUBJECT/).
     """
     found = upload_root(source, cfg)
     if found is None or source.is_symlink():
         return source, "stays"
     subject = setaside.subject_of(source, ids)
-    target, here = cfg.uploads / folder / SUBJECTS / subject, f"{folder}/{SUBJECTS}/{subject}"
+    target = cfg.uploads / folder / SUBJECTS / setaside.waiting_folder(source, ids, cfg, folder)
+    here = f"{folder}/{SUBJECTS}/{subject}"
     keep = setaside.keeps_name(source.name, folder)
     if found[0] == folder:
         if keep and not setaside.in_subjects(source, found[1]) and os.path.lexists(target / source.name):
@@ -327,20 +331,23 @@ def move_aside(source, folder, cfg, fingerprint, dry_run=False, ids=frozenset(),
 
 
 def waits_without_subject(path, where, cfg):
-    """True when a ZIP is set aside in, or already waits in, a folder's Subjects/UNKNOWN_SUBJECT/."""
+    """True when a ZIP is set aside in, or already waits in, a folder's Subjects/UNKNOWN_SUBJECT/ or a folder directly
+    below it (UNKNOWN_SUBJECT/<its upload folder's name>/, setaside.waiting_folder)."""
     if where.startswith("-> "):
         return where.endswith(f"/{SUBJECTS}/{UNKNOWN}")
     found = setaside.place(path, cfg)
-    return found is not None and Path(path).parent == found[1] / SUBJECTS / UNKNOWN
+    parent = Path(path).parent
+    return found is not None and found[1] / SUBJECTS / UNKNOWN in (parent, parent.parent)
 
 
 def set_aside(source, error, cfg, fingerprint, label="", dry_run=False, ids=frozenset()):
     """Set a held ZIP aside in HELD_FOR_REVIEW or CORRUPTED_FILE (owner request, 2026-12-03), by move_aside.
 
     A damaged ZIP leaves Uploads only once quiet. An unnamed ZIP held for another reason that waits in
-    Subjects/UNKNOWN_SUBJECT/ has the reason NO_SUBJECT, which says what to do. ids: the reference CSV's subject IDs,
-    which place an unnamed ZIP. Returns (the ZIP's path afterwards, the issue reason, where it went:
-    '-> FOLDER/Subjects/<subject>' when it moved, or 'stays ...').
+    Subjects/UNKNOWN_SUBJECT/ or a folder directly below it has the reason NO_SUBJECT, which says what to do, while
+    its folder's name is no listed ID; once the reference CSV lists it, the ZIP keeps its own hold (an unlisted date,
+    say) where it waits. ids: the reference CSV's subject IDs, which place an unnamed ZIP. Returns (the ZIP's path
+    afterwards, the issue reason, where it went: '-> FOLDER/Subjects/<subject>' when it moved, or 'stays ...').
     """
     source = Path(source)
     folder, found = hold_folder(error), upload_root(source, cfg)
@@ -362,7 +369,7 @@ def set_aside(source, error, cfg, fingerprint, label="", dry_run=False, ids=froz
         waits = where[len(CLASH):-1]  # FOLDER/Subjects/<subject>
         reason = f"{reason}; a ZIP with this name already waits in {waits}; compare the two and delete one"
     elif (not isinstance(error, ZipDamaged) and setaside.named(source.name) is None
-          and waits_without_subject(path, where, cfg)):
+          and waits_without_subject(path, where, cfg) and setaside.subject_of(path, ids) == UNKNOWN):
         reason = NO_SUBJECT
     return path, reason, where
 
@@ -447,10 +454,11 @@ def move_into_subjects(cfg, state, facts, ids, logger, stop=None):
     Subjects/<subject>/ (0.20.0): the layout versions before 0.20.0 left, which mirrored the path below Uploads/, and a
     ZIP put there by hand. It runs before the naming step and opens no ZIP.
 
-    Each ZIP moves as move_aside moves one: to setaside.subject_of's folder, an unnamed ZIP whose name is taken there
-    with ' (2)' and so on, recorded for the folder's CSV first, then one rename, never over a file. A named ZIP whose
-    name is taken stays where it is (planning gives its hold the clash reason), apart from a copy in DUPLICATES, which
-    takes ' (2)' too (setaside.keeps_name). In HELD_FOR_REVIEW and CORRUPTED_FILE,
+    Each ZIP moves as move_aside moves one: to setaside.waiting_folder's folder (an unnamed ZIP in a folder that is no
+    listed ID, HELD_FOR_REVIEW/b/S003/a.zip in that layout, to UNKNOWN_SUBJECT/S003/), an unnamed ZIP whose name is
+    taken there with ' (2)' and so on, recorded for the folder's CSV first, then one rename, never over a file. A
+    named ZIP whose name is taken stays where it is (planning gives its hold the clash reason), apart from a copy in
+    DUPLICATES, which takes ' (2)' too (setaside.keeps_name). In HELD_FOR_REVIEW and CORRUPTED_FILE,
     the state's issue and cached sources entry follow the ZIP (moved_state), and so do its cached header facts, as for
     any set-aside move; a run killed before that event leaves them at the old path, and the next run checks the ZIP
     again at its new one, as after record_hold. DUPLICATES/ has none: nothing ever reads it. A dry run moves and
@@ -465,7 +473,7 @@ def move_into_subjects(cfg, state, facts, ids, logger, stop=None):
             if stop is not None and stop.is_set():
                 return counts, moves
             subject = setaside.subject_of(source, ids)
-            target = root / SUBJECTS / subject
+            target = root / SUBJECTS / setaside.waiting_folder(source, ids, cfg, folder)
             name = setaside.free_name(target, source.name, setaside.keeps_name(source.name, folder),
                                       record.reserved if cfg.dry_run else None)
             if name is None:
@@ -723,8 +731,9 @@ def _remove_empty(folder):
 
 def emptied_top(path, cfg):
     """(folder name, the folder to clean up) once a ZIP has left path: its top-level folder below Uploads/, or below
-    a set-aside folder outside Subjects/ (the layout before 0.20.0), or its subject folder below Subjects/; None for a
-    ZIP straight in one of these, which leaves no folder behind."""
+    a set-aside folder outside Subjects/ (the layout before 0.20.0), or its subject folder below Subjects/, which for
+    a ZIP in a folder below UNKNOWN_SUBJECT/ is that folder (UNKNOWN_SUBJECT/S003/); None for a ZIP straight in one of
+    these, which leaves no folder behind."""
     path = Path(path)
     for name in (UPLOADS,) + setaside.FOLDERS:
         root = cfg.uploads / name
@@ -732,6 +741,8 @@ def emptied_top(path, cfg):
             parts = path.relative_to(root).parts
             if name != UPLOADS and len(parts) > 1 and parts[0] == SUBJECTS:
                 root, parts = root / SUBJECTS, parts[1:]
+                if len(parts) > 2 and parts[0] == UNKNOWN:
+                    root, parts = root / UNKNOWN, parts[1:]
             return (name, root / parts[0]) if len(parts) > 1 else None
     return None
 
@@ -743,23 +754,33 @@ def remove_emptied_folders(cfg, moved, logger):
     SubjectsSorted, set aside, or into Subjects/), and those the set-aside record knew that hold no ZIP now (prepared
     after a fix, or moved or deleted by the owner). In each folder emptied_top gives, every empty folder is deleted,
     deepest first, then that folder itself if nothing is left. A folder holding any file (a held ZIP, desktop.ini,
-    notes) stays, as do hidden folders, links, the four folders themselves and their Subjects/. In the set-aside
-    folders the log gives counts only: one line per folder, and one for the folders that stay for other files.
+    notes) stays, as do hidden folders, links, the four folders themselves and their Subjects/. A folder below
+    Subjects/UNKNOWN_SUBJECT/ that goes takes UNKNOWN_SUBJECT/ with it once that is empty. In the set-aside folders the
+    log gives counts only: one line per folder, and one for the folders that stay for other files.
     """
     tops = {}
     for path in moved:
         found = emptied_top(path, cfg)
         if found:
             tops[found[1]] = found[0]
-    removed_in, kept = dict.fromkeys(setaside.FOLDERS, 0), 0
+    removed_in, kept, unknown = dict.fromkeys(setaside.FOLDERS, 0), 0, {}
     for top, name in sorted(tops.items()):
         removed = _remove_empty(top)
         if name != UPLOADS:
             removed_in[name] += removed
             kept += _plain_folder(top) and not setaside.zips_in(top)
+            if top.parent == cfg.uploads / name / SUBJECTS / UNKNOWN:
+                unknown[top.parent] = name
         elif removed:
             logger.info("Removed %s empty folder%s left in %s after ZIPs moved out of it",
                         removed, "" if removed == 1 else "s", top)
+    for folder, name in sorted(unknown.items()):
+        try:
+            if _plain_folder(folder):
+                fsutil.retry_locked(lambda: os.rmdir(folder))  # only an empty one: anything left keeps it
+                removed_in[name] += 1
+        except OSError:
+            pass
     for name, removed in removed_in.items():
         if removed:
             logger.info("Removed %s empty folder%s in %s after ZIPs left them", removed, "" if removed == 1 else "s",

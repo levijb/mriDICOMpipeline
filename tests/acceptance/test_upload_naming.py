@@ -110,7 +110,8 @@ class Naming:
 def written_as(n, rel):
     """The path below DicomUploads a ZIP now at rel was written at: rel itself, or the upload set aside there. Until
     0.20.0 a held ZIP kept its path below Uploads/; from 0.20.0 it waits in FOLDER/Subjects/<subject>/ under its own
-    name, the subject being the ID in its name, its folder's name when the roster lists it, or UNKNOWN_SUBJECT."""
+    name, the subject being the ID in its name, its folder's name when the roster lists it, or UNKNOWN_SUBJECT, where
+    an unnamed ZIP waits in UNKNOWN_SUBJECT/<its folder's name>/ (the 0.20.0 fix-up)."""
     from pathlib import PurePosixPath
 
     from mri_dicom_pipeline import setaside
@@ -119,10 +120,11 @@ def written_as(n, rel):
         return rel
     parts = rel.split("/")
     ids = {row[0] for row in n.exam["roster_rows"]}
-    if len(parts) == 4 and parts[1] == setaside.SUBJECTS:
+    if len(parts) in (4, 5) and parts[1] == setaside.SUBJECTS:
         for written in n.written:
             path = PurePosixPath(written)
-            if path.name == parts[3] and setaside.subject_of(path, ids) == parts[2]:
+            if path.name == parts[-1] and setaside.subject_of(path, ids) == parts[2] and (
+                    len(parts) == 4 or (parts[2] == setaside.UNKNOWN and path.parent.name == parts[3])):
                 return written
     return None
 

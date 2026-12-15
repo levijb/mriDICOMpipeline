@@ -198,14 +198,22 @@ def archive_with_damaged_member(root, relative, name, data, compression=zipfile.
 def set_aside_path(root, upload, folder='HELD_FOR_REVIEW'):
     """Where prepare sets a ZIP from Uploads/ aside (0.20.0): folder/Subjects/<subject>/<its name>. The subject is
     the ID in its name; for an unnamed ZIP, its folder's name when the project's sessions.csv lists it; otherwise
-    UNKNOWN_SUBJECT. (Until 0.20.0: the same relative path below folder.)"""
+    UNKNOWN_SUBJECT/<its folder's name> (the 0.20.0 fix-up: a roster fix still releases it), or UNKNOWN_SUBJECT
+    itself for a ZIP straight in Uploads/ or in DUPLICATES. (Until 0.20.0: the same relative path below folder.)"""
     upload = Path(upload)
     try:
         subject = roster.parse_name(upload.name)[0]
     except ValueError:
         with (Path(root) / 'sessions.csv').open(newline='') as f:
             listed = {row[0] for row in csv.reader(f)}
-        subject = upload.parent.name if upload.parent.name in listed else 'UNKNOWN_SUBJECT'
+        parent = upload.parent.name
+        if parent in listed:
+            subject = parent
+        elif (folder == 'DUPLICATES' or upload.parent == Path(root) / 'DicomUploads' / 'Uploads'
+              or parent in ('Subjects', 'UNKNOWN_SUBJECT')):
+            subject = 'UNKNOWN_SUBJECT'
+        else:
+            subject = f'UNKNOWN_SUBJECT/{parent}'
     return Path(root) / 'DicomUploads' / folder / 'Subjects' / subject / upload.name
 
 

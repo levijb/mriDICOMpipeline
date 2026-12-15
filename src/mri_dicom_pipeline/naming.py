@@ -13,10 +13,11 @@ is renamed in place before preparation plans its work:
 
 Anything else is held with an issue and left unnamed, and set aside in HELD_FOR_REVIEW or
 CORRUPTED_FILE (prepare.set_aside), in Subjects/<subject ID>/ there (0.20.0), or in
-Subjects/UNKNOWN_SUBJECT/ when its folder is no listed ID. Unnamed ZIPs there are read again like those
-in Uploads, with Subjects/<subject ID>/ as their subject folder, and are named in place once they can be;
-ZIPs in DUPLICATES are never read. Each rename is appended to Reports/renamed_uploads.csv. Preparation
-then checks every DICOM object as usual.
+Subjects/UNKNOWN_SUBJECT/<its folder's name>/ when its folder is no listed ID (Subjects/UNKNOWN_SUBJECT/
+itself when it has none). Unnamed ZIPs there are read again like those in Uploads, with the folder they
+wait in as their subject folder (Subjects/<subject ID>/, or UNKNOWN_SUBJECT/<name>/, so a roster fix
+releases them), and are named in place once they can be; ZIPs in DUPLICATES are never read. Each rename
+is appended to Reports/renamed_uploads.csv. Preparation then checks every DICOM object as usual.
 """
 
 from __future__ import annotations
@@ -312,7 +313,8 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=No
                 raise ValueError("Symbolic-link ZIPs are not accepted")  # never set aside
             fingerprint = fsutil.signature(path)
             if not roster.valid_id(sid) or sid not in ids or sid == setaside.UNKNOWN:
-                # In Subjects/UNKNOWN_SUBJECT/ its reason becomes setaside.NO_SUBJECT (prepare.set_aside).
+                # In Subjects/UNKNOWN_SUBJECT/ or a folder directly below it, its reason becomes
+                # setaside.NO_SUBJECT (prepare.set_aside).
                 raise prepare.HoldError(f"Unnamed ZIP in a folder that is not a subject ID in the reference CSV "
                                         f"({sid!r}); put it in a folder named after its subject, or name it "
                                         "ID_YYYYMMDD.zip by hand")

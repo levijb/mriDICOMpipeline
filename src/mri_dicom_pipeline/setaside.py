@@ -2,13 +2,15 @@
 
 prepare sets ZIPs aside in three folders below DicomUploads: HELD_FOR_REVIEW (holds), CORRUPTED_FILE (damaged ZIPs)
 and DUPLICATES (copies of prepared sessions, to delete). In each, a ZIP waits in Subjects/<subject>/: the ID in its
-name; for an unnamed ZIP, its folder's name when the reference CSV lists that ID; otherwise UNKNOWN_SUBJECT. Beside
+name; for an unnamed ZIP, its folder's name when the reference CSV lists that ID; otherwise UNKNOWN_SUBJECT/<its
+folder's name>/, so that the naming step reads that name again and a roster fix releases it (waiting_folder). Beside
 Subjects/, a CSV lists the ZIPs in the folder now, wherever they are in it: held_for_review.csv, corrupted_file.csv
 and duplicates.csv.
 
 The CSVs' machine fields come from a record the pipeline keeps in Reports/ (RECORD), never from a CSV: each move into
-a folder is recorded before it is made, so a run killed between the two loses nothing. Only the notes column is read
-back. A note follows its ZIP by the ZIP's path below the folder, or by its file signature when the owner moved or
+a folder is recorded before it is made, so a run killed between the two loses nothing. A record that exists but cannot
+be used stops prepare before anything changes; each finished run keeps a copy of it (BACKUP). Only the notes column is
+read back. A note follows its ZIP by the ZIP's path below the folder, or by its file signature when the owner moved or
 renamed it within the folder, and leaves with its row when the ZIP leaves the folder.
 """
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 import csv
 from datetime import datetime
 import io
+import json
 import os
 from pathlib import Path
 import threading
@@ -35,10 +38,16 @@ SUBJECTS, UNKNOWN = "Subjects", "UNKNOWN_SUBJECT"
 CSV_NAMES = {HELD: "held_for_review.csv", CORRUPTED: "corrupted_file.csv", DUPLICATES: "duplicates.csv"}
 COLUMNS = ["subject_id", "file", "original_folder", "original_name", "set_aside", "reason", "notes"]
 RECORD = ".set_aside_record.json"
-# The hold of an unnamed ZIP that waits in Subjects/UNKNOWN_SUBJECT/. Its opening words are those of the naming step's
-# hold of a ZIP in a folder that is no listed ID, which summarize and tools/realdata/held_zips_summary.py match on.
-NO_SUBJECT = ("Unnamed ZIP in a folder that is not a subject ID in the reference CSV; no subject folder: move it into "
-              "Subjects/<ID>/ here, or name it ID_YYYYMMDD.zip")
+# The record as the last finished run left it (finish writes both); the owner's way back when the record cannot be used.
+BACKUP = RECORD + ".bak"
+# The record's text fields; an entry's signature is a list (or null: a ZIP whose size and time could not be read).
+TEXT_FIELDS = ("subject_id", "original_folder", "original_name", "set_aside", "reason")
+# The hold of an unnamed ZIP that waits in Subjects/UNKNOWN_SUBJECT/ or in a folder directly below it, while that
+# folder's name is no listed ID. Its opening words are those of the naming step's hold of a ZIP in a folder that is no
+# listed ID, which summarize and tools/realdata/held_zips_summary.py match on.
+NO_SUBJECT = ("Unnamed ZIP in a folder that is not a subject ID in the reference CSV; no subject folder: if the folder "
+              "it waits in is named with its subject's ID, add that subject and date to the reference CSV; otherwise "
+              "move it into Subjects/<ID>/ here, or name it ID_YYYYMMDD.zip")
 DUPLICATE_KINDS = {"archive": "the same archive", "content": "the same DICOM objects, in another archive"}
 _ATTACH = threading.Lock()
 
@@ -66,13 +75,28 @@ def named(name):
 
 
 def subject_of(path, ids):
-    """The subject folder a set-aside ZIP waits in: the ID in its name; for an unnamed ZIP, its folder's name when the
-    reference CSV lists that ID (ids); otherwise UNKNOWN."""
+    """The subject a ZIP belongs to, for its CSV row and its destination: the ID in its name; for an unnamed ZIP, its
+    folder's name when the reference CSV lists that ID (ids); otherwise UNKNOWN."""
     path = Path(path)
     found = named(path.name)
     if found:
         return found[0]
     return path.parent.name if path.parent.name in ids and path.parent.name != UNKNOWN else UNKNOWN
+
+
+def waiting_folder(path, ids, cfg, folder):
+    """The folder below folder/Subjects/ that a ZIP set aside in folder (from Uploads/, or from outside Subjects/ in a
+    set-aside folder) waits in, as a path: subject_of's subject; but for an unnamed ZIP in HELD_FOR_REVIEW or
+    CORRUPTED_FILE whose folder is no listed ID, UNKNOWN_SUBJECT/<its folder's name> (0.20.0 fix-up). The archive
+    rewrites the patient fields, so that name is the ZIP's only subject identity: the naming step reads it there as it
+    reads any held unnamed ZIP's folder, and a roster fix releases the ZIP with no hand move. A ZIP with no such folder
+    (straight in Uploads/ or in a set-aside folder, or in a folder named Subjects or UNKNOWN_SUBJECT), and an unnamed
+    ZIP in DUPLICATES, which nothing reads, wait in UNKNOWN_SUBJECT itself."""
+    path = Path(path)
+    subject, parent = subject_of(path, ids), path.parent
+    if subject != UNKNOWN or folder == DUPLICATES or parent.parent == cfg.uploads or parent.name in (SUBJECTS, UNKNOWN):
+        return subject
+    return f"{UNKNOWN}/{parent.name}"
 
 
 def place(path, cfg):
@@ -152,26 +176,91 @@ def first_origin(path, root, cfg, existed):
     return path.parent.relative_to(cfg.uploads).as_posix(), path.name
 
 
+def _below_folder(file):
+    """True for a record key that is a relative path below its folder, as the record writes them: no '..', no drive,
+    no root, read as this system reads paths. Folders emptied below such a path are deleted (finish's gone), so no key
+    may point elsewhere."""
+    path = Path(file)
+    return bool(path.parts) and not path.anchor and ".." not in path.parts
+
+
+def record_problem(data):
+    """What makes data, the record's parsed JSON, unusable, in a few words that never quote it; None when it is usable:
+    an object; each of the three folders it names (others are ignored) an object of entries, each an object below the
+    folder (_below_folder) whose text fields are strings and whose signature is a list or null."""
+    if not isinstance(data, dict):
+        return "it is not a JSON object"
+    for folder in FOLDERS:
+        entries = data.get(folder, {})
+        if not isinstance(entries, dict):
+            return f"its {folder} part is not a JSON object"
+        for file, entry in entries.items():
+            if not isinstance(entry, dict):
+                return f"an entry in its {folder} part is not a JSON object"
+            if not _below_folder(file):
+                return f"an entry in its {folder} part names no path below {folder}"
+            for field in TEXT_FIELDS:
+                if not isinstance(entry.get(field, ""), str):
+                    return f"the {field} of an entry in its {folder} part is not text"
+            if not isinstance(entry.get("signature", []), (list, type(None))):
+                return f"the signature of an entry in its {folder} part is not a list"
+    return None
+
+
+def shown(path, cfg):
+    """A path in the project as messages name it: below the project root (Reports/.set_aside_record.json)."""
+    try:
+        return Path(path).relative_to(cfg.project_root).as_posix()
+    except (AttributeError, ValueError):
+        return str(path)  # a --report-root outside the project
+
+
+def read_record(path, cfg):
+    """The record's data from path, checked (record_problem). Raises ValueError, which stops the run before anything
+    is moved or written, when it cannot be read, is not UTF-8 or JSON, or has the wrong shape: the message names the
+    file and its backup, says what is wrong without quoting the file, and what to do."""
+    why = data = None
+    try:
+        raw = fsutil.retry_locked(Path(path).read_bytes)
+    except OSError as e:
+        why = f"it could not be read: {type(e).__name__}"
+    else:
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except UnicodeDecodeError:
+            why = "it is not UTF-8 text"
+        except (ValueError, RecursionError):
+            why = "it is not valid JSON; it may be cut short"
+        else:
+            why = record_problem(data)
+    if why is None:
+        return data
+    backup = Path(path).with_name(BACKUP)
+    fix = (f"copy {shown(backup, cfg)} over it, or, to start a new record, delete it"
+           if os.path.lexists(backup) else f"there is no {shown(backup, cfg)}: to start a new record, delete it")
+    raise ValueError(f"The set-aside record {shown(path, cfg)} cannot be used ({why}); prepare changed nothing. To go "
+                     f"on, {fix} (a new record gives every waiting ZIP the folder it waits in now as its "
+                     "original_folder)")
+
+
 class Record:
     """The machine fields of every ZIP in the set-aside folders, in Reports/RECORD: {folder: {file: entry}}, file being
     the ZIP's path below the folder (Subjects/S001/S001_20260725.zip) and entry {subject_id, original_folder,
     original_name, set_aside, reason, signature}.
 
-    One per prepare run (attach), loaded before the run's first move: `before` is the record as the previous run left
-    it, beside the CSVs it wrote. Workers set holds aside too, so every change takes the lock.
+    One per prepare run (attach), loaded and checked at the start of the run, before anything is moved or written
+    (read_record: one that exists but cannot be used stops the run; a missing one is a new, empty record): `before` is
+    the record as the previous run left it, beside the CSVs it wrote. Workers set holds aside too, so every change
+    takes the lock.
     """
 
     def __init__(self, cfg):
         self.uploads = cfg.uploads
         self.path = cfg.reports / RECORD
+        self.backup = cfg.reports / BACKUP
         self.existed = os.path.lexists(self.path)
-        try:
-            data = fsutil.read_json(self.path)
-        except (OSError, ValueError):
-            data = {}
-        data = data if isinstance(data, dict) else {}
-        self.entries = {folder: {str(file): dict(entry) for file, entry in (data.get(folder) or {}).items()
-                                 if isinstance(entry, dict)}
+        data = read_record(self.path, cfg) if self.existed else {}
+        self.entries = {folder: {file: dict(entry) for file, entry in data.get(folder, {}).items()}
                         for folder in FOLDERS}
         self.before = {folder: dict(entries) for folder, entries in self.entries.items()}
         # (folder, file) of each ZIP this run moved into a folder: its file before when it was in the same folder
@@ -202,7 +291,8 @@ class Record:
 
 
 def attach(cfg):
-    """The prepare run's Record, kept on cfg. The runner makes it before the run's first move."""
+    """The prepare run's Record, kept on cfg. The runner makes it at the start of the run, so a record that cannot be
+    used stops the run (ValueError) before naming, any move and any state write."""
     with _ATTACH:
         record = getattr(cfg, "set_aside_record", None)
         if record is None:
@@ -266,8 +356,19 @@ def read_notes(path):
     return notes
 
 
-def write_csv(path, rows):
-    """Write a folder's CSV atomically: UTF-8 with a byte order mark, as Excel reads it, and CRLF line endings."""
+def csv_signature(path):
+    """The CSV's file signature, None when there is none: compared just before the CSV is replaced, so that a note
+    saved after its notes were read is not lost."""
+    try:
+        return fsutil.signature(path)
+    except FileNotFoundError:
+        return None
+
+
+def write_csv(path, rows, unchanged=None):
+    """Write a folder's CSV atomically: UTF-8 with a byte order mark, as Excel reads it, and CRLF line endings.
+    unchanged: called just before the replace; when it returns False the CSV is left as it is and this returns False.
+    """
     path = Path(path)
     temp = path.with_name(".tmp_" + uuid.uuid4().hex[:12])
     try:
@@ -277,9 +378,12 @@ def write_csv(path, rows):
             writer.writerows(rows)
             f.flush()
             os.fsync(f.fileno())
+        if unchanged is not None and not unchanged():
+            return False
         fsutil.retry_locked(lambda: os.replace(temp, path))
     finally:
         temp.unlink(missing_ok=True)
+    return True
 
 
 def _lineage(files, signatures, record, folder):
@@ -344,41 +448,60 @@ def folder_rows(cfg, state, ids, folder, notes):
     return rows, entries, gone
 
 
+def _write_folder(cfg, state, ids, folder, path, logger):
+    """Write one folder's CSV: (rows, record entries, gone) as folder_rows gives them once written; None, with a
+    warning, when it is left as it is. The CSV's signature from when its notes were read is compared just before the
+    replace: a CSV saved meanwhile (a note typed in a spreadsheet) is read again and its rows rebuilt, once; saved
+    again, it is left as saved, and the next run writes it."""
+    for _ in range(2):
+        try:
+            seen = csv_signature(path)
+            notes = read_notes(path)
+        except (OSError, ValueError) as e:
+            logger.warning("Could not read %s (%s); it is left as it is, notes included, and the next run writes it",
+                           path, e if isinstance(e, ValueError) else type(e).__name__)
+            return None
+        rows, entries, left = folder_rows(cfg, state, ids, folder, notes)
+        try:
+            if write_csv(path, rows, lambda: csv_signature(path) == seen):
+                return rows, entries, left
+        except OSError as e:
+            logger.warning("Could not write %s (%s; is it open in another program?); the next run writes it", path,
+                           type(e).__name__)
+            return None
+    logger.warning("Could not write %s (it was saved twice while this run wrote it; is it open in another program?); "
+                   "it is left as saved, notes included, and the next run writes it", path)
+    return None
+
+
 def finish(cfg, state, ids, logger):
     """Each set-aside folder's CSV and the record, from the ZIPs in the folders now: at the end of every prepare run
     that is not a dry run, also when nothing moved. A folder that does not exist gets no CSV. A CSV that cannot be
-    read or written is a warning: that folder's CSV and record entries stay as they are, and the next run writes
-    them. Returns the paths the record knew that hold no ZIP now, whose folders may be empty."""
+    read or written, or that is saved twice while it is written, is a warning: that folder's CSV and record entries
+    stay as they are, and the next run writes them. The record written is then copied to BACKUP, the record as the
+    last finished run left it. Returns the paths the record knew that hold no ZIP now, whose folders may be empty."""
     record = attach(cfg)
     gone, listed = [], []
     for folder in FOLDERS:
         root = cfg.uploads / folder
         if not root.is_dir():
             continue
-        path = root / CSV_NAMES[folder]
-        try:
-            notes = read_notes(path)
-        except (OSError, ValueError) as e:
-            logger.warning("Could not read %s (%s); it is left as it is, notes included, and the next run writes it",
-                           path, e if isinstance(e, ValueError) else type(e).__name__)
+        written = _write_folder(cfg, state, ids, folder, root / CSV_NAMES[folder], logger)
+        if written is None:
             continue
-        rows, entries, left = folder_rows(cfg, state, ids, folder, notes)
-        try:
-            write_csv(path, rows)
-        except OSError as e:
-            logger.warning("Could not write %s (%s; is it open in another program?); the next run writes it", path,
-                           type(e).__name__)
-            continue
+        rows, entries, left = written
         with record.lock:
             record.entries[folder] = entries
         gone += left
         listed.append(f"{len(rows)} in {folder}")
-    try:
-        with record.lock:
-            if record.existed or any(record.entries.values()):  # a project that never set a ZIP aside gets none
-                fsutil.atomic_json(record.path, record.entries)
-    except OSError as e:
-        logger.warning("Could not write %s (%s); the next run writes it", record.path, type(e).__name__)
+    with record.lock:
+        if record.existed or any(record.entries.values()):  # a project that never set a ZIP aside gets none
+            for path in (record.path, record.backup):  # the same content, each written atomically
+                try:
+                    fsutil.atomic_json(path, record.entries)
+                except OSError as e:
+                    logger.warning("Could not write %s (%s); the next run writes it", path, type(e).__name__)
+                    break  # no backup of a record that was not written
     if listed:
         logger.info("Set-aside ZIPs listed in the folders' CSVs: %s", ", ".join(listed))
     return gone

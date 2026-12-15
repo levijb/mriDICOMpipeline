@@ -715,7 +715,7 @@
     "R-NAM-5": {
      "outcome": {
       "held": [
-       "HELD_FOR_REVIEW/Subjects/UNKNOWN_SUBJECT/a1.zip"
+       "HELD_FOR_REVIEW/Subjects/UNKNOWN_SUBJECT/NOTANID/a1.zip"
       ],
       "issues": [
        {
@@ -725,7 +725,7 @@
       "zip_sha256_unchanged": true
      },
      "oracle": "P",
-     "source": "upload-naming.md rules 1 and 5 (the parent folder must be a roster ID)"
+     "source": "upload-naming.md rules 1 and 5 (the parent folder must be a roster ID); guide, Held ZIPs (0.20.0)"
     }
    }
   },
