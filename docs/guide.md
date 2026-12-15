@@ -223,7 +223,9 @@ scans you need one at a time, one ZIP each, and:
 exam's StudyDate and StudyTime): one clock and the scanner's series
 numbers, a scan exported twice as a duplicate copy, and the contrast rules
 over the whole exam (see "Sessions on one date are one visit" under [Scan
-selection](#scan-selection)).
+selection](#scan-selection)). Since 0.21.0 the exports must also share a
+scanner, and every role row of such a visit carries the warning
+`sessions_one_sitting`.
 
 ### Uploads and canonical ZIPs
 
@@ -487,7 +489,12 @@ file deletions/renames in managed output directories invalidate their receipts.
 In-place edits to existing files that preserve directory timestamps are not
 detected by this fast check. Use `--audit` for an explicit, slower per-file
 content check; with `prepare`, it also re-hashes canonical ZIPs, so an edit
-that kept a ZIP's size and time is caught. Keep `Reports/.state` and the hidden
+that kept a ZIP's size and time is caught. A published folder that the state
+does not record (after the state was rebuilt, or a run was killed while
+publishing) is adopted when its receipt matches and every listed file has
+its recorded size; under `--audit` every listed file must also hash to its
+recorded value (0.21.0), and a folder that fails is not adopted (`convert`
+raises an `output:` issue for it). Keep `Reports/.state` and the hidden
 receipt/inventory files in each session; deleting these removes the
 fast-resume information.
 
@@ -741,8 +748,30 @@ Selected/Subjects/S001/20260725/
   * the contrast rules see the whole exam: an agent tag on a scan exported
     alone still counts, and timing compares scans across the ZIPs.
 
+  Since 0.21.0 one sitting needs one scanner: sessions with one StudyDate
+  and StudyTime join only when they share at least one (manufacturer,
+  model, field strength), taken from their series whose image type says
+  `ORIGINAL`. A derived series (a reformat, for example) can carry another
+  field strength or model in a genuine split export, so it does not count.
+  A session with no such series joins on the StudyDate and StudyTime alone,
+  as before; sessions that share no scanner are different exams, and
+  separate sittings. Every role row of a visit with two or more sessions in
+  one sitting carries the warning `sessions_one_sitting`, so these visits
+  can be found.
   Sessions from different sittings work as before: the later study counts
   as later.
+* **One clock across midnight.** Times of day become seconds from a
+  session's first series. An exam that crossed midnight would put its first
+  scans after its last, so `select` first puts a session's times on one
+  clock (0.21.0): it finds the largest gap between consecutive series times
+  on the 24-hour circle, counting the gap from the last time back round to
+  the first. When the largest gap is not that one, the series after it came
+  first and those before it are on the next day. Only a session whose
+  series are more than 12 hours apart can change, and no StudyTime is
+  needed (a StudyTime of 000000 changes nothing). Separate exports of one
+  exam across midnight share that clock. The header cache marks the entries
+  written this way; an older entry whose times are more than 12 hours apart
+  is read again once.
 
 What to select and copy:
 
@@ -775,7 +804,12 @@ to review (`native_unknown`, `field_strength_unknown`), never to a guess.
 `require` block per modality when modalities need different requirements,
 for example `{"roles": {"T1": {"require": {"isotropic": true, "max_voxel_mm": 1.2}}}}`.
 `--session`, `--dry-run` and `--audit` work as for the other commands
-(`--session` naming any session of a visit evaluates the whole visit). Every
+(`--session` naming any session of a visit evaluates the whole visit). With
+`--audit`, `select --publish` also hashes every file a published visit's
+inventory lists before it counts the visit unchanged (0.21.0): a file whose
+bytes changed in place, its size kept, makes the visit published again from
+its sources, which `--audit` has hashed too. Without `--audit` only the
+sizes are compared. Every
 option is recorded in each session's `selection.json` and in the profile
 hash in the reports; use one output folder per set of criteria.
 * **Files are copies.** Each NIfTI and companion is a byte copy of its source;
@@ -796,6 +830,59 @@ nothing needs attention and 2 when a role needs review, a session could not
 be evaluated (other than not yet converted), or a publication was refused.
 It never writes to `DicomExtracted/`, `Niftis/` or the pipeline state, and
 it runs only while no `prepare` or `convert` holds those folders.
+
+**When a session is not ready.** A visit is evaluated once every session of
+it is ready: converted, its folders unchanged, and not held. Since 0.21.0 a
+session is also not ready when `convert` would refuse it now, read from the
+issues `prepare` and `convert` left (the rules of the reference CSV are not
+worked out again):
+
+* an open blocking `prepare` issue for its subject and session, for example
+  a replacement upload of a converted session that waits in
+  `HELD_FOR_REVIEW/`: reason `held by prepare`;
+* an open `convert` hold on the session, for example a subject or date taken
+  out of the reference CSV: reason `held by convert: <convert's reason>`
+  (the reason up to its first semicolon).
+
+Its rows are `source_not_ready` with that reason, in a `--session` run too,
+and `summarize` counts it the same way. Run `prepare` and `convert` before
+`select`, as a chain does, so the issues are current; once the hold is
+resolved and `convert` has run, the next `select` evaluates the visit again.
+A session never converted stays `not_converted`.
+
+**Folders that are not in the current selection.** `select` never moves or
+deletes a visit folder in the output root (owner decision, 0.21.0). A
+`--publish` run without `--session` lists in `not_current.csv`, beside
+`selection.csv`, every visit folder (`Subjects/<ID>/<visit>/`, or
+`sub-<ID>/ses-<visit>/` in a BIDS root) that it neither published nor found
+unchanged, one row per folder in the order of `selection.csv`, with
+`subject_id`, `session`, `reason` and `detail`:
+
+| `reason` | The folder's visit | `detail` |
+|---|---|---|
+| `not_in_state` | has no session in the pipeline state | |
+| `subject_not_listed` | belongs to a subject outside `--subjects` | |
+| `not_ready` | is not ready (above) | the readiness reason, as in `selection.csv` |
+| `excluded` | fails the scanner requirement (`session_excluded`) | `field_strength` or `manufacturer` |
+| `review_required` | could not be checked against the scanner requirement | `field_strength_unknown` or `manufacturer_unknown` |
+| `incomplete` | lacks a listed modality under `--complete-only` | the modalities and their outcomes |
+| `refused` | was evaluated, but its publication or BIDS plan was refused (see the log) | why |
+| `not_evaluated` | was not reached: the run was stopped | `the run stopped before this visit` |
+
+The folders stay where they are. **Analyses must use `selection.csv`** (or
+leave out the visits `not_current.csv` lists) rather than walking the
+folders: a folder in the output root is not necessarily in the current
+selection. A file, a hidden folder, a link and a folder whose name is no
+subject ID or visit are never listed. The list is written whole each run,
+the header alone when there are none; the log gives one warning with the
+count, and the END line `not_current=N`. It is no issue, so the exit code
+does not change. A `--session` run sees only part of the output root and
+writes no list (its END line says `not_current=not_checked`); a dry run logs
+the count and writes nothing. The run record (`selection_run.json`) names
+the list its run wrote, and `summarize --output-root` gives the count (and
+warns when another run wrote the list). In a BIDS root `.bidsignore` lists
+`not_current.csv`; `participants.tsv` and the sessions tables are left as
+they are, so they still name these visits.
 
 ### Deciding the open choices
 
@@ -846,9 +933,25 @@ Reports/review/20261206_101500/
   choice, or a `choose` of a candidate it excludes), it refuses the whole
   file and lists every problem. Otherwise it copies the overrides file to
   `selection_overrides.backup-<date-time>.csv` beside it and appends the new
-  rows. It never changes, reorders or removes a row; lines without an action
-  are skipped, and a rerun skips the lines already recorded. Run `select`
-  again to use the new rows.
+  rows. It never reorders or removes a row, and changes one only to add the
+  `seen_candidates` column it lacks (below); lines without an action are
+  skipped, and a rerun skips the lines already recorded. Run `select` again
+  to use the new rows.
+* **A decision remembers what the reviewer saw** (0.21.0). For every
+  `choose` and `none` it writes, `--apply` records in the overrides file's
+  last column, `seen_candidates`, the candidate IDs the row showed,
+  separated by spaces; a file without the column gets it once, with an
+  empty cell in each old row. When a later download adds an eligible
+  candidate the row did not show (single-scan downloads add candidates to
+  visits already reviewed), `select` reopens a `none` (`review_required`,
+  `override_stale`, as for a `choose` whose candidate is gone) and keeps a
+  `choose` with the warning `new_candidates_since_review`. A candidate that
+  fails a gate is no new eligible candidate. A row may leave
+  `seen_candidates` empty, as a hand-written row does: it is then applied as
+  before 0.21.0, and the cost is that its `none` never goes stale, so a
+  better scan downloaded later stays out without a word. `select` refuses an
+  overrides file that chooses and excludes one candidate (in either row
+  order) before anything is published: exit 2, naming the row.
 * **Read-only, with no lock.** `review` never writes the selection reports,
   `Niftis/`, `DicomExtracted/`, the header cache or the pipeline state, and it
   runs beside `select`, `prepare` or `convert` without waiting for them. It
@@ -1390,10 +1493,21 @@ criteria). Then:
   `pipeline_status` plot that have ZIPs, as the plot words them, largest
   first and `other` last, for example
   `held, why       3 damaged or cut short, 2 DICOM date too far from the ZIP name, 1 not in the reference CSV`,
-  or `none`; the visits described, and why the others are not;
+  or `none`; on the `shared sittings` line (0.21.0), how many sitting keys
+  (one StudyDate and StudyTime) were found under two or more subjects, a
+  count only (below); the visits described, and why the others are not;
 * on a `select` folder, the availability: every listed modality's outcomes
   over the evaluated visits, the visits not ready and, with dates, the
-  visits outside them;
+  visits outside them; and, when the folder has a `not_current.csv`
+  (0.21.0), how many visit folders it lists, with the sentence that they are
+  not in the current selection and that analyses should use `selection.csv`;
+* on the master data, **one exam under two subjects**: the archive renames
+  every UID on export, so the StudyDate and StudyTime of a session (its
+  sitting key) are all that is left to match a download filed under the
+  wrong subject. A key found under two or more subjects strongly suggests
+  one exam filed under two subjects, but it is no proof (two people can be
+  scanned at the same second on two scanners), so nothing is held: check the
+  pairs in `data/shared_sittings.csv`;
 * the visits: subjects, visits per subject (1 to 9, then 10+; a `select`
   folder adds a `0` bin for a subject whose visits all wait for conversion),
   each subject's first-to-last span (`1 visit` for a subject with one, then
@@ -1752,7 +1866,7 @@ them whatever the data:
 
 | Table | One row per | Columns |
 |---|---|---|
-| `pipeline_status.csv` | Cause of the sessions panel (13), then category and folder of the ZIPs panel (10 by 4), zeros included | `panel` (`sessions` or `zips`), `cause` (the cause or category, as the plot words it), `acts` (`the next run` or `a person`; empty for a ZIP), `folder` (`HELD_FOR_REVIEW`, `CORRUPTED_FILE`, `Uploads` or `elsewhere`; empty for a session), `count` |
+| `pipeline_status.csv` | Cause of the sessions panel (15; 0.21.0 adds `held by prepare` and `held by convert`), then category and folder of the ZIPs panel (10 by 4), zeros included | `panel` (`sessions` or `zips`), `cause` (the cause or category, as the plot words it), `acts` (`the next run` or `a person`; empty for a ZIP), `folder` (`HELD_FOR_REVIEW`, `CORRUPTED_FILE`, `Uploads` or `elsewhere`; empty for a session), `count` |
 | `date_gaps.csv` | Bin and part of the left panel (6 by 2), then bin of the right panel (6, then the two bars past them) | `panel` (`left` or `right`), `bin`, `part` (`prepared` or `held`), `count` |
 | `select_outcomes.csv` | Modality and outcome, every outcome, zeros included | `modality`, `outcome`, `visits`, `percent` (of the evaluated visits) |
 
@@ -1781,10 +1895,11 @@ they hold subject IDs, session labels, visit dates and NIfTI paths, as
 
 | File | One row per | Columns |
 |---|---|---|
-| `pipeline_sessions.csv` | Session in the pipeline state, described or not (master data only) | `subject_id`; `session` (its label, such as `20160415_2`); `visit` (`YYYY-MM-DD`); `prepared` (its status in the state: `ready` once prepared); `conversion` (for a ready session: `converted`, `partial`, `failed`, `not converted` or `output modified`) and `accepted_partial`; `described`; `reason`, when it is not described, in the summary's terms (`not_converted`, `output_modified`, `needs_conversion`, `extraction_invalid`, `recovery_open`, `accepted_partial`, `metadata_read_failed`, `undated`), or `other_session_not_ready` when it is ready but another session of its visit is not, or `not_identified` when the state gives it no subject ID or no label, so it belongs to no visit; `outside_dates` |
+| `pipeline_sessions.csv` | Session in the pipeline state, described or not (master data only) | `subject_id`; `session` (its label, such as `20160415_2`); `visit` (`YYYY-MM-DD`); `prepared` (its status in the state: `ready` once prepared); `conversion` (for a ready session: `converted`, `partial`, `failed`, `not converted` or `output modified`) and `accepted_partial`; `described`; `reason`, when it is not described, in the summary's terms (`not_converted`, `output_modified`, `needs_conversion`, `extraction_invalid`, `recovery_open`, `held by prepare`, `held by convert`, `accepted_partial`, `metadata_read_failed`, `undated`), or `other_session_not_ready` when it is ready but another session of its visit is not, or `not_identified` when the state gives it no subject ID or no label, so it belongs to no visit; `outside_dates` |
 | `visits.csv` | Described visit (master data), or visit of `selection.csv` | `subject_id`; `session` (as `select` names the visit: its date, which same-day sessions share); `visit`; `sessions`; on a `select` folder `counted` (inside the dates and evaluated by `select`); `visit_number` (1 for the subject's first visit in scope) and `days_since_first`; `year`; `scanner`, `field_t` and `manufacturer` (the most common among its series, or chosen scans); `modalities`; for each modality `n_<modality>` (its units, as the summary counts them: acquisitions, volumes for the derived maps and kept roles, or chosen scans) and `quality_<modality>` (their best bin; empty when the visit has none); on a `select` folder `outcome_<modality>` (`select`'s outcome; empty when `select` did not list it); per scan set `set_3d_t1`, `set_3d_t1_flair`, `set_3d_t1_flair_t2`, `set_3d_t1_flair_swi`, `set_3d_t1_flair_dwi`, `set_3d_t1_flair_qsm` and `set_3d_t1_flair_t1_post` (empty for a set a `select` folder can't see); with criteria `status`, `missing` and `in_chain`, and on a `select` folder `review` and `in_chain_after_review` (below). A visit that is not counted has no scanner, modalities or units |
 | `scans.csv` | NIfTI volume of a described visit (master data), or modality `select` chose or kept, per counted visit | `subject_id`, `session`, `visit`; `volume_id`, `series_number`, `role`, `family`, `kind`, `part`, `acquisition_id`; `counted` (whether the summary counts it: the first-echo magnitude volume of an acquisition, or a volume of a derived map or kept role; always true in a `select` folder) and `quality` (its bin); `source` (the NIfTI file, relative to `Niftis/`); `select`'s header facts: `image_type`, `mr_acq`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `orientation`, `grid_mm`, `native_mm`, `gap_mm`, `n_slices`, `n_volumes`, `b_max`, `n_dirs`, `pe_dir`, `contrast_phase`, `contrast_evidence`, `manufacturer`, `model`, `field_t`, `software`; on a `select` folder `outcome`, `decided_by`, `reasons` and `candidate_id`. In a `select` folder the volume columns (`volume_id` to `acquisition_id`, `image_type`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `grid_mm`, `gap_mm`, `n_slices`, `n_volumes`, `pe_dir`) come from `selection_volumes.csv`, and are empty without it, or for a `kept_all` modality, whose volumes are in `selection_volumes.csv` with fate `kept`. No series description |
 | `subjects.csv` | Subject in scope | `row` (each lane's `row N` in `plots/deidentified/timelines.pdf`, the seven-modality timeline and the scan sets' timelines), `subject_id`, `visits` (counted), `first_visit`, `last_visit`, `span_days`, `span_years`; per scan set (seven) `<set>_visits` and `<set>_span_days` (from its first visit with the set to its last; empty without one, or for a set a `select` folder can't see); on a `select` folder `visits_not_ready` and `visits_excluded`; with criteria the subject's result (below) |
+| `shared_sittings.csv` | Pair of sessions under different subjects with one sitting key (master data only, 0.21.0; the header alone when there is none) | `sitting` (a number for each shared key, from 1; the key itself is not written), `subject_id`, `session`, `other_subject_id`, `other_session` |
 | `qualifying_subjects.csv` | Subject who qualifies now (with criteria only) | One column, the one `select --publish --subjects` reads: the run record's `--subject-column` in a `select` folder, else `subject_id` |
 
 `subjects.csv`'s `row` is the label of each lane in
@@ -2188,6 +2303,12 @@ away is for your IRB or privacy office to decide.
   to `renamed_uploads.csv`;
 * JSON sidecar fields (a selected technical list; no patient names, IDs or
   free text);
+* the header cache, `Reports/.selection_cache/`: the sitting key is a hash
+  of StudyDate and StudyTime that can be reversed by trying every date and
+  second, so the cache holds them in that form;
+* `select`'s reports beside its output (`selection.csv`,
+  `selection_volumes.csv` and, since 0.21.0, `not_current.csv`), which hold
+  subject IDs and visit dates;
 * NIfTI header text, which dcm2niix fills with fields such as
   `TE=…;Time=…` (the time of day), and NIfTI header extensions (the tested
   dcm2niix versions write none);
@@ -2221,7 +2342,8 @@ away is for your IRB or privacy office to decide.
   or `summary/<date_time>/data/` in a `select` output folder), whose CSV files
   hold subject IDs, session labels, visit dates and NIfTI paths relative to
   `Niftis/` by design, as `select`'s reports do; with criteria,
-  `qualifying_subjects.csv` lists subject IDs. The `cohort/<date_time>/`
+  `qualifying_subjects.csv` lists subject IDs, and on the master data
+  `shared_sittings.csv` (0.21.0) pairs subject IDs and session labels. The `cohort/<date_time>/`
   folders that 0.9.0 to 0.11.0 wrote hold subject IDs and visit dates in
   their CSVs; delete the ones you no longer need. With
   `summarize --measure`, it also holds the measure's tests (subject IDs,
@@ -2276,10 +2398,11 @@ No timestamped report folder is created, apart from the review sheets that
 | Reports/latest_select.log | Latest selection details |
 | Selected/selection.csv | One row per session and modality: the selection outcome and why (in the `--output-root` folder) |
 | Selected/selection_volumes.csv | One row per converted volume: its role, acquisition, fate and folder |
-| Selected/selection_run.json | How the `select` run that wrote `selection.csv` ran: its options, scope and counts, and the SHA-256 of that `selection.csv` (read by `summarize --output-root`) |
+| Selected/selection_run.json | How the `select` run that wrote `selection.csv` ran: its options, scope and counts, and the SHA-256 of that `selection.csv` (read by `summarize --output-root`) and of the `not_current.csv` it wrote |
+| Selected/not_current.csv | The visit folders in the output root that are not in the current selection, with why (0.21.0; a `--publish` run without `--session` writes it); the folders stay |
 | Selected/summary/<date_time>/ | A `summarize --output-root` run on that folder: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds the CSV files with subject IDs and visit dates, with criteria `qualifying_subjects.csv`; `plots/` the timelines labelled with the IDs on calendar years; `plots/deidentified/` is the copy to share; the rest holds counts only |
 | Reports/summary/<date_time>/ | A `summarize` run on the master data: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds the CSV files with subject IDs and visit dates, with criteria `qualifying_subjects.csv`, and with `--measure` the measure's tests; `plots/` the timelines labelled with the IDs on calendar years, and with `--measure` the measure timeline; `plots/deidentified/` is the copy to share; the rest holds counts only |
-| Reports/.selection_cache | Normalized header facts per session for `select` and `summarize`; safe to delete |
+| Reports/.selection_cache | Normalized header facts per session for `select` and `summarize`; safe to delete; holds each session's StudyDate and StudyTime as a hash that can be reversed (see [Privacy](#privacy)) |
 | Reports/review/<date_time>/ | A review sheet (`review`): a page per open choice, `decisions.csv` to fill in, `sheet.json` for `--apply`, `review.log`; private |
 
 `session_status.csv` columns: `subject_id`, `session`, `prepare_status`
