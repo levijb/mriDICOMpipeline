@@ -350,8 +350,11 @@ def test_measure_values_ids_dates_and_file_name_stay_in_data(sentinel_run, monke
 
 
 # Reports/.naming_cache.json joined the listed channels by the owner's decision on R4-F-008 (2026-11-25): the guide's
-# privacy section lists it as holding upload folder names, with no code change.
-ALLOWED_PATH_CHANNELS = ("Reports/renamed_uploads.csv", "Reports/issues.csv", "Reports/.state/", "Reports/.naming_cache.json")
+# privacy section lists it as holding upload folder names, with no code change. Reports/.set_aside_record.json joined
+# them in 0.20.0 (owner request 2026-12-14): the set-aside folders' record, kept in Reports/ like the naming cache,
+# holds the upload folder each set-aside ZIP came from, and the guide's privacy section lists it.
+ALLOWED_PATH_CHANNELS = ("Reports/renamed_uploads.csv", "Reports/issues.csv", "Reports/.state/",
+                         "Reports/.naming_cache.json", "Reports/.set_aside_record.json")
 
 
 def test_r4_prv_02a_upload_names_only_in_listed_channels(sentinel_run):
@@ -370,7 +373,8 @@ def test_r4_prv_02a_upload_names_only_in_listed_channels(sentinel_run):
     assert not unlisted, unlisted
     text = open(GUIDE, encoding="utf-8").read()
     privacy = text[text.index("## Privacy"):text.index("## Where to look")]
-    for channel in ("renamed_uploads.csv", "issues.csv", "state files", "logs", ".naming_cache.json"):
+    for channel in ("renamed_uploads.csv", "issues.csv", "state files", "logs", ".naming_cache.json",
+                    ".set_aside_record.json"):
         assert channel in privacy, channel
 
 

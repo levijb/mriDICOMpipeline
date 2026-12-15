@@ -1139,8 +1139,9 @@ def test_selector_version_does_not_follow_the_package_version():
     writes .bidsignore's folder lines without a trailing slash, a dataset file. 0.19.0 brings rules revision 7
     (one sitting in several ZIPs: the sessions of one sitting share one clock and the scanner's series numbers,
     and are one exam for duplicates, contrast and linking), so it is 0.19.0+rules7, and every visit is
-    republished once."""
-    assert __version__ == '0.19.0'
+    republished once. 0.20.0 changes only where prepare sets ZIPs aside (Subjects/<ID>/ in each set-aside folder,
+    with a CSV each), which select never reads, and keeps it."""
+    assert __version__ == '0.20.0'
     assert selection.SELECTION_RELEASE == '0.19.0'
     assert selection.SELECTOR_VERSION == '0.19.0+rules7'
 
@@ -1235,8 +1236,9 @@ def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(pro
                                                                             monkeypatch, capsys):
     """0.7.0 left two copies of prepared sessions in Uploads/, cached as duplicates: the same archive, and the same
     objects in another archive. 0.8.0 sets both aside in DUPLICATES/ from its cache, reading no ZIP, and converts
-    nothing. 0.8.0 to 0.13.1 republished nothing (SELECTOR_VERSION 0.6.0+rules5); 0.14.0 (0.14.0+rules6) republished
-    each visit once, and so does 0.19.0 (0.19.0+rules7), with the same images, and then nothing."""
+    nothing (from 0.20.0 into DUPLICATES/Subjects/<ID>/). 0.8.0 to 0.13.1 republished nothing (SELECTOR_VERSION
+    0.6.0+rules5); 0.14.0 (0.14.0+rules6) republished each visit once, and so does 0.19.0 (0.19.0+rules7), with the
+    same images, and then nothing."""
     env = old_release(tmp_path, RELEASE_0_7_0, '0.7.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -1263,8 +1265,8 @@ def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(pro
     log_path = project / 'Reports/pipeline.log'
     seen = len(log_path.read_text(encoding='utf-8'))
     assert call(project, 'prepare') == 0
-    assert (uploads / 'DUPLICATES/again/S001_20260725.zip').exists()
-    assert (uploads / 'DUPLICATES/repack/S002_20260725.zip').exists()
+    assert (uploads / 'DUPLICATES/Subjects/S001/S001_20260725.zip').exists()
+    assert (uploads / 'DUPLICATES/Subjects/S002/S002_20260725.zip').exists()
     assert not same.exists() and not repack.exists() and not any((uploads / 'Uploads').iterdir())
     assert json.loads((project / 'Reports/.state/index.json').read_text())['issues'] == {}
     assert 'Set aside 2 duplicates in ' in log_path.read_text(encoding='utf-8')[seen:]

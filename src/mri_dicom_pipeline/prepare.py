@@ -15,7 +15,9 @@ import uuid
 import zipfile
 import zlib
 
-from . import classify, config, fsutil, receipts, recovery, reports, roster
+from . import classify, config, fsutil, receipts, recovery, reports, roster, setaside
+# The folders below DicomUploads, and the set-aside folders' layout by subject (0.20.0), are setaside's.
+from .setaside import CORRUPTED, DUPLICATES, HELD, NO_SUBJECT, SUBJECTS, UNKNOWN, UPLOADS
 
 
 SKIP_EXT = set(".jpg .jpeg .png .gif .bmp .tif .tiff .pdf .txt .xml .html .htm .csv .json .ini .log .dll .exe .ocx .config .manifest .css .js .ico .onnx .lic .profiles .mapping .bin .rlv .rlv_meta .rbv .rbv_meta .local .zip".split())
@@ -169,12 +171,8 @@ ENCRYPTED = "Encrypted ZIP; upload an unencrypted export"
 UNSUPPORTED = ("The ZIP uses a compression method that cannot be read (NotImplementedError); re-export it with "
                "standard compression")
 
-# Folders below DicomUploads (owner request, 2026-12-03): incoming ZIPs, and the ZIPs held for a person, which
-# are set aside so that Uploads empties completely. Every run checks the held ones again like incoming ones.
-UPLOADS, HELD, CORRUPTED = "Uploads", "HELD_FOR_REVIEW", "CORRUPTED_FILE"
-# Copies of sessions already prepared (0.8.0): the same archive, or the same DICOM objects in another archive. They
-# are leftovers to delete, not problems: no issue, and nothing ever reads them again (discover never walks here).
-DUPLICATES = "DUPLICATES"
+# Where move_aside leaves a named ZIP whose name is taken in its subject folder, and the clash reason's opening words.
+CLASH = "stays (a ZIP with this name already waits in "
 # A damaged ZIP leaves Uploads for CORRUPTED_FILE only once unchanged this long: a younger one may still be copying.
 QUIET_SECONDS = 3600
 
@@ -281,43 +279,68 @@ def quiet(path):
     return time.time() - changed >= QUIET_SECONDS
 
 
-def move_aside(source, folder, cfg, fingerprint, dry_run=False):
-    """Move a ZIP to the same path below DicomUploads/folder: the move both kinds of setting aside share.
+def move_aside(source, folder, cfg, fingerprint, dry_run=False, ids=frozenset(), reason=""):
+    """Move a ZIP into DicomUploads/folder/Subjects/<subject>/: the move all three kinds of setting aside share.
 
-    The ZIP keeps its path relative to the folder it is in, so Uploads/a/b.zip becomes FOLDER/a/b.zip and an
-    unnamed ZIP keeps its subject folder. Only ZIPs in Uploads, HELD_FOR_REVIEW or CORRUPTED_FILE move, never a
-    link, and nothing ever overwrites a file. The move is one rename on the filesystem of DicomUploads, checked
-    like move_archive; a dry run moves nothing. Returns (the ZIP's path afterwards, where: '-> FOLDER' when it
-    moved or would move, or 'stays ...').
+    Until 0.20.0 the ZIP kept its path below the folder it was in (Uploads/a/b.zip became FOLDER/a/b.zip); from
+    0.20.0 every set-aside ZIP waits in its subject's folder (owner request, 2026-12-14). The subject is
+    setaside.subject_of's: the ID in the ZIP's name; for an unnamed ZIP, its folder's name when the reference CSV
+    lists that ID (ids); otherwise UNKNOWN_SUBJECT. An unnamed ZIP whose name is taken there gets ' (2)' and so on; a
+    named one stays where it is, apart from a copy in DUPLICATES, which takes ' (2)' too (setaside.keeps_name). Only
+    ZIPs in Uploads, HELD_FOR_REVIEW or CORRUPTED_FILE move, never a link, and
+    nothing ever overwrites a file. A ZIP already in the folder stays: anywhere below Subjects/ (the owner may have put
+    it there), and outside it until the next run's move_into_subjects. The move is recorded for the folder's CSV first
+    (reason: its reason column, setaside.record_move), then made by one rename on the filesystem of DicomUploads,
+    checked like move_archive; a dry run records and moves nothing. Returns (the ZIP's path afterwards, where:
+    '-> FOLDER/Subjects/<subject>' when it moved or would move, or 'stays ...').
     """
     found = upload_root(source, cfg)
     if found is None or source.is_symlink():
         return source, "stays"
+    subject = setaside.subject_of(source, ids)
+    target, here = cfg.uploads / folder / SUBJECTS / subject, f"{folder}/{SUBJECTS}/{subject}"
+    keep = setaside.keeps_name(source.name, folder)
     if found[0] == folder:
+        if keep and not setaside.in_subjects(source, found[1]) and os.path.lexists(target / source.name):
+            return source, f"{CLASH}{here})"  # move_into_subjects leaves it outside Subjects/ too
         return source, f"stays in {folder}"
-    destination = cfg.uploads / folder / source.relative_to(found[1])
-    if os.path.lexists(destination):
-        return source, f"stays (a ZIP with this name already waits in {folder})"
+    # In a dry run of prepare (not record_duplicate's check), each name found is reserved, as the move would take it.
+    reserved = setaside.attach(cfg).reserved if getattr(cfg, "dry_run", False) else None
+    name = setaside.free_name(target, source.name, keep, reserved)
+    if name is None:
+        return source, f"{CLASH}{here})"
     if dry_run:
-        return source, f"-> {folder}"
+        return source, f"-> {here}"
+    destination = target / name
     try:
         fsutil.owned(source, cfg.uploads)
         fsutil.owned(destination, cfg.uploads / folder)
         if fsutil.signature(source) != fingerprint:
             return source, "stays (it changed while being checked; checked again at the next run)"
+        setaside.record_move(cfg, source, destination, folder, subject, reason, fingerprint)
         destination.parent.mkdir(parents=True, exist_ok=True)
         # The folders share the filesystem of Uploads: a failed rename is never replaced by a copy.
         fsutil.retry_locked(lambda: source.rename(destination))
     except (OSError, ValueError) as e:
         return source, f"stays (could not move it to {folder}: {type(e).__name__}; the next run tries again)"
-    return destination, f"-> {folder}"
+    return destination, f"-> {here}"
 
 
-def set_aside(source, error, cfg, fingerprint, label="", dry_run=False):
+def waits_without_subject(path, where, cfg):
+    """True when a ZIP is set aside in, or already waits in, a folder's Subjects/UNKNOWN_SUBJECT/."""
+    if where.startswith("-> "):
+        return where.endswith(f"/{SUBJECTS}/{UNKNOWN}")
+    found = setaside.place(path, cfg)
+    return found is not None and Path(path).parent == found[1] / SUBJECTS / UNKNOWN
+
+
+def set_aside(source, error, cfg, fingerprint, label="", dry_run=False, ids=frozenset()):
     """Set a held ZIP aside in HELD_FOR_REVIEW or CORRUPTED_FILE (owner request, 2026-12-03), by move_aside.
 
-    A damaged ZIP leaves Uploads only once quiet. Returns (the ZIP's path afterwards, the issue reason, where it
-    went: '-> FOLDER' when it moved, or 'stays ...').
+    A damaged ZIP leaves Uploads only once quiet. An unnamed ZIP held for another reason that waits in
+    Subjects/UNKNOWN_SUBJECT/ has the reason NO_SUBJECT, which says what to do. ids: the reference CSV's subject IDs,
+    which place an unnamed ZIP. Returns (the ZIP's path afterwards, the issue reason, where it went:
+    '-> FOLDER/Subjects/<subject>' when it moved, or 'stays ...').
     """
     source = Path(source)
     folder, found = hold_folder(error), upload_root(source, cfg)
@@ -334,9 +357,13 @@ def set_aside(source, error, cfg, fingerprint, label="", dry_run=False):
                       + (" (its session is not converted while this copy waits)" if label else ""))
     if folder is None:
         return source, reason, "stays"
-    path, where = move_aside(source, folder, cfg, fingerprint, dry_run)
-    if where.startswith("stays (a ZIP with this name"):
-        reason = f"{reason}; a ZIP with this name already waits in {folder}; compare the two and delete one"
+    path, where = move_aside(source, folder, cfg, fingerprint, dry_run, ids, reason)
+    if where.startswith(CLASH):
+        waits = where[len(CLASH):-1]  # FOLDER/Subjects/<subject>
+        reason = f"{reason}; a ZIP with this name already waits in {waits}; compare the two and delete one"
+    elif (not isinstance(error, ZipDamaged) and setaside.named(source.name) is None
+          and waits_without_subject(path, where, cfg)):
+        reason = NO_SUBJECT
     return path, reason, where
 
 
@@ -353,7 +380,7 @@ def record_duplicate(cfg, state, source, entry, moves, event=None):
     """
     source = Path(source)
     path, where = move_aside(source, DUPLICATES, cfg, entry["signature"], dry_run=True)
-    if cfg.dry_run or where != f"-> {DUPLICATES}":
+    if cfg.dry_run or not setaside.moves_to(where, DUPLICATES):
         if event is not None and not cfg.dry_run:
             state.checkpoint(event)
         return path, where
@@ -361,7 +388,9 @@ def record_duplicate(cfg, state, source, entry, moves, event=None):
     forget["drop_sources"] = [str(source)]
     forget["clear_issues"] = list(dict.fromkeys(forget.get("clear_issues", []) + ["prepare:" + str(source)]))
     state.checkpoint(forget)
-    path, where = move_aside(source, DUPLICATES, cfg, entry["signature"])
+    # duplicates.csv's reason: the session it copies, and how (0.20.0: the sources entry keeps duplicate_of).
+    reason = setaside.duplicate_reason(entry.get("key", ""), (event or entry).get("duplicate_of"))
+    path, where = move_aside(source, DUPLICATES, cfg, entry["signature"], reason=reason)
     if path == source:
         state.checkpoint({"sources": [entry]})  # it stays: keep it cached
     else:
@@ -387,15 +416,17 @@ def moved_state(state, old, new):
     return event
 
 
-def record_hold(cfg, state, logger, source, error, sid, label, fingerprint, moves):
+def record_hold(cfg, state, logger, source, error, sid, label, fingerprint, moves, ids=frozenset()):
     """A hold found by the coordinator (naming or planning): set the ZIP aside (not in a dry run) and record
-    its issue at the path it has afterwards; returns (path, reason, where).
+    its issue at the path it has afterwards; returns (path, reason, where). ids: the reference CSV's subject IDs.
 
     The rename comes first and the state event right after it. A run killed in between leaves the issue at the
     old path: the next run finds the ZIP at its new path, checks it again there (no cache entry matches that
     path), and the stale-issue cleanup at the end of planning clears the old issue.
     """
-    path, reason, where = set_aside(source, error, cfg, fingerprint, label, cfg.dry_run)
+    path, reason, where = set_aside(source, error, cfg, fingerprint, label, cfg.dry_run, ids)
+    if reason == NO_SUBJECT:
+        error = HoldError(NO_SUBJECT)  # its category too: an unnamed ZIP with no subject folder
     if where.startswith("stays (could not"):
         logger.warning("Held %s %s", source, where)
     if cfg.dry_run:
@@ -409,6 +440,76 @@ def record_hold(cfg, state, logger, source, error, sid, label, fingerprint, move
     elif state.data["issues"].get(issue["key"]) != issue:
         state.checkpoint({"issues": [issue]})
     return path, reason, where
+
+
+def move_into_subjects(cfg, state, facts, ids, logger, stop=None):
+    """Move every ZIP that waits in HELD_FOR_REVIEW, CORRUPTED_FILE or DUPLICATES outside Subjects/ into
+    Subjects/<subject>/ (0.20.0): the layout versions before 0.20.0 left, which mirrored the path below Uploads/, and a
+    ZIP put there by hand. It runs before the naming step and opens no ZIP.
+
+    Each ZIP moves as move_aside moves one: to setaside.subject_of's folder, an unnamed ZIP whose name is taken there
+    with ' (2)' and so on, recorded for the folder's CSV first, then one rename, never over a file. A named ZIP whose
+    name is taken stays where it is (planning gives its hold the clash reason), apart from a copy in DUPLICATES, which
+    takes ' (2)' too (setaside.keeps_name). In HELD_FOR_REVIEW and CORRUPTED_FILE,
+    the state's issue and cached sources entry follow the ZIP (moved_state), and so do its cached header facts, as for
+    any set-aside move; a run killed before that event leaves them at the old path, and the next run checks the ZIP
+    again at its new one, as after record_hold. DUPLICATES/ has none: nothing ever reads it. A dry run moves and
+    records nothing. Returns ({folder: [moved (or would move), stays]}, [(old path, new path)]).
+    """
+    record = setaside.attach(cfg)
+    counts, moves, failed = {}, [], 0
+    for folder in setaside.FOLDERS:
+        root = cfg.uploads / folder
+        counts[folder] = [0, 0]
+        for source in setaside.zips_in(root, outside_only=True) if root.is_dir() else []:
+            if stop is not None and stop.is_set():
+                return counts, moves
+            subject = setaside.subject_of(source, ids)
+            target = root / SUBJECTS / subject
+            name = setaside.free_name(target, source.name, setaside.keeps_name(source.name, folder),
+                                      record.reserved if cfg.dry_run else None)
+            if name is None:
+                counts[folder][1] += 1
+                continue
+            if cfg.dry_run:
+                counts[folder][0] += 1
+                continue
+            destination = target / name
+            issue = state.data["issues"].get("prepare:" + str(source)) if folder != DUPLICATES else None
+            if issue:
+                reason = issue.get("reason", "")
+            else:
+                reason = setaside.old_duplicate_reason(source) if folder == DUPLICATES and not record.existed else ""
+            try:
+                fingerprint = fsutil.signature(source)
+                fsutil.owned(source, root)
+                fsutil.owned(destination, root)
+                setaside.record_move(cfg, source, destination, folder, subject, reason, fingerprint)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                fsutil.retry_locked(lambda: source.rename(destination))
+            except (OSError, ValueError):
+                failed += 1  # moved in at the next run
+                continue
+            counts[folder][0] += 1
+            moves.append((source, destination))
+            if folder != DUPLICATES:
+                event = moved_state(state, source, destination)
+                if issue:
+                    event["issues"] = [dict(issue, key="prepare:" + str(destination), path=str(destination))]
+                if issue or "sources" in event:
+                    state.checkpoint(event)
+                facts.move(source, destination)
+    if not cfg.dry_run:  # counts only: the folders' CSVs say which ZIPs
+        for folder, (moved, stays) in counts.items():
+            if moved or stays:
+                logger.info("Moved %s ZIP%s waiting in %s outside %s/ into %s/<ID>/%s", moved,
+                            "" if moved == 1 else "s", folder, SUBJECTS, SUBJECTS,
+                            f"; {stays} stay{'s' if stays == 1 else ''} outside it: a ZIP with the same name already "
+                            "waits in the subject folder" if stays else "")
+        if failed:
+            logger.warning("Could not move %s ZIP%s into %s/ in the set-aside folders; the next run tries again",
+                           failed, "" if failed == 1 else "s", SUBJECTS)
+    return counts, moves
 
 
 def discover(cfg):
@@ -620,25 +721,53 @@ def _remove_empty(folder):
     return removed + 1
 
 
-def remove_emptied_folders(cfg, moved, logger):
-    """Delete the folders that moving ZIPs out of them left empty (owner requests, 2026-11-24 and 2026-12-03).
+def emptied_top(path, cfg):
+    """(folder name, the folder to clean up) once a ZIP has left path: its top-level folder below Uploads/, or below
+    a set-aside folder outside Subjects/ (the layout before 0.20.0), or its subject folder below Subjects/; None for a
+    ZIP straight in one of these, which leaves no folder behind."""
+    path = Path(path)
+    for name in (UPLOADS,) + setaside.FOLDERS:
+        root = cfg.uploads / name
+        if path.is_relative_to(root):
+            parts = path.relative_to(root).parts
+            if name != UPLOADS and len(parts) > 1 and parts[0] == SUBJECTS:
+                root, parts = root / SUBJECTS, parts[1:]
+            return (name, root / parts[0]) if len(parts) > 1 else None
+    return None
 
-    moved: the paths this run moved ZIPs from, in Uploads, HELD_FOR_REVIEW or CORRUPTED_FILE (to SubjectsSorted,
-    or set aside). In each top-level folder they came from, every empty folder is deleted, deepest first, then
-    the top-level folder itself if nothing is left. A folder holding any file (a held ZIP, desktop.ini, notes)
-    stays, as do hidden folders, links, and Uploads, HELD_FOR_REVIEW and CORRUPTED_FILE themselves.
+
+def remove_emptied_folders(cfg, moved, logger):
+    """Delete the folders that ZIPs leaving them left empty (owner requests, 2026-11-24, 2026-12-03 and 2026-12-14).
+
+    moved: the paths ZIPs left, in Uploads, HELD_FOR_REVIEW, CORRUPTED_FILE or DUPLICATES: those this run moved (to
+    SubjectsSorted, set aside, or into Subjects/), and those the set-aside record knew that hold no ZIP now (prepared
+    after a fix, or moved or deleted by the owner). In each folder emptied_top gives, every empty folder is deleted,
+    deepest first, then that folder itself if nothing is left. A folder holding any file (a held ZIP, desktop.ini,
+    notes) stays, as do hidden folders, links, the four folders themselves and their Subjects/. In the set-aside
+    folders the log gives counts only: one line per folder, and one for the folders that stay for other files.
     """
-    tops = set()
-    for path in map(Path, moved):
-        found = upload_root(path, cfg)
-        parts = path.relative_to(found[1]).parts if found else ()
-        if len(parts) > 1:  # a ZIP directly in one of the folders leaves no folder behind
-            tops.add(found[1] / parts[0])
-    for top in sorted(tops):
+    tops = {}
+    for path in moved:
+        found = emptied_top(path, cfg)
+        if found:
+            tops[found[1]] = found[0]
+    removed_in, kept = dict.fromkeys(setaside.FOLDERS, 0), 0
+    for top, name in sorted(tops.items()):
         removed = _remove_empty(top)
-        if removed:
+        if name != UPLOADS:
+            removed_in[name] += removed
+            kept += _plain_folder(top) and not setaside.zips_in(top)
+        elif removed:
             logger.info("Removed %s empty folder%s left in %s after ZIPs moved out of it",
                         removed, "" if removed == 1 else "s", top)
+    for name, removed in removed_in.items():
+        if removed:
+            logger.info("Removed %s empty folder%s in %s after ZIPs left them", removed, "" if removed == 1 else "s",
+                        cfg.uploads / name)
+    if kept:
+        logger.info("%s folder%s in the set-aside folders hold%s no ZIP but other files, so %s: delete %s by hand "
+                    "when not needed", kept, "" if kept == 1 else "s", "s" if kept == 1 else "",
+                    "it stays" if kept == 1 else "they stay", "it" if kept == 1 else "them")
 
 
 def prepare_one(candidate, previous, cfg, stop=None):
@@ -753,6 +882,9 @@ def prepare_one(candidate, previous, cfg, stop=None):
                     event["clear_issues"].append("date:" + key)
         event["source"] = {"path": str(source), "signature": fingerprint, "key": key, "outcome": event["outcome"],
                             "against": (event.get("session") or previous)["archive_sha256"], "version": config.SCHEMA_VERSION}
+        if event.get("duplicate_of"):
+            # Kept with the cached entry (0.20.0), so a copy set aside from the cache says how it matched.
+            event["source"]["duplicate_of"] = event["duplicate_of"]
     except Exception as e:
         held, interrupted = isinstance(e, HoldError), isinstance(e, InterruptedError)
         outcome = "held" if held else "interrupted" if interrupted else "failed"
@@ -874,7 +1006,8 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, st
                     # it was held in Uploads: by a version before 0.4.0, or while it was still copying. Without
                     # its open issue the cache is not trusted (the ZIP left this path and came back, or a run
                     # was killed right after setting it aside), and the ZIP is checked again.
-                    hold(*record_hold(cfg, state, logger, source, held_error(issue), sid, label, fingerprint, moves))
+                    hold(*record_hold(cfg, state, logger, source, held_error(issue), sid, label, fingerprint, moves,
+                                      ids))
                     continue
                 if cached.get("against", "") == prior.get("archive_sha256", "") and cached.get("outcome") in ("duplicate", "failed"):
                     if (cached["outcome"] == "duplicate" and valid) or (cached["outcome"] == "failed" and not cfg.retry_failed):
@@ -913,7 +1046,7 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, st
                     fingerprint = fsutil.signature(source)
                 except OSError:
                     pass  # it cannot be set aside: set_aside compares the signature first
-            path, reason, where = record_hold(cfg, state, logger, source, e, sid, label, fingerprint, moves)
+            path, reason, where = record_hold(cfg, state, logger, source, e, sid, label, fingerprint, moves, ids)
             if path != source:
                 facts.move(source, path)  # its cached header sample, if any, follows it
             logger.warning("Held %s: %s", path, reason)
@@ -940,13 +1073,17 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, st
     return tasks, counts
 
 
-def dry_run_summary(tasks, counts, held, names, duplicates=()):
+def dry_run_summary(tasks, counts, held, names, duplicates=(), tidy=None):
     """The block that ends prepare --dry-run: what would happen, then everything a person should look at.
 
-    held: [(subject, path, reason, where)], where is '-> HELD_FOR_REVIEW', '-> CORRUPTED_FILE' or 'stays ...';
+    held: [(subject, path, reason, where)], where is '-> HELD_FOR_REVIEW/Subjects/<subject>',
+    '-> CORRUPTED_FILE/Subjects/<subject>' or 'stays ...';
     names: [(subject, path, new name, note)] proposed by the naming step;
-    duplicates: [(subject, path, path, where)] of cached copies of prepared sessions, where is '-> DUPLICATES' or
-    'stays (...)'. A new copy is found only by reading it, so a dry run counts it among the ZIPs to prepare.
+    duplicates: [(subject, path, path, where)] of cached copies of prepared sessions, where is
+    '-> DUPLICATES/Subjects/<subject>' or 'stays (...)'. A new copy is found only by reading it, so a dry run counts
+    it among the ZIPs to prepare.
+    tidy: move_into_subjects' counts, {folder: [would move, would stay]}: one line per folder with ZIPs outside
+    Subjects/ (0.20.0).
     """
     rule = "=" * 72
     checks = [n for n in names if n[3]]
@@ -955,14 +1092,20 @@ def dry_run_summary(tasks, counts, held, names, duplicates=()):
              f"  {sum(len(items) for items in tasks.values()):>5}  named ZIPs would be prepared",
              f"  {counts['cached']:>5}  already prepared (no work)"]
     if duplicates:
-        aside = sum(d[3] == f"-> {DUPLICATES}" for d in duplicates)
+        aside = sum(setaside.moves_to(d[3], DUPLICATES) for d in duplicates)
         lines.append(f"         {len(duplicates)} of them are copies of prepared sessions: {aside} -> {DUPLICATES}, "
                      f"{len(duplicates) - aside} stay where they are")
     lines.append(f"  {len(held):>5}  HELD: not prepared until fixed (listed below)")
     if held:
-        to_review, to_corrupted = (sum(h[3] == f"-> {folder}" for h in held) for folder in (HELD, CORRUPTED))
+        to_review, to_corrupted = (sum(setaside.moves_to(h[3], folder) for h in held) for folder in (HELD, CORRUPTED))
         lines.append(f"         {to_review} -> {HELD}, {to_corrupted} -> {CORRUPTED}, "
                      f"{len(held) - to_review - to_corrupted} stay where they are")
+    for folder, (moving, staying) in (tidy or {}).items():
+        if moving or staying:
+            lines.append(f"  {moving:>5}  ZIPs in {folder} outside {SUBJECTS}/ would move into {SUBJECTS}/<ID>/"
+                         + (f"; {staying} would stay (a ZIP with the same name already waits in the subject folder)"
+                            if staying else ""))
+    if held:
         lines += ["", "", f"HELD ({len(held)})"]
         for sid, path, reason, where in sorted(held, key=lambda h: (h[0], str(h[1]))):
             lines += ["", f"  {sid or '?'}  {path}", f"        {reason}", f"        {where}"]

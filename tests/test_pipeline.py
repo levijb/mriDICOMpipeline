@@ -47,7 +47,9 @@ def test_duplicates_are_set_aside_and_conflicts_cached(project, tmp_path, monkey
     with zipfile.ZipFile(repack, 'w') as z:
         z.writestr('different_wrapper/new_filename', data)
     assert call(project, 'prepare') == 0
-    assert not repack.exists() and set_aside_path(project, repack, 'DUPLICATES').exists()
+    # One subject folder in DUPLICATES/ (0.20.0): the second copy with this name takes ' (2)' there.
+    assert not repack.exists() and set_aside_path(project, repack, 'DUPLICATES').with_name(
+        'S001_20260725 (2).zip').exists()
     changed = archive(project, 'conflict/S001_20260725.zip', dicom_bytes(tmp_path, 7))
     assert call(project, 'prepare') == 2
     assert set_aside_path(project, changed).exists()  # held for review, and cached there

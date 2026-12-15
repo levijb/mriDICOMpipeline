@@ -12,9 +12,11 @@ is renamed in place before preparation plans its work:
   treats it as a duplicate or a conflict as usual.
 
 Anything else is held with an issue and left unnamed, and set aside in HELD_FOR_REVIEW or
-CORRUPTED_FILE (prepare.set_aside). Unnamed ZIPs there are read again like those in Uploads, and are
-named in place once they can be; ZIPs in DUPLICATES are never read. Each rename is appended to
-Reports/renamed_uploads.csv. Preparation then checks every DICOM object as usual.
+CORRUPTED_FILE (prepare.set_aside), in Subjects/<subject ID>/ there (0.20.0), or in
+Subjects/UNKNOWN_SUBJECT/ when its folder is no listed ID. Unnamed ZIPs there are read again like those
+in Uploads, with Subjects/<subject ID>/ as their subject folder, and are named in place once they can be;
+ZIPs in DUPLICATES are never read. Each rename is appended to Reports/renamed_uploads.csv. Preparation
+then checks every DICOM object as usual.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from pathlib import Path
 import zipfile
 import zlib
 
-from . import fsutil, prepare, reports, roster
+from . import fsutil, prepare, reports, roster, setaside
 
 NAME_LOG = "renamed_uploads.csv"
 NAME_FIELDS = ["run_id", "subject_id", "session", "old_path", "new_path", "study_date", "listed_date", "note"]
@@ -309,7 +311,8 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=No
             if path.is_symlink():
                 raise ValueError("Symbolic-link ZIPs are not accepted")  # never set aside
             fingerprint = fsutil.signature(path)
-            if not roster.valid_id(sid) or sid not in ids:
+            if not roster.valid_id(sid) or sid not in ids or sid == setaside.UNKNOWN:
+                # In Subjects/UNKNOWN_SUBJECT/ its reason becomes setaside.NO_SUBJECT (prepare.set_aside).
                 raise prepare.HoldError(f"Unnamed ZIP in a folder that is not a subject ID in the reference CSV "
                                         f"({sid!r}); put it in a folder named after its subject, or name it "
                                         "ID_YYYYMMDD.zip by hand")
@@ -380,7 +383,7 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=No
     for sid, path, error, fingerprint in holds:
         if stopped():
             break
-        new, reason, where = prepare.record_hold(cfg, state, logger, path, error, sid, "", fingerprint, moves)
+        new, reason, where = prepare.record_hold(cfg, state, logger, path, error, sid, "", fingerprint, moves, ids)
         if new != path:
             facts.move(path, new)
             skip.add(new)  # planning would find it again in its new folder

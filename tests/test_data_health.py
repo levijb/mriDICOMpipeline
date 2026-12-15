@@ -120,7 +120,8 @@ def code_texts(module):
 # is an open prepare: issue too, and is "other". A new message fails this test until it is given its category here
 # and, for a hold, a pattern in summarize.health.
 CODE_CATEGORIES = {
-    'prepare': [('__init__', DAMAGED), ('refuse_encrypted', ENCRYPTED), ('check_free_space', OTHER),
+    'prepare': [('__init__', DAMAGED), ('refuse_encrypted', ENCRYPTED), ('record_hold', UNNAMED),
+                ('check_free_space', OTHER),
                 *[('extract_archive', c) for c in (OTHER, OTHER, OTHER, OTHER, OTHER, OTHER, OTHER, CONFLICT, OTHER,
                                                    OTHER, OTHER, STUDIES)],
                 ('move_archive', CONFLICT), ('move_archive', OTHER),
@@ -155,6 +156,11 @@ def test_every_text_from_a_function_has_its_category(tmp_path):
         path.write_bytes(b'zip')
         found.append((prepare.set_aside(path, prepare.ZipDamaged('BadZipFile'), cfg, None, label, True)[1], DAMAGED))
     assert len({text for text, _ in found[-4:]}) == 4
+    # An unnamed ZIP set aside in Subjects/UNKNOWN_SUBJECT/ (0.20.0): the hold that says what to do.
+    unnamed = tmp_path / 'DicomUploads/Uploads/b.zip'
+    unnamed.write_bytes(b'zip')
+    found.append((prepare.set_aside(unnamed, prepare.HoldError('x'), cfg, None, '', True)[1], UNNAMED))
+    assert found[-1][0] == prepare.NO_SUBJECT
     for dates in ([], ['20260101'], ['20260101', '20260301']):
         for listed in (None, set(), {'20260101'}):
             if dates:

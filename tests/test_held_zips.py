@@ -16,7 +16,7 @@ import zipfile
 from pydicom.uid import generate_uid
 import pytest
 
-from mri_dicom_pipeline import fsutil, naming, prepare, reports, runner
+from mri_dicom_pipeline import fsutil, naming, prepare, reports, runner, setaside
 from mri_dicom_pipeline.state import State
 from support import (archive, archive_objects, archive_with_damaged_member, call, dicom_bytes, mr_series,
                      run_with_crash, set_aside_path, state)
@@ -85,6 +85,15 @@ def prepare_issues(project):
 
 def folder(project, name):
     return project / 'DicomUploads' / name
+
+
+def emptied(project, name):
+    """A set-aside folder that no ZIP waits in any more (0.20.0): its Subjects/, empty, and its CSV, header only."""
+    root = folder(project, name)
+    with (root / setaside.CSV_NAMES[name]).open(newline='', encoding='utf-8-sig') as f:
+        rows = list(csv.reader(f))
+    return (sorted(p.name for p in root.iterdir()) == sorted(['Subjects', setaside.CSV_NAMES[name]])
+            and not list((root / 'Subjects').iterdir()) and rows == [setaside.COLUMNS])
 
 
 def assert_moved(project, old, new):
@@ -246,11 +255,12 @@ def test_encrypted_viewer_files_alone_do_not_hold_the_zip(project, tmp_path):
 
 
 def test_damaged_zip_in_corrupted_file_never_moves_back(project, tmp_path):
-    waiting = zip_at(folder(project, 'CORRUPTED_FILE') / 'batch/S001/a.zip', objects(tmp_path))
-    truncate(waiting)  # just written, so young: the quiet check is for ZIPs leaving Uploads only
+    placed = zip_at(folder(project, 'CORRUPTED_FILE') / 'batch/S001/a.zip', objects(tmp_path))
+    truncate(placed)  # just written, so young: the quiet check is for ZIPs leaving Uploads only
+    waiting = folder(project, 'CORRUPTED_FILE') / 'Subjects/S001/a.zip'  # moved into Subjects/ (0.20.0)
     for _ in range(2):
         assert call(project, 'prepare') == 2
-        assert waiting.exists() and not (folder(project, 'Uploads') / 'batch').exists()
+        assert waiting.exists() and not placed.exists() and not (folder(project, 'Uploads') / 'batch').exists()
         assert state(project)['issues'][f'prepare:{waiting}']['reason'] == f'Cut short or damaged ZIP (BadZipFile); {FRESH_COPY}'
 
 
@@ -278,7 +288,7 @@ def test_held_zip_is_released_by_a_rerun_without_moving_it_by_hand(project, tmp_
     name = Path(relative).name
     assert (folder(project, 'SubjectsSorted') / name.split('_')[0] / name).exists() and not held.exists()
     assert not prepare_issues(project)
-    assert folder(project, 'HELD_FOR_REVIEW').is_dir() and not list(folder(project, 'HELD_FOR_REVIEW').iterdir())
+    assert emptied(project, 'HELD_FOR_REVIEW')
 
 
 def test_unnamed_zip_held_in_its_subject_folder_is_named_and_prepared_after_a_roster_fix(project, tmp_path):
@@ -290,9 +300,9 @@ def test_unnamed_zip_held_in_its_subject_folder_is_named_and_prepared_after_a_ro
     assert (folder(project, 'SubjectsSorted') / 'S001/S001_20260710.zip').exists()
     with (project / 'Reports' / naming.NAME_LOG).open(newline='', encoding='utf-8') as f:
         [row] = list(csv.DictReader(f))
-    assert (row['old_path'], row['new_path']) == ('HELD_FOR_REVIEW/batch/S001/a.zip',
-                                                  'HELD_FOR_REVIEW/batch/S001/S001_20260710.zip')
-    assert not prepare_issues(project) and not list(folder(project, 'HELD_FOR_REVIEW').iterdir())
+    assert (row['old_path'], row['new_path']) == ('HELD_FOR_REVIEW/Subjects/S001/a.zip',
+                                                  'HELD_FOR_REVIEW/Subjects/S001/S001_20260710.zip')
+    assert not prepare_issues(project) and emptied(project, 'HELD_FOR_REVIEW')
 
 
 @pytest.mark.parametrize('named', [True, False], ids=['named', 'unnamed'])
@@ -307,7 +317,7 @@ def test_zip_completed_where_it_waits_in_corrupted_file_is_prepared(project, tmp
     assert call(project, 'prepare') == 0
     assert (folder(project, 'SubjectsSorted') / 'S001/S001_20260725.zip').exists() and not waiting.exists()
     assert state(project)['sessions'][KEY]['status'] == 'ready' and not prepare_issues(project)
-    assert not list(folder(project, 'CORRUPTED_FILE').iterdir())
+    assert emptied(project, 'CORRUPTED_FILE')
 
 
 def test_zip_moves_between_the_folders_when_its_reason_changes(project, tmp_path, monkeypatch):
@@ -321,7 +331,7 @@ def test_zip_moves_between_the_folders_when_its_reason_changes(project, tmp_path
     assert call(project, 'prepare') == 2
     issue = assert_moved(project, waiting, set_aside_path(project, old))
     assert 'is not listed for S001' in issue['reason']
-    assert not list(folder(project, 'CORRUPTED_FILE').iterdir())
+    assert emptied(project, 'CORRUPTED_FILE')
 
 
 # ---- Clashes and fresh copies ----------------------------------------------------------------
@@ -332,16 +342,18 @@ UNLISTED_0802 = ('Subject/date absent from reference CSV: ZIP-name date 20260802
 
 
 def test_name_clash_overwrites_nothing_and_holds_in_place(project, tmp_path):
-    # Another export with this name already waits; from 0.5.0 its headers are read too, so it is a real ZIP (a
-    # file that is not one would now be held as damaged, in CORRUPTED_FILE).
-    waiting = zip_at(folder(project, 'HELD_FOR_REVIEW') / 'batch/S001_20260802.zip', objects(tmp_path, date='20260802'))
+    # Another export with this name already waits in its subject folder; from 0.5.0 its headers are read too, so it
+    # is a real ZIP (a file that is not one would now be held as damaged, in CORRUPTED_FILE).
+    waiting = zip_at(folder(project, 'HELD_FOR_REVIEW') / 'Subjects/S001/S001_20260802.zip',
+                     objects(tmp_path, date='20260802'))
     waiting_bytes = waiting.read_bytes()
     old = upload(project, 'batch/S001_20260802.zip', objects(tmp_path, date='20260802'))  # an unlisted date
     before = old.read_bytes()
     assert call(project, 'prepare') == 2
     assert old.read_bytes() == before and waiting.read_bytes() == waiting_bytes
     assert state(project)['issues'][f'prepare:{old}']['reason'] == (
-        f'{UNLISTED_0802}; a ZIP with this name already waits in HELD_FOR_REVIEW; compare the two and delete one')
+        f'{UNLISTED_0802}; a ZIP with this name already waits in HELD_FOR_REVIEW/Subjects/S001; compare the two and '
+        'delete one')
     waiting.unlink()  # compared, and one deleted
     assert call(project, 'prepare') == 2
     assert assert_moved(project, old, waiting)['reason'] == UNLISTED_0802
@@ -409,7 +421,7 @@ def test_dry_run_moves_nothing_and_shows_each_destination(project, tmp_path, mon
     assert listing(project / 'DicomUploads') == before
     assert not (project / 'Reports/.state').exists() and not (project / 'Reports' / naming.CACHE).exists()
     assert '1 -> HELD_FOR_REVIEW, 1 -> CORRUPTED_FILE, 1 stay where they are' in summary
-    for where in ('-> HELD_FOR_REVIEW', '-> CORRUPTED_FILE', 'stays (still copying?)'):
+    for where in ('-> HELD_FOR_REVIEW/Subjects/S001', '-> CORRUPTED_FILE/Subjects/S001', 'stays (still copying?)'):
         assert f'\n        {where}\n' in summary
 
 
@@ -478,7 +490,7 @@ def test_folders_emptied_in_every_upload_folder_go_and_the_folders_themselves_st
     assert not (folder(project, 'Uploads') / 'a').exists() and folder(project, 'Uploads').is_dir()
     assert not (folder(project, 'HELD_FOR_REVIEW') / 'b').exists()
     assert not (folder(project, 'CORRUPTED_FILE') / 'c').exists() and folder(project, 'CORRUPTED_FILE').is_dir()
-    assert not list(folder(project, 'CORRUPTED_FILE').iterdir())
+    assert emptied(project, 'CORRUPTED_FILE')
 
 
 def test_changed_canonical_zip_is_held_in_subjects_sorted(project, tmp_path):
@@ -762,6 +774,18 @@ def current_state(project):
     return State(project / 'Reports').data
 
 
+def duplicate_moves_fail(patch):
+    """Every rename into DUPLICATES/ fails, with an OSError that is no PermissionError (not retried): a copy stays
+    where it is, cached. Until 0.20.0 a name clash in DUPLICATES/ did that; from 0.20.0 a copy takes ' (2)' there."""
+    original = Path.rename
+
+    def rename(self, target):
+        if 'DUPLICATES' in Path(target).parts:
+            raise OSError(5, 'simulated failure')
+        return original(self, target)
+    patch.setattr(Path, 'rename', rename)
+
+
 def reading(path_parts, monkeypatch):
     """Make every read of a ZIP below a folder named in path_parts fail."""
     for module, name in ((fsutil, 'sha256'), (naming, 'zip_facts'), (prepare, 'extract_archive')):
@@ -793,7 +817,7 @@ def test_copy_of_a_prepared_session_is_set_aside_in_duplicates(project, tmp_path
     assert str(copy) not in s['sources'] and str(moved) not in s['sources']
     log = prepare_log(project)
     words = 'same archive' if kind == 'archive' else 'same DICOM objects, in another archive,'
-    assert (f'DUPLICATE {KEY}: {words} as the prepared session; moved to DUPLICATES/again/sub/S001_20260725.zip '
+    assert (f'DUPLICATE {KEY}: {words} as the prepared session; moved to DUPLICATES/Subjects/S001/S001_20260725.zip '
             '(delete it)') in log
     assert (f"Set aside 1 duplicate in {project / 'DicomUploads/DUPLICATES'} (copies of prepared sessions; delete "
             "them)\n") in log
@@ -810,32 +834,42 @@ def test_two_copies_in_one_run_prepare_one_and_set_the_other_aside(project, tmp_
 
 
 def test_cached_duplicate_is_set_aside_without_reading_it(project, tmp_path, monkeypatch):
-    """A name clash keeps a copy where it is, cached and with no issue; once the clash is gone, the copy is set
-    aside from the cache without being read."""
+    """A copy that could not be moved stays where it is, cached and with no issue; the next run sets it aside from
+    the cache without reading it."""
     _, canonical = prepared(project, tmp_path)
     copy = copy_of(canonical, project / 'DicomUploads/Uploads/again/S001_20260725.zip')
-    assert call(project, 'prepare') == 0
-    first = duplicates_path(project, copy)
-    assert first.exists()
-    copy_of(canonical, copy)  # a second copy where the first was
-    assert call(project, 'prepare') == 0
-    assert copy.exists() and first.exists()
+    with monkeypatch.context() as patch:
+        duplicate_moves_fail(patch)
+        assert call(project, 'prepare') == 0
+    assert copy.exists() and not folder(project, 'DUPLICATES/Subjects/S001').exists()
     assert prepare_issues(project) == [] and state(project)['sources'][str(copy)]['outcome'] == 'duplicate'
     log = prepare_log(project)
-    assert 'stays (a ZIP with this name already waits in DUPLICATES): both are copies of the session; delete one' in log
+    assert 'stays (could not move it to DUPLICATES: OSError; the next run tries again)' in log
     assert 'Set aside 0 duplicates in ' in log and '; 1 stays where it is (see the lines above)' in log
-    first.unlink()
     monkeypatch.setattr(fsutil, 'sha256', fail)
     monkeypatch.setattr(prepare, 'extract_archive', fail)
     monkeypatch.setattr(zipfile, 'ZipFile', fail)
     assert call(project, 'prepare') == 0
-    assert first.exists() and not copy.exists() and not copy.parent.exists()
+    moved = duplicates_path(project, copy)
+    assert moved.exists() and not copy.exists() and not copy.parent.exists()
     log = prepare_log(project)
-    assert (f'MOVED Uploads/again/S001_20260725.zip -> DUPLICATES/again/S001_20260725.zip (a copy of prepared '
-            f'session {KEY}; delete it)') in log
+    assert (f'MOVED Uploads/again/S001_20260725.zip -> DUPLICATES/Subjects/S001/S001_20260725.zip (a copy of '
+            f'prepared session {KEY}; delete it)') in log
     assert 'Set aside 1 duplicate in ' in log
     s = state(project)
-    assert str(copy) not in s['sources'] and str(first) not in s['sources'] and s['issues'] == {}
+    assert str(copy) not in s['sources'] and str(moved) not in s['sources'] and s['issues'] == {}
+
+
+def test_copies_of_one_session_from_two_batches_both_leave_uploads(project, tmp_path):
+    """0.20.0: copies of one session share one subject folder in DUPLICATES/, so a second copy with the same name takes
+    ' (2)' there, as an unnamed ZIP does (nothing reads DUPLICATES/); until 0.20.0 each kept its batch folder."""
+    _, canonical = prepared(project, tmp_path)
+    copies = [copy_of(canonical, project / f'DicomUploads/Uploads/{name}/S001_20260725.zip') for name in 'ab']
+    assert call(project, 'prepare') == 0
+    subject = folder(project, 'DUPLICATES/Subjects/S001')
+    assert sorted(p.name for p in subject.iterdir()) == ['S001_20260725 (2).zip', 'S001_20260725.zip']
+    assert not any(copy.exists() for copy in copies) and not list(folder(project, 'Uploads').iterdir())
+    assert 'Set aside 2 duplicates in ' in prepare_log(project) and prepare_issues(project) == []
 
 
 def test_copy_released_from_held_for_review_is_set_aside(project, tmp_path):
@@ -853,23 +887,22 @@ def test_copy_released_from_held_for_review_is_set_aside(project, tmp_path):
     assert prepare_issues(project) == [] and str(waiting) not in state(project)['sources']
 
 
-def test_dry_run_moves_no_duplicate_and_says_where_it_would_go(project, tmp_path, capsys):
+def test_dry_run_moves_no_duplicate_and_says_where_it_would_go(project, tmp_path, monkeypatch, capsys):
     _, canonical = prepared(project, tmp_path)
     copies = [copy_of(canonical, project / f'DicomUploads/Uploads/{name}/S001_20260725.zip') for name in 'ab']
-    for copy in copies:
-        copy_of(canonical, duplicates_path(project, copy))  # name clashes keep both where they are, cached
-    assert call(project, 'prepare') == 0
+    with monkeypatch.context() as patch:
+        duplicate_moves_fail(patch)  # both stay where they are, cached
+        assert call(project, 'prepare') == 0
     assert all(copy.exists() for copy in copies)
-    duplicates_path(project, copies[1]).unlink()
     before = listing(project / 'DicomUploads')
     capsys.readouterr()
     assert call(project, 'prepare', '--dry-run') == 0
     summary = capsys.readouterr().out.split('DRY RUN SUMMARY', 1)[1]
     assert listing(project / 'DicomUploads') == before
-    assert '2 of them are copies of prepared sessions: 1 -> DUPLICATES, 1 stay where they are' in summary
+    assert '2 of them are copies of prepared sessions: 2 -> DUPLICATES, 0 stay where they are' in summary
     assert 'DUPLICATES (2: copies of prepared sessions; delete them once set aside)' in summary
-    assert f'\n  S001  {copies[1]}\n        -> DUPLICATES\n' in summary
-    assert f'\n  S001  {copies[0]}\n        stays (a ZIP with this name already waits in DUPLICATES)\n' in summary
+    for copy in copies:  # one subject folder: the second would take ' (2)' there
+        assert f'\n  S001  {copy}\n        -> DUPLICATES/Subjects/S001\n' in summary
 
 
 def test_zip_in_duplicates_is_never_read_and_deleting_it_changes_nothing(project, tmp_path, monkeypatch):
@@ -907,10 +940,10 @@ def test_kill_right_after_setting_a_duplicate_aside_converges(project, tmp_path,
     _, canonical = prepared(project, tmp_path)
     copy = copy_of(canonical, project / 'DicomUploads/Uploads/again/S001_20260725.zip')
     if found == 'cache':
-        clash = copy_of(canonical, duplicates_path(project, copy))
-        assert call(project, 'prepare') == 0  # the clash keeps it in Uploads, cached
+        with monkeypatch.context() as patch:
+            duplicate_moves_fail(patch)
+            assert call(project, 'prepare') == 0  # the failed move keeps it in Uploads, cached
         assert str(copy) in state(project)['sources']
-        clash.unlink()
     assert run_with_crash(project, 'prepare', 'duplicate-aside') == 137
     moved = duplicates_path(project, copy)
     assert moved.exists() and not copy.exists()

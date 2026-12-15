@@ -59,7 +59,9 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # the export command, which only reads a BIDS root, and keeps it; its one change to select is .bidsignore's folder
 # lines (cohort and summary, without a trailing slash), a dataset file that no manifest or receipt records. 0.19.0:
 # rules revision 7 (one sitting in several ZIPs: the sessions of one sitting share a clock and the scanner's series
-# numbers, and are one exam for duplicates, contrast and linking), so every visit is republished once.
+# numbers, and are one exam for duplicates, contrast and linking), so every visit is republished once. 0.20.0 changes
+# only where prepare sets ZIPs aside (Subjects/<ID>/ in HELD_FOR_REVIEW, CORRUPTED_FILE and DUPLICATES, with a CSV
+# each), which select never reads, and keeps it.
 SELECTION_RELEASE = "0.19.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
