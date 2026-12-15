@@ -39,7 +39,8 @@ CONVERSION_CAUSES = {"partial": "conversion partial", "failed": "conversion fail
 SESSION_CAUSES = ((NOT_PREPARED, PERSON), ("conversion partial", PERSON), ("conversion failed", PERSON),
                   ("not converted yet", NEXT_RUN), (REASON_WORDS["output_modified"], PERSON),
                   (REASON_WORDS["needs_conversion"], NEXT_RUN), (REASON_WORDS["extraction_invalid"], PERSON),
-                  (REASON_WORDS["recovery_open"], NEXT_RUN), (REASON_WORDS["accepted_partial"], PERSON),
+                  (REASON_WORDS["recovery_open"], NEXT_RUN), (REASON_WORDS["held by prepare"], PERSON),
+                  (REASON_WORDS["held by convert"], PERSON), (REASON_WORDS["accepted_partial"], PERSON),
                   (REASON_WORDS["metadata_read_failed"], PERSON), (REASON_WORDS["undated"], PERSON),
                   (WAITING_WORDS, NEXT_RUN), (NOT_IDENTIFIED_WORDS, PERSON))
 WHO = dict(SESSION_CAUSES)
@@ -257,6 +258,22 @@ def more_once_fixed(scope, placed, cfg):
         best, _ = chain.best_chain(sorted(qualifying | set(days)), cfg.min_visits, lo, hi, span)
         found += best is not None
     return found
+
+
+def shared_sittings(sittings):
+    """{"count", "rows"} of the sitting keys found under more than one subject (0.21.0): one exam (one StudyDate and
+    StudyTime) filed under two subjects is the likeliest cause, as the archive renames every UID on export, but it is
+    no proof, so nothing is held and a person checks the pairs. sittings: {sitting key: {(subject, session)}} of the
+    sessions read (read_visits). rows: data/shared_sittings.csv's, one per pair of sessions under different subjects,
+    each shared sitting numbered from 1 in the order of its first pair; the key itself is not written."""
+    shared = sorted(sorted(found) for found in sittings.values() if len({subject for subject, _ in found}) > 1)
+    rows = []
+    for number, found in enumerate(shared, 1):
+        for i, (subject, session) in enumerate(found):
+            rows += [{"sitting": number, "subject_id": subject, "session": session, "other_subject_id": other,
+                      "other_session": other_session}
+                     for other, other_session in found[i + 1:] if other != subject]
+    return {"count": len(shared), "rows": rows}
 
 
 def problem_lanes(scope, placed):

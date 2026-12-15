@@ -205,7 +205,8 @@ def letters(n):
 
 class Visit:
     """What review reads for one visit: per session the extraction inventory, the conversion inventory and the
-    select cache, which is used only when its keys still match both (as select's own cache check)."""
+    select cache, which is used only when its keys still match both and its clock is right (as select's own cache
+    check, metadata.current_entry)."""
 
     def __init__(self, cfg, subject, sessions):
         self.subject, self.sessions, self.parts = subject, sessions, []
@@ -227,9 +228,10 @@ class Visit:
                 keys = {"cache_version": meta.CACHE_VERSION,
                         "extraction_content_sha256": (part["inventory"] or {}).get("content_sha256"),
                         "conversion_receipt_id": receipts.receipt_id(conversion)}
-                if None not in keys.values() and all(cache.get(k) == v for k, v in keys.items()):
+                # As select's own check, the clock too (0.21.0): an entry that select will read again is out of date.
+                if None not in keys.values() and meta.current_entry(cache, keys):
                     part["cache"] = cache
-            except (OSError, ValueError, AttributeError):
+            except (OSError, ValueError, AttributeError, KeyError, TypeError):
                 pass
             self.parts.append(part)
         self.cached = all(p["cache"] for p in self.parts)
@@ -555,9 +557,12 @@ def check_ids(r):
         r["notes"].append("The reports disagree with each other (select may have been writing them): run review "
                           "again, or select first.")
     if "override_stale" in r["reasons"]:
+        # A choose or exclude whose candidate is gone, or (0.21.0) a none decided before a new eligible candidate
+        # appeared (its seen_candidates): either way the row in the overrides file no longer fits.
         r["flags"].append("stale")
-        r["notes"].append("An override names a candidate that no longer exists. --apply only adds rows: edit "
-                          "selection_overrides.csv by hand, run select again, then make a new sheet.")
+        r["notes"].append("An override names a candidate that no longer exists, or says none although a candidate "
+                          "appeared after the review. --apply only adds rows: edit selection_overrides.csv by hand, "
+                          "run select again, then make a new sheet.")
 
 
 def render_volume(cfg, visit, v, folder, cost):

@@ -24,7 +24,11 @@ from .identity import KEPT_ROLES, LABEL_FAMILIES, close, family_role, native_sam
 # 7: one sitting in several ZIPs (2026-12-14): the sessions of a visit with one StudyDate and StudyTime share one
 # clock and the scanner's series numbers (command.visit_series), and are one exam for the agent-tag rule, series
 # numbers, and the frame of reference of duplicates and links (identity.py). The rules in this file are unchanged.
-RULES_REVISION = 7
+# 8: the current selection (2026-12-15, 0.21.0): a session's times on one clock across midnight (metadata.read_series),
+# one sitting needs one scanner (command.visit_sittings) and its visits' role rows say sessions_one_sitting; a
+# reviewer's none whose role has a new eligible candidate outside its seen_candidates goes to review (override_stale),
+# and a choose in that position keeps its candidate with the warning new_candidates_since_review (_apply_overrides).
+RULES_REVISION = 8
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
 REPORT_ROLES = ("LOCALIZER", "T1", "T1_POST", "T2", "FLAIR", "DWI", "ADC", "EADC", "SWI", "SWI_MINIP", "QSM", "GRE",
@@ -564,12 +568,19 @@ def _decision(role):
             "warnings": [], "tier": None}
 
 
-def _apply_overrides(d, ids, ov, chosen_lookup):
-    """Overrides first (6.4 step 1): returns True when an override decided the outcome."""
+def _apply_overrides(d, ids, ov, chosen_lookup, eligible=()):
+    """Overrides first (6.4 step 1): returns True when an override decided the outcome.
+
+    eligible: the role's eligible candidates (a ranked role's acquisitions that pass every gate, a following role's
+    linked groups). A choose or none row with seen_candidates (0.21.0) remembers what the reviewer saw: when an
+    eligible candidate is not among them, a none is stale (review_required, override_stale, as a choose whose
+    candidate is gone) and a choose keeps its candidate with the warning new_candidates_since_review. A row without
+    seen_candidates is applied as before."""
     if not ov:
         return False
     stale = [i for i in ([ov["choose"]] if ov.get("choose") else []) + sorted(ov.get("exclude", ())) if i not in ids]
-    if stale:
+    new = set(eligible) - ov["seen"] if ov.get("seen") else set()
+    if stale or (ov.get("none") and new):
         d.update(outcome="review_required", reasons=["override_stale"], winner=None, decided_by="")
         return True
     if ov.get("none"):
@@ -578,6 +589,8 @@ def _apply_overrides(d, ids, ov, chosen_lookup):
     if ov.get("choose"):
         d.update(outcome="selected", decided_by="override", winner=chosen_lookup[ov["choose"]], reasons=[])
         d["warnings"].append("override_applied")
+        if new:
+            d["warnings"].append("new_candidates_since_review")
         return True
     if ov.get("exclude"):
         d["warnings"].append("override_applied")
@@ -681,7 +694,8 @@ def decide_ranked(role, candidates, rp, profile, ov, info, extra=(), loose_phase
         d["rule_recommendation"] = winner.id
     d["winner"] = winner
     lookup = {a.id: a for a in candidates} | {g.id: g for g in extra}
-    if _apply_overrides(d, set(lookup), ov, lookup) and d["winner"] is not None and d["winner"].id in info:
+    if _apply_overrides(d, set(lookup), ov, lookup, {a.id for a in eligible}) and d["winner"] is not None \
+            and d["winner"].id in info:
         d["tier"] = info[d["winner"].id]["tier"]
     if d["winner"] is not None:
         d["candidate_id"] = d["winner"].id
@@ -755,7 +769,7 @@ def follow(d, groups, parents, ov, parent_review, no_parent=None):
     if d["winner"] is not None:
         d["rule_recommendation"] = d["winner"].id
     lookup = {g.id: g for g in groups}
-    _apply_overrides(d, set(lookup), ov, lookup)
+    _apply_overrides(d, set(lookup), ov, lookup, {g.id for g in linked})
     if d["winner"] is not None:
         d["candidate_id"] = d["winner"].id
     return d

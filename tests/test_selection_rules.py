@@ -1328,7 +1328,7 @@ REVISION_5 = sr.load_profile({"roles": {role: {"tiers": revision_5(role)} for ro
 def test_revision_6_changes_only_the_3d_t1_slice_limits():
     """The T1 tiers 3d_ir_gre and 3d_gre and the T1_POST tier 3d take slices up to 1.5 mm; their in-plane limit stays
     1.3 mm. Put back to 1.3, the default profile is revision 5's byte for byte (its SHA-256 as 0.13.1 had it)."""
-    assert sr.RULES_REVISION == 7  # revision 7 (one sitting in several ZIPs, 0.19.0) changes no tier
+    assert sr.RULES_REVISION == 8  # revisions 7 (one sitting in several ZIPs) and 8 (0.21.0) change no tier
     roles = sr.DEFAULT_PROFILE["roles"]
     assert {(role, t["name"]): (t.get("max_in_plane_mm"), t.get("max_slice_mm")) for role in ("T1", "T1_POST")
             for t in roles[role]["tiers"]} == {
@@ -1464,3 +1464,50 @@ def test_overrides_keep_their_meaning_and_a_tie_in_review_is_now_decided():
     d = decisions["T1"]
     assert (d["outcome"], d["decided_by"], d["candidate_id"], d["tier"][1]["name"]) == \
         ("selected", "tier", acq_of(session, "t1s"), "3d_ir_gre")
+
+
+# ---- a decision remembers what the reviewer saw (rules revision 8, 0.21.0) -----------------------------------------
+
+def reviewed(action, candidate=None, seen=()):
+    """A T1 override row as command.load_overrides reads it: choose or none, with its seen_candidates."""
+    return {"T1": {"choose": candidate if action == "choose" else None, "none": action == "none", "exclude": set(),
+                   "seen": frozenset(seen) or None}}
+
+
+def test_a_none_goes_stale_and_a_choose_is_flagged_when_a_new_eligible_candidate_appears():
+    """The reviewer saw T1 a. A later download adds b, eligible: the none goes to review as override_stale, and a
+    choose keeps a with the warning new_candidates_since_review."""
+    first, second = ge_t1("a", 3), ge_t1("b", 7, acq_rel_s=900.0, for_hash="F2")
+    session, decisions, _, _ = decide([vol(first, "T1")])
+    seen = acq_of(session, "a")
+    _, decisions, _, _ = decide([vol(first, "T1")], overrides=reviewed("none", seen=[seen]))
+    assert (decisions["T1"]["outcome"], decisions["T1"]["decided_by"]) == ("no_eligible_candidate", "override")
+    both = [vol(first, "T1"), vol(second, "T1")]
+    session, decisions, fates, _ = decide(both, overrides=reviewed("none", seen=[seen]))
+    t1 = decisions["T1"]
+    assert (t1["outcome"], t1["reasons"], t1["decided_by"], t1["candidate_id"]) == \
+        ("review_required", ["override_stale"], "", "")
+    assert {fates[v]["fate"] for v in session.volumes} == {"pending_review"}
+    _, decisions, _, _ = decide([vol(first, "T1"), vol(second, "T1")], overrides=reviewed("choose", seen, [seen]))
+    t1 = decisions["T1"]
+    assert (t1["outcome"], t1["decided_by"], t1["candidate_id"]) == ("selected", "override", seen)
+    assert {"override_applied", "new_candidates_since_review"} <= set(t1["warnings"])
+
+
+def test_a_row_without_seen_candidates_and_a_new_ineligible_candidate_change_nothing():
+    """An empty seen_candidates (a hand-written row, or one written before 0.21.0) is applied as in 0.20.0, and a new
+    candidate that fails a gate (here uneven spacing) does not reopen a none."""
+    first, second = ge_t1("a", 3), ge_t1("b", 7, acq_rel_s=900.0, for_hash="F2")
+    uneven = ge_t1("c", 9, acq_rel_s=1500.0, for_hash="F3", uniform_spacing=False)
+    seen = acq_of(decide([vol(first, "T1")])[0], "a")
+    both = [vol(first, "T1"), vol(second, "T1")]
+    _, decisions, _, _ = decide(both, overrides=reviewed("none"))
+    assert (decisions["T1"]["outcome"], decisions["T1"]["decided_by"]) == ("no_eligible_candidate", "override")
+    _, decisions, _, _ = decide(both, overrides=reviewed("choose", seen))
+    assert decisions["T1"]["candidate_id"] == seen and "new_candidates_since_review" not in decisions["T1"]["warnings"]
+    session, decisions, _, info = decide([vol(first, "T1"), vol(uneven, "T1")], overrides=reviewed("none", seen=[seen]))
+    assert info[acq_of(session, "c")]["reasons"] == ["uneven_spacing"]
+    assert (decisions["T1"]["outcome"], decisions["T1"]["decided_by"]) == ("no_eligible_candidate", "override")
+    _, decisions, _, _ = decide([vol(first, "T1"), vol(uneven, "T1")], overrides=reviewed("choose", seen, [seen]))
+    assert "override_applied" in decisions["T1"]["warnings"]
+    assert "new_candidates_since_review" not in decisions["T1"]["warnings"]

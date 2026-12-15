@@ -2,7 +2,8 @@
 them (0.9.0 to 0.11.0).
 
 Read-only toward the project. It reads DIR/selection.csv and the run record beside it (selection_run.json), and
-DIR/selection_volumes.csv when it is there, for scans.csv's volume columns only; and, to warn only,
+DIR/selection_volumes.csv when it is there, for scans.csv's volume columns only, and DIR/not_current.csv when it is
+there, for its count only (0.21.0); and, to warn only,
 REPORT_ROOT/run_history.csv and the overrides file the record names. It opens no image, DICOM file or pipeline state,
 takes no lock and writes no log and no history row. Nothing a select run does can be broken by it: select replaces
 these files whole (a temporary file, then a rename), and a select that rewrites selection.csv while it is read makes
@@ -26,7 +27,7 @@ import re
 from .. import fsutil, roster
 from ..describe import largest_side, quality_bin, scanner_label
 from ..selection import rules
-from ..selection.command import RUN_RECORD
+from ..selection.command import NOT_CURRENT, NOT_CURRENT_FIELDS, RUN_RECORD
 
 SELECTION = "selection.csv"
 VOLUMES = "selection_volumes.csv"
@@ -63,6 +64,30 @@ STOPPED = ("WARNING: select was stopped before it finished: selection.csv lacks 
 OVERRIDES_CHANGED = ("WARNING: the overrides file changed after this select (a review --apply?): pending counts may "
                      "be out of date; rerun select")
 CHANGED = "selection.csv changed while summarize read it (a select run?): run summarize again"
+NOT_CURRENT_OTHER = ("WARNING: not_current.csv was not written by the select run that wrote selection.csv (a run "
+                     "without --publish, with --session, or an older one left it): its count may be out of date; "
+                     "rerun select --publish")
+NOT_CURRENT_UNREADABLE = "WARNING: not_current.csv cannot be read; its count is left out: rerun select --publish"
+
+
+def read_not_current(output, record):
+    """(count, warnings) of select's not_current.csv (0.21.0): None and no warning when there is none. The run
+    record that matches selection.csv names the not_current.csv its run wrote; any other is counted with a warning."""
+    path = output / NOT_CURRENT
+    if not path.is_file():
+        return None, []
+    try:
+        raw = fsutil.retry_locked(path.read_bytes)
+        reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""))
+        if reader.fieldnames != NOT_CURRENT_FIELDS:
+            raise ValueError("unexpected columns")
+        count = sum(1 for _ in reader)
+    except (OSError, ValueError, csv.Error):
+        return None, [NOT_CURRENT_UNREADABLE]
+    written = (record or {}).get("not_current")
+    if not isinstance(written, dict) or written.get("sha256") != hashlib.sha256(raw).hexdigest():
+        return count, [NOT_CURRENT_OTHER]
+    return count, []
 
 
 def read_record(output):
@@ -379,6 +404,8 @@ def read(cfg):
             warnings.append(STOPPED)
     since, more = since_select(cfg, record, mtime)
     warnings += more
+    not_current, more = read_not_current(cfg.output, record)
+    warnings += more
     required, require_from = required_modalities(cfg, record, rows) if cfg.criteria else (None, None)
     volumes, joined = None, None
     if volumes_raw is not None:
@@ -400,4 +427,4 @@ def read(cfg):
             "column": (record or {}).get("subject_column") or "subject_id",
             "volumes": {"read": volumes is not None, "rows": len(volumes) if volumes is not None else 0,
                         "matches": joined is not None if volumes is not None else None},
-            "volume_note": note}
+            "volume_note": note, "not_current": not_current}

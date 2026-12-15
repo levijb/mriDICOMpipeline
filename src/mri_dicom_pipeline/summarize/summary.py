@@ -34,6 +34,7 @@ OUTCOME_ORDER = ("selected", "selected_fallback", "kept_all", "review_required",
 REASON_WORDS = {"not_converted": "waiting for a conversion", "output_modified": "output modified",
                 "needs_conversion": "needing a new conversion", "extraction_invalid": "extraction changed",
                 "recovery_open": "waiting for an interrupted run's recovery",
+                "held by prepare": "held by prepare", "held by convert": "held by convert",
                 "accepted_partial": "accepted partial, not allowed", "metadata_read_failed": "headers unreadable",
                 "undated": "no visit date"}
 FAMILIES = 5  # past this many, the protocols line folds families into other
@@ -85,10 +86,20 @@ def _status(f):
                 f"{gone} not described" + (f": {reasons}" if gone else "")
     out = ["", f"Pipeline status, {plural(s['sessions'], 'session')}", line("prepared", text),
            line("conversion", conversion), line("ZIPs waiting", zips),
-           *_wrapped("held, why", f["held_why"] or ["none"]), line("described", described)]
+           *_wrapped("held, why", f["held_why"] or ["none"]), *_shared(f.get("shared")), line("described", described)]
     if f["outside"] is not None:
         out.append(line("outside dates", plural(f["outside"], "visit")))
     return out
+
+
+def _shared(shared):
+    """The shared sittings line (0.21.0): the sitting keys (one StudyDate and StudyTime) found under two or more
+    subjects, a count only; the pairs are in data/shared_sittings.csv."""
+    if shared is None:
+        return []
+    n = shared["count"]
+    where = "; check the pairs in data/shared_sittings.csv" if n and shared["data"] else ""
+    return _prose("shared sittings", f"{n} (one StudyDate and StudyTime under two or more subjects){where}")
 
 
 def _availability(f):
@@ -100,6 +111,9 @@ def _availability(f):
     if not a["roles"]:
         out.append(line("(none)", ""))
     out.append(line("not ready", f"{plural(a['not_ready'], 'visit')} (source_not_ready)"))
+    if f.get("not_current") is not None:  # 0.21.0: select's not_current.csv
+        out += _prose("not current", f"{plural(f['not_current'], 'visit folder')} in not_current.csv: these folders "
+                                     "are not in the current selection, and analyses should use selection.csv")
     if a["outside"] is not None:
         visits, subjects = a["outside"]
         out.append(line("outside dates", f"{plural(visits, 'visit')}; {plural(subjects, 'subject')} with no visit "

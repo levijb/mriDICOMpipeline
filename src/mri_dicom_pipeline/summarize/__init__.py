@@ -138,9 +138,11 @@ def read_visits(cfg, state, stop):
     outcome for data/pipeline_sessions.csv: (key, entry, visit date, described, reason, outside the dates)."""
     profile = rules.load_profile(None, {})  # identity's two settings: min_tensor_directions, contrast_unknown
     blocked, intent_keys = recovery.blocked_keys(state), command._open_intent_keys(cfg)
+    holds = command.open_holds(state)  # as select (0.21.0): a session prepare or convert holds is not ready
     visits = command.visits_in_state(state)
+    # sittings (0.21.0): {sitting key: {(subject, session label)}} of every session read, for health.shared_sittings.
     found = {"described": [], "not_described": Counter(), "outside": 0, "sessions": 0, "cached": 0, "read": 0,
-             "seen": []}
+             "seen": [], "sittings": {}}
     started = last = time.monotonic()
     for i, ((subject, date), members) in enumerate(sorted(visits.items())):
         if stop.is_set():
@@ -162,9 +164,14 @@ def read_visits(cfg, state, stop):
         try:
             # An unreadable session is counted, never named: select (or select --dry-run) names it in its log.
             problems, parts = command.read_visit(cfg, members, blocked, intent_keys, profile, stop,
-                                                 lambda key, error: None)
+                                                 lambda key, error: None, holds)
         except InterruptedError:
             break
+        ready = [entry for _, entry in members if entry["label"] not in {label for label, _ in problems}]
+        for entry, (_, own, _, _) in zip(ready, parts):
+            sitting = command.session_sitting(own)
+            if sitting:
+                found["sittings"].setdefault(sitting[0], set()).add((subject, entry["label"]))
         if problems:
             found["not_described"][study.reason_key(problems[0][1])] += 1
             own = {label: study.reason_key(reason) for label, reason in problems}
@@ -265,12 +272,13 @@ def _run(cfg, stopper, row):
         return _stopped(stopper)
     sessions = data.session_rows(state, found["seen"])
     held = {"counts": health.pipeline_counts(state, sessions, cfg, status), "gaps": health.gap_counts(state),
-            "problems": health.problems(state, sessions, cfg)}
+            "problems": health.problems(state, sessions, cfg), "shared": health.shared_sittings(found["sittings"])}
     ds = {"kind": "master", "records": described, "state": state, "seen": found["seen"],
           "required": list(cfg.required or []), "require_from": "option" if cfg.required else "master",
           "has_family": True, "present": None, "column": "subject_id", "record": None, "health": held}
     extra = {"scope": _scope(cfg, found), "status": status, "sessions_described": found["sessions"],
              "held_why": health.held_why(held["counts"]),
+             "shared": {"count": held["shared"]["count"], "data": not cfg.no_data},
              "not_described": found["not_described"],
              "outside": found["outside"] if cfg.date_from or cfg.date_to else None}
     keys = {"identity": {"profile": profile["name"], "profile_version": profile["version"],
@@ -305,7 +313,7 @@ def _run_derivative(cfg, stopper):
                               "not_ready": sum(v["status"] == "not_ready" for v in records),
                               "roles": [(role, Counter(r["outcome"] for v in counted for r in v["rows"]
                                                        if r["role"] == role)) for role in sel["listed"]]},
-             "volume_note": sel["volume_note"]}
+             "volume_note": sel["volume_note"], "not_current": sel["not_current"]}
     keys = {"selection_csv": {"file": derivative.SELECTION, "sha256": sel["digest"], "rows": len(sel["rows"]),
                               "written": sel["when"], "time_from": sel["time_from"]},
             "selection_volumes_csv": dict(sel["volumes"]),
@@ -413,7 +421,8 @@ def _finish(cfg, stopper, ds, extra, keys, row):
                 (json.dumps(record, indent=1, ensure_ascii=True, allow_nan=False) + "\n").encode("utf-8"))
             plots.write(building, found_plots, how, ids=not cfg.no_data)
             if not cfg.no_data:
-                data.write(building, ds["state"], ds["seen"], records, kind, scope, on, ds["column"], skipped)
+                data.write(building, ds["state"], ds["seen"], records, kind, scope, on, ds["column"], skipped,
+                           (ds.get("health") or {}).get("shared"))
                 if match:
                     measure.write_data(building / data.FOLDER, match)
             if stopper.event.is_set():

@@ -182,11 +182,13 @@ DRAWN = f'Plots: 20 written in plots/ (subject IDs and visit dates; timelines: 6
 # 0.17.0: the Data line counts the CSV files only, data/ holding nothing else, and says to share plots/deidentified/;
 # 0.12.1 to 0.16.1 named the copy of the subject timelines in data/, or said why it was not drawn.
 SHARE = 'share summary.txt, tables/ and plots/deidentified/ only'
-DATA_LINE = f'Data: 4 CSV files in data/ (subject IDs and visit dates; {SHARE})'
+# 0.21.0: the master data's shared_sittings.csv makes five.
+DATA_LINE = f'Data: 5 CSV files in data/ (subject IDs and visit dates; {SHARE})'
 # The figures of the timelines as text_artists names them: plots/'s, labelled by subject ID, and plots/deidentified/'s.
 TIMELINE_FIGURES = [name for pdf, png in zip(TIMELINE_FILES[::2], TIMELINE_FILES[1::2])
                     for name in (f'{pdf} page 1', png, f'deidentified/{pdf} page 1', f'deidentified/{png}')]
-DATA_ORDER = ['pipeline_sessions.csv', 'visits.csv', 'scans.csv', 'subjects.csv']  # criteria.json's order
+DATA_ORDER = ['pipeline_sessions.csv', 'visits.csv', 'scans.csv', 'subjects.csv',
+              'shared_sittings.csv']  # criteria.json's order
 
 
 def plot_folders(folder):
@@ -223,6 +225,7 @@ Pipeline status, 6 sessions
   conversion      5 converted, 0 partial, 0 failed, 1 not converted, 0 output modified
   ZIPs waiting    1 held for review, 1 damaged, 1 duplicate to delete
   held, why       none
+  shared sittings 0 (one StudyDate and StudyTime under two or more subjects)
   described       4 visits (5 sessions); 1 not described: 1 waiting for a conversion
 
 Visits, 4 of 2 subjects
@@ -876,7 +879,7 @@ def test_scan_sets_need_every_scan_at_one_visit(tmp_path, converter, monkeypatch
 
 # ---- step 3 of 0.10.1: the rows behind the counts, in data/ -------------------------------------------------------
 
-DATA_FILES = ['pipeline_sessions.csv', 'scans.csv', 'subjects.csv', 'visits.csv']
+DATA_FILES = ['pipeline_sessions.csv', 'scans.csv', 'shared_sittings.csv', 'subjects.csv', 'visits.csv']  # sorted
 
 
 def data_rows(folder):
@@ -886,6 +889,13 @@ def data_rows(folder):
         with (folder / 'data' / name).open(newline='', encoding='utf-8') as f:
             found[name] = list(csv.DictReader(f))
     return found
+
+
+def found_shared(folder):
+    with (folder / 'data/shared_sittings.csv').open(newline='', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        assert reader.fieldnames == ['sitting', 'subject_id', 'session', 'other_subject_id', 'other_session']
+        return list(reader)
 
 
 def test_the_data_files_hold_every_session_visit_scan_and_subject(project, tmp_path, converter, capsys):
@@ -905,7 +915,9 @@ def test_the_data_files_hold_every_session_visit_scan_and_subject(project, tmp_p
     criteria = json.loads((folder / 'criteria.json').read_text())
     assert criteria['given']['no_data'] is False
     assert criteria['data'] == {'written': True, 'files': ['data/pipeline_sessions.csv', 'data/visits.csv',
-                                                          'data/scans.csv', 'data/subjects.csv']}
+                                                          'data/scans.csv', 'data/subjects.csv',
+                                                          'data/shared_sittings.csv']}
+    assert found_shared(folder) == []  # 0.21.0: no sitting key is found under two subjects in this study
     found = data_rows(folder)
     sessions, visits, scans, subjects = (found[name] for name in ('pipeline_sessions.csv', 'visits.csv', 'scans.csv',
                                                                   'subjects.csv'))
@@ -1066,7 +1078,7 @@ def test_no_data_leaves_data_out_and_the_date_window_limits_the_rows(shared_stud
     assert summarize(project, '--no-plots') == 0
     first, second = folders(project)[-2:]
     assert first != folder and second != folder
-    assert digest(first / 'data') == digest(second / 'data') and len(digest(first / 'data')) == 4
+    assert digest(first / 'data') == digest(second / 'data') and len(digest(first / 'data')) == 5
     before = set(folders(project))
     assert summarize(project, '--no-plots', '--visits-from', '2016-01-01', '--visits-to', '20171231') == 0
     (window,) = set(folders(project)) - before
@@ -1150,7 +1162,7 @@ def test_criteria_on_the_master_data(shared_study, monkeypatch, capsys):
     assert '\n\n' + MASTER_RESULT + plots_line('Plots: 28 written in plots/ (subject IDs and visit dates; '
                                                 'timelines: 6 PDFs, 6 pages), 28 in plots/deidentified/ to share, '
                                                 f'with their tables in tables/{SKIPS}') in out
-    assert f'\nData: 5 CSV files in data/ (subject IDs and visit dates; {SHARE})\n' in out and 'after review' not in out
+    assert f'\nData: 6 CSV files in data/ (subject IDs and visit dates; {SHARE})\n' in out and 'after review' not in out
     assert out.rstrip().endswith('To publish: mri-dicom-pipeline select --publish with your select options and '
                                  '--subjects REPORT_ROOT/summary/' + out.rstrip().split('REPORT_ROOT/summary/')[1])
     assert '/data/qualifying_subjects.csv (these counts are of acquisitions: select still chooses each scan' in out
@@ -1356,7 +1368,7 @@ def test_a_timeline_per_scan_set_on_the_master_data(shared_study, monkeypatch, c
     folder = new_folder(project, before)
     assert 'Plots: 28 written in plots/ (subject IDs and visit dates; timelines: 6 PDFs, 6 pages), 28 in ' \
            f'plots/deidentified/ to share, with their tables in tables/{SKIPS}\n' in out
-    assert f'\nData: 5 CSV files in data/ (subject IDs and visit dates; {SHARE})\n' in out
+    assert f'\nData: 6 CSV files in data/ (subject IDs and visit dates; {SHARE})\n' in out
     for names in plot_folders(folder):
         assert sorted(name for name in names if name.startswith('timelines')) == sorted(TIMELINE_FILES)
     assert not [name for name in json.loads((folder / 'criteria.json').read_text())['data']['files']
@@ -1583,7 +1595,7 @@ def test_what_holds_the_master_data_back(project, tmp_path, converter, monkeypat
         ('zips', 'DICOM date too far from the ZIP name', '', 'HELD_FOR_REVIEW', '1'),
         ('zips', 'not in the reference CSV', '', 'HELD_FOR_REVIEW', '1'),
         ('zips', 'unnamed ZIP that could not be named', '', 'HELD_FOR_REVIEW', '1')]
-    assert len(status) == 53
+    assert len(status) == 55  # 15 causes (0.21.0: held by prepare, held by convert) and 10 x 4 ZIP cells
     gaps = table(folder, 'date_gaps')
     assert [(r['panel'], r['bin'], r['part'], r['count']) for r in gaps if r['count'] != '0'] == [
         ('left', '0-2 days', 'prepared', '1'), ('left', '1-12 months', 'held', '1'),

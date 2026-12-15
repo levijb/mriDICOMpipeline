@@ -61,8 +61,10 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # rules revision 7 (one sitting in several ZIPs: the sessions of one sitting share a clock and the scanner's series
 # numbers, and are one exam for duplicates, contrast and linking), so every visit is republished once. 0.20.0 changes
 # only where prepare sets ZIPs aside (Subjects/<ID>/ in HELD_FOR_REVIEW, CORRUPTED_FILE and DUPLICATES, with a CSV
-# each), which select never reads, and keeps it.
-SELECTION_RELEASE = "0.19.0"
+# each), which select never reads, and keeps it. 0.21.0: rules revision 8 (a session's clock across midnight, one
+# sitting needs one scanner, a reviewer's none goes stale when a new eligible candidate appears, and the warnings
+# sessions_one_sitting and new_candidates_since_review), so every visit is republished once.
+SELECTION_RELEASE = "0.21.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",
@@ -99,13 +101,55 @@ def session_order(label):
     return int(suffix) if suffix.isdigit() else 1
 
 
-def _session_sitting(series):
-    """(sitting_key, t0_after_study_s) shared by every record of one session, or None (metadata.read_series)."""
+def session_sitting(series):
+    """(sitting_key, t0_after_study_s) shared by every record of one session, or None (metadata.read_series).
+    summarize counts the sitting keys found under more than one subject from it (0.21.0)."""
     found = {(r.get("sitting_key"), r.get("t0_after_study_s")) for r in series.values()}
     if len(found) != 1:
         return None
     [(key, offset)] = found
     return None if key is None or offset is None else (key, offset)
+
+
+def session_scanners(series):
+    """The (manufacturer, model, field strength) tuples of a session's records that have a model and ORIGINAL in their
+    image type (0.21.0): the scanner a sitting's sessions must share. A derived series can carry another field
+    strength or model in a genuine split export, so derived records do not count."""
+    return {(r.get("manufacturer"), r.get("model"), r.get("field_t")) for r in series.values()
+            if r.get("model") and "ORIGINAL" in (r.get("image_type") or [])}
+
+
+def visit_sittings(parts):
+    """The sitting number of each session of a visit, in session order (visit_series).
+
+    Sessions whose records share one sitting_key are one sitting when they share a scanner (0.21.0, rules revision
+    8): each session joins the first earlier sitting with its key that shares at least one of its scanner tuples
+    (session_scanners), or the first one with its key when either side has no such tuple (as 0.19.0 joined them all).
+    A session that shares no tuple with any sitting of its key starts a sitting of its own, as a different exam does.
+    A session without a sitting is a sitting of its own. Sittings are numbered in session order, by first appearance
+    ([a, b, a] gives 0, 1, 0).
+    """
+    found, sittings = [], []  # found: [key, the scanner tuples of its sessions] per sitting number
+    for k, series in enumerate(parts):
+        sitting, scanners = session_sitting(series), session_scanners(series)
+        number = next((n for n, (key, tuples) in enumerate(found)
+                       if sitting and key == sitting[0] and (not tuples or not scanners or tuples & scanners)), None)
+        if number is None:
+            number = len(found)
+            found.append((sitting[0] if sitting else ("session", k), set()))
+        found[number][1].update(scanners)
+        sittings.append(number)
+    return sittings
+
+
+def one_sitting(series):
+    """True when two or more sessions of a visit's merged records (visit_series) are one sitting: its role rows carry
+    the warning sessions_one_sitting (0.21.0)."""
+    parts = {}
+    for r in series.values():
+        if r.get("visit_sitting") is not None:
+            parts.setdefault(r["visit_sitting"], set()).add(r.get("visit_part"))
+    return any(len(found) > 1 for found in parts.values())
 
 
 def visit_series(parts):
@@ -114,8 +158,8 @@ def visit_series(parts):
 
     A sitting is one exam on the scanner. Separate exports of one exam (scans downloaded one at a time) are separate
     studies to the archive, so preparation makes each a session, but they keep the exam's StudyDate and StudyTime:
-    sessions whose records share one sitting_key are one sitting. A session without a sitting is a sitting of its
-    own. Sittings are numbered in session order, by first appearance ([a, b, a] gives 0, 1, 0).
+    sessions whose records share one sitting_key and a scanner are one sitting (visit_sittings). A session without a
+    sitting is a sitting of its own.
 
     Each record of a multi-session visit names its session's position as visit_part and its sitting's as
     visit_sitting. Session k in sitting s gets s x VISIT_GAP_S added to its times, plus its t0_after_study_s minus
@@ -125,11 +169,8 @@ def visit_series(parts):
     """
     if len(parts) == 1:
         return parts[0]
-    own = [_session_sitting(series) for series in parts]
-    order = {}
-    for k, found in enumerate(own):
-        order.setdefault(found[0] if found else ("session", k), len(order))
-    sittings = [order[found[0] if found else ("session", k)] for k, found in enumerate(own)]
+    own = [session_sitting(series) for series in parts]
+    sittings = visit_sittings(parts)
     start = {}
     for s, found in zip(sittings, own):
         if found:
@@ -188,12 +229,23 @@ def load_subjects(path, column):
     return found
 
 
+CANDIDATE_ID = re.compile(r"[0-9a-f]{12}")
+# The overrides file's optional last column (0.21.0): the candidate IDs a review sheet's row showed, separated by
+# spaces, which review --apply writes for every choose and none.
+SEEN = "seen_candidates"
+
+
 def load_overrides(path):
-    """{(subject, session): {role: {"choose", "none", "exclude"}}} from the reviewers' CSV (6.8)."""
+    """{(subject, session): {role: {"choose", "none", "exclude", "seen"}}} from the reviewers' CSV (6.8).
+
+    seen (0.21.0): the candidate IDs of the choose or none row's seen_candidates cell, a frozenset, or None when the
+    cell is empty or the column absent (a hand-written row: no stale check, as before 0.21.0). An exclude row's cell
+    is checked and not used. A candidate that one row chooses and another excludes is refused (in either order).
+    """
     path = Path(path)
     if not path.exists():
         return {}
-    result = {}
+    result, chosen, excluded = {}, {}, {}
     with path.open(newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         needed = {"subject_id", "session", "role", "action", "candidate_id"}
@@ -218,17 +270,31 @@ def load_overrides(path):
                 fail("action must be choose, exclude or none")
             if action == "none" and candidate:
                 fail("candidate_id must be empty for none")
-            if action != "none" and not re.fullmatch(r"[0-9a-f]{12}", candidate):
+            if action != "none" and not CANDIDATE_ID.fullmatch(candidate):
                 fail("candidate_id must be a 12-character ID from the selection reports")
-            entry = result.setdefault(key, {}).setdefault(role, {"choose": None, "none": False, "exclude": set()})
+            seen = (row.get(SEEN) or "").split() if isinstance(row.get(SEEN), str) else []
+            if not all(CANDIDATE_ID.fullmatch(i) for i in seen):
+                fail(f"{SEEN} must list 12-character candidate IDs separated by spaces")
+            entry = result.setdefault(key, {}).setdefault(role, {"choose": None, "none": False, "exclude": set(),
+                                                                 "seen": None})
             if action in ("choose", "none") and (entry["choose"] or entry["none"]):
                 fail("a second choose/none row for this session and role")
+            if action == "choose" and candidate in entry["exclude"]:
+                other = excluded[(key, role, candidate)]
+                fail(f"it chooses the candidate that row {other} excludes; a candidate can't be chosen and excluded: "
+                     "delete one of the two rows")
+            if action == "exclude" and candidate == entry["choose"]:
+                fail(f"it excludes the candidate that row {chosen[(key, role)]} chooses; a candidate can't be chosen "
+                     "and excluded: delete one of the two rows")
             if action == "choose":
-                entry["choose"] = candidate
+                entry["choose"], chosen[(key, role)] = candidate, line
             elif action == "none":
                 entry["none"] = True
             else:
                 entry["exclude"].add(candidate)
+                excluded.setdefault((key, role, candidate), line)
+            if action != "exclude":
+                entry["seen"] = frozenset(seen) or None
     return result
 
 
@@ -254,8 +320,37 @@ def options_from(cfg):
                         "no_fallback": cfg.no_fallback}}
 
 
-def readiness(entry, cfg, blocked, intent_keys, profile):
-    """('', conversion record) when the session can be evaluated, else (reason, None) (7.2)."""
+HELD_BY_PREPARE = "held by prepare"
+HELD_BY_CONVERT = "held by convert"
+
+
+def open_holds(state):
+    """{session key: reason} of the sessions convert would refuse now (0.21.0), from the issues prepare and convert
+    left (a chain runs both before select, so they are current; the reference CSV's rules are not derived again):
+
+    - an open blocking prepare issue for the subject and session (convert.prepare_blocked, the set plan_convert
+      holds): "held by prepare";
+    - else an open convert hold on the session (its convert: issue with one of convert.HOLD_REASONS): "held by
+      convert: <its reason>", up to the reason's first semicolon (the advice after it is left out, so the reasons
+      cell, a ;-separated list, reads it as one item).
+
+    A convert: issue of a failed or stopped conversion is no hold: convert keeps a complete conversion then.
+    """
+    holds = {}
+    for key, issue in state.data["issues"].items():
+        reason = issue.get("reason")
+        if key.startswith("convert:") and reason in convert.HOLD_REASONS:
+            holds[key[len("convert:"):]] = f"{HELD_BY_CONVERT}: {reason.split(';', 1)[0].strip()}"
+    for subject, label in convert.prepare_blocked(state.data["issues"]):
+        holds[f"{subject}/{label}"] = HELD_BY_PREPARE
+    return holds
+
+
+def readiness(entry, cfg, blocked, intent_keys, profile, holds=None):
+    """('', conversion record) when the session can be evaluated, else (reason, None) (7.2).
+
+    holds (open_holds, 0.21.0): a session convert would refuse now is not ready either, also when it was converted
+    before the hold; the first reason that applies is given, so a session never converted stays not_converted."""
     key = f"{entry['subject_id']}/{entry['label']}"
     conversion = convert.complete_record(entry, cfg.niftis / "Subjects" / entry["subject_id"] / entry["label"])
     if conversion is None:
@@ -268,6 +363,8 @@ def readiness(entry, cfg, blocked, intent_keys, profile):
         return "extraction_invalid", None
     if key in blocked or key in intent_keys:
         return "recovery_open", None
+    if (holds or {}).get(key):
+        return holds[key], None
     if conversion.get("accepted_errors") and not profile["allow_accepted_partial"]:
         return "accepted_partial", None
     return "", conversion
@@ -289,16 +386,16 @@ def visits_in_state(state):
     return visits
 
 
-def read_visit(cfg, members, blocked, intent_keys, profile, stop, on_error):
+def read_visit(cfg, members, blocked, intent_keys, profile, stop, on_error, holds=None):
     """(problems, parts) of one visit. Every session must be ready; the visit waits for the last one (7.2).
 
     parts: (conversion, series, volumes, cache_hit) per ready session, from metadata.session_metadata. problems:
     (label, reason) per session that is not ready or whose headers cannot be read; on_error(member_key, exception)
-    is called for each of the latter. InterruptedError (a stop) propagates.
+    is called for each of the latter. InterruptedError (a stop) propagates. holds: open_holds (0.21.0).
     """
     problems, parts = [], []
     for member_key, entry in members:
-        reason, conversion = readiness(entry, cfg, blocked, intent_keys, profile)
+        reason, conversion = readiness(entry, cfg, blocked, intent_keys, profile, holds)
         if not reason:
             try:
                 # A visit of several sessions needs each session's sitting (visit_series).
@@ -642,6 +739,14 @@ def _bids_outputs(cfg, subject, label, plan):
     return outputs
 
 
+def _hashes_match(destination, listed):
+    """True when every file a published visit's inventory lists hashes to its recorded SHA-256 (--audit, 0.21.0)."""
+    try:
+        return all(fsutil.sha256(destination / item["name"]) == item["sha256"] for item in listed)
+    except (OSError, KeyError, TypeError):
+        return False
+
+
 def publish_session(cfg, subject, label, sessions, session, decisions, fates, conversions, profile, digest_profile,
                     logger, plan=None, agent=None):
     """Build or update one visit in the output root (7.5); sessions and conversions are its sessions'.
@@ -676,7 +781,10 @@ def publish_session(cfg, subject, label, sessions, session, decisions, fates, co
             return "refused: folder not owned by this pipeline (no readable receipt)"
         intact = all((destination / item["name"]).is_file()
                      and (destination / item["name"]).stat().st_size == item["size"] for item in listed)
-        if receipt.get("selection_sha256") == digest and intact:
+        # --audit hashes every listed file before the visit counts as unchanged (0.21.0); on a mismatch the visit is
+        # published again below, from its sources, which readiness has hashed under --audit.
+        if receipt.get("selection_sha256") == digest and intact and (
+                not cfg.audit or _hashes_match(destination, listed)):
             return "unchanged"
         extra = convert.files_outside_inventory(destination)
         if extra:
@@ -769,9 +877,72 @@ def _role_rows(subject, label, sessions, decisions, fates, prov, profile, withhe
     return rows
 
 
-def _session_rows(subject, label, sessions, outcome, reason, prov, profile):
+def _session_rows(subject, label, sessions, outcome, reason, prov, profile, warnings=()):
     return [{"subject_id": subject, "session": label, "sessions": sessions, "role": role, "outcome": outcome,
-             "reasons": [reason], "_change": None, **prov} for role in rules.REPORT_ROLES if rules.listed(role, profile)]
+             "reasons": [reason], "warnings": list(warnings), "_change": None, **prov}
+            for role in rules.REPORT_ROLES if rules.listed(role, profile)]
+
+
+# ---- visit folders not in the current selection (0.21.0) ----------------------------------------------------------
+
+NOT_CURRENT = "not_current.csv"
+NOT_CURRENT_FIELDS = ["subject_id", "session", "reason", "detail"]
+VISIT_NAME = re.compile(r"[0-9]{8}(_[0-9]+)?")
+STOPPED_BEFORE = "the run stopped before this visit"
+
+
+def _plain_folders(folder):
+    """The real folders in folder, by name: no file, hidden folder (.staging_ and the like), link or junction."""
+    try:
+        return sorted(p for p in Path(folder).iterdir() if not p.name.startswith(".") and fsutil.plain_folder(p))
+    except OSError:
+        return []
+
+
+def visit_folders(output, bids_layout):
+    """(subject, session) of every visit folder in the output root: Subjects/<ID>/<visit>/, or sub-<ID>/ses-<visit>/ in
+    a BIDS root. A file, a hidden folder or a link is no visit folder, nor is a folder whose name is no subject ID or
+    visit (a date, YYYYMMDD, with an optional _N), so it is never listed."""
+    if bids_layout:
+        subjects = [(p, p.name[len("sub-"):]) for p in _plain_folders(output) if p.name.startswith("sub-")]
+    else:
+        subjects = [(p, p.name) for p in _plain_folders(Path(output) / "Subjects")]
+    prefix = "ses-" if bids_layout else ""
+    found = []
+    for folder, subject in subjects:
+        if not roster.valid_id(subject):
+            continue
+        for visit in _plain_folders(folder):
+            label = visit.name[len(prefix):] if visit.name.startswith(prefix) else None
+            if label and VISIT_NAME.fullmatch(label):
+                found.append((subject, label))
+    return found
+
+
+def not_current_rows(folders, current, found, visits, subjects):
+    """not_current.csv's rows, one per visit folder this run neither published nor found unchanged, by subject and
+    session (selection.csv's order). found: {(subject, session): (reason, detail)} of the visits the run evaluated and
+    did not publish; visits: the visits in the state; subjects: --subjects, or None.
+
+    The reasons: not_in_state (no session in the state for the folder), subject_not_listed (outside --subjects),
+    not_ready (the readiness reason in detail), excluded (by the scanner requirement), incomplete (--complete-only;
+    the missing roles in detail), and for the other cases the visit's role outcome in selection.csv: review_required
+    (the scanner requirement could not be checked; its reason in detail), refused (its publication or BIDS plan was
+    refused; why in detail) and not_evaluated (the run stopped before the visit)."""
+    rows = []
+    for subject, label in sorted(set(folders)):
+        if (subject, label) in current:
+            continue
+        if (subject, label) in found:
+            reason, detail = found[(subject, label)]
+        elif (subject, label) not in visits:
+            reason, detail = "not_in_state", ""
+        elif subjects is not None and subject not in subjects:
+            reason, detail = "subject_not_listed", ""
+        else:
+            reason, detail = "not_evaluated", STOPPED_BEFORE
+        rows.append({"subject_id": subject, "session": label, "reason": reason, "detail": detail})
+    return rows
 
 
 def _protocol_changes(rows):
@@ -807,8 +978,11 @@ def _file_sha256(path):
         return None
 
 
-def _run_record(cfg, profile, digest_profile, subjects, overrides, counts, review, stopper, csv_sha256, n_rows):
-    """selection_run.json (0.9.0): how this run ran, and the SHA-256 of the selection.csv it wrote."""
+def _run_record(cfg, profile, digest_profile, subjects, overrides, counts, review, stopper, csv_sha256, n_rows,
+                not_current=None):
+    """selection_run.json (0.9.0): how this run ran, and the SHA-256 of the selection.csv it wrote. not_current
+    (0.21.0): the not_current.csv this run wrote ({file, sha256, rows}), or None when it wrote none, so summarize
+    --output-root can tell a not_current.csv another run left."""
     overrides_file = dict(project_file(cfg.overrides, cfg.project_root),
                           default=cfg.overrides == (cfg.project_root / "selection_overrides.csv").resolve(),
                           sha256=_file_sha256(cfg.overrides), visits=len(overrides))
@@ -828,7 +1002,8 @@ def _run_record(cfg, profile, digest_profile, subjects, overrides, counts, revie
                    "scanner_excluded": counts["excluded"], "incomplete": counts["incomplete"],
                    "review_required": review, "published": counts["published"], "unchanged": counts["unchanged"],
                    "skipped": counts["skipped"], "refused": counts["refused"]},
-        "selection_csv": {"file": "selection.csv", "sha256": csv_sha256, "rows": n_rows}}
+        "selection_csv": {"file": "selection.csv", "sha256": csv_sha256, "rows": n_rows},
+        "not_current": not_current}
 
 
 def run(cfg, ids, pairs, roster_warnings, stopper):
@@ -869,6 +1044,7 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
     if cfg.publish and not cfg.dry_run:
         cleanup_output(cfg, logger)
     blocked, intent_keys = recovery.blocked_keys(state), _open_intent_keys(cfg)
+    holds = open_holds(state)  # the sessions prepare or convert hold now (0.21.0)
     stop = stopper.event
     role_rows, volume_rows = [], []
     counts = {"evaluated": 0, "cached": 0, "not_ready": 0, "excluded": 0, "incomplete": 0, "published": 0,
@@ -877,6 +1053,11 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
     cost = {"pairs": 0, "files": 0, "seconds": 0.0}  # duplicate copies compared (image_comparer)
     seen = set()
     visits = visits_in_state(state)
+    # not_current.csv (0.21.0): a --publish run without --session lists every visit folder in the output root that it
+    # neither published nor found unchanged (a dry run: would not publish). current: those it did; found: why each
+    # evaluated visit was not published.
+    listing = cfg.publish and cfg.sessions is None
+    current, found = set(), {}
 
     def unreadable(member_key, e):
         logger.error("Could not read %s for selection: %s: %s", member_key, type(e).__name__, e)
@@ -892,7 +1073,7 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
         sessions = [entry["label"] for _, entry in members]
         key = f"{subject}/{label}" + (f" (sessions {', '.join(sessions)})" if len(sessions) > 1 else "")
         try:
-            problems, parts = read_visit(cfg, members, blocked, intent_keys, profile, stop, unreadable)
+            problems, parts = read_visit(cfg, members, blocked, intent_keys, profile, stop, unreadable, holds)
         except InterruptedError:
             break
         if problems:
@@ -901,23 +1082,29 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
             reason = problems[0][1] if len(sessions) == 1 else "; ".join(f"{s}: {r}" for s, r in problems)
             logger.warning("Not evaluated %s: %s", key, reason)
             role_rows += _session_rows(subject, label, sessions, "source_not_ready", reason, prov, profile)
+            found[(subject, label)] = ("not_ready", reason)
             continue
         conversions, series, records, cached = merge_visit(parts)
         counts["evaluated"] += 1
         counts["cached"] += cached
+        # Two or more sessions of one sitting (0.21.0): every role row says so, so these visits can be found.
+        joined = ["sessions_one_sitting"] if one_sitting(series) else []
         scanner = rules.session_requirement(list(series.values()), profile)
         if scanner:
             outcome, reason = scanner
             counts["excluded"] += outcome == "session_excluded"
             review += sum(1 for r in rules.REPORT_ROLES if rules.listed(r, profile)) if outcome == "review_required" else 0
             logger.warning("%s %s: %s", "Excluded" if outcome == "session_excluded" else "Review", key, reason)
-            role_rows += _session_rows(subject, label, sessions, outcome, reason, prov, profile)
+            role_rows += _session_rows(subject, label, sessions, outcome, reason, prov, profile, joined)
+            found[(subject, label)] = ("excluded" if outcome == "session_excluded" else outcome, reason)
             continue
         session = analyze_visit(series, records, profile)
         decisions, fates, info = rules.decide_session(
             session, profile, overrides.get((subject, label)),
             accepted_partial=any(conversion.get("accepted_errors") for conversion in conversions),
             same_image=image_comparer(cfg, logger, key, cost))
+        for d in decisions.values() if joined else ():
+            d["warnings"] = sorted(set(d["warnings"]) | set(joined))
         review += sum(d["outcome"] == "review_required" for r, d in decisions.items() if rules.listed(r, profile))
         withheld = rules.withheld(decisions, fates)
         # The BIDS plan takes every volume a selection brings and omits the withheld ones with their reason; the
@@ -967,9 +1154,11 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
         if plan_error:
             counts["refused"] += 1
             logger.error("NOT EXPORTED %s: %s", key, plan_error)
+            found[(subject, label)] = ("refused", plan_error)
         elif missing:
             counts["incomplete"] += 1
             logger.info("NOT PUBLISHED %s: incomplete (%s)", key, ", ".join(f"{r}={o}" for r, o in missing.items()))
+            found[(subject, label)] = ("incomplete", ";".join(f"{r}={o}" for r, o in missing.items()))
         elif cfg.publish and not cfg.dry_run:
             result = publish_session(cfg, subject, label, sessions, session, decisions, fates, conversions, profile,
                                      digest_profile, logger, plan, agent)
@@ -977,6 +1166,12 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
             (logger.error if result.startswith("refused") else logger.info)("PUBLISH %s: %s", key, result)
             for row in planned if result in ("published", "unchanged") else ():
                 row["published"] = True
+            if result in ("published", "unchanged"):
+                current.add((subject, label))
+            else:
+                found[(subject, label)] = ("refused", result.split(":", 1)[1].strip())
+        elif cfg.publish:
+            current.add((subject, label))  # a dry run: it would be published or found unchanged
     for key in sorted(overrides):
         if key not in visits:
             logger.warning("Overrides name a session that is not in state: %s/%s (sessions on one date share the "
@@ -993,6 +1188,17 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
     if cost["pairs"]:
         logger.info("Duplicate copies: %s pair(s) of files compared, %s file(s) read in %.1f s", cost["pairs"],
                     cost["files"], cost["seconds"])
+    unlisted = None  # not_current.csv's rows; None when this run does not list them
+    if listing:
+        unlisted = not_current_rows(visit_folders(cfg.output, cfg.bids), current, found, visits, subjects)
+        if unlisted:
+            one = len(unlisted) == 1
+            logger.warning("%s visit folder%s in the output root %s not in the current selection, %s in %s; the "
+                           "folder%s stay%s, and analyses use selection.csv", len(unlisted), "" if one else "s",
+                           "is" if one else "are", "would be listed" if cfg.dry_run else "listed",
+                           cfg.output / NOT_CURRENT, "" if one else "s", "s" if one else "")
+    elif cfg.publish:
+        logger.info("%s not written: a --session run sees only part of the output root", NOT_CURRENT)
     _protocol_changes(role_rows)
     for row in role_rows:
         row.pop("_change", None)
@@ -1009,10 +1215,18 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
             except OSError as e:
                 logger.error("Could not write %s (is it open in another program?): %s", cfg.output / name, e)
                 counts["refused"] += 1
+        listed_file = None
+        if unlisted is not None:
+            try:
+                listed_file = {"file": NOT_CURRENT, "rows": len(unlisted),
+                               "sha256": reports.write_csv(cfg.output / NOT_CURRENT, unlisted, NOT_CURRENT_FIELDS)}
+            except OSError as e:
+                logger.error("Could not write %s (is it open in another program?): %s", cfg.output / NOT_CURRENT, e)
+                counts["refused"] += 1
         # The record only follows a selection.csv this run wrote; otherwise the old pair stays as it was.
         if "selection.csv" in written:
             record = _run_record(cfg, profile, digest_profile, subjects, overrides, counts, review, stopper,
-                                 written["selection.csv"], len(role_rows))
+                                 written["selection.csv"], len(role_rows), listed_file)
             try:
                 fsutil.atomic_json(cfg.output / RUN_RECORD, record, indent=1)
             except OSError as e:
@@ -1022,14 +1236,18 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
     terminated, interrupted = stopper.signum == signal.SIGTERM, stopper.signum is not None
     issues = review or blocking_not_ready or counts["refused"]
     outcome = "terminated" if terminated else "interrupted" if interrupted else "issues" if issues else "ok"
+    # not_current is no issue: the owner keeps these folders on purpose, so the exit code does not change (0.21.0).
+    not_current = len(unlisted) if unlisted is not None else "not_checked"
     summary.update(outcome=outcome, completed=counts["evaluated"], cached=counts["cached"],
                    held=counts["not_ready"], unresolved=review,
                    notes=" ".join(f"{k}={counts[k]}" for k in ("excluded", "incomplete", "published", "unchanged",
-                                                               "skipped", "refused")))
+                                                               "skipped", "refused"))
+                   + (f" not_current={not_current}" if unlisted is not None else ""))
     logger.info("RUN %s END outcome=%s evaluated=%s cached=%s not_evaluated=%s scanner_excluded=%s incomplete=%s "
-                "review_required=%s published=%s unchanged=%s skipped=%s refused=%s", cfg.run_id, outcome,
-                counts["evaluated"], counts["cached"], counts["not_ready"], counts["excluded"], counts["incomplete"],
-                review, counts["published"], counts["unchanged"], counts["skipped"], counts["refused"])
+                "review_required=%s published=%s unchanged=%s skipped=%s refused=%s not_current=%s", cfg.run_id,
+                outcome, counts["evaluated"], counts["cached"], counts["not_ready"], counts["excluded"],
+                counts["incomplete"], review, counts["published"], counts["unchanged"], counts["skipped"],
+                counts["refused"], not_current)
     if not cfg.dry_run:
         logger.info("Unresolved issues by stage: %s", reports.unresolved_by_stage(state))
         logger.info("Reports: %s and %s", cfg.output / "selection.csv", cfg.output / "selection_volumes.csv")

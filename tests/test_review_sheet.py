@@ -539,8 +539,9 @@ def test_apply_then_select_uses_the_choice(project, tmp_path, converter, capsys)
     assert apply(folder / 'decisions.csv') == 0
     assert 'Appended 1 row (choose 1, exclude 0, none 0)' in capsys.readouterr().out
     overrides = project / 'selection_overrides.csv'
-    assert overrides.read_text() == ('subject_id,session,role,action,candidate_id,note\n'
-                                     f'S001,20260725,T1,choose,{ids["3"]},less motion\n')
+    shown = ' '.join(sorted(ids.values()))  # seen_candidates (0.21.0): the IDs the row showed
+    assert overrides.read_text() == ('subject_id,session,role,action,candidate_id,note,seen_candidates\n'
+                                     f'S001,20260725,T1,choose,{ids["3"]},less motion,{shown}\n')
     assert not list(project.glob('selection_overrides.backup-*'))  # there was nothing to back up
     assert 'appended 1 row' in (folder / 'applied.log').read_text()
     assert select(project, tmp_path) == 0
@@ -554,6 +555,8 @@ EXISTING = ('﻿note,subject_id,session,role,action,candidate_id,reviewer\r\n'
 
 
 def test_apply_never_drops_a_row(project, tmp_path, converter):
+    """An overrides file written before 0.21.0 gets the seen_candidates column once: its header gains it, each old
+    row an empty cell, in the file's own line ending and with its byte order mark; every value is kept."""
     folder = repeat_sheet(project, tmp_path, converter)
     overrides = project / 'selection_overrides.csv'
     original = EXISTING.encode('utf-8')
@@ -561,17 +564,34 @@ def test_apply_never_drops_a_row(project, tmp_path, converter):
     fill(folder, action='exclude')  # the pre-filled letter: the recommendation
     assert apply(folder / 'decisions.csv') == 0
     data = overrides.read_bytes()
-    assert data.startswith(original)
-    added = data[len(original):]
-    assert added.startswith(b'\r\n') and added.count(b'\r\n') == 2 and b'\n' not in added.replace(b'\r\n', b'')
+    rewritten = ('\ufeffnote,subject_id,session,role,action,candidate_id,reviewer,seen_candidates\r\n'
+                 '"motion, severe",S002,20260801,FLAIR,exclude,abcdefabcdef,first reader,\r\n'
+                 '"said ""check""",S002,20260801,DWI,none,,second,\r\n').encode('utf-8')
+    assert data.startswith(rewritten)
+    added = data[len(rewritten):]
+    assert added.count(b'\r\n') == 1 and added.endswith(b'\r\n') and b'\n' not in added.replace(b'\r\n', b'')
     parsed = overrides_rows(overrides)
     assert [r['action'] for r in parsed] == ['exclude', 'none', 'exclude']
     assert parsed[0]['note'] == 'motion, severe' and parsed[1]['note'] == 'said "check"'
+    assert [r['seen_candidates'] for r in parsed] == ['', '', '']  # an exclude row records none
     assert parsed[2] == {'note': f'review sheet {folder.name} R001', 'subject_id': 'S001', 'session': '20260725',
-                         'role': 'T1', 'action': 'exclude', 'candidate_id': t1_ids(project)['11'], 'reviewer': ''}
+                         'role': 'T1', 'action': 'exclude', 'candidate_id': t1_ids(project)['11'], 'reviewer': '',
+                         'seen_candidates': ''}
     [backup] = project.glob('selection_overrides.backup-*.csv')
     assert backup.read_bytes() == original
     assert review_apply.count(selection.load_overrides(overrides)) == 3
+
+
+def test_apply_writes_the_candidates_a_none_row_saw(project, tmp_path, converter):
+    """A none row records the IDs its sheet row showed (0.21.0), and select applies it while no candidate is new."""
+    folder = repeat_sheet(project, tmp_path, converter)
+    fill(folder, action='none', candidate_id='')
+    assert apply(folder / 'decisions.csv') == 0
+    [row] = overrides_rows(project / 'selection_overrides.csv')
+    assert (row['action'], row['seen_candidates']) == ('none', ' '.join(sorted(t1_ids(project).values())))
+    assert select(project, tmp_path) == 0
+    t1 = roles(project)[(*KEY, 'T1')]
+    assert (t1['outcome'], t1['decided_by']) == ('no_eligible_candidate', 'override')
 
 
 def test_apply_refuses_a_conflict_and_changes_nothing(project, tmp_path, converter, capsys):
@@ -770,4 +790,4 @@ def test_review_leaves_every_published_visit_unchanged(project, tmp_path, conver
     assert 'unchanged=1' in capsys.readouterr().out
     assert digest(project / 'Selected/Subjects') == published
     receipt = json.loads((project / 'Selected/Subjects/S001/20260725/.pipeline_complete.json').read_text())
-    assert receipt['provenance']['selector_version'] == '0.19.0+rules7' != __version__
+    assert receipt['provenance']['selector_version'] == '0.21.0+rules8' != __version__

@@ -558,7 +558,7 @@ def measured(tmp_path_factory):
 
 def test_without_measure_every_file_is_unchanged(measured):
     """Without --measure, the summary is the golden text and criteria.json has 0.10.1's keys, with 0.12.0's data_set
-    and criteria. With it, the 7 study tables, their 7 plots, the timelines and the 4 data files keep their bytes.
+    and criteria. With it, the 7 study tables, their 7 plots, the timelines and the 5 data files keep their bytes.
     0.15.0: the timelines are timelines.pdf, the seven-modality timeline and three sets' (3D T1, 3D T1 + FLAIR and 3D
     T1 + FLAIR + T1_POST), each a PDF and its first page. 0.17.0: the plots in plots/ and again in plots/deidentified/,
     the timelines labelled by subject ID on calendar years in plots/ (in data/ from 0.12.1 to 0.16.1)."""
@@ -574,8 +574,8 @@ def test_without_measure_every_file_is_unchanged(measured):
     # 0.13.0: with the timelines of 3D T1 and 3D T1 + FLAIR, in plots/ and data/; 0.15.0: and the seven-modality
     # timeline and 3D T1 + FLAIR + T1_POST's; 0.16.0: and the tables of pipeline_status and date_gaps,
     # pipeline_status.png and the problem timeline (S003's visit, not converted). 0.17.0: 8 plots and 12 timeline
-    # files in plots/ and again in plots/deidentified/, none in data/.
-    assert len(kept) == 7 + 2 + 4 + (2 * (8 + 12) if plots.available() else 0)
+    # files in plots/ and again in plots/deidentified/, none in data/. 0.21.0: 5 data files (shared_sittings.csv).
+    assert len(kept) == 7 + 2 + 5 + (2 * (8 + 12) if plots.available() else 0)
     assert {name: after[name] for name in kept} == {name: before[name] for name in kept}
 
 
@@ -589,7 +589,7 @@ def test_summarize_with_a_measure(measured):
     assert plots_line('Plots: 31 written in plots/ (subject IDs and visit dates; timelines: 6 PDFs, 6 pages; measure '
                       'timeline: 1 page), 29 in plots/deidentified/ to share, with their tables in tables/'
                       f'{SKIPS}\n') in out
-    assert f'\nData: 6 CSV files in data/ (subject IDs, dates and measure values; {SHARE})\n' in out
+    assert f'\nData: 7 CSV files in data/ (subject IDs, dates and measure values; {SHARE})\n' in out
     assert (folder / 'summary.txt').read_text(encoding='utf-8') == out
     pairs = {key: table(folder, f'measure_pairs_{key}') for key in SET_KEYS}
     # 0.13.0: the funnel is all subjects and 1+ to 5+ visits with the set, no test window: 6 + 4 + 5 rows.
@@ -632,7 +632,7 @@ def test_summarize_with_a_measure(measured):
                                 'unreadable_dates': 1, 'duplicates': 1, 'duplicates_differing': 1, 'subjects': 4,
                                 'matched_subjects': 2, 'unmatched_subjects': 2, 'described_without_test': 0}
     files = json.loads(text)['data']['files']
-    assert files[4:] == ['data/measure_tests.csv', 'data/measure_subjects.csv']  # 0.17.0: data/'s CSV files only
+    assert files[5:] == ['data/measure_tests.csv', 'data/measure_subjects.csv']  # 0.17.0: data/'s CSV files only
     assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(f.split('/')[1] for f in files)
     for name in ('outside_scores', 'score files', str(measured['base']), measured['base'].as_posix()):
         assert name not in text, name
@@ -764,15 +764,15 @@ def test_no_data_dry_run_and_no_plots_with_a_measure(measured, monkeypatch):
     for args, reason in ((('--no-plots',), '--no-plots'), ((), 'install mri-dicom-pipeline[plots]')):
         code, out, _ = quiet(project, *args, '--measure', path, *COLUMNS)
         assert code == 0
-        assert f'\nData: 6 CSV files in data/ (subject IDs, dates and measure values; {SHARE})\n' in out
+        assert f'\nData: 7 CSV files in data/ (subject IDs, dates and measure values; {SHARE})\n' in out
         assert reason in next(line for line in out.split('\n') if line.startswith(('Plots:', 'plots skipped')))
         folder = folders(project)[-1]
         assert not (folder / 'plots').exists()
         assert {f'measure_pairs_{key}.csv' for key in SET_KEYS} | {'measure_spans_3y.csv', 'measure_spans_5y.csv'} <= \
             {p.name for p in (folder / 'tables').iterdir()}
         assert sorted(p.name for p in (folder / 'data').iterdir()) == [
-            'measure_subjects.csv', 'measure_tests.csv', 'pipeline_sessions.csv', 'scans.csv', 'subjects.csv',
-            'visits.csv']
+            'measure_subjects.csv', 'measure_tests.csv', 'pipeline_sessions.csv', 'scans.csv', 'shared_sittings.csv',
+            'subjects.csv', 'visits.csv']
 
 
 def test_measure_plots_are_skipped_when_no_subject_has_a_test(measured, tmp_path):
@@ -785,7 +785,7 @@ def test_measure_plots_are_skipped_when_no_subject_has_a_test(measured, tmp_path
                       'plots/deidentified/ to share, with their tables in tables/; skipped: date gaps (no dates '
                       'differ); Score pairs (no subject has a test); Score spans (no subject has a test); measure '
                       f'timeline (no subject has a test); {SET_SKIPS[len("; skipped: "):]}\n') in out
-    assert f'\nData: 6 CSV files in data/ (subject IDs, dates and measure values; {SHARE})\n' in out
+    assert f'\nData: 7 CSV files in data/ (subject IDs, dates and measure values; {SHARE})\n' in out
     folder = folders(measured['project'])[-1]
     for name in [f'measure_pairs_{key}' for key in SET_KEYS] + ['measure_spans_3y', 'measure_spans_5y']:
         assert (folder / 'tables' / f'{name}.csv').read_text(encoding='utf-8').count('\n') == 1

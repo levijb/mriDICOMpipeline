@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import stat
 import tempfile
 import time
 import uuid
@@ -703,12 +702,8 @@ def move_archive(source, destination, cfg, fingerprint):
 
 
 def _plain_folder(path):
-    """A real folder: not a link, and on Windows not a junction or another reparse point."""
-    try:
-        info = os.lstat(path)
-    except OSError:
-        return False
-    return stat.S_ISDIR(info.st_mode) and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    """A real folder: not a link, and on Windows not a junction or another reparse point (fsutil.plain_folder)."""
+    return fsutil.plain_folder(path)
 
 
 def _remove_empty(folder):
@@ -826,7 +821,7 @@ def prepare_one(candidate, previous, cfg, stop=None):
                          note="canonical ZIP unchanged; its new file signature is recorded")
         elif found is not None and found != recorded and not cfg.force_reextract:
             # A published extraction that state does not record (Q12 adoption rule, D6).
-            if not receipts.adoptable(destination, "extract", digest):
+            if not receipts.adoptable(destination, "extract", digest, cfg.audit):
                 raise HoldError("The extraction on disk does not match this ZIP and was left untouched")
             if move_archive(source, canonical, cfg, fingerprint):
                 event["moved_from"] = str(source)  # its emptied folders are deleted after the run

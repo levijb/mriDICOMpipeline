@@ -21,6 +21,15 @@ import uuid
 LOCKED_RETRY_SECONDS = 30
 
 
+def plain_folder(path):
+    """A real folder: not a link, and on Windows not a junction or another reparse point."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+
 def retry_locked(action):
     """Return action(), retrying while it raises PermissionError, for up to LOCKED_RETRY_SECONDS."""
     deadline, delay = time.monotonic() + LOCKED_RETRY_SECONDS, 0.05
