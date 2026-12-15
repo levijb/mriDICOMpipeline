@@ -1,12 +1,14 @@
-"""Counts from the log of a `prepare --dry-run` on a real project: where each held ZIP would go, and why (0.4.0).
+"""Counts from the log of a `prepare --dry-run` on a real project: where each held ZIP would go, and why (0.4.0);
+from 0.20.0 also how many ZIPs set aside before it, outside Subjects/, would move into Subjects/<ID>/, per folder.
 
     python tools/realdata/held_zips_summary.py <the dry run's output file>
 
 Read-only: it opens one log file for reading. The log names ZIP paths, which hold subject IDs and dates, so
-it is never printed. Printed: the plan line (counts), the summary's counts and its destination line, and a
-table of held ZIPs counted by destination and by reason category. Reasons are matched to fixed categories,
-and a reason that matches none is counted as "other", never shown. Standard library only, so it runs in a
-plain venv on the cluster.
+it is never printed. Printed: the plan line (counts), the summary's counts and its destination line, the
+per-folder counts of the move into Subjects/, and a table of held ZIPs counted by destination and by reason
+category. A destination's subject folder (0.20.0: -> HELD_FOR_REVIEW/Subjects/<ID>) is never shown, only its
+folder. Reasons are matched to fixed categories, and a reason that matches none is counted as "other", never
+shown. Standard library only, so it runs in a plain venv on the cluster.
 """
 
 from __future__ import annotations
@@ -43,11 +45,13 @@ REASONS = [
     (r"compression method that cannot be read", "unsupported compression"),
 ]
 CLASH = "a ZIP with this name already waits in"
+# Since 0.20.0 a destination names the subject folder too (-> HELD_FOR_REVIEW/Subjects/<ID>): only the folder is kept.
 WHERE = [
-    (r"^-> (HELD_FOR_REVIEW|CORRUPTED_FILE)$", "-> {}"),
+    (r"^-> (HELD_FOR_REVIEW|CORRUPTED_FILE)(?:/Subjects/.*)?$", "-> {}"),
     (r"^stays in (HELD_FOR_REVIEW|CORRUPTED_FILE)$", "already in {}"),
     (r"^stays \(still copying\?\)$", "stays (still copying?)"),
-    (r"^stays \(a ZIP with this name already waits in (HELD_FOR_REVIEW|CORRUPTED_FILE)\)$", "stays (name clash in {})"),
+    (r"^stays \(a ZIP with this name already waits in (HELD_FOR_REVIEW|CORRUPTED_FILE)(?:/Subjects/.*)?\)$",
+     "stays (name clash in {})"),
     (r"^stays \(it changed while being checked", "stays (changed while checked)"),
     (r"^stays \(could not move", "stays (could not move)"),
     (r"^stays$", "stays (never moved)"),
@@ -55,6 +59,9 @@ WHERE = [
 COUNTS = re.compile(r"^\s+(\d+)\s+(unnamed ZIPs would be named and prepared|named ZIPs would be prepared|"
                     r"already prepared \(no work\)|HELD: not prepared until fixed)")
 BREAKDOWN = re.compile(r"^\s+(\d+ -> HELD_FOR_REVIEW, \d+ -> CORRUPTED_FILE, \d+ stay where they are)$")
+# The move into Subjects/ (0.20.0): one line per set-aside folder with ZIPs outside Subjects/.
+TIDY = re.compile(r"^\s+(\d+)\s+ZIPs in (HELD_FOR_REVIEW|CORRUPTED_FILE|DUPLICATES) outside Subjects/ would move into "
+                  r"Subjects/<ID>/(?:; (\d+) would stay .*)?$")
 DUPLICATE_BREAKDOWN = re.compile(r"^\s+\d+ of them are copies of prepared sessions: (\d+ -> DUPLICATES, \d+ stay where "
                                  r"they are)$")
 
@@ -119,6 +126,10 @@ def main(argv=None):
             print(f"  {int(m.group(1)):>5}  {m.group(2)}")
     breakdown = next((m.group(1) for m in map(BREAKDOWN.match, lines) if m), None)
     print(f"  destinations: {breakdown or 'no breakdown line (nothing held)'}")
+    tidy = [m for m in map(TIDY.match, lines) if m]
+    print("  set aside before 0.20.0, outside Subjects/: " + ("; ".join(
+        f"{m.group(1)} in {m.group(2)} would move into Subjects/<ID>/"
+        + (f", {m.group(3)} would stay (name taken)" if m.group(3) else "") for m in tidy) or "none"))
     duplicates = next((re.match(r"^DUPLICATES \((\d+):", line) for line in lines if line.startswith("DUPLICATES (")),
                       None)
     copies = next((m.group(1) for m in (DUPLICATE_BREAKDOWN.match(line) for line in lines) if m), None)

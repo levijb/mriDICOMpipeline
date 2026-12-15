@@ -107,6 +107,28 @@ class Naming:
         return self.project.issues()
 
 
+def written_as(n, rel):
+    """The path below DicomUploads a ZIP now at rel was written at: rel itself, or the upload set aside there. Until
+    0.20.0 a held ZIP kept its path below Uploads/; from 0.20.0 it waits in FOLDER/Subjects/<subject>/ under its own
+    name, the subject being the ID in its name, its folder's name when the roster lists it, or UNKNOWN_SUBJECT, where
+    an unnamed ZIP waits in UNKNOWN_SUBJECT/<its folder's name>/ (the 0.20.0 fix-up)."""
+    from pathlib import PurePosixPath
+
+    from mri_dicom_pipeline import setaside
+
+    if rel in n.written:
+        return rel
+    parts = rel.split("/")
+    ids = {row[0] for row in n.exam["roster_rows"]}
+    if len(parts) in (4, 5) and parts[1] == setaside.SUBJECTS:
+        for written in n.written:
+            path = PurePosixPath(written)
+            if path.name == parts[-1] and setaside.subject_of(path, ids) == parts[2] and (
+                    len(parts) == 4 or (parts[2] == setaside.UNKNOWN and path.parent.name == parts[3])):
+                return written
+    return None
+
+
 def check(n, want, result):
     """Problems for one expected block (or one step's block)."""
     out = []
@@ -125,11 +147,13 @@ def check(n, want, result):
         if not os.path.exists(n.path(rel)):
             out.append(f"{rel} missing")
     for rel in want.get("held", []):
-        # From 0.4.0 a held ZIP may wait in HELD_FOR_REVIEW/ or CORRUPTED_FILE/ under its Uploads/ path.
-        placed = rel if rel in n.written else "Uploads/" + rel.split("/", 1)[-1]
+        # From 0.4.0 a held ZIP may wait in HELD_FOR_REVIEW/ or CORRUPTED_FILE/, from 0.20.0 in Subjects/<subject>/.
+        placed = written_as(n, rel)
         if not os.path.exists(n.path(rel)):
             out.append(f"held ZIP {rel} missing")
-        elif want.get("zip_sha256_unchanged") and placed in n.written:
+        elif want.get("zip_sha256_unchanged") and placed is None:
+            out.append(f"held ZIP {rel}: no upload it came from")
+        elif want.get("zip_sha256_unchanged"):
             with open(n.path(rel), "rb") as f:
                 if hashlib.sha256(f.read()).hexdigest() != n.written[placed]:
                     out.append(f"{rel} changed")
@@ -202,7 +226,7 @@ def test_r4_nam_catalog(tmp_path, exam_id):
                     if os.path.exists(os.path.join(n.project.root, "DicomExtracted", "Subjects", "S719")):
                         found.append("two-study ZIP extracted")
                 if exam_id == "NAM-08-REEXPORT-OF-PREPARED-STUDY" and i == 2:
-                    if not os.path.exists(n.path("DUPLICATES/batch2/S707/S707_20261101.zip")):
+                    if not os.path.exists(n.path("DUPLICATES/Subjects/S707/S707_20261101.zip")):
                         found.append("the renamed copy was not set aside in DUPLICATES")
                     log = open(os.path.join(n.project.root, "Reports", "latest_prepare.log"), encoding="utf-8").read()
                     if "DUPLICATE" not in log.upper():
@@ -312,9 +336,10 @@ def test_r4_nam_15_date_tolerance(tmp_path, tol, gap):
 
 
 # Where each damaged ZIP waits after one run (guide, Held ZIPs, 0.4.0): the truncated and bad-CRC ZIPs are new,
-# so they may still be copying and stay in Uploads/; an encrypted ZIP is not damaged and is held for review.
+# so they may still be copying and stay in Uploads/; an encrypted ZIP is not damaged and is held for review, from
+# 0.20.0 in its subject's folder.
 HELD_AT = {"truncated": "Uploads/batch1/S715/a1.zip", "bad_crc": "Uploads/batch1/S716/a1.zip",
-           "encrypted": "HELD_FOR_REVIEW/batch1/S717/a1.zip"}
+           "encrypted": "HELD_FOR_REVIEW/Subjects/S717/a1.zip"}
 
 
 @pytest.mark.parametrize("key", ["truncated", "bad_crc", "encrypted"])

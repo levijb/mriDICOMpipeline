@@ -102,8 +102,13 @@ study/
     Uploads/                         # incoming ZIPs at any nesting depth
       11_133_upload/S001/x7f3k.zip   # an unnamed ZIP in its subject's folder
     HELD_FOR_REVIEW/                 # held ZIPs that need a person (made when needed)
+      Subjects/S001/S001_20260802.zip  # each in its subject's folder (0.20.0)
+      Subjects/UNKNOWN_SUBJECT/S003/a.zip  # an unnamed ZIP whose folder, S003, is no listed ID
+      held_for_review.csv            # the ZIPs waiting here, where each came from, your notes
     CORRUPTED_FILE/                  # ZIPs that are cut short or damaged (made when needed)
+      Subjects/<ID>/  corrupted_file.csv
     DUPLICATES/                      # copies of prepared sessions, to delete (made when needed; never read)
+      Subjects/<ID>/  duplicates.csv
     SubjectsSorted/S001/
       S001_20260725.zip
       S001_20260725_2.zip
@@ -152,17 +157,22 @@ moved into SubjectsSorted like any accepted ZIP. A ZIP that cannot be named
 (no StudyDate, several StudyDates, no matching listed date, two listed dates
 in range, a folder that is not a subject ID, a name already used in that
 folder, a damaged or encrypted ZIP) stays unnamed with an issue, and is set
-aside in `HELD_FOR_REVIEW/` or `CORRUPTED_FILE/` with its subject folder (see
-"Held ZIPs"). Unnamed ZIPs there are read again at each run like those in
-`Uploads/`, and named where they wait once they can be. Every rename
+aside in `HELD_FOR_REVIEW/Subjects/<ID>/` or `CORRUPTED_FILE/Subjects/<ID>/`,
+or in `Subjects/UNKNOWN_SUBJECT/<its folder's name>/` there when its folder is
+no listed ID (see "Held ZIPs"). Unnamed ZIPs there are read again at each run
+like those in `Uploads/`, with the folder they wait in as their subject folder
+(`Subjects/S001/`, or `UNKNOWN_SUBJECT/S003/` once `S003` is listed), and
+named where they wait once they can be. Every rename
 is appended to `Reports/renamed_uploads.csv` (old and new path, StudyDate,
 listed date, note), which is also the record for undoing one; if a run is
 killed right after a rename, the next run writes its row. `prepare --dry-run`
 prints each proposed name as `WOULD RENAME` and renames nothing. It ends with
 a summary: how many ZIPs would be named, prepared or skipped, then every held
-ZIP with its reason and where it would go (`-> HELD_FOR_REVIEW`,
-`-> CORRUPTED_FILE`, or `stays (still copying?)`), every copy of a prepared
-session it finds in the cache and where it would go (`-> DUPLICATES`), and every proposed name
+ZIP with its reason and where it would go (`-> HELD_FOR_REVIEW/Subjects/S001`,
+`-> CORRUPTED_FILE/Subjects/S001`, or `stays (still copying?)`), every copy of a prepared
+session it finds in the cache and where it would go (`-> DUPLICATES/Subjects/S001`), one
+count line per set-aside folder for the ZIPs outside `Subjects/` that would move into it
+(see "Held ZIPs"), and every proposed name
 worth checking (a near date, an extra `_N` session, a re-export). Date reasons give the StudyDate, the listed
 or ZIP-name date and the subject. The headers of a
 ZIP are read once (a sample of its DICOM objects) and cached in
@@ -187,7 +197,7 @@ folders on Windows, so every spelling of such an ID is ignored, with a warning
 naming the rows. IDs equal to a Windows device name (`CON`, `PRN`, `AUX`,
 `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, in any case) are rejected. IDs without
 dates still register the subject, but do not authorize an unlisted date.
-ZIPs with unknown IDs or dates are held for review in `HELD_FOR_REVIEW/`. The reason puts the
+ZIPs with unknown IDs or dates are held for review in `HELD_FOR_REVIEW/Subjects/<ID>/`. The reason puts the
 ZIP-name date beside the DICOM StudyDate (and whether that date is listed for the subject) and the
 subject's nearest listed date, so it shows whether to correct the reference or the ZIP name; the
 headers are read once per ZIP. For an intentionally
@@ -229,13 +239,20 @@ ZIPs"); a ZIP whose preparation failed (for example for lack of space, or an
 unreadable DICOM object inside a readable ZIP) stays where it is, with an
 issue, and is tried again with `--retry-failed` or once it changes.
 At the end of the run it deletes the folders the moves left empty: in each
-top-level folder below `Uploads/`, `HELD_FOR_REVIEW/` or `CORRUPTED_FILE/`
-that a ZIP was moved out of, every empty folder goes (including ones that
-were already empty), then that top-level folder itself if nothing is left in
-it. A folder holding any file (a ZIP still waiting, `desktop.ini`, notes)
-stays, as do hidden folders, links, top-level folders no ZIP was moved out
-of, and `Uploads/`, `HELD_FOR_REVIEW/` and `CORRUPTED_FILE/` themselves.
-`DUPLICATES/` is never cleaned up or read: delete its ZIPs and folders by hand.
+top-level folder below `Uploads/` that a ZIP was moved out of, every empty
+folder goes (including ones that were already empty), then that top-level
+folder itself if nothing is left in it. In `HELD_FOR_REVIEW/`,
+`CORRUPTED_FILE/` and `DUPLICATES/` (0.20.0), a subject folder below
+`Subjects/` goes the same way once its last ZIP leaves (prepared after a fix,
+moved, or deleted by you), and so does each top-level folder of the layout
+before 0.20.0 once its ZIPs have moved into `Subjects/`. A folder holding any
+file (a ZIP still waiting, `desktop.ini`, notes) stays, as do hidden folders,
+links, top-level folders no ZIP was moved out of, `Uploads/` and the three
+set-aside folders themselves, and their `Subjects/`. In the set-aside folders
+the log gives counts only: how many folders went, and how many stay because
+they hold other files (delete those by hand when they are not needed).
+`DUPLICATES/` is never read: delete its ZIPs by hand, and their emptied
+subject folders go at the next run.
 **An accepted ZIP in SubjectsSorted is immutable:** if different bytes appear
 at that path (for example a re-export copied over it), the session is held
 and its extraction and NIfTI outputs stay unchanged. A corrected export
@@ -248,10 +265,30 @@ a nonblocking `missing:` issue; conversion continues from the extracted copy.
 ### Held ZIPs
 
 A ZIP that waits for a person is moved out of `Uploads/`, so that `Uploads/`
-empties completely and everything that needs attention is in one place. It
-keeps its path relative to `Uploads/` (`Uploads/a/S001/x.zip` becomes
-`HELD_FOR_REVIEW/a/S001/x.zip`, keeping the subject folder an unnamed ZIP
-needs), and its issue in `issues.csv` and the log name the new path:
+empties completely and everything that needs attention is in one place. Each
+of the three set-aside folders keeps its ZIPs by subject, in `Subjects/<ID>/`
+(0.20.0), and lists them in a CSV beside `Subjects/` (see "The CSV in each
+folder" below). A ZIP's subject folder is:
+
+* for a ZIP named `ID_YYYYMMDD.zip`: the ID in its name;
+* for an unnamed ZIP: the name of the folder it was in, when that is an ID in
+  the reference CSV (`Uploads/a/S001/x.zip` becomes
+  `HELD_FOR_REVIEW/Subjects/S001/x.zip`; the naming step reads it there with
+  `S001` as its subject folder);
+* otherwise `Subjects/UNKNOWN_SUBJECT/<its folder's name>/`: an unnamed ZIP
+  in a folder whose name is not a listed ID, such as a subject not yet in the
+  reference CSV, a mistyped ID or a batch folder (`Uploads/b/S003/a.zip`
+  becomes `HELD_FOR_REVIEW/Subjects/UNKNOWN_SUBJECT/S003/a.zip`). The folder
+  keeps its name because the archive replaces the patient fields, so that
+  name may be the only record of whose exam it is; the naming step reads it
+  there again. A ZIP with no such folder, straight in `Uploads/`, waits in
+  `Subjects/UNKNOWN_SUBJECT/` itself. Either way it stays held with the reason
+  "no subject folder: if the folder it waits in is named with its subject's
+  ID, add that subject and date to the reference CSV; otherwise move it into
+  `Subjects/<ID>/` here, or name it `ID_YYYYMMDD.zip`";
+* for a copy in `DUPLICATES/`: the subject of the prepared session it copies.
+
+Its issue in `issues.csv` and the log name the new path:
 
 * `HELD_FOR_REVIEW/`: a ZIP held for review: an unknown ID or an unlisted
   date, a name that is not `ID_YYYYMMDD.zip` directly in `Uploads/`, an
@@ -267,32 +304,129 @@ needs), and its issue in `issues.csv` and the log name the new path:
 
 Every run checks the ZIPs in both folders again, exactly as it would in
 `Uploads/`, and never reads a ZIP again just because it moved. A held ZIP is
-released without moving it by hand: correct the reference CSV, or rerun with
+released without moving it by hand: correct the reference CSV (for an unnamed
+ZIP in `UNKNOWN_SUBJECT/S003/`, add `S003` and its date: it is then named
+where it waits), or rerun with
 `--allow-unlisted-dates`, `--accept-date-mismatch SUBJECT/SESSION` or
 `--accept-multi-study SUBJECT/SESSION`; it is then prepared and moved into
 SubjectsSorted. A ZIP renamed or completed where it waits is read again, and
 a ZIP moves between the two folders when its reason changes. For a ZIP in
 `CORRUPTED_FILE/`, put a fresh copy in `Uploads/`, and delete the broken copy
 once the fresh one is prepared; a broken copy with a session name keeps that
-session from being converted until it is deleted. Nothing is overwritten: if
-a ZIP with the same name already waits there, the ZIP stays where it is,
-with an issue that says so. Never moved: ZIPs in SubjectsSorted, symbolic
-links, ZIPs whose preparation failed, and ZIPs waiting for a crash-recovery
-decision. `prepare --dry-run` moves nothing.
+session from being converted until it is deleted. Never moved: ZIPs in
+SubjectsSorted, symbolic links, ZIPs whose preparation failed, and ZIPs
+waiting for a crash-recovery decision. `prepare --dry-run` moves nothing.
+
+**Nothing is overwritten.** An unnamed ZIP whose name is taken in its subject
+folder gets ` (2)`, ` (3)`, ... before `.zip` (the naming step ignores an
+unnamed ZIP's name; the CSV keeps the name it had). A named ZIP whose name is
+taken in `HELD_FOR_REVIEW/` or `CORRUPTED_FILE/` stays where it is, with an
+issue that says where the other waits: "a ZIP with this name already waits in
+`HELD_FOR_REVIEW/Subjects/S001`; compare the two and delete one". In
+`DUPLICATES/`, which nothing reads, a second copy with the same name takes
+` (2)` too.
+
+**Fixing a held ZIP where it waits.** You never need to move a ZIP out of a
+set-aside folder: fix the cause (above), or fix the ZIP where it is, and the
+next run reads it again there. For an unnamed ZIP in `UNKNOWN_SUBJECT/`: if
+the folder it waits in is its subject's ID (`UNKNOWN_SUBJECT/S003/`), add that
+subject and date to the reference CSV; otherwise move it into its subject's
+folder in the same folder (create `Subjects/S001/` if it is not there), or
+rename it `ID_YYYYMMDD.zip` where it is. The next run names it (or reads its
+name) and prepares it; its row leaves the CSV, and the emptied folders go
+(`UNKNOWN_SUBJECT/S003/`, then `UNKNOWN_SUBJECT/` once empty). `prepare`
+never moves a ZIP that is already anywhere below `Subjects/`, so a ZIP you
+put there stays there until it is prepared or moves to the other folder
+because its reason changed. A ZIP in `UNKNOWN_SUBJECT/S003/` whose subject
+is now listed but that is held for another reason (an unlisted date, say)
+waits where it is, with `S003` in its row's `subject_id`.
+
+**The CSV in each folder (0.20.0).** Beside `Subjects/`, each folder has a CSV
+listing every ZIP in the folder now, wherever it is in the folder:
+`held_for_review.csv`, `corrupted_file.csv` and `duplicates.csv`. One row per
+ZIP, sorted by subject, then file:
+
+| Column | What it holds |
+|---|---|
+| `subject_id` | the subject it belongs to: the ID in its name, or its folder's name when the reference CSV lists it (`UNKNOWN_SUBJECT` when neither; a ZIP in `UNKNOWN_SUBJECT/S003/` shows `S003` once `S003` is listed) |
+| `file` | its path below the folder (`Subjects/S001/S001_20260725.zip`) |
+| `original_folder` | the folder below `DicomUploads/` it came from (`Uploads/batch_1/S001`); for a ZIP you put in the folder by hand, the folder it was in when a run first found it |
+| `original_name` | its name when it was set aside; it differs after a ` (2)`, or after you rename it |
+| `set_aside` | when it entered the folder (date and time) |
+| `reason` | in `HELD_FOR_REVIEW/` and `CORRUPTED_FILE/`, its open issue's reason; in `DUPLICATES/`, the session it copies (`S001/20260725`) and how: the same archive, or the same DICOM objects in another archive |
+| `notes` | yours |
+
+`prepare` writes the three CSVs at the end of every run that is not a dry
+run, also when nothing moved (a folder that does not exist yet gets none). The
+other columns come from a record `prepare` keeps itself, in
+`Reports/.set_aside_record.json`, written before each move so that a killed
+run loses no row; they are never read back from a CSV. Only `notes` is read
+back: type a note in Excel or LibreOffice Calc and save the file as CSV (UTF-8
+or Windows-1252, commas or semicolons, as `review --apply` reads them). A note
+stays with its ZIP for as long as the ZIP stays in the folder, also after you
+rename it or move it to another subject folder there (it is matched by the
+ZIP's size and time), and leaves with its row when the ZIP leaves the folder.
+A note belongs to the ZIP's place in the folder: a ZIP replaced at the same
+path (a copy that finished, or one fixed and put back) keeps the row's note,
+`original_folder` and `set_aside`, so clear the note when it no longer
+applies. A CSV that cannot be written, for example while it is open in Excel
+on Windows, is a warning: the run goes on, and the next run writes it. A CSV
+saved while `prepare` writes it is read again, so the note is kept; saved
+twice in that moment, it is left as you saved it, with the same warning. A CSV
+that cannot be read, or that has lost its `file` or `notes` column, is left as
+it is, notes included, with a warning at each run until you fix or delete it.
+The CSVs hold subject IDs, dates and folder names, like the folders they sit
+in; the lines the CSVs and the move into `Subjects/` add to the console and
+the log give counts only.
+
+**The record and its backup.** Once a ZIP has been set aside, each run that
+is not a dry run ends by writing `Reports/.set_aside_record.json` and the same
+content to `Reports/.set_aside_record.json.bak`: the record as the last
+finished run left it. `prepare` checks the record at the start of every run,
+the dry run too. A record that cannot be read, is not JSON (cut short, for
+example) or does not have the record's shape stops the run with exit 2 and
+one error line that names the file and says what to do, before anything is
+moved or written. Then choose:
+
+* **Copy `Reports/.set_aside_record.json.bak` over the record.** The CSVs get
+  back every `original_folder` and `set_aside` as the last finished run left
+  them. A run killed after moving ZIPs and before it finished moved some that
+  the backup does not know; for those, the next run gives the folder they wait
+  in now as `original_folder` (for a ZIP in `UNKNOWN_SUBJECT/S003/` its subject
+  is still in the folder's name).
+* **Delete the record** to start a new one. Every waiting ZIP's
+  `original_folder` then becomes the folder it waits in now, and `set_aside`
+  that run's time; your notes stay, as they live in the CSVs. The message says
+  when there is no backup to copy.
+
+A missing record is not an error: a project that never set a ZIP aside has
+none, and one you deleted starts a new record.
+
+**From the layout before 0.20.0.** Until 0.20.0 a set-aside ZIP kept its path
+below `Uploads/` (`HELD_FOR_REVIEW/a/S001/x.zip`). At the start of each run,
+`prepare` moves every ZIP in the three folders that is outside `Subjects/`
+(that layout, or a ZIP you dropped into the folder by hand) into its
+`Subjects/<ID>/`, opening none, with the same rules as above. Its issue, its
+cached entry and its cached headers follow it, and the old folders go once
+empty. In the CSV its `original_folder` is the `Uploads/` path the old layout
+mirrored, and its `set_aside` time is that run's (earlier versions recorded no
+time). `prepare --dry-run` gives one count line per folder, such as
+`     12  ZIPs in HELD_FOR_REVIEW outside Subjects/ would move into Subjects/<ID>/`.
 
 **Duplicates (0.8.0).** A copy of a session that is already prepared, either
 the same archive or the same DICOM objects in another archive, is moved the
 same way to `DUPLICATES/` (`Uploads/a/S001_20260725.zip` becomes
-`DUPLICATES/a/S001_20260725.zip`). It is a leftover to delete, not a problem:
+`DUPLICATES/Subjects/S001/S001_20260725.zip`, and a second copy with that name
+`S001_20260725 (2).zip`). It is a leftover to delete, not a problem:
 it gets no row in `issues.csv` and does not change the exit code. The log
 names each move, and a line before the run's `END` line counts them
 (`Set aside 3 duplicates in .../DUPLICATES (copies of prepared sessions;
 delete them)`). Copies found by an earlier version, which waited in `Uploads/`
 or `HELD_FOR_REVIEW/`, are set aside from the cache without being read again.
 Nothing reads `DUPLICATES/`, so deleting a ZIP there changes nothing; a copy
-put back into `Uploads/` is read like any new upload. A name clash in
-`DUPLICATES/` keeps the copy where it is, cached, with a log line at each run
-until one of the two is deleted. The state forgets a copy before it moves, so
+put back into `Uploads/` is read like any new upload. A copy that cannot be
+moved (a file held open, for example) stays where it is, cached, with a log
+line, and is set aside from the cache at a later run. The state forgets a copy before it moves, so
 a run killed in between reads that one ZIP once more at the next run. A
 different archive with different contents is not a duplicate: it is held in
 `HELD_FOR_REVIEW/`. `prepare --dry-run` lists the copies it finds in the
@@ -342,7 +476,8 @@ copied into published metadata.
 
 The first run hashes each new ZIP and inventories its DICOMs. Later preparation
 runs scan **ZIP paths under Uploads, HELD_FOR_REVIEW, CORRUPTED_FILE and
-SubjectsSorted only** (never DUPLICATES), compare size/mtime
+SubjectsSorted only** (DUPLICATES only to list its ZIPs in `duplicates.csv`
+and move them into `Subjects/`, never to read one), compare size/mtime
 with cached state, and check small completion records/directory timestamps.
 They do not enumerate or read old DICOM files. Conversion selects sessions
 from the cache; it does not perform another Python DICOM header pre-scan.
@@ -382,7 +517,7 @@ reach new scans beyond already completed ones.
 An exact repeat ZIP is skipped. A differently packaged ZIP containing the
 same set of DICOM file contents is also skipped. Its incoming copy is set
 aside in `DUPLICATES/` with no row in `issues.csv` (see "Duplicates"), and
-can be deleted; a copy that a name clash keeps where it is stays cached, and
+can be deleted; a copy that could not be moved stays cached where it is, and
 later runs do not repeatedly hash it.
 Different DICOM contents with the same session name are held, preserving both
 archives. Resolve the naming explicitly, for example `_2` for a second
@@ -2042,7 +2177,12 @@ away is for your IRB or privacy office to decide.
 * file and folder names (subject ID and session date);
 * the paths of upload ZIPs below `Uploads/`, `HELD_FOR_REVIEW/`,
   `CORRUPTED_FILE/` and `DUPLICATES/`, including the names of the folders they were uploaded in, in `Reports/renamed_uploads.csv`,
-  `Reports/.naming_cache.json`, `issues.csv`, the state files and the logs.
+  `Reports/.naming_cache.json`, `issues.csv`, the state files and the logs;
+  and, with each set-aside ZIP's subject ID, upload folder, original name,
+  date and time and reason, in the set-aside folders' CSVs
+  (`held_for_review.csv`, `corrupted_file.csv`, `duplicates.csv`) and in
+  `Reports/.set_aside_record.json` and its backup beside it,
+  `Reports/.set_aside_record.json.bak`.
   `Reports/.naming_cache.json` also holds the log rows of renames in
   progress (subject ID, session, old and new path) until they are written
   to `renamed_uploads.csv`;

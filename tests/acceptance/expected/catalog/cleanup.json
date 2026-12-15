@@ -158,11 +158,11 @@
       ],
       "after_present": [
        "Uploads",
-       "HELD_FOR_REVIEW/b1/S804/y.zip"
+       "HELD_FOR_REVIEW/Subjects/S804/y.zip"
       ]
      },
      "oracle": "P",
-     "source": "D-14; README-HELD (y is held for an unlisted date and set aside in HELD_FOR_REVIEW/, so its folders empty too)"
+     "source": "D-14; README-HELD (y is held for an unlisted date and set aside in HELD_FOR_REVIEW/Subjects/S804/ (0.20.0), so its folders empty too)"
     }
    }
   },
@@ -578,7 +578,7 @@
       ]
      },
      "oracle": "P",
-     "source": "D-14; README-HELD (a ZIP waiting in HELD_FOR_REVIEW/ that can now be prepared is named, prepared and sorted; the folders it leaves empty go, HELD_FOR_REVIEW/ itself stays)"
+     "source": "D-14; README-HELD (a ZIP waiting in HELD_FOR_REVIEW/ that can now be prepared is named, prepared and sorted, from 0.20.0 after moving into Subjects/S813/; the folders it leaves empty go, HELD_FOR_REVIEW/ itself stays)"
     }
    }
   },
@@ -625,7 +625,7 @@
       ]
      },
      "oracle": "P",
-     "source": "D-14; README-HELD (a ZIP waiting in CORRUPTED_FILE/ that can now be prepared is named, prepared and sorted; the folders it leaves empty go, CORRUPTED_FILE/ itself stays)"
+     "source": "D-14; README-HELD (a ZIP waiting in CORRUPTED_FILE/ that can now be prepared is named, prepared and sorted, from 0.20.0 after moving into Subjects/S814/; the folders it leaves empty go, CORRUPTED_FILE/ itself stays)"
     }
    }
   }

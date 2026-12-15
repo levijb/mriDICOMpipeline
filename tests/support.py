@@ -1,4 +1,5 @@
 """Shared synthetic-data helpers for the test suite. Never reads research archives."""
+import csv
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.encaps import encapsulate
 from pydicom.uid import ExplicitVRLittleEndian, JPEGBaseline8Bit, MRImageStorage, RLELossless, generate_uid
 
-from mri_dicom_pipeline import runner
+from mri_dicom_pipeline import roster, runner
 
 
 CSA_NON_IMAGE_STORAGE = '1.3.12.2.1107.5.9.1'
@@ -195,9 +196,25 @@ def archive_with_damaged_member(root, relative, name, data, compression=zipfile.
 
 
 def set_aside_path(root, upload, folder='HELD_FOR_REVIEW'):
-    """Where prepare sets a held ZIP from Uploads/ aside: the same relative path below folder."""
-    uploads = root / 'DicomUploads'
-    return uploads / folder / Path(upload).relative_to(uploads / 'Uploads')
+    """Where prepare sets a ZIP from Uploads/ aside (0.20.0): folder/Subjects/<subject>/<its name>. The subject is
+    the ID in its name; for an unnamed ZIP, its folder's name when the project's sessions.csv lists it; otherwise
+    UNKNOWN_SUBJECT/<its folder's name> (the 0.20.0 fix-up: a roster fix still releases it), or UNKNOWN_SUBJECT
+    itself for a ZIP straight in Uploads/ or in DUPLICATES. (Until 0.20.0: the same relative path below folder.)"""
+    upload = Path(upload)
+    try:
+        subject = roster.parse_name(upload.name)[0]
+    except ValueError:
+        with (Path(root) / 'sessions.csv').open(newline='') as f:
+            listed = {row[0] for row in csv.reader(f)}
+        parent = upload.parent.name
+        if parent in listed:
+            subject = parent
+        elif (folder == 'DUPLICATES' or upload.parent == Path(root) / 'DicomUploads' / 'Uploads'
+              or parent in ('Subjects', 'UNKNOWN_SUBJECT')):
+            subject = 'UNKNOWN_SUBJECT'
+        else:
+            subject = f'UNKNOWN_SUBJECT/{parent}'
+    return Path(root) / 'DicomUploads' / folder / 'Subjects' / subject / upload.name
 
 
 def archive(root, relative, data):
@@ -415,12 +432,17 @@ CRASH_POINTS = {
     'index-rotated': ('replace', lambda src, dst: Path(dst).name == 'index.json.bak'),
     # A held ZIP was set aside in HELD_FOR_REVIEW/ or CORRUPTED_FILE/; its state event is not saved yet.
     'set-aside': ('rename', lambda src, dst: bool(HELD_FOLDERS & set(dst.parts)) and not HELD_FOLDERS & set(src.parts)),
+    # A ZIP is on the set-aside record for its folder's CSV, and not yet moved into Subjects/ (0.20.0): from Uploads/,
+    # or from outside Subjects/ in a set-aside folder.
+    'set-aside-recorded': ('before-rename', lambda src, dst: 'Subjects' in dst.parts and 'Subjects' not in src.parts
+                           and bool(SET_ASIDE_FOLDERS & set(dst.parts))),
     # A copy of a prepared session was set aside in DUPLICATES/ (0.8.0); nothing after the rename has run.
     'duplicate-aside': ('rename', lambda src, dst: 'DUPLICATES' in dst.parts),
     # The state has forgotten a copy of a prepared session; it has not moved to DUPLICATES/ yet.
     'duplicate-forgotten': ('before-rename', lambda src, dst: 'DUPLICATES' in dst.parts),
 }
 HELD_FOLDERS = {'HELD_FOR_REVIEW', 'CORRUPTED_FILE'}
+SET_ASIDE_FOLDERS = HELD_FOLDERS | {'DUPLICATES'}
 
 
 def child_env(**extra):

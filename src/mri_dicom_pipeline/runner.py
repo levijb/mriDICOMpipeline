@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 
-from . import config, convert, locks, naming, prepare, recovery, reports, roster
+from . import config, convert, locks, naming, prepare, recovery, reports, roster, setaside
 from .selection import command as select_command
 from .state import State, refuse_moved_project
 
@@ -153,6 +153,10 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         logger.info("Current status: %s | Problems: %s", cfg.reports / "session_status.csv", cfg.reports / "issues.csv")
     for warning in roster_warnings:
         logger.warning(warning)
+    if phase == "prepare":
+        # The set-aside folders' record (setaside.Record), loaded and checked first: one that exists but cannot be
+        # used stops the run here (a ValueError: RUN ABORTED, exit 2), before naming, any move and any state write.
+        setaside.attach(cfg)
     state = State(cfg.reports, run_id)
     if state.recovered_from_backup:
         logger.error("State index %s could not be read; loaded %s and its journals instead. "
@@ -164,11 +168,14 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         logger.info("Resolved %s open operations (interrupted runs or pending cleanups)", summary["reconciled"])
     moves = []  # (old, new) for each ZIP set aside in HELD_FOR_REVIEW, CORRUPTED_FILE or DUPLICATES
     duplicates = []  # (subject, old, new, where) for each copy of a prepared session in an upload folder
+    tidy, tidied = {}, []  # the set-aside ZIPs moved into Subjects/ (0.20.0): counts per folder, (old, new)
     if phase == "prepare":
         # Unnamed ZIPs in subject folders get their ID_YYYYMMDD name first (owner request, 2026-11-18).
         # Both steps stop between ZIPs at a stop signal (both can read many ZIPs before any work starts).
         # One header-sample cache for both, saved once: it keeps only the ZIPs this run looked at.
         facts = naming.Facts(cfg)
+        # First, every set-aside ZIP outside Subjects/ moves into it (0.20.0), so naming and planning see the layout.
+        tidy, tidied = prepare.move_into_subjects(cfg, state, facts, ids, logger, stopper.event)
         skip, held, names = naming.name_uploads(cfg, state, ids, pairs, logger, stopper.event, moves, facts)
         named_held = len(held)
         tasks, counts = prepare.plan_prepare(cfg, state, ids, pairs, logger, skip, held, stopper.event, moves,
@@ -197,7 +204,7 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
             for item in items:
                 logger.info("WOULD %s %s/%s", phase, sid, item[3] if phase == "prepare" else item["label"])
         if phase == "prepare":
-            print(prepare.dry_run_summary(tasks, counts, held, names, duplicates), flush=True)
+            print(prepare.dry_run_summary(tasks, counts, held, names, duplicates, tidy), flush=True)
         return 2 if counts["held"] else 0
     if phase == "convert" and pending and not (Path(cfg.dcm2niix_bin).is_file() or shutil.which(cfg.dcm2niix_bin)):
         raise ValueError("dcm2niix not found; load its module/environment or pass --dcm2niix-bin")
@@ -210,7 +217,8 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
     events, stop = queue.Queue(), stopper.event
     counts.update(completed=0, duplicate=0, failed=0)
     last_progress, last_report = time.monotonic(), time.monotonic()
-    moved = [old for old, _ in moves]  # paths prepare moved ZIPs from: set aside, or to SubjectsSorted
+    # Paths prepare moved ZIPs from: set aside, into Subjects/, or to SubjectsSorted.
+    moved = [old for old, _ in moves] + [old for old, _ in tidied]
     if stop.is_set():
         # A stop that arrived before the workers started, for example during the naming scan or planning.
         logger.warning("Stop requested before any work started; no work items are started")
@@ -283,6 +291,14 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
             save_failed = True
             logger.error("Could not save state at the end of the run; the journals keep every result: %s", e)
         reports.reports(state, cfg, pairs, logger)
+    if phase == "prepare":
+        # Each set-aside folder's CSV and the record (0.20.0), from the ZIPs there now; it returns the places the
+        # record knew that hold no ZIP now, whose subject folders may be empty.
+        try:
+            moved += setaside.finish(cfg, state, ids, logger)
+        except (OSError, ValueError) as e:
+            logger.warning("Could not list the set-aside ZIPs in their folders' CSVs (%s); the next run does",
+                           type(e).__name__)
     if moved:
         # After the workers, so no folder is deleted while a ZIP in it is still being worked on.
         prepare.remove_emptied_folders(cfg, moved, logger)
@@ -292,7 +308,7 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         except (OSError, ValueError) as e:
             logger.warning("Could not update %s for the ZIPs set aside: %s; their headers are read again when "
                            "needed", cfg.reports / naming.CACHE, e)
-    aside = sum(d[3] == f"-> {prepare.DUPLICATES}" for d in duplicates)
+    aside = sum(setaside.moves_to(d[3], prepare.DUPLICATES) for d in duplicates)
     if duplicates:
         stays = len(duplicates) - aside
         logger.info("Set aside %s duplicate%s in %s (copies of prepared sessions; delete them)%s", aside,
