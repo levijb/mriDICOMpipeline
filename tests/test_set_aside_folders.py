@@ -304,6 +304,9 @@ def test_damaged_unnamed_zip_in_an_unlisted_folder(project, tmp_path, monkeypatc
     assert row['reason'].startswith('Cut short or damaged ZIP (')
     other = truncate(upload(project, 'b/S004/a.zip', objects(tmp_path)))
     cfg = SimpleNamespace(uploads=uploads(project), reports=project / 'Reports', project_root=project, dry_run=False)
+    # Unchanged for an hour. QUIET_SECONDS = 0 is not enough for a file written a moment ago: on Windows, Python 3.11's
+    # coarse time.time() can read a few milliseconds before the file's modification time.
+    monkeypatch.setattr(prepare, 'quiet', lambda path: True)
     path, reason, where = prepare.set_aside(other, prepare.ZipDamaged('BadZipFile'), cfg, fsutil.signature(other),
                                             ids=frozenset({'S001', 'S002', 'S003'}))
     assert path == uploads(project, CORRUPTED, 'Subjects/UNKNOWN_SUBJECT/S004/a.zip') and path.exists()
