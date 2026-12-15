@@ -3,9 +3,12 @@
 The header pass reads each extracted DICOM once, before pixel data, and keeps
 technical fields only. Descriptions are reduced to vocabulary tokens and a
 contrast hint in memory (D6); times of day become seconds relative to the
-session's first series; UIDs are kept only as hash prefixes. The session's
-sitting (its one StudyDate and StudyTime, 0.19.0) is kept as a hash and as the
-first series' seconds after the StudyTime, so no date or time of day is stored.
+session's first series, on one clock across midnight (0.21.0, session_clock);
+UIDs are kept only as hash prefixes. The session's sitting (its one StudyDate
+and StudyTime, 0.19.0) is kept as the sitting key and as the first series'
+seconds after the StudyTime. The sitting key is a hash of StudyDate and
+StudyTime that can be reversed by trying every date and second, so the cache
+holds them in that form.
 """
 
 from __future__ import annotations
@@ -24,9 +27,15 @@ from .identity import PART_TOKENS, description_phase, description_tokens, gradie
 
 # 2: positions on the full-precision slice normal (R4-F-023), one-position step and extent (R4-F-024), has_b_value.
 # 0.19.0 adds two optional fields to every record (SITTING_FIELDS) and keeps 2: a session cached without them is read
-# again only when its visit has more than one session (session_metadata).
+# again only when its visit has more than one session (session_metadata). 0.21.0 keeps it too (a full header read on
+# the cluster takes hours): an entry gains a top-level "clock" field (CLOCK), and one without it is read again only
+# when its times are more than 12 h apart (session_metadata), the only entries the midnight clock changes.
 CACHE_VERSION = 2
 SITTING_FIELDS = ("sitting_key", "t0_after_study_s")
+# The revision of the session clock (session_clock) a cache entry was written with (0.21.0).
+CLOCK = 1
+DAY_S = 86400
+HALF_DAY_S = 43200
 IMAGE_TYPE_TEXT = 0x00211175  # Siemens XA ImageTypeText
 GE_COMPLEX = 0x0043102F       # GE magnitude/phase/real/imaginary flag
 GE_PARTS = {0: "mag", 1: "phase", 2: "real", 3: "imag"}
@@ -184,13 +193,55 @@ def _first(instances, key):
     return next((i[key] for i in instances if i[key] not in (None, "", [])), None)
 
 
+def _stack_key(i):
+    return (i["rows"], i["cols"], tuple(i["pixel"] or ()), tuple(i["iop"] or ()),
+            i["tr"], i["ti"], i["flip"], tuple(t for t in i["image_type"] if t not in PART_TOKENS))
+
+
+def _mixed(instances):
+    """True when a series holds more than one stack: its record then keeps no times (MIXED_KEEP)."""
+    return len({_stack_key(i) for i in instances}) > 1
+
+
+def _record_times(instances):
+    """The times of day a series record keeps, before t0 is taken off: its first acquisition time (its first series
+    time when no instance has one; acq_rel_s) and its first series time (series_rel_s)."""
+    acquired = [i["acq_t"] for i in instances if i["acq_t"] is not None]
+    started = [i["ser_t"] for i in instances if i["ser_t"] is not None]
+    return ([min(acquired or started)] if acquired or started else []) + ([min(started)] if started else [])
+
+
+def session_clock(times):
+    """The first time of day of a session that crossed midnight, or None (0.21.0).
+
+    times: the times of day (seconds after midnight) the session's series records keep (_record_times). On the
+    24-hour circle the largest gap between consecutive times is the night before the exam. When it is the gap from
+    the last time back round to the first, the times are on one clock already and None is returned. Otherwise the
+    exam crossed midnight: the time after that gap is its first, and every time before it is on the next day, so it
+    gets 86,400 s added (read_series). The gap that wraps round is at least 12 h whenever the times are at most 12 h
+    apart, and wins a tie, so only a session whose times are more than 12 h apart can change, and no StudyTime is
+    needed. Of two internal gaps of the same size, the first is taken.
+    """
+    found = sorted(set(times))
+    if len(found) < 2:
+        return None
+    gaps = [b - a for a, b in zip(found, found[1:])]
+    k = max(range(len(gaps)), key=gaps.__getitem__)
+    return found[k + 1] if gaps[k] > found[0] + DAY_S - found[-1] else None
+
+
+def spans_half_day(series):
+    """True when a cached session's records hold times more than 12 h apart (with 1 s to spare): the sessions the
+    midnight clock (session_clock) can change, read again once when their entry has no clock field (0.21.0). The
+    records keep each series' first acquisition and series times, the very times session_clock reads."""
+    times = [r[field] for r in series.values() for field in ("acq_rel_s", "series_rel_s")
+             if isinstance(r.get(field), (int, float))]
+    return bool(times) and max(times) - min(times) >= HALF_DAY_S - 1
+
+
 def _series_record(key, instances, t0):
     """One normalized record per series (5.1), from its instances."""
-    def stack_key(i):
-        return (i["rows"], i["cols"], tuple(i["pixel"] or ()), tuple(i["iop"] or ()),
-                i["tr"], i["ti"], i["flip"], tuple(t for t in i["image_type"] if t not in PART_TOKENS))
-
-    stacks = Counter(stack_key(i) for i in instances)
+    stacks = Counter(_stack_key(i) for i in instances)
     record = {"series_key": key, "series_number": _first(instances, "series_number"),
               "manufacturer": _manufacturer(_first(instances, "manufacturer") or ""),
               "model": _first(instances, "model") or "", "field_t": _first(instances, "field_t"),
@@ -304,6 +355,14 @@ def read_series(root, inventory, stop=None):
         by_series.setdefault(key, []).append(inst)
         if inst["sop"]:
             sop_to_series[inst["sop"]] = key
+    # One clock across midnight (0.21.0): the times of an exam that crossed it go on the next day before t0 is taken.
+    first = session_clock([t for group in by_series.values() if not _mixed(group) for t in _record_times(group)])
+    if first is not None:
+        for group in by_series.values():
+            for i in group:
+                for field in ("acq_t", "ser_t", "bolus_t"):
+                    if i[field] is not None and i[field] < first:
+                        i[field] += DAY_S
     times = [i["acq_t"] if i["acq_t"] is not None else i["ser_t"] for group in by_series.values() for i in group]
     times = [t for t in times if t is not None]
     t0 = min(times) if times else None
@@ -323,8 +382,10 @@ def _sitting(instances, t0):
 
     A session has a sitting when every instance holds the same StudyDate and StudyTime, both set: separate exports
     of one exam keep them although each renames its UIDs. The key is a hash of the date and the time in seconds; the
-    offset is the session's t0 (its first series) in seconds after the StudyTime, None without a t0. An offset
-    below -43,200 s means the exam crossed midnight, so a day is added. Neither keeps a date or a time of day.
+    offset is the session's t0 (its first series, on the session's clock: session_clock, 0.21.0) in seconds after the
+    StudyTime, None without a t0. An offset below -43,200 s means the exam crossed midnight after its StudyTime, so a
+    day is added. The sitting key is a hash of StudyDate and StudyTime that can be reversed by trying every date and
+    second, so the cache holds them in that form.
     """
     pairs = {(i["study_date"], i["study_t"]) for i in instances}
     if len(pairs) != 1:
@@ -440,6 +501,11 @@ def session_metadata(entry, conversion, cfg, stop=None, several=False):
     several: the session's visit has more than one session. Its sitting fields (SITTING_FIELDS, 0.19.0) are then
     needed, so a cache entry written without them is read again, once, and written with them. A one-session visit
     never needs them and keeps its entry as it is.
+
+    Every entry written since 0.21.0 has the clock field (CLOCK). An entry without it whose times are more than 12 h
+    apart (spans_half_day) may hold a session that crossed midnight on the old clock, so it is read again, once, and
+    written with the field. Every other entry is right as it is (session_clock changes none of them) and is kept as
+    it is: it gets the field the next time it is written for another reason, or never.
     """
     sid, label = entry["subject_id"], entry["label"]
     path = cfg.reports / ".selection_cache" / sid / f"{label}.json"
@@ -448,7 +514,7 @@ def session_metadata(entry, conversion, cfg, stop=None, several=False):
     if not cfg.audit:
         try:
             cached = fsutil.read_json(path)
-            if all(cached.get(k) == v for k, v in keys.items()) and (
+            if current_entry(cached, keys) and (
                     not several or all(f in r for r in cached["series"].values() for f in SITTING_FIELDS)):
                 return cached["series"], cached["volumes"], True
         except (OSError, ValueError, KeyError, AttributeError):
@@ -457,5 +523,12 @@ def session_metadata(entry, conversion, cfg, stop=None, several=False):
     series = read_series(entry["extraction"]["root"], inventory, stop)
     volumes = read_volumes(Path(conversion["root"]), cfg.niftis)
     if not cfg.dry_run:
-        fsutil.atomic_json(path, dict(keys, series=series, volumes=volumes))
+        fsutil.atomic_json(path, dict(keys, series=series, volumes=volumes, clock=CLOCK))
     return series, volumes, False
+
+
+def current_entry(cached, keys):
+    """True when a cache entry matches its keys and its clock is right: written with CLOCK, or holding no times more
+    than 12 h apart (session_metadata). review reads entries with this check too, and never writes one."""
+    return all(cached.get(k) == v for k, v in keys.items()) and (
+        cached.get("clock") == CLOCK or not spans_half_day(cached["series"]))

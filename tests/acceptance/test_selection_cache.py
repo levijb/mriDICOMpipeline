@@ -178,7 +178,9 @@ def test_r4_cac_02_extraction_content_key_rebuilds(cac_project, tmp_path):
 
 def test_r4_cac_02_changed_canonical_zip_is_held(tmp_path):
     """The supported path for new content: a changed accepted ZIP is held by prepare (exit 2) and the
-    session, its outputs and the selection cache stay as they were (guide "Fast repeated runs")."""
+    session, its outputs and the selection cache stay as they were (guide "Fast repeated runs"). From 0.21.0
+    select honours the hold, as convert does: the session is not ready, "held by prepare", and its headers are
+    not read, so the cache is untouched."""
     conv = e2e.build(tmp_path / "b", "structural", "STR-03-SIEMENS-ESPREE-2D", "fake")
     conv.select(tmp_path / "o0")
     path = _cache_path(conv)
@@ -191,7 +193,7 @@ def test_r4_cac_02_changed_canonical_zip_is_held(tmp_path):
     assert conv.project.run("prepare", "--force-reextract").code == 2
     run = conv.select(tmp_path / "o1")
     assert _state(path) == before
-    assert {r["outcome"] for r in run.rows} != {"source_not_ready"}
+    assert {(r["outcome"], r["reasons"]) for r in run.rows} == {("source_not_ready", "held by prepare")}
 
 
 # ---------------------------------------------------------------------------- R4-CAC-03 / 04

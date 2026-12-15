@@ -133,11 +133,13 @@ def _resolve(intent, state, cfg, dry_run):
             action = "the result was already saved"
         elif found is not None and found == intent["receipt_id"]:
             kind = "extract" if intent["stage"] == "prepare" else "convert"
-            if receipts.adoptable(destination, kind, intent["expected_digest"]):
+            # --audit hashes every listed file too (0.21.0).
+            if receipts.adoptable(destination, kind, intent["expected_digest"], cfg.audit):
                 event = _adoption_event(intent, state, destination)
             if event is None:
                 return _refuse(intent, state, dry_run, "the published folder fails the adoption check "
-                                                       "(a listed file is missing or has the wrong size)")
+                                                       "(a listed file is missing or has the wrong size"
+                                                       + (" or contents" if cfg.audit else "") + ")")
             action = "adopted the published folder after checking every listed file"
         else:
             return _refuse(intent, state, dry_run, "the destination holds an unexpected receipt")

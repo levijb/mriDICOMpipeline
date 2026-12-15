@@ -40,6 +40,14 @@ OVERLAY = re.compile(r"(.+)_(ROI\d+|Eq_\d+|Tilt_\d+|ADC)")
 EQUALIZED = re.compile(r"_Eq_\d+\.nii\.gz$")
 # A Siemens physiological log (CMRR) becomes these two files and no image; they are not published.
 PHYSIO = re.compile(r"_physio\.(tsv\.gz|json)$")
+# Why plan_convert holds a session (its convert: issue's reason). select and summarize read these issues (0.21.0:
+# selection.command.open_holds), so a session convert holds is not ready for them either.
+UNLISTED = "Subject/date absent from current reference"
+OTHER_ROOT = "Prepared cache belongs to a different DICOM root; run preparation with the intended --output-root"
+PREPARE_PROBLEM = "Unresolved preparation problem; see issues.csv"
+RECOVERY_PROBLEM = "Unresolved crash-recovery problem; see issues.csv"
+EXTRACTION_CHANGED = "Extracted input changed or missing; run preparation"
+HOLD_REASONS = frozenset({UNLISTED, OTHER_ROOT, PREPARE_PROBLEM, RECOVERY_PROBLEM, EXTRACTION_CHANGED})
 
 
 def _nifti_stem(path):
@@ -362,11 +370,17 @@ def convert_one(entry, cfg, stop):
     return event
 
 
+def prepare_blocked(issues):
+    """{(subject, session label)} with an open blocking prepare issue: convert holds these sessions (plan_convert),
+    and select and summarize count them as held by prepare (0.21.0)."""
+    return {(i.get("subject"), i.get("session")) for k, i in issues.items()
+            if i.get("stage") == "prepare" and not k.startswith(reports.NONBLOCKING_PREFIXES)}
+
+
 def plan_convert(cfg, state, ids, pairs, logger):
     tasks, counts = {}, {"cached": 0, "held": 0}
     issues = state.data["issues"]
-    blocked = {(i.get("subject"), i.get("session")) for k, i in issues.items()
-               if i.get("stage") == "prepare" and not k.startswith(reports.NONBLOCKING_PREFIXES)}
+    blocked = prepare_blocked(issues)
     recovering = recovery.blocked_keys(state)
 
     def save(event):
@@ -381,15 +395,15 @@ def plan_convert(cfg, state, ids, pairs, logger):
         sid, label, date = entry["subject_id"], entry["label"], entry["date"]
         reason = ""
         if sid not in ids or ((sid, date) not in pairs and not cfg.allow_unlisted_dates):
-            reason = "Subject/date absent from current reference"
+            reason = UNLISTED
         elif entry.get("extraction", {}).get("root") != str(cfg.dicoms / "Subjects" / sid / label):
-            reason = "Prepared cache belongs to a different DICOM root; run preparation with the intended --output-root"
+            reason = OTHER_ROOT
         elif (sid, label) in blocked:
-            reason = "Unresolved preparation problem; see issues.csv"
+            reason = PREPARE_PROBLEM
         elif key in recovering:
-            reason = "Unresolved crash-recovery problem; see issues.csv"
+            reason = RECOVERY_PROBLEM
         elif not receipts.fast_valid(entry["extraction"], "extract", cfg.audit):
-            reason = "Extracted input changed or missing; run preparation"
+            reason = EXTRACTION_CHANGED
         if reason:
             counts["held"] += 1
             logger.warning("Held %s: %s", key, reason)
@@ -419,10 +433,12 @@ def plan_convert(cfg, state, ids, pairs, logger):
             save({"issues": [reports.problem(output_issue, "convert", sid, label, note, canonical)]})
             continue
         if not complete and not cfg.force_reconvert and (canonical / receipts.RECEIPT).exists():
-            # A published folder that state does not record: adopt it or flag it, never replace it (Q7, D6).
-            if receipts.adoptable(canonical, "convert", entry["content_sha256"]):
+            # A published folder that state does not record: adopt it or flag it, never replace it (Q7, D6). With
+            # --audit every listed file is hashed first, so a damaged file of the recorded size is not adopted (0.21.0).
+            if receipts.adoptable(canonical, "convert", entry["content_sha256"], cfg.audit):
                 counts["cached"] += 1
-                logger.info("Adopted %s: the published folder matches and every listed file is present", key)
+                logger.info("Adopted %s: the published folder matches and every listed file is present%s", key,
+                            " and hashes to its recorded value" if cfg.audit else "")
                 adopted = dict(entry, conversion=receipts.adopted_conversion(canonical, entry["content_sha256"]))
                 adopted.pop("last_attempt", None)
                 save({"key": key, "session": adopted, "clear_issues": [output_issue, "convert:" + key]})

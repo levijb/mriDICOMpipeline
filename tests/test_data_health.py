@@ -270,6 +270,9 @@ CAUSES = [('A/20200101', session('A', '20200101', 'failed'), 'not_converted', 'n
            'needing a new conversion'),
           ('G/20200101', session('G', '20200101'), 'extraction_invalid', 'extraction changed'),
           ('H/20200101', session('H', '20200101'), 'recovery_open', "waiting for an interrupted run's recovery"),
+          # 0.21.0: a session prepare or convert holds is not ready (selection.command.open_holds).
+          ('P/20200101', session('P', '20200101'), 'held by prepare', 'held by prepare'),
+          ('Q/20200101', session('Q', '20200101'), 'held by convert', 'held by convert'),
           ('I/20200101', session('I', '20200101'), 'accepted_partial', 'accepted partial, not allowed'),
           ('J/20200101', session('J', '20200101'), 'metadata_read_failed', 'headers unreadable'),
           ('K/2020XX01', session('K', '2020XX01'), 'undated', 'no visit date'),
@@ -325,22 +328,22 @@ def test_the_zips_by_category_and_folder_and_the_fixed_table(tmp_path):
     assert counts['zips'] == Counter({(DAMAGED, 'CORRUPTED_FILE'): 1, (DAMAGED, 'Uploads'): 1,
                                       (CONFLICT, 'elsewhere'): 1, (UNLISTED, 'HELD_FOR_REVIEW'): 1,
                                       (OTHER, 'HELD_FOR_REVIEW'): 1})
-    assert (counts['total'], counts['described'], counts['outside'], counts['duplicates']) == (16, 1, None, 3)
+    assert (counts['total'], counts['described'], counts['outside'], counts['duplicates']) == (18, 1, None, 3)
     plot = tables.pipeline_status(counts, HEAD)
-    assert len(plot.rows) == 13 + 10 * 4 and plot.columns == ['panel', 'cause', 'acts', 'folder', 'count']
-    assert [(r['cause'], r['acts']) for r in plot.rows[:13]] == list(health.SESSION_CAUSES)
-    assert [(r['cause'], r['folder']) for r in plot.rows[13:]] == [(c, f) for c in health.CATEGORIES
+    assert len(plot.rows) == 15 + 10 * 4 and plot.columns == ['panel', 'cause', 'acts', 'folder', 'count']
+    assert [(r['cause'], r['acts']) for r in plot.rows[:15]] == list(health.SESSION_CAUSES)
+    assert [(r['cause'], r['folder']) for r in plot.rows[15:]] == [(c, f) for c in health.CATEGORIES
                                                                   for f in ('HELD_FOR_REVIEW', 'CORRUPTED_FILE',
                                                                             'Uploads', 'elsewhere')]
-    assert sum(r['count'] for r in plot.rows[:13]) == 16 - 1 - 1  # every session but the described and outside
-    assert '1 of 16 sessions described; the other 14 by cause' in plot.subtitle
+    assert sum(r['count'] for r in plot.rows[:15]) == 18 - 1 - 1  # every session but the described and outside
+    assert '1 of 18 sessions described; the other 16 by cause' in plot.subtitle
     assert '5 ZIPs not prepared' in plot.subtitle and '3 duplicate copies of prepared sessions wait in DUPLICATES/' \
         in plot.subtitle
     needles = {'S9', '20200101', '20200102', str(tmp_path), *[i['reason'] for i in issues]}
     assert not [(v, n) for r in plot.rows for v in map(str, r.values()) for n in needles if n in v]
     # With dates, the subtitle counts the sessions outside them.
     counts = health.pipeline_counts(state_of(issues=issues), cause_rows(), cfg_at(tmp_path, date(2015, 1, 1)), status)
-    assert counts['outside'] == 1 and '1 of 16 sessions described; 1 outside the dates; the other 14 by cause' in \
+    assert counts['outside'] == 1 and '1 of 18 sessions described; 1 outside the dates; the other 16 by cause' in \
         tables.pipeline_status(counts, HEAD).subtitle
     assert '1 duplicate copy of prepared sessions waits' in tables.pipeline_status(
         dict(counts, duplicates=1), HEAD).subtitle

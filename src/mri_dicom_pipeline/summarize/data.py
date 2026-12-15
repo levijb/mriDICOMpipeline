@@ -50,6 +50,9 @@ WAITING = "other_session_not_ready"
 # The reason of a session with no subject ID or no label in the state: it belongs to no visit (0.12.0).
 NOT_IDENTIFIED = "not_identified"
 QUALIFYING = "qualifying_subjects.csv"
+# The master data's pairs of sessions under different subjects with one sitting key (0.21.0, health.shared_sittings).
+SHARED = "shared_sittings.csv"
+SHARED_FIELDS = ["sitting", "subject_id", "session", "other_subject_id", "other_session"]
 
 
 def set_column(name):
@@ -98,9 +101,9 @@ def subject_fields(kind, criteria):
 
 
 def files(kind, criteria):
-    """The data/ files a run writes, in order."""
+    """The data/ files a run writes, in order. The master data's shared_sittings.csv (0.21.0) follows its others."""
     names = (["pipeline_sessions.csv"] if kind == "master" else []) + ["visits.csv", "scans.csv", "subjects.csv"]
-    return names + ([QUALIFYING] if criteria else [])
+    return names + ([SHARED] if kind == "master" else []) + ([QUALIFYING] if criteria else [])
 
 
 def _text(row, fields):
@@ -227,9 +230,10 @@ def qualifying_rows(scope, column):
 
 
 def write(folder, state, seen, visits, kind="master", scope=None, criteria=False, column="subject_id",
-          skipped=None):
+          skipped=None, shared=None):
     """data/ in the summary folder being built. visits: every visit record of the data set; scope: the subjects in
-    scope ({subject_id, visits}), by subject. Returns the names written."""
+    scope ({subject_id, visits}), by subject; shared: health.shared_sittings (the master data). Returns the names
+    written."""
     out = folder / FOLDER
     out.mkdir()
     if scope is None:
@@ -240,6 +244,7 @@ def write(folder, state, seen, visits, kind="master", scope=None, criteria=False
              "subjects.csv": (subject_rows(scope, kind, criteria, skipped), subject_fields(kind, criteria))}
     if kind == "master":
         built["pipeline_sessions.csv"] = (session_rows(state, seen), SESSION_FIELDS)
+        built[SHARED] = ([_text(r, SHARED_FIELDS) for r in (shared or {}).get("rows", [])], SHARED_FIELDS)
     if criteria:
         built[QUALIFYING] = (qualifying_rows(scope, column), [column])
     names = files(kind, criteria)

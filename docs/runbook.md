@@ -525,7 +525,9 @@ Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
     example `--isotropic` without an acquisition matrix). Check the scans in
     `selection_volumes.csv`; `choose` one if it meets your criteria.
   * `override_stale`: an override names a candidate that no longer exists
-    (its files changed); update or remove the row.
+    (its files changed), or a `none` row's role has an eligible candidate its
+    `seen_candidates` does not list (it appeared after the review); update or
+    remove the row.
 * **Warnings to spot-check** on selected rows:
   * `contrast_timing_unconfirmed`: the scan is precontrast by timing only, in
     an exam whose post-contrast series do not all say "post" in their
@@ -542,6 +544,14 @@ Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
   * `family_by_label`: a T1 SPACE or CUBE, a 2D T1 gradient echo or a GE CUBE
     FLAIR with a short inversion time, taken by its label within the stated
     parameter ranges; always `selected_fallback`.
+  * `new_candidates_since_review` (0.21.0): a `choose` row whose role now
+    has an eligible candidate its `seen_candidates` does not list, so a scan
+    arrived after the review. The choice still holds; look at the new scan
+    and keep the row, or change it by hand.
+  * `sessions_one_sitting` (0.21.0): the visit has two or more sessions from
+    one sitting (separate exports of one exam, on one scanner), on one clock.
+    Nothing needs doing; it marks the visits whose ZIPs were joined, for
+    example to check that the exports belong together.
 * **`no_eligible_candidate`:** every candidate was ruled out; `reasons` counts
   the reasons, for example `postcontrast(2)`, `not_3d(1)` or `not_isotropic(1)`.
 * **`session_excluded`:** the session's scanner failed `--field-strength` or
@@ -557,6 +567,15 @@ Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
   `output_modified` or `extraction_invalid`. For a visit of several sessions on one date, the
   reason names the session that is not ready, for example
   `20260725_2: not_converted`; the visit waits for it.
+  Since 0.21.0 a converted session that `prepare` or `convert` now holds is
+  not ready either: `held by prepare` (an open `prepare` issue for the
+  session, such as a replacement upload with other contents waiting in
+  `HELD_FOR_REVIEW/`) or `held by convert: <convert's reason>` (such as
+  `held by convert: Subject/date absent from current reference` after the
+  subject or date left the reference CSV). Resolve the hold as under
+  "Resolving holds and issues", run `prepare` and `convert`, then `select`.
+  A visit that was published keeps its folder meanwhile, and
+  `not_current.csv` lists it as `not_ready`.
 
 To decide, make a review sheet, fill in its `decisions.csv`, apply it, and
 run `select` again:
@@ -632,10 +651,10 @@ sbatch --job-name=review_sheet --cpus-per-task=1 \
 another):
 
 ```text
-subject_id,session,role,action,candidate_id,note
-S001,20260725,T1,choose,3f2a9c41b7d0,later repeat has less motion
-S001,20260725,FLAIR,exclude,8e01d2c3a4b5,motion
-S002,20260801,DWI,none,,no usable diffusion
+subject_id,session,role,action,candidate_id,note,seen_candidates
+S001,20260725,T1,choose,3f2a9c41b7d0,later repeat has less motion,3f2a9c41b7d0 5b6c7d8e9f01
+S001,20260725,FLAIR,exclude,8e01d2c3a4b5,motion,
+S002,20260801,DWI,none,,no usable diffusion,
 ```
 
 `candidate_id` comes from `selection.csv` (`candidate_id`,
@@ -647,6 +666,19 @@ sessions on one date (`20260725` and `20260725_2`), which are selected as one
 visit, `session` is the date. `--apply` fills `note` with the reviewer's note,
 or `review sheet <date_time> R017` when it is empty, and only adds rows: to
 change or remove one, edit the file by hand.
+
+`seen_candidates` (0.21.0, optional, last) lists the candidate IDs the review
+sheet's row showed, separated by spaces; `--apply` fills it for every
+`choose` and `none` and, the first time, adds the column to an older file
+with an empty cell in each old row. When a later download brings an eligible
+candidate it does not list, a `none` becomes `review_required` with
+`override_stale` and a `choose` gains `new_candidates_since_review`. A
+hand-written row may leave it empty: the row then works as before 0.21.0,
+but its `none` never goes stale, so a better scan downloaded later is kept
+out without a warning. In the example above the DWI `none` was written by
+hand. A file that chooses and excludes one candidate (two rows, in either
+order) stops `select` before anything is published, naming the row: delete
+one of the two.
 
 ### The Selected folder
 
@@ -676,6 +708,32 @@ If a `--publish` run is killed, the next `--publish` run finishes or undoes
 the interrupted publication before it starts and logs `RECONCILED` when it
 restores a folder. `Reports/.selection_cache/` can be deleted at any time;
 the next run reads the DICOM headers again.
+
+**Folders that are not current (0.21.0).** `select` never moves or deletes a
+visit folder. Each `--publish` run without `--session` writes
+`not_current.csv` beside `selection.csv`: one row per visit folder it neither
+published nor found unchanged, with `reason` and `detail`:
+
+* `not_in_state`: no session in the pipeline state for the folder (its ZIP
+  was removed, or the state was rebuilt without it);
+* `subject_not_listed`: the subject is not in this run's `--subjects`;
+* `not_ready`: the visit is not ready, with the reason in `detail` (for
+  example `held by prepare`);
+* `excluded`: the scanner requirement excluded it (`field_strength` or
+  `manufacturer`);
+* `review_required`: the scanner requirement could not be checked
+  (`field_strength_unknown` or `manufacturer_unknown`);
+* `incomplete`: `--complete-only`, with the missing modalities in `detail`;
+* `refused`: its publication was refused (see the `PUBLISH` or `NOT
+  EXPORTED` line in the log);
+* `not_evaluated`: the run was stopped before it reached the visit.
+
+The log gives one warning with the count, and the END line ends with
+`not_current=N` (`not_checked` for a `--session` run, or a run without
+`--publish`). It does not change the exit code: keep or delete the folders
+as you decide, by hand. Analyses must take their visits from
+`selection.csv`, never by walking the folders. A dry run logs the count and
+writes nothing; `summarize --output-root` prints the count.
 
 ### A BIDS dataset
 
@@ -867,6 +925,43 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.21.0
+
+0.21.0 brings selection rules revision 8, for the output root to agree with
+the current selection: holds, `not_current.csv`, decisions that remember what
+the reviewer saw, `--audit` hashing, a clock across midnight and one scanner
+per sitting. Install it and run the usual commands, `prepare` and `convert`
+before `select`:
+
+* **The first `select --publish` republishes every visit once,** because
+  each visit's `selection.json` now names `selector_version`
+  `0.21.0+rules8`; the next run reports every visit unchanged.
+* **The first `select` may report held visits as not ready:** a converted
+  session with an open `prepare` or `convert` hold is now `source_not_ready`
+  (`held by prepare`, `held by convert: ...`), and the run exits 2 until the
+  hold is resolved. `not_current.csv` lists any published visit folder that
+  is not in the current selection, the held ones among them; the folders
+  stay.
+* **`select` and `summarize` read again, once, the header-cache entries of
+  sessions whose times are more than 12 h apart** (an exam that crossed
+  midnight), to put them on one clock; every other entry is kept as it is.
+  Whichever runs first does this; the other finds it cached.
+* **`selection_overrides.csv` gains `seen_candidates`** the next time
+  `review --apply` writes to it. Rows written before have none and work as
+  before. A file that chooses and excludes one candidate now stops `select`:
+  delete one of the two rows.
+* **Decisions that can change:** in a session whose series are more than
+  12 h apart (repeat order and contrast timing); in a visit whose sessions
+  share a StudyDate and StudyTime but no (manufacturer, model, field
+  strength) among their `ORIGINAL` series, now separate sittings; and a
+  `none` row with `seen_candidates` once an eligible candidate is new. Every
+  role row of a joined visit gains `sessions_one_sitting`.
+* **`summarize`** has a `shared sittings` line and writes
+  `data/shared_sittings.csv` on the master data; its `pipeline_status` plot
+  has two more causes, `held by prepare` and `held by convert`.
+* **`prepare` and `convert`** are unchanged, apart from `--audit` hashing a
+  folder before adopting it; `export` is unchanged.
+
 ## Upgrading to 0.20.0
 
 0.20.0 changes only where `prepare` sets ZIPs aside (owner request,
@@ -920,7 +1015,9 @@ commands:
   plan a long run. The next run reports every visit unchanged.
 * **Visits of more than one session have their headers read once more,**
   to record each session's sitting in the header cache (as a hash and an
-  offset in seconds: no date or time of day is stored). Visits of one
+  offset in seconds; the hash of StudyDate and StudyTime can be reversed by
+  trying every date and second, so the cache holds them in that form, as
+  the guide's privacy list says since 0.21.0). Visits of one
   session keep their cache entries as they are. Whichever of `select` and
   `summarize` runs first does this reading; the other finds it cached.
 * **`prepare`, `convert`, `summarize` and `export` are unchanged.**

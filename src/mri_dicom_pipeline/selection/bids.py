@@ -54,9 +54,10 @@ IGNORE_START = "# >>> mri-dicom-pipeline: this block is rewritten by select --bi
 IGNORE_END = "# <<< mri-dicom-pipeline"
 # selection_run.json and cohort (0.9.0): select's run record and the cohort command's folders; summary (0.12.0):
 # summarize --output-root's folders. A folder is named without a trailing slash (0.18.0): bids-validator-deno 3.0.2
-# hides only the files below "summary/", and reports the folder itself as NOT_INCLUDED.
-IGNORED = ("selection.csv", "selection_volumes.csv", "selection_run.json", "cohort", "summary", "**/*_swi.*",
-           "**/*_minIP.*", "**/*_QSM.*")
+# hides only the files below "summary/", and reports the folder itself as NOT_INCLUDED. not_current.csv (0.21.0):
+# select's list of the visit folders that are not in the current selection.
+IGNORED = ("selection.csv", "selection_volumes.csv", "selection_run.json", "not_current.csv", "cohort", "summary",
+           "**/*_swi.*", "**/*_minIP.*", "**/*_QSM.*")
 README_NAMES = ("README", "README.md", "README.txt", "README.rst")
 
 

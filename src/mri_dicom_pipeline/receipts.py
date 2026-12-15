@@ -46,12 +46,14 @@ def receipt_id(root):
         return None
 
 
-def adoptable(root, kind, expected_digest):
+def adoptable(root, kind, expected_digest, audit=False):
     """The Q12 adoption rule, for a folder whose receipt state does not record.
 
     The receipt must match the prepared content (``archive_sha256`` for an
     extraction; ``complete`` and ``source_sha256`` for a conversion), and every
     inventory file must exist at its recorded size. Costs one stat per file.
+    With audit (--audit, 0.21.0) every inventory file must also hash to its
+    recorded SHA-256, so a damaged file of the recorded size is not adopted.
     """
     root = Path(root)
     try:
@@ -62,7 +64,9 @@ def adoptable(root, kind, expected_digest):
             matches = receipt.get("archive_sha256") == expected_digest
         else:
             matches = receipt.get("complete") is True and receipt.get("source_sha256") == expected_digest
-        return matches and all((root / item["name"]).stat().st_size == item["size"] for item in inventory["files"])
+        if not matches or not all((root / item["name"]).stat().st_size == item["size"] for item in inventory["files"]):
+            return False
+        return not audit or all(fsutil.sha256(root / item["name"]) == item["sha256"] for item in inventory["files"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
 

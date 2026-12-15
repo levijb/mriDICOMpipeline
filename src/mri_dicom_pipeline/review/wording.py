@@ -48,8 +48,9 @@ REASONS = {
                                 "as T1. A \"T1 FLAIR\" (selected as the T1) and a dark-fluid SPACE labelled T2 "
                                 "(selected as the FLAIR) are no conflict.",
     "orphan_phase": "phase images did not group with the magnitude images.",
-    "override_stale": "an override names a candidate that no longer exists (its files changed); update or remove the "
-                      "row.",
+    "override_stale": "an override names a candidate that no longer exists (its files changed), or a `none` row's "
+                      "role has an eligible candidate its `seen_candidates` does not list (it appeared after the "
+                      "review); update or remove the row.",
     "metadata_unavailable": _EVIDENCE, "mixed_series": _EVIDENCE, "role_conflict": _EVIDENCE,
     "multiple_outputs_same_series": _EVIDENCE, "phase_only": _EVIDENCE, "no_gradient_table": _EVIDENCE,
     "gradient_mismatch": _EVIDENCE, "native_unknown": _EVIDENCE,

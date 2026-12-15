@@ -241,7 +241,8 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     listed = sorted(os.listdir(data))
     with open(os.path.join(summary, "criteria.json"), encoding="utf-8") as f:
         assert listed == sorted(name.split("/", 1)[1] for name in json.load(f)["data"]["files"])
-    assert listed == ["pipeline_sessions.csv", "scans.csv", "subjects.csv", "visits.csv"]
+    # shared_sittings.csv (0.21.0): the pairs of sessions under two subjects with one sitting key.
+    assert listed == ["pipeline_sessions.csv", "scans.csv", "shared_sittings.csv", "subjects.csv", "visits.csv"]
     figures = [n for n in os.listdir(os.path.join(summary, "plots")) if n.startswith("timelines")]
     assert {"timelines.pdf", "timelines_p1.png", "timelines_modalities.pdf", "timelines_modalities_p1.png"} <= \
         set(figures)

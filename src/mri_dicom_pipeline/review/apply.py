@@ -6,6 +6,12 @@ file is backed up first (a dated copy beside it); its bytes are kept exactly, as
 appended in its own column order and line ending. It is replaced atomically, and only when nobody changed it
 meanwhile. --apply never edits, reorders or deletes a row, never touches decisions.csv and never runs select.
 
+Every choose and none row it writes records in seen_candidates (0.21.0, the file's last column) the candidate IDs
+the sheet's row showed, so select can tell a candidate that appeared after the review (rules._apply_overrides). A
+file without that column gets it once: its header gains the column and each old row an empty cell (an old row's
+values are unchanged; the file is written again in its own line ending, with its byte order mark if it had one),
+and the new rows follow.
+
 decisions.csv may have been saved by Excel: UTF-8 with or without a byte order mark, else Windows-1252 (Excel's
 plain "CSV" on Windows), CRLF line endings, Excel's quoting and the semicolons it separates cells with in some
 locales are read. Excel can turn a subject ID or session
@@ -15,6 +21,7 @@ column, which Excel keeps as text, makes sure the file belongs to this sheet.
 
 from __future__ import annotations
 
+import codecs
 import csv
 from datetime import datetime
 import io
@@ -31,7 +38,7 @@ from ..selection import command
 from . import sheet
 
 REQUIRED = ("review_row", "subject_id", "session", "role", "action", "candidate_id", "sheet")
-HEADER = ["subject_id", "session", "role", "action", "candidate_id", "note"]
+HEADER = ["subject_id", "session", "role", "action", "candidate_id", "note", command.SEEN]
 ACTIONS = ("choose", "exclude", "none")
 _NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
 
@@ -149,9 +156,11 @@ def read_decisions(path, record, problems):
             problems.append(f"{where}: candidate_id {typed!r} is not a letter or ID of this row's candidates; type "
                             "its letter from the page (a spreadsheet can change a typed ID)")
             continue
+        # The IDs the row showed (0.21.0): for a choose or none, select tells a candidate that appeared since.
+        seen = sorted(set(target["letters"].values())) if action in ("choose", "none") else []
         decided.append({"line": line, "token": token, "subject_id": target["subject_id"],
                         "session": target["session"], "role": target["role"], "action": action, "id": cid,
-                        "note": values.get("note", "")})
+                        "note": values.get("note", ""), "seen": seen})
     return decided, undecided
 
 
@@ -216,8 +225,26 @@ def check_overrides(existing, decided, problems):
     return new, recorded
 
 
+def with_seen_column(original, ending):
+    """The bytes of an overrides file without the seen_candidates column, with it added (0.21.0): the header gains
+    it last, and each row an empty cell in its place (a row shorter than the header is padded with empty cells first;
+    cells past the header stay after it). Values are unchanged; quoting is the csv module's, the line ending and byte
+    order mark the file's."""
+    bom = original.startswith(codecs.BOM_UTF8)
+    rows = list(csv.reader(io.StringIO(original.decode("utf-8-sig"), newline="")))
+    width = len(rows[0])
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator=ending)
+    for n, row in enumerate(rows):
+        if row:
+            row = row[:width] + [""] * (width - len(row)) + [command.SEEN if n == 0 else ""] + row[width:]
+        writer.writerow(row)
+    return (codecs.BOM_UTF8 if bom else b"") + buffer.getvalue().encode("utf-8")
+
+
 def compose(original, new, record):
-    """The new file: the original bytes unchanged, then the new rows in its column order and line ending."""
+    """(the new file, its part before the new rows): the original bytes unchanged, or with the seen_candidates column
+    added (with_seen_column), then the new rows in its column order and line ending."""
     if original is None:
         header, ending, prefix = HEADER, "\n", (",".join(HEADER) + "\n").encode()
     else:
@@ -225,13 +252,16 @@ def compose(original, new, record):
         header = next(csv.reader(io.StringIO(text, newline="")))
         ending = "\r\n" if b"\r\n" in original else "\n"
         prefix = original if original.endswith(b"\n") else original + ending.encode()
+        if command.SEEN not in header:
+            prefix, header = with_seen_column(original, ending), header + [command.SEEN]
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer, lineterminator=ending)
     for d in new:
         values = {"subject_id": d["subject_id"], "session": d["session"], "role": d["role"], "action": d["action"],
-                  "candidate_id": d["id"], "note": d["note"] or f"review sheet {record['sheet']} {d['token']}"}
+                  "candidate_id": d["id"], "note": d["note"] or f"review sheet {record['sheet']} {d['token']}",
+                  command.SEEN: " ".join(d.get("seen") or ())}
         writer.writerow([values.get(column, "") for column in header])
-    return prefix + buffer.getvalue().encode("utf-8")
+    return prefix + buffer.getvalue().encode("utf-8"), prefix
 
 
 def _backup(target, original):
@@ -287,7 +317,7 @@ def run(cfg, stopper):
                 print(f"Nothing to append: {undecided} lines undecided, {recorded} already recorded. "
                       f"{target.name} is unchanged.", flush=True)
                 return 0
-            combined = compose(original, new, record)
+            combined, kept = compose(original, new, record)
             after = _parse(combined, target, scratch)
             if count(after) != count(existing) + len(new):
                 raise Refused("the combined overrides file does not hold the existing rows plus the new ones")
@@ -344,7 +374,7 @@ def run(cfg, stopper):
         temp.unlink(missing_ok=True)
     written = _read(target)
     with tempfile.TemporaryDirectory() as scratch:
-        if written is None or not written.startswith(original or b"") or \
+        if written is None or not written.startswith(kept) or \
                 count(_parse(written, target, scratch)) != count(existing) + len(new):
             raise RuntimeError(f"{target} does not read back as written"
                                + (f"; the backup is {backup.name}" if backup else ""))
