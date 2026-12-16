@@ -313,9 +313,9 @@ where it waits), or rerun with
 `--accept-multi-study SUBJECT/SESSION`; it is then prepared and moved into
 SubjectsSorted. A ZIP renamed or completed where it waits is read again, and
 a ZIP moves between the two folders when its reason changes. For a ZIP in
-`CORRUPTED_FILE/`, put a fresh copy in `Uploads/`, and delete the broken copy
-once the fresh one is prepared; a broken copy with a session name keeps that
-session from being converted until it is deleted. Never moved: ZIPs in
+`CORRUPTED_FILE/`, check `exam_status` in `corrupted_file.csv` before deciding
+whether to download another copy. A broken copy with a session name keeps
+that session from being converted until you delete the copy. Never moved: ZIPs in
 SubjectsSorted, symbolic links, ZIPs whose preparation failed, and ZIPs
 waiting for a crash-recovery decision. `prepare --dry-run` moves nothing.
 
@@ -357,6 +357,31 @@ ZIP, sorted by subject, then file:
 | `set_aside` | when it entered the folder (date and time) |
 | `reason` | in `HELD_FOR_REVIEW/` and `CORRUPTED_FILE/`, its open issue's reason; in `DUPLICATES/`, the session it copies (`S001/20260725`) and how: the same archive, or the same DICOM objects in another archive |
 | `notes` | yours |
+
+**Exam dates in `corrupted_file.csv` (0.22.0).** After `reason` and before
+`notes`, this CSV has two more columns. `exam_date` shows the StudyDates
+from the complete DICOM members at the readable start of the ZIP, in
+`YYYY-MM-DD` form. Multiple dates appear in order, joined by `; `. A ZIP's
+contents can give a different date from its name. `prepare` reads the dates
+once per copy and checks their status against the current state and reference
+CSV at every run. A dry run skips date recovery.
+
+* `already prepared from another copy; delete this ZIP` means every recovered
+  date has a prepared session for this subject. You can delete the broken ZIP.
+* `listed in sessions.csv, not prepared; download this exam again` means at
+  least one unprepared date is listed for this subject. Put a fresh copy in
+  `Uploads/`. If there are several dates, check each against `sessions.csv`.
+* `not in sessions.csv; add it if it belongs, then download it again` means
+  the unprepared dates are absent from the reference CSV. Confirm the exam
+  belongs before adding it and putting a fresh copy in `Uploads/`.
+* `no subject: see the original_folder` means the recovered dates could not
+  be matched to a subject. Use the original upload folder to identify it.
+* `no date` means no date was recovered. A reason appears in parentheses when
+  available. Use the original folder, file name or download source to identify
+  the exam. If the ZIP could not be read at all, the next run tries again.
+
+You decide when to delete a damaged ZIP. `prepare` never deletes it for you.
+When you delete one, its row and cached dates disappear on the next run.
 
 `prepare` writes the three CSVs at the end of every run that is not a dry
 run, also when nothing moved (a folder that does not exist yet gets none). The
@@ -2298,6 +2323,8 @@ away is for your IRB or privacy office to decide.
   (`held_for_review.csv`, `corrupted_file.csv`, `duplicates.csv`) and in
   `Reports/.set_aside_record.json` and its backup beside it,
   `Reports/.set_aside_record.json.bak`.
+  `corrupted_file.csv`, the record and its backup also hold any exam dates
+  recovered from damaged ZIPs. The date recovery log line gives counts only.
   `Reports/.naming_cache.json` also holds the log rows of renames in
   progress (subject ID, session, old and new path) until they are written
   to `renamed_uploads.csv`;
