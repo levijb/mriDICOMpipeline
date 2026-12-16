@@ -219,7 +219,7 @@ def refuse_encrypted(archive):
         raise Encrypted(ENCRYPTED)
 
 
-def hold_issue(issue_key, sid, label, error, path, reason=None):
+def hold_issue(issue_key, sid, label, error, path, reason=None, signature=None):
     """The prepare: issue for an error, with reason (default: the error's text).
 
     A changed-ZIP hold is marked so that plain runs check it by hash. A damaged ZIP keeps its error type and
@@ -231,6 +231,8 @@ def hold_issue(issue_key, sid, label, error, path, reason=None):
         issue["zip_changed"] = True
     if isinstance(error, ZipDamaged):
         issue["zip_damaged"] = error.kind
+        if error.kind == "BadZipFile" and signature is not None:
+            issue["zip_damaged_signature"] = signature
     elif isinstance(error, HoldError):
         issue["held_reason"] = str(error)
     return issue
@@ -437,7 +439,7 @@ def record_hold(cfg, state, logger, source, error, sid, label, fingerprint, move
         logger.warning("Held %s %s", source, where)
     if cfg.dry_run:
         return path, reason, where
-    issue = hold_issue("prepare:" + str(path), sid, label, error, path, reason)
+    issue = hold_issue("prepare:" + str(path), sid, label, error, path, reason, fingerprint)
     if path != source:
         moves.append((source, path))
         logger.info("MOVED %s -> %s", source.relative_to(cfg.uploads).as_posix(),
@@ -919,7 +921,7 @@ def prepare_one(candidate, previous, cfg, stop=None):
             event["set_aside"] = [str(active_source), str(path)]
         issue_key = "prepare:" + str(path)
         event["clear_issues"].append(issue_key)
-        event["issues"] = [hold_issue(issue_key, sid, label, e, path, reason)]
+        event["issues"] = [hold_issue(issue_key, sid, label, e, path, reason, fingerprint)]
         event["source"] = {"path": str(path), "signature": fingerprint, "key": key, "outcome": outcome,
                             "against": previous.get("archive_sha256", "") if previous else "", "version": config.SCHEMA_VERSION}
         if not previous and not held:
@@ -1041,6 +1043,8 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, st
                                 elif not where.startswith("->"):
                                     logger.warning("Duplicate %s of prepared session %s %s", source, key, note)
                         continue
+            if setaside.known_bad_zip(cfg, state, source, fingerprint):
+                raise ZipDamaged("BadZipFile")
             # Only ZIPs about to be worked on are checked against the roster: an issue on a cached ZIP
             # could never clear, and convert checks the roster again before converting.
             if sid not in ids or ((sid, date) not in pairs and not cfg.allow_unlisted_dates):

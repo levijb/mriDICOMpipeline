@@ -16,6 +16,7 @@ renamed it within the folder, and leaves with its row when the ZIP leaves the fo
 
 from __future__ import annotations
 
+from collections import Counter
 import csv
 from datetime import datetime
 import io
@@ -25,7 +26,7 @@ from pathlib import Path
 import threading
 import uuid
 
-from . import fsutil, roster
+from . import fsutil, roster, salvage
 
 # Folders below DicomUploads (owner request, 2026-12-03): incoming ZIPs, and the ZIPs held for a person, which are set
 # aside so that Uploads empties completely. Every run checks the held ones again like incoming ones.
@@ -37,6 +38,12 @@ FOLDERS = (HELD, CORRUPTED, DUPLICATES)
 SUBJECTS, UNKNOWN = "Subjects", "UNKNOWN_SUBJECT"
 CSV_NAMES = {HELD: "held_for_review.csv", CORRUPTED: "corrupted_file.csv", DUPLICATES: "duplicates.csv"}
 COLUMNS = ["subject_id", "file", "original_folder", "original_name", "set_aside", "reason", "notes"]
+CORRUPTED_COLUMNS = [*COLUMNS[:-1], "exam_date", "exam_status", "notes"]
+DATE_FIELDS = ("exam_dates", "dicom_files_read", "no_date", "dates_signature")
+ALREADY_PREPARED = "already prepared from another copy; delete this ZIP"
+DOWNLOAD_AGAIN = "listed in sessions.csv, not prepared; download this exam again"
+NOT_LISTED = "not in sessions.csv; add it if it belongs, then download it again"
+EXAM_NO_SUBJECT = "no subject: see the original_folder"
 RECORD = ".set_aside_record.json"
 # The record as the last finished run left it (finish writes both); the owner's way back when the record cannot be used.
 BACKUP = RECORD + ".bak"
@@ -187,7 +194,7 @@ def _below_folder(file):
 def record_problem(data):
     """What makes data, the record's parsed JSON, unusable, in a few words that never quote it; None when it is usable:
     an object; each of the three folders it names (others are ignored) an object of entries, each an object below the
-    folder (_below_folder) whose text fields are strings and whose signature is a list or null."""
+    folder (_below_folder) whose fields, including any cached exam dates, have the expected types."""
     if not isinstance(data, dict):
         return "it is not a JSON object"
     for folder in FOLDERS:
@@ -199,11 +206,17 @@ def record_problem(data):
                 return f"an entry in its {folder} part is not a JSON object"
             if not _below_folder(file):
                 return f"an entry in its {folder} part names no path below {folder}"
-            for field in TEXT_FIELDS:
+            for field in (*TEXT_FIELDS, "no_date"):
                 if not isinstance(entry.get(field, ""), str):
                     return f"the {field} of an entry in its {folder} part is not text"
-            if not isinstance(entry.get("signature", []), (list, type(None))):
-                return f"the signature of an entry in its {folder} part is not a list"
+            for field in ("signature", "dates_signature"):
+                if not isinstance(entry.get(field), (list, type(None))):
+                    return f"the {field} of an entry in its {folder} part is not a list"
+            dates = entry.get("exam_dates", [])
+            if not isinstance(dates, list) or not all(isinstance(value, str) for value in dates):
+                return f"the exam_dates of an entry in its {folder} part is not a list of text values"
+            if type(entry.get("dicom_files_read", 0)) is not int:
+                return f"the dicom_files_read of an entry in its {folder} part is not an integer"
     return None
 
 
@@ -300,6 +313,20 @@ def attach(cfg):
         return record
 
 
+def known_bad_zip(cfg, state, path, signature):
+    """True for a confirmed BadZipFile still waiting with the signature used to recover its dates."""
+    root = cfg.uploads / CORRUPTED
+    if cfg.audit or cfg.force_reextract or not path.is_relative_to(root):
+        return False
+    issue = state.data["issues"].get("prepare:" + str(path), {})
+    if issue.get("zip_damaged") != "BadZipFile" or issue.get("zip_damaged_signature") != signature:
+        return False
+    record = attach(cfg)
+    with record.lock:
+        entry = record.entries[CORRUPTED].get(path.relative_to(root).as_posix(), {})
+        return signature == entry.get("dates_signature")
+
+
 def record_move(cfg, source, destination, folder, subject, reason, signature):
     """Record a ZIP about to move from source into folder at destination, before the move (as naming records its
     renames, R4-F-002), with its file signature.
@@ -322,10 +349,11 @@ def record_move(cfg, source, destination, folder, subject, reason, signature):
             original = first_origin(source, found[1], cfg, record.existed)
         came_from = file if found[0] == folder else None
     entry = entry or {}
+    cached_dates = {field: entry[field] for field in DATE_FIELDS if field in entry} if came_from else {}
     record.add(folder, Path(destination).relative_to(cfg.uploads / folder).as_posix(),
                {"subject_id": subject, "original_folder": original[0], "original_name": original[1],
                 "set_aside": entry.get("set_aside") if came_from and entry.get("set_aside") else record.time,
-                "reason": reason or entry.get("reason", ""), "signature": list(signature)}, came_from)
+                "reason": reason or entry.get("reason", ""), "signature": list(signature), **cached_dates}, came_from)
 
 
 def read_notes(path):
@@ -336,7 +364,7 @@ def read_notes(path):
         raw = fsutil.retry_locked(Path(path).read_bytes)
     except FileNotFoundError:
         return {}
-    from .review.apply import decode, delimiter  # standard library only, like this module
+    from .review.apply import decode, delimiter
     text = decode(raw)
     if not text.strip():
         return {}
@@ -370,10 +398,11 @@ def write_csv(path, rows, unchanged=None):
     unchanged: called just before the replace; when it returns False the CSV is left as it is and this returns False.
     """
     path = Path(path)
+    columns = CORRUPTED_COLUMNS if path.name == CSV_NAMES[CORRUPTED] else COLUMNS
     temp = path.with_name(".tmp_" + uuid.uuid4().hex[:12])
     try:
         with temp.open("w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=COLUMNS)
+            writer = csv.DictWriter(f, fieldnames=columns)
             writer.writeheader()
             writer.writerows(rows)
             f.flush()
@@ -408,7 +437,39 @@ def _lineage(files, signatures, record, folder):
     return found, known, arrived
 
 
-def folder_rows(cfg, state, ids, folder, notes):
+def _read_exam_dates(path, signature):
+    """Cache an exam read only when it succeeded against a stable file signature."""
+    try:
+        dates, count, reason = salvage.exam_dates(path)
+        if signature is not None and fsutil.signature(path) == signature:
+            return dict(exam_dates=sorted(dates), dicom_files_read=count, no_date=reason, dates_signature=signature)
+    except OSError:
+        pass  # An unavailable file will be tried again on the next run.
+    return dict(exam_dates=[], dicom_files_read=0, no_date="", dates_signature=None)
+
+
+def _exam_columns(path, signature, entry, subject, pairs, prepared, reads):
+    if (signature is None or signature != entry.get("dates_signature")
+            or not all(field in entry for field in DATE_FIELDS)):
+        key = path, tuple(signature or ())
+        if key not in reads:
+            reads[key] = _read_exam_dates(path, signature)
+        entry.update(reads[key])
+
+    dates = entry["exam_dates"]
+    displayed = "; ".join(f"{day[:4]}-{day[4:6]}-{day[6:]}" for day in dates)
+    if not dates:
+        reason = entry["no_date"]
+        return displayed, f"no date ({reason})" if reason else "no date"
+    if subject == UNKNOWN:
+        return displayed, EXAM_NO_SUBJECT
+    missing = {(subject, day) for day in dates} - prepared
+    if not missing:
+        return displayed, ALREADY_PREPARED
+    return displayed, DOWNLOAD_AGAIN if missing & pairs else NOT_LISTED
+
+
+def folder_rows(cfg, state, ids, pairs, prepared, folder, notes, reads):
     """(rows of the folder's CSV, its new record entries, the paths the record knew that hold no ZIP now)."""
     record = attach(cfg)
     root = cfg.uploads / folder
@@ -417,8 +478,12 @@ def folder_rows(cfg, state, ids, folder, notes):
     for file, path in present.items():
         try:
             signatures[file] = fsutil.signature(path)
+        except FileNotFoundError:
+            pass
         except OSError:
-            pass  # gone meanwhile: listed as it was found
+            signatures[file] = None
+    if folder == CORRUPTED:
+        present = {file: path for file, path in present.items() if file in signatures}
     with record.lock:
         lineage, known, arrived = _lineage(present, signatures, record, folder)
     rows, entries = [], {}
@@ -438,21 +503,31 @@ def folder_rows(cfg, state, ids, folder, notes):
         issue = state.data["issues"].get("prepare:" + str(path)) if folder != DUPLICATES else None
         reason = issue.get("reason", "") if issue else entry.get("reason", "")
         subject = subject_of(path, ids)
-        entry.update(subject_id=subject, reason=reason, signature=signatures.get(file, entry.get("signature")))
+        signature = signatures.get(file)
+        entry.update(subject_id=subject, reason=reason,
+                     signature=signature if signature is not None else entry.get("signature"))
         entries[file] = entry
-        rows.append({"subject_id": subject, "file": file, "original_folder": entry["original_folder"],
-                     "original_name": entry["original_name"], "set_aside": entry.get("set_aside", ""),
-                     "reason": reason, "notes": note})
+        row = {"subject_id": subject, "file": file, "original_folder": entry["original_folder"],
+               "original_name": entry["original_name"], "set_aside": entry.get("set_aside", ""),
+               "reason": reason, "notes": note}
+        if folder == CORRUPTED:
+            row["exam_date"], row["exam_status"] = _exam_columns(
+                path, signature, entry, subject, pairs, prepared, reads)
+        rows.append(row)
     rows.sort(key=lambda row: (row["subject_id"], row["file"]))
     gone = [root / file for file in sorted(known) if file not in present]
     return rows, entries, gone
 
 
-def _write_folder(cfg, state, ids, folder, path, logger):
+def _write_folder(cfg, state, ids, pairs, folder, path, logger):
     """Write one folder's CSV: (rows, record entries, gone) as folder_rows gives them once written; None, with a
     warning, when it is left as it is. The CSV's signature from when its notes were read is compared just before the
     replace: a CSV saved meanwhile (a note typed in a spreadsheet) is read again and its rows rebuilt, once; saved
     again, it is left as saved, and the next run writes it."""
+    prepared, reads = set(), {}
+    if folder == CORRUPTED:
+        prepared = {(session["subject_id"], session["date"]) for session in state.data["sessions"].values()
+                    if session.get("status") == "ready"}
     for _ in range(2):
         try:
             seen = csv_signature(path)
@@ -461,7 +536,7 @@ def _write_folder(cfg, state, ids, folder, path, logger):
             logger.warning("Could not read %s (%s); it is left as it is, notes included, and the next run writes it",
                            path, e if isinstance(e, ValueError) else type(e).__name__)
             return None
-        rows, entries, left = folder_rows(cfg, state, ids, folder, notes)
+        rows, entries, left = folder_rows(cfg, state, ids, pairs, prepared, folder, notes, reads)
         try:
             if write_csv(path, rows, lambda: csv_signature(path) == seen):
                 return rows, entries, left
@@ -474,19 +549,22 @@ def _write_folder(cfg, state, ids, folder, path, logger):
     return None
 
 
-def finish(cfg, state, ids, logger):
+def finish(cfg, state, ids, pairs, logger):
     """Each set-aside folder's CSV and the record, from the ZIPs in the folders now: at the end of every prepare run
     that is not a dry run, also when nothing moved. A folder that does not exist gets no CSV. A CSV that cannot be
     read or written, or that is saved twice while it is written, is a warning: that folder's CSV and record entries
     stay as they are, and the next run writes them. The record written is then copied to BACKUP, the record as the
     last finished run left it. Returns the paths the record knew that hold no ZIP now, whose folders may be empty."""
     record = attach(cfg)
-    gone, listed = [], []
+    gone, listed, damaged = [], [], []
     for folder in FOLDERS:
         root = cfg.uploads / folder
         if not root.is_dir():
+            if folder == CORRUPTED and not os.path.lexists(root):
+                with record.lock:
+                    record.entries[folder].clear()
             continue
-        written = _write_folder(cfg, state, ids, folder, root / CSV_NAMES[folder], logger)
+        written = _write_folder(cfg, state, ids, pairs, folder, root / CSV_NAMES[folder], logger)
         if written is None:
             continue
         rows, entries, left = written
@@ -494,6 +572,8 @@ def finish(cfg, state, ids, logger):
             record.entries[folder] = entries
         gone += left
         listed.append(f"{len(rows)} in {folder}")
+        if folder == CORRUPTED:
+            damaged = rows
     with record.lock:
         if record.existed or any(record.entries.values()):  # a project that never set a ZIP aside gets none
             for path in (record.path, record.backup):  # the same content, each written atomically
@@ -504,4 +584,10 @@ def finish(cfg, state, ids, logger):
                     break  # no backup of a record that was not written
     if listed:
         logger.info("Set-aside ZIPs listed in the folders' CSVs: %s", ", ".join(listed))
+    if damaged:
+        counts = Counter(row["exam_status"] for row in damaged if row["exam_date"])
+        dated = sum(counts.values())
+        logger.info("Damaged ZIPs: %s with an exam date (%s already prepared, %s to download again, "
+                    "%s not in sessions.csv, %s without a subject), %s without one", dated, counts[ALREADY_PREPARED],
+                    counts[DOWNLOAD_AGAIN], counts[NOT_LISTED], counts[EXAM_NO_SUBJECT], len(damaged) - dated)
     return gone

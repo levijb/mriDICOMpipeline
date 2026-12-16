@@ -1146,8 +1146,9 @@ def test_selector_version_does_not_follow_the_package_version():
     republished once. 0.20.0 changes only where prepare sets ZIPs aside (Subjects/<ID>/ in each set-aside folder,
     with a CSV each), which select never reads, and keeps it. 0.21.0 brings rules revision 8 (a session's clock across
     midnight, one sitting needs one scanner, a none that goes stale when a new eligible candidate appears), so it is
-    0.21.0+rules8, and every visit is republished once."""
-    assert __version__ == '0.21.0'
+    0.21.0+rules8, and every visit is republished once. 0.22.0 adds exam dates to prepare's damaged ZIP report
+    and keeps the selector version."""
+    assert __version__ == '0.22.0'
     assert selection.SELECTION_RELEASE == '0.21.0'
     assert selection.SELECTOR_VERSION == '0.21.0+rules8'
 

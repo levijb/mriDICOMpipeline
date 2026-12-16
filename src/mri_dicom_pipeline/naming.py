@@ -318,6 +318,8 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=No
                 raise prepare.HoldError(f"Unnamed ZIP in a folder that is not a subject ID in the reference CSV "
                                         f"({sid!r}); put it in a folder named after its subject, or name it "
                                         "ID_YYYYMMDD.zip by hand")
+            if setaside.known_bad_zip(cfg, state, path, fingerprint):
+                raise prepare.ZipDamaged("BadZipFile")
             try:
                 info = facts.get(path)
             except NotImplementedError:
