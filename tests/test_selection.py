@@ -11,12 +11,13 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import zipfile
 
 from pydicom.uid import generate_uid
 import pytest
 
-from mri_dicom_pipeline import __version__, convert, fsutil, locks, plots, prepare, reports, runner
+from mri_dicom_pipeline import __version__, convert, fsutil, locks, nifti, plots, prepare, reports, runner
 from mri_dicom_pipeline.selection import command as selection, metadata as selection_metadata
 from support import archive_objects, call, mr_series, run_with_crash
 
@@ -745,13 +746,16 @@ def test_select_waits_for_a_running_convert(project, tmp_path, converter):
     assert not (project / 'Selected/selection.csv').exists()
 
 
-def test_descriptions_never_reach_outputs(project, tmp_path, converter):
+def test_descriptions_reach_selected_sidecars_only(project, tmp_path, converter):
     convert_sessions(project, tmp_path, converter,
                      {'S001_20260725.zip': exam(tmp_path, protocol='FAKE_PRIVATE_NAME protocol')})
     assert select(project, tmp_path, '--publish') == 0
+    selected = project / 'Selected'
+    [sidecar] = (selected / 'Subjects/S001/20260725/T1').glob('*.json')
+    assert json.loads(sidecar.read_text())['ProtocolName'] == 'FAKE_PRIVATE_NAME protocol'
     for root in (project / 'Selected', project / 'Reports/.selection_cache'):
         for path in Path(root).rglob('*'):
-            if path.is_file() and not path.name.endswith('.nii.gz'):
+            if path.is_file() and path != sidecar and not path.name.endswith('.nii.gz'):
                 assert b'FAKE_PRIVATE_NAME' not in path.read_bytes(), path
     assert 'FAKE_PRIVATE_NAME' not in (project / 'Reports/latest_select.log').read_text()
 
@@ -1147,8 +1151,8 @@ def test_selector_version_does_not_follow_the_package_version():
     with a CSV each), which select never reads, and keeps it. 0.21.0 brings rules revision 8 (a session's clock across
     midnight, one sitting needs one scanner, a none that goes stale when a new eligible candidate appears), so it is
     0.21.0+rules8, and every visit is republished once. 0.22.0 adds exam dates to prepare's damaged ZIP report
-    and keeps the selector version."""
-    assert __version__ == '0.22.0'
+    and keeps the selector version. 0.23.0 changes the receipts that trigger republishing."""
+    assert __version__ == '0.23.0'
     assert selection.SELECTION_RELEASE == '0.21.0'
     assert selection.SELECTOR_VERSION == '0.21.0+rules8'
 
@@ -1186,13 +1190,34 @@ def run_release(env, tmp_path, phase, project, *extra):
     assert result.returncode == 0, (phase, result.stdout[-3000:], result.stderr[-3000:])
 
 
+def digest_without_descriptions(root, skip=()):
+    """Compare older publications after disregarding the four newly allowed sidecar fields."""
+    found = digest(root, skip)
+    for rel in found:
+        path = root / rel
+        if path.suffix == '.json' and path.with_suffix('.nii.gz').is_file():
+            sidecar = fsutil.read_json(path)
+            metadata = {k: v for k, v in sidecar.items() if k not in nifti.DESCRIPTION_FIELDS}
+            found[rel] = hashlib.sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()
+    return found
+
+
+def allow_sidecar_hashes_only(monkeypatch):
+    sha256 = fsutil.sha256
+
+    def hash_sidecar(path, *args, **kwargs):
+        assert Path(path).suffix == '.json', 'the upgrade hashed a ZIP or image'
+        return sha256(path, *args, **kwargs)
+
+    monkeypatch.setattr(fsutil, 'sha256', hash_sidecar)
+
+
 def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(project, tmp_path, converter,
                                                                           monkeypatch, capsys):
     """After the 0.3.0 release prepared, converted and published (both layouts), 0.21.0 hashes no ZIP and converts
-    no session. Its manifests name 0.21.0+rules8, so each visit is republished once: every image, sidecar, gradient
-    file and BIDS dataset file keeps its bytes (apart from .bidsignore, which gains two lines in 0.9.0), and the T1
-    reslice that 0.3.0 copied into T1/ is gone. The next run reports every visit unchanged; only the run record
-    (0.9.0) is rewritten."""
+    no session. The current release also backfills scan descriptions. The selector version and source receipts
+    republish each visit once. Non-description sidecar fields, images, gradients and BIDS dataset files are retained
+    apart from the .bidsignore update and the T1 reslice that 0.3.0 copied into T1/."""
     env = release_0_3_0(tmp_path)
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path, extra=DERIVED_SERIES[:1]))
@@ -1201,7 +1226,7 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
     run_release(env, tmp_path, 'convert', project, '--dcm2niix-bin', converter)
     run_release(env, tmp_path, 'select', project, '--profile', profile, '--publish')
     run_release(env, tmp_path, 'select', project, '--profile', profile, '--bids', '--publish')
-    published = {root: digest(project / root) for root in ('Selected', 'BIDS')}
+    published = {root: digest_without_descriptions(project / root) for root in ('Selected', 'BIDS')}
     reslices = set()
     for v in rows(project / 'Selected/selection_volumes.csv'):
         if v['series_number'] == '301':
@@ -1214,6 +1239,7 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
     assert hashed == []
     monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.19.0 converted a session'))
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
+    assert hashed and all(Path(p).suffix == '.json' for p in hashed)
     log_path = project / 'Reports/pipeline.log'
     seen = len(log_path.read_text(encoding='utf-8'))
     capsys.readouterr()
@@ -1222,12 +1248,13 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
         assert 'evaluated=2 cached=2' in capsys.readouterr().out.split(' END ', 1)[1]
     assert log_path.read_text(encoding='utf-8')[seen:].count('published=2 unchanged=0 ') == 2  # one per layout
     republished = {root: digest(project / root) for root in ('Selected', 'BIDS')}
-    # Only the reports, the manifests and the receipts change, and the reslices leave T1/.
+    # Ignore the four new sidecar fields for comparison with the old publication.
     rewritten = ('selection.csv', 'selection_volumes.csv', 'selection.json', '.selection.json',
                  '.pipeline_complete.json', '.inventory.json', '.bidsignore', *RECORD)
     for root in ('Selected', 'BIDS'):
         kept = {p: h for p, h in published[root].items() if p.rsplit('/', 1)[-1] not in rewritten and p not in reslices}
-        now = {p: h for p, h in republished[root].items() if p.rsplit('/', 1)[-1] not in rewritten}
+        now = {p: h for p, h in digest_without_descriptions(project / root).items()
+               if p.rsplit('/', 1)[-1] not in rewritten}
         assert now == kept
     manifest = json.loads((project / 'Selected/Subjects/S001/20260725/selection.json').read_text())
     assert manifest['selector_version'] == '0.21.0+rules8'
@@ -1266,8 +1293,8 @@ def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(pro
     assert same.exists() and repack.exists()  # 0.7.0 leaves the copies where they are
     run_release(env, tmp_path, 'convert', project, '--dcm2niix-bin', converter)
     run_release(env, tmp_path, 'select', project, '--profile', profile, '--publish')
-    published = digest(project / 'Selected')
-    monkeypatch.setattr(fsutil, 'sha256', lambda *args, **kwargs: pytest.fail('0.8.0 hashed a ZIP'))
+    published = digest_without_descriptions(project / 'Selected')
+    allow_sidecar_hashes_only(monkeypatch)
     monkeypatch.setattr(prepare, 'extract_archive', lambda *args, **kwargs: pytest.fail('0.8.0 read a ZIP'))
     log_path = project / 'Reports/pipeline.log'
     seen = len(log_path.read_text(encoding='utf-8'))
@@ -1283,7 +1310,8 @@ def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(pro
     assert select(project, tmp_path, '--publish') == 0
     assert 'published=2 unchanged=0 ' in log_path.read_text(encoding='utf-8')[seen:]
     republished = digest(project / 'Selected', RECORD)
-    assert set(republished) == set(published) and kept(republished) == kept(published) and republished != published
+    comparable = digest_without_descriptions(project / 'Selected', RECORD)
+    assert set(comparable) == set(published) and kept(comparable) == kept(published) and comparable != published
     seen = len(log_path.read_text(encoding='utf-8'))
     assert select(project, tmp_path, '--publish') == 0
     assert 'published=0 unchanged=2 ' in log_path.read_text(encoding='utf-8')[seen:]
@@ -1295,8 +1323,8 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
     """After 0.8.0 prepared, converted and published (both layouts), summarize --output-root (cohort in 0.9.0 to
     0.11.0) reads the selection.csv that 0.8.0 wrote, warning that it has no run record and requiring nothing. The
     new release then hashes and extracts no ZIP and converts nothing, and republishes each visit once (0.21.0+rules8):
-    each root keeps every image, sidecar and dataset file, apart from the new run record, not_current.csv and the three
-    lines .bidsignore gains (selection_run.json, cohort and summary). The next run republishes nothing."""
+    each root keeps every image, technical sidecar field and dataset file, apart from the new run record,
+    not_current.csv and the three lines .bidsignore gains. The next run republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_8_0, '0.8.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -1305,7 +1333,7 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
     run_release(env, tmp_path, 'convert', project, '--dcm2niix-bin', converter)
     run_release(env, tmp_path, 'select', project, '--profile', profile, '--publish')
     run_release(env, tmp_path, 'select', project, '--profile', profile, '--bids', '--publish')
-    published = {root: digest(project / root) for root in ('Selected', 'BIDS')}
+    published = {root: digest_without_descriptions(project / root) for root in ('Selected', 'BIDS')}
     assert not (project / 'Selected' / selection.RUN_RECORD).exists()
     capsys.readouterr()
     selected = ['--project-root', str(project), '--output-root', str(project / 'Selected')]
@@ -1314,7 +1342,7 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
     assert out.startswith('WARNING: no run record (selection_run.json)')
     assert 'no modality required (no run record)' in out and '2 qualify now' in out
     assert 'no prepare or convert work (by the file time)' in out
-    monkeypatch.setattr(fsutil, 'sha256', lambda *args, **kwargs: pytest.fail('0.9.0 hashed a ZIP'))
+    allow_sidecar_hashes_only(monkeypatch)
     monkeypatch.setattr(prepare, 'extract_archive', lambda *args, **kwargs: pytest.fail('0.9.0 read a ZIP'))
     assert call(project, 'prepare') == 0
     monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.9.0 converted a session'))
@@ -1324,7 +1352,7 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
     for layout in ((), ('--bids',)):
         assert select(project, tmp_path, *layout, '--publish') == 0
     assert log_path.read_text(encoding='utf-8')[seen:].count('published=2 unchanged=0 ') == 2
-    now = {root: {p: h for p, h in digest(project / root, RECORD + ('.bidsignore',)).items()
+    now = {root: {p: h for p, h in digest_without_descriptions(project / root, RECORD + ('.bidsignore',)).items()
                   if not p.startswith('summary/')} for root in ('Selected', 'BIDS')}
     before = {root: {p: h for p, h in found.items() if p != '.bidsignore'} for root, found in published.items()}
     assert {root: set(found) for root, found in now.items()} == {root: set(found) for root, found in before.items()}
@@ -1348,11 +1376,11 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
 def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeypatch, capsys):
     """After 0.9.0 prepared, converted and published (both layouts), 0.10.0 hashes and extracts no ZIP and converts
     nothing; summarize reads every visit from 0.9.0's header cache, opening no DICOM file; summarize --output-root
-    reads 0.9.0's selection.csv and run record with no warning, and writes its plots. 0.10.0 to 0.13.1 republished
+    reads 0.9.0's selection.csv and run record, warns only that convert did work after that select (the
+    description update), and writes its plots. 0.10.0 to 0.13.1 republished
     nothing; 0.14.0 (0.14.0+rules6) republished each visit once, and so do 0.19.0 (0.19.0+rules7) and 0.21.0
-    (0.21.0+rules8), still from the header cache (one-session visits keep 0.9.0's entries), and of the published files
-    only the reports, manifests and receipts change, and .bidsignore, which gains summary (0.12.0; written summary/
-    until 0.17.0). The next run republishes nothing."""
+    (0.21.0+rules8). The description update refreshes the cached volumes while retaining the older series records.
+    Published sidecars gain descriptions while image files are unchanged. The next run republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_9_0, '0.9.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -1361,9 +1389,11 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
     run_release(env, tmp_path, 'convert', project, '--dcm2niix-bin', converter)
     run_release(env, tmp_path, 'select', project, '--profile', profile, '--bids', '--publish')
     run_release(env, tmp_path, 'select', project, '--profile', profile, '--publish')
-    published = {root: digest(project / root, RECORD) for root in ('Selected', 'BIDS')}
-    cache = digest(project / 'Reports/.selection_cache')
-    monkeypatch.setattr(fsutil, 'sha256', lambda *args, **kwargs: pytest.fail('0.10.0 hashed a ZIP'))
+    # Run IDs are compared to the second: a convert that starts in the select's second is not seen as later.
+    time.sleep(1.1)
+    published = {root: digest_without_descriptions(project / root, RECORD) for root in ('Selected', 'BIDS')}
+    cache = {p: json.loads(data) for p, data in cache_files(project).items()}
+    allow_sidecar_hashes_only(monkeypatch)
     monkeypatch.setattr(prepare, 'extract_archive', lambda *args, **kwargs: pytest.fail('0.10.0 read a ZIP'))
     assert call(project, 'prepare') == 0
     monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.10.0 converted a session'))
@@ -1373,12 +1403,18 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
     capsys.readouterr()
     assert runner.main('summarize', ['--project-root', str(project), '--no-plots']) == 0
     assert 'header facts from the cache for 2 visits, read for 0' in capsys.readouterr().out
-    assert digest(project / 'Reports/.selection_cache') == cache
+    updated = {p: json.loads(data) for p, data in cache_files(project).items()}
+    assert {p: c['series'] for p, c in updated.items()} == {p: c['series'] for p, c in cache.items()}
+    assert all(updated[p]['conversion_receipt_id'] != old['conversion_receipt_id'] for p, old in cache.items())
     capsys.readouterr()
     assert runner.main('summarize', ['--project-root', str(project), '--output-root', str(project / 'Selected'),
                                      '--min-visits', '1']) == 0  # 0.9.0's selection.csv and run record
     out = capsys.readouterr().out
-    assert 'WARNING' not in out and '2 qualify now' in out and 'by select 0.9.0' in out
+    # The description update is convert work after 0.9.0's select: the one warning says so.
+    assert [line for line in out.splitlines() if line.startswith('WARNING')] == [
+        'WARNING: prepare or convert did work after this select (1 run in the run history): selection.csv may be '
+        'out of date; rerun select']
+    assert '2 qualify now' in out and 'by select 0.9.0' in out
     folder = next((project / 'Selected/summary').iterdir())
     assert (folder / 'tables/chain_quality.csv').is_file()
     assert (folder / 'plots/timelines.pdf').is_file() == plots.available()
@@ -1388,7 +1424,8 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
         assert select(project, tmp_path, *layout, '--publish') == 0
     log = log_path.read_text(encoding='utf-8')[seen:]
     assert log.count('evaluated=2 cached=2 ') == 2 and log.count('published=2 unchanged=0 ') == 2
-    now = {root: {p: h for p, h in digest(project / root, RECORD).items() if not p.startswith('summary/')}
+    now = {root: {p: h for p, h in digest_without_descriptions(project / root, RECORD).items()
+                  if not p.startswith('summary/')}
            for root in ('Selected', 'BIDS')}
     assert {root: set(found) for root, found in now.items()} == {root: set(found) for root, found in published.items()}
     assert {p: h for p, h in kept(now['BIDS']).items() if p != '.bidsignore'} == {

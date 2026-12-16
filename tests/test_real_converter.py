@@ -10,6 +10,7 @@ import csv
 import gzip
 import io
 import json
+import re
 import struct
 import subprocess
 
@@ -17,7 +18,7 @@ import pydicom
 from pydicom.uid import generate_uid
 import pytest
 
-from mri_dicom_pipeline import runner
+from mri_dicom_pipeline import nifti, runner
 from mri_dicom_pipeline.selection import metadata as selection_metadata
 from mri_dicom_pipeline.convert import CONVERTER_OPTIONS as CONVERTER_ARGS  # what convert_one passes before -o
 from support import (CSA_NON_IMAGE_STORAGE, OTHER_SOP_CLASSES, UNCONVERTIBLE_SYNTAXES, archive_objects, call,
@@ -65,6 +66,27 @@ def test_real_converter_names_outputs_by_series_uid(project, tmp_path, real_dcm2
     output_keys = {json.loads(p.read_text())['source_series_key'] for p in sidecars}
     assert output_keys == {row['series_key'] for row in inventory['series']}
     assert len(output_keys) == 2
+
+
+def test_real_converter_scan_descriptions(project, tmp_path, real_dcm2niix):
+    study = generate_uid()
+    _, first = mr_series(tmp_path, study=study, series_number=3, description="AX T1 MPRAGE",
+                         fields={"ProtocolName": "T1 synthetic protocol", "StudyDescription": "Synthetic Study",
+                                 "PerformedProcedureStepDescription": "Synthetic Step",
+                                 "ScheduledProcedureStepDescription": "Other synthetic step"})
+    _, second = mr_series(tmp_path, study=study, series_number=7, description="")
+    expected = {"SeriesDescription": "AX T1 MPRAGE", "ProtocolName": "T1 synthetic protocol",
+                "StudyDescription": "Synthetic Study", "ProcedureStepDescription": "Synthetic Step"}
+    result, raw = run_converter(real_dcm2niix, first + second, tmp_path)
+    assert result.returncode == 0
+    raw = [json.loads(p.read_text()) for p in raw.glob("*.json")]
+    assert {m["SeriesNumber"]: nifti.descriptions(m) for m in raw} == {3: expected, 7: {}}
+    archive_objects(project, "S001_20260725.zip", first + second)
+    assert call(project, "prepare") == 0
+    assert call(project, "convert", "--dcm2niix-bin", real_dcm2niix) == 0
+    niftis = project / "Niftis/Subjects/S001/20260725"
+    published = [json.loads(p.read_text()) for p in niftis.glob("*/*.json")]
+    assert {m["SeriesNumber"]: nifti.descriptions(m) for m in published} == {3: expected, 7: {}}
 
 
 def session_conversion(project):
@@ -284,6 +306,7 @@ SENTINELS = {
     'InstitutionAddress': 'ZQ16ADDRESS', 'OtherPatientIDs': 'ZQ17OTHERID', 'InstitutionalDepartmentName': 'ZQ18DEPARTMENT',
     'PatientAddress': 'ZQ19PATIENTADDRESS', 'RequestingPhysician': 'ZQ20REQUESTING^DOC', 'SeriesDescription': 'ZQ21SERIES T1',
     'AcquisitionTime': '101112.000',
+    'PerformedProcedureStepDescription': 'ZQ22PROCEDURE',
 }
 
 
@@ -295,10 +318,8 @@ def sentinels_in(data):
 def test_real_converter_identifying_fields_stay_out_of_outputs(project, tmp_path, real_dcm2niix, capsys):
     """Guide "Privacy", measured with the real converter (plan K-01).
 
-    No identifying element reaches a sidecar, receipt, inventory, report, log
-    or state file. The NIfTI header text is the documented exception: with the
-    pinned dcm2niix it carries the acquisition time ("TE=...;Time=...") and
-    nothing else.
+    The four descriptions are allowed in scan sidecars, scan CSVs and converter diagnostics.
+    The NIfTI header carries the acquisition time ("TE=...;Time=...").
     """
     fields = dict(SENTINELS, EchoTime=3.0, RepetitionTime=2000.0, Manufacturer='GE MEDICAL SYSTEMS')
     description = fields.pop('SeriesDescription')
@@ -310,8 +331,16 @@ def test_real_converter_identifying_fields_stay_out_of_outputs(project, tmp_path
     checked = [p for folder in ('Niftis', 'Reports', '.work') for p in (project / folder).rglob('*')
                if p.is_file() and p not in volumes]
     assert volumes and len(checked) > 8
+    expected = {'SeriesDescription', 'ProtocolName', 'StudyDescription', 'PerformedProcedureStepDescription'}
+    sidecars = {p.with_name(p.name[:-7] + ".json") for p in volumes}
+    spreadsheets = {project / "Niftis/sessions_scan_info.csv", project / "Niftis/Subjects/S001/sessions_scan_info.csv"}
     for path in checked:
-        assert not sentinels_in(path.read_bytes()), path
+        if path == project / "Reports/latest_convert.log":
+            for line in path.read_bytes().splitlines():
+                diagnostics = re.match(rb"\d{8} \d{2}:\d{2}:\d{2} INFO dcm2niix: ", line)
+                assert sentinels_in(line) <= (expected if diagnostics else set()), path
+        else:
+            assert sentinels_in(path.read_bytes()) == (expected if path in sidecars | spreadsheets else set()), path
     in_header = set().union(*(sentinels_in(gzip.decompress(p.read_bytes())) for p in volumes))
     record(capsys, real_dcm2niix, f'identifying elements found in NIfTI header text: {sorted(in_header)}', 0)
     assert in_header == {'AcquisitionTime'}

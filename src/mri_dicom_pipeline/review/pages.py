@@ -54,7 +54,6 @@ p { margin: 4px 0; }
 .todo { background: #eef4ec; border-left: 4px solid var(--rec); padding: 6px 10px; margin: 8px 0; max-width: 1100px; }
 .badge { font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 9px; color: #fff; }
 .badge.rec { background: var(--rec); } .badge.run { background: var(--run); } .badge.sel { background: var(--sel); }
-.words { color: var(--muted); font-weight: normal; }
 table.grid { border-collapse: collapse; background: var(--card); font-size: 12.5px; margin: 6px 0 10px; }
 table.grid th, table.grid td { border: 1px solid var(--line); padding: 2px 6px; text-align: left; vertical-align: top; }
 table.grid th { background: #eceff3; }
@@ -63,6 +62,7 @@ table.compare td.k { color: var(--muted); }
 table.compare td.slice { text-align: center; vertical-align: middle; }
 table.compare th.rec, table.compare td.rec { background: #eef4ec; }
 .desc { font-weight: 600; }
+.words { color: var(--muted); font-weight: normal; }
 .marks { font-size: 11px; }
 .edge { font-weight: 600; color: var(--ink); }
 td img { background: #000; }
@@ -148,6 +148,12 @@ FACTS = ("Series", "ID", "Members", "Family", "Ranking", "Ruled out by", "Link",
          "Contrast", "Image type", "Shown")  # the comparison table's row order
 
 
+def _description(name, terms):
+    if name:
+        return f'<span class="series-description">{soft(name)}</span>'
+    return f'<span class="words">(words only) {soft(terms)}</span>'
+
+
 def _facts(c):
     """{label: value} of the facts shown for a candidate; a label in FACTS for each."""
     p = c["primary"]
@@ -159,9 +165,8 @@ def _facts(c):
 
     numbers = ", ".join(c["series_numbers"])
     series = f"series {e(numbers)}" if numbers else "no series number"
-    description = (f"<span class=\"words\">(words only) {soft(c['description'])}</span>" if c["words_only"]
-                   else soft(c["description"]))
-    add("Series", f"<span class=\"desc\">{series} · {description}</span>")
+    description = _description(c["description"], c["terms"])
+    add("Series", f'<span class="desc">{series} · {description}</span>')
     add("ID", f"<code>{e(c['id'])}</code> · {e(c['kind'])}" + (f" ({e(p['kind'])})" if c["kind"] == "group" else ""))
     members = f"{len(c['members'])} volume{'s' if len(c['members']) != 1 else ''}"
     if c["n_echoes"] > 1:
@@ -275,8 +280,7 @@ def _timeline(r):
             body.append(f"<tr class=\"part\"><td colspan=\"{len(TIMELINE)}\" bgcolor=\"{PART_COLOUR}\"><b>"
                         f"{_sitting_title(labels[sitting])}</b></td></tr>")
         evidence = f"{line['phase']}: {line['evidence']}" if line["phase"] else ""
-        description = soft(line["description"]) if not line["words_only"] else \
-            f"<span class=\"words\">(words only) {soft(line['description'])}</span>"
+        description = _description(line["description"], line["tokens"])
         became = soft(", ".join(line["became"])) + (" ← first acquired post series" if line["marker"] else "")
         minutes = "" if line["minutes"] is None else f"{line['minutes']:.1f}"
         mixed = " (mixed)" if line["mixed"] else ""

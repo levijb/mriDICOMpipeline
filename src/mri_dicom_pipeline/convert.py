@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -70,7 +71,8 @@ def series_by_image(root, inventory, stop=None):
     return found
 
 
-def organize_conversion(raw, output, sid, label, archive_digest, dicom_study_date=None, stop=None, series_of=None):
+def organize_conversion(raw, output, sid, label, archive_digest, dicom_study_date=None, stop=None, series_of=None,
+                        description_sidecars=None):
     """Validate, gzip and file the converter output by scan type.
 
     dicom_study_date is the StudyDate found in the session's DICOM headers,
@@ -120,7 +122,10 @@ def organize_conversion(raw, output, sid, label, archive_digest, dicom_study_dat
             enriched.update(subject_id=sid, session=label, session_date=label[:8],
                             dicom_study_date=dicom_study_date, scan_type=scan,
                             source_archive_sha256=archive_digest, source_series_key=series_key)
-            fsutil.atomic_json(directory / (base + ".json"), enriched)
+            sidecar = directory / (base + ".json")
+            fsutil.atomic_json(sidecar, enriched)
+            if description_sidecars is not None and (fields := nifti.descriptions(metadata)):
+                description_sidecars[sidecar.relative_to(output).as_posix()] = dict(enriched, **fields)
             handled.update([nii.name, meta_path.name])
             volumes += 1
             converted_keys.add(series_key)
@@ -300,8 +305,10 @@ def convert_one(entry, cfg, stop):
         # Normally one date; several are comma-separated; None when the headers carry no StudyDate.
         dicom_study_date = ",".join(inventory.get("header_dates", [])) or None
         series_of = series_by_image(entry["extraction"]["root"], inventory, stop)
+        description_sidecars = {}
         n_volumes, file_list, organize_errors, converted_keys, versions = organize_conversion(
-            raw, organized, sid, label, entry["archive_sha256"], dicom_study_date, stop, series_of)
+            raw, organized, sid, label, entry["archive_sha256"], dicom_study_date, stop, series_of,
+            description_sidecars)
         errors += organize_errors
         if not n_volumes:
             errors.append("No valid NIfTI volumes produced")
@@ -313,6 +320,14 @@ def convert_one(entry, cfg, stop):
         some_required = set(coverage["converted"]) & set(coverage["required"])
         accepted = errors if errors and some_required and reason != "timeout" and key in cfg.accept_partial else []
         complete = not errors or bool(accepted)
+        if complete:
+            for item in file_list:
+                if stop.is_set():
+                    raise InterruptedError
+                if item["name"] in description_sidecars:
+                    sidecar = organized / item["name"]
+                    fsutil.atomic_json(sidecar, description_sidecars[item["name"]])
+                    item.update(size=sidecar.stat().st_size, sha256=fsutil.sha256(sidecar))
         provenance = {"package_version": __version__, "run_id": cfg.run_id,
                       "converter": str(Path(shutil.which(binary) or binary).resolve()),
                       "arguments": list(CONVERTER_OPTIONS), "converter_versions": sorted(versions)}
@@ -320,7 +335,8 @@ def convert_one(entry, cfg, stop):
         fsutil.atomic_json(organized / receipts.INVENTORY, {"files": file_list})
         fsutil.atomic_json(organized / receipts.RECEIPT, {"version": config.SCHEMA_VERSION, "complete": complete,
             "source_sha256": entry["content_sha256"], "receipt_id": receipt_id, "run_id": cfg.run_id,
-            "n_volumes": n_volumes, "provenance": provenance, "coverage": coverage, "accepted_errors": accepted})
+            "n_volumes": n_volumes, "provenance": provenance, "coverage": coverage, "accepted_errors": accepted,
+            **({receipts.SCAN_DESCRIPTIONS: True} if complete else {})})
         destination = canonical if complete else cfg.niftis / ".pending" / sid / label / stage.name
         if complete and destination.exists() and not (destination / receipts.RECEIPT).exists():
             raise ValueError("NIfTI destination is not owned by this pipeline; refusing replacement")
@@ -367,6 +383,172 @@ def convert_one(entry, cfg, stop):
     finally:
         if not preserve:
             fsutil.remove_tree(stage, cfg.work)
+    return event
+
+
+def extraction_matches(entry, conversion, cfg):
+    """Whether the current extraction is a valid source for this published conversion."""
+    extraction = entry.get("extraction") or {}
+    return (conversion.get("source_sha256") == entry["content_sha256"]
+            and extraction.get("root") == str(cfg.dicoms / "Subjects" / entry["subject_id"] / entry["label"])
+            and receipts.fast_valid(extraction, "extract", cfg.audit))
+
+
+def plan_description_updates(cfg, state, logger, stop):
+    """Queue old publications within the session filter, without requiring the converter binary."""
+    updates, unavailable = {}, 0
+    blocked = recovery.blocked_keys(state)
+    for key, entry in sorted(state.data["sessions"].items()):
+        if stop.is_set():
+            break
+        if cfg.sessions is not None and key not in cfg.sessions:
+            continue
+        sid, label = entry["subject_id"], entry["label"]
+        result = complete_record(entry, cfg.niftis / "Subjects" / sid / label)
+        if not result or result.get(receipts.SCAN_DESCRIPTIONS) or key in blocked:
+            continue
+        if not receipts.fast_valid(result, "convert", False):
+            continue
+        if extraction_matches(entry, result, cfg):
+            updates.setdefault(sid, []).append(dict(entry, add_scan_descriptions=True))
+        else:
+            unavailable += 1
+    if unavailable:
+        logger.info("%s conversions left without descriptions: their extraction changed or is missing; "
+                    "reconvert them to add them", unavailable)
+    return updates
+
+
+def search_order(count, sampled, keys):
+    """Try unsampled objects between different series first, then the other gaps."""
+    first, rest = [], []
+    for n, start in enumerate(sampled):
+        end = sampled[n + 1] if n + 1 < len(sampled) else count
+        boundary = end == count or keys.get(start) is None or keys.get(start) != keys.get(end)
+        (first if boundary else rest).extend(range(start + 1, end))
+    return first + rest
+
+
+def read_scan_descriptions(root, inventory, wanted, stop):
+    """Read one usable header per wanted series, striding through the ZIP member order first."""
+    import pydicom
+
+    known = {row["series_key"] for row in inventory["series"]}
+    wanted = set(wanted) & known
+    files = inventory["files"]
+    if not wanted or not files:
+        return {}
+    dicom_fields = (*nifti.DESCRIPTION_FIELDS[:3], "PerformedProcedureStepDescription")
+    tags = ["SeriesInstanceUID", *dicom_fields]
+    found, keys = {}, {}
+
+    def sample(i):
+        if stop.is_set():
+            raise InterruptedError
+        try:
+            ds = pydicom.dcmread(root / files[i]["name"], force=True, stop_before_pixels=True, specific_tags=tags)
+            key = hashlib.sha256(str(ds.get("SeriesInstanceUID") or "").encode()).hexdigest()[:20]
+            if key in wanted and key not in found:
+                fields = {out: ds.get(tag) for out, tag in zip(nifti.DESCRIPTION_FIELDS, dicom_fields)}
+                found[key] = nifti.descriptions(fields)
+        except Exception:  # A damaged object may have a readable sibling in its series.
+            key = None
+        keys[i] = key
+        return len(found) == len(wanted)
+
+    step = max(1, len(files) // (4 * len(known)))
+    sampled = list(range(0, len(files), step))
+    if not any(sample(i) for i in sampled):
+        any(sample(i) for i in search_order(len(files), sampled, keys))
+    return found
+
+
+def link_or_copy(source, target):
+    """Stage an unchanged file without reading its contents when links are supported."""
+    try:
+        os.link(source, target)
+    except OSError as e:
+        unsupported = {errno.EXDEV, errno.EPERM, errno.EMLINK, errno.ENOSYS, errno.ENOTSUP}
+        if e.errno not in unsupported and getattr(e, "winerror", None) not in (1, 5, 17, 50, 1142):
+            raise
+        shutil.copy2(source, target)
+
+
+def add_scan_descriptions(entry, cfg, stop):
+    """Publish new sidecars and control files using the ordinary conversion swap and recovery."""
+    sid, label = entry["subject_id"], entry["label"]
+    key = f"{sid}/{label}"
+    destination = cfg.niftis / "Subjects" / sid / label
+    record = complete_record(entry, destination)
+    if (not record or record.get(receipts.SCAN_DESCRIPTIONS) or not extraction_matches(entry, record, cfg)
+            or not receipts.fast_valid(record, "convert", False)):
+        return None
+    event = {"key": key}
+    stage = destination.with_name(recovery.DESCRIPTION_STAGE + uuid.uuid4().hex[:12])
+    intent, publishing = None, False
+    try:
+        # Leave unowned additions in place, and never migrate a session with missing inventory members.
+        inventory = fsutil.read_json(destination / receipts.INVENTORY)
+        if files_outside_inventory(destination) or not receipts.adoptable(
+                destination, "convert", record["source_sha256"], cfg.audit):
+            raise ValueError("Published conversion failed its inventory check")
+        sidecars = {}
+        for item in inventory["files"]:
+            if stop.is_set():
+                raise InterruptedError
+            name = item["name"]
+            if name.endswith(".json"):
+                sidecars[name] = fsutil.read_json(fsutil.owned(destination / name, destination))
+        extraction = entry["extraction"]
+        source_inventory = fsutil.read_json(extraction["inventory"])
+        found = read_scan_descriptions(Path(extraction["root"]), source_inventory,
+                                       {data.get("source_series_key") for data in sidecars.values()}, stop)
+        receipt_id = uuid.uuid4().hex
+        receipt = fsutil.read_json(destination / receipts.RECEIPT)
+        receipt.update(receipt_id=receipt_id, run_id=cfg.run_id, **{receipts.SCAN_DESCRIPTIONS: True})
+        incoming, aside = fsutil.swap_names(destination)
+        intent = recovery.write_intent(cfg.reports, stage="convert", key=key, run_id=cfg.run_id,
+            stage_dir=str(stage), destination=str(destination), incoming=str(incoming), previous=str(aside),
+            ownership_root=str(cfg.niftis), receipt_id=receipt_id, expected_digest=record["source_sha256"],
+            attempt=False, description_update=True)
+        stage.mkdir()
+        files = []
+        for item in inventory["files"]:
+            if stop.is_set():
+                raise InterruptedError
+            name = item["name"]
+            target = fsutil.owned(stage / name, stage)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = sidecars.get(name)
+            fields = found.get(data.get("source_series_key"), {}) if data is not None else {}
+            if data is None or (not fields and not (data.keys() & set(nifti.DESCRIPTION_FIELDS))):
+                link_or_copy(fsutil.owned(destination / name, destination), target)
+            else:
+                updated = {k: v for k, v in data.items() if k not in nifti.DESCRIPTION_FIELDS}
+                fsutil.atomic_json(target, dict(updated, **fields))
+                item = dict(item, size=target.stat().st_size, sha256=fsutil.sha256(target))
+            files.append(item)
+        fsutil.atomic_json(stage / receipts.INVENTORY, dict(inventory, files=files))
+        fsutil.atomic_json(stage / receipts.RECEIPT, receipt)
+        if stop.is_set():
+            raise InterruptedError
+        publishing = True
+        cleaned = fsutil.publish_tree(stage, destination, cfg.niftis, incoming, aside, copy_function=link_or_copy)
+        # If cleanup failed, let reconciliation adopt or confirm this receipt before retrying cleanup.
+        event.update(outcome="descriptions", note="Added scan descriptions",
+                     session=dict(entry, conversion=receipts.adopted_conversion(destination, record["source_sha256"])),
+                     intents=[intent] if cleaned else [])
+    except InterruptedError:
+        event.update(outcome="interrupted", note="Stopped while adding scan descriptions")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        event.update(outcome="failed", note=f"Could not add scan descriptions ({type(e).__name__}); will retry")
+    finally:
+        if intent and not publishing:
+            try:
+                fsutil.remove_tree(stage, cfg.niftis)
+                recovery.clear_intents(cfg.reports, [intent])
+            except OSError:
+                pass  # Recovery retries cleanup of the staged tree.
     return event
 
 

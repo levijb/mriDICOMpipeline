@@ -228,12 +228,15 @@ def test_1000_cached_sessions_do_not_read_scan_contents(project, monkeypatch, ca
         for root in (data_root, out_root):
             root.mkdir(parents=True)
             (root/'.pipeline_complete.json').write_text('{}')
+        (out_root/'.pipeline_complete.json').write_text(json.dumps({"receipt_id": d, "scan_descriptions": True}))
+        (out_root/'.inventory.json').write_text('{"files":[]}')
         def cached_receipt(root):
             return dict(version=config.SCHEMA_VERSION, root=str(root), receipt=str(root/'.pipeline_complete.json'),
                         receipt_signature=fsutil.signature(root/'.pipeline_complete.json'),
                         directories={str(root):root.stat().st_mtime_ns}, inventory=str(root/'.inventory.json'))
         conv = cached_receipt(out_root)
-        conv.update(status='converted', output=str(out_root), n_volumes=20, source_sha256=d)
+        conv.update(status='converted', output=str(out_root), n_volumes=20, source_sha256=d,
+                    receipt_id=d, scan_descriptions=True)
         s.data['sessions'][f'S001/{d}'] = dict(subject_id='S001', date=d, label=d, status='ready',
             archive=str(zip_path), archive_signature=fsutil.signature(zip_path), archive_sha256=d,
             content_sha256=d, extraction=cached_receipt(data_root), conversion=conv, n_dicom=3000, n_series=20)
@@ -245,6 +248,7 @@ def test_1000_cached_sessions_do_not_read_scan_contents(project, monkeypatch, ca
     monkeypatch.setattr(fsutil, 'sha256', forbidden)
     monkeypatch.setattr(prepare, 'prepare_one', forbidden)
     monkeypatch.setattr(convert, 'convert_one', forbidden)
+    monkeypatch.setattr(convert, 'add_scan_descriptions', forbidden)
     monkeypatch.setattr(pydicom, 'dcmread', forbidden)
     start = time.perf_counter()
     assert call(project, 'prepare') == 0

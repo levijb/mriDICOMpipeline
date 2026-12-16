@@ -151,6 +151,10 @@ def _write(nib, instances, key, tes, pattern, out, hints):
                "ImageType": [str(t) for t in (first.get("ImageType") or [])],
                "SeriesNumber": int(first.get("SeriesNumber") or 0),
                "ConversionSoftware": "r4-fake-dcm2niix", "ConversionSoftwareVersion": "r4fake1"}
+    for field, tag in (("StudyDescription", "StudyDescription"),
+                       ("ProcedureStepDescription", "PerformedProcedureStepDescription")):
+        if tag in first:
+            sidecar[field] = str(first.get(tag))
     for field, keyword in (("EchoTime", "EchoTime"), ("RepetitionTime", "RepetitionTime"),
                            ("InversionTime", "InversionTime")):
         if first.get(keyword) is not None:

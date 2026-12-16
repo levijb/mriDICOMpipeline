@@ -68,30 +68,15 @@ def sentinel_run(request, tmp_path_factory):
 
 
 def _new_feature_files(project, selected, bids_root):
-    """Every file the new features write (R-PRV-1), except NIfTI images (guide: NIfTI header text)."""
+    """Published conversions, selected outputs and report trees, including summaries and caches."""
     out = {}
-    for root, tag in ((selected, "Selected"), (bids_root, "BIDS")):
+    for root, tag in ((selected, "Selected"), (bids_root, "BIDS"),
+                      (os.path.join(project.root, "Niftis"), "Niftis"),
+                      (os.path.join(project.root, "Reports"), "Reports")):
         for dirpath, _d, files in os.walk(root):
             for f in files:
-                if not f.endswith((".nii.gz", ".nii")):
-                    out[f"{tag}/" + os.path.relpath(os.path.join(dirpath, f), root).replace(os.sep, "/")] = \
-                        os.path.join(dirpath, f)
-    reports = os.path.join(project.root, "Reports")
-    for dirpath, _d, files in os.walk(os.path.join(reports, ".selection_cache")):
-        for f in files:
-            out["Reports/.selection_cache/" + f] = os.path.join(dirpath, f)
-    summary = os.path.join(reports, "summary")  # summarize (0.10.0): text, tables and plots
-    for dirpath, _d, files in os.walk(summary):
-        for f in files:
-            rel = os.path.relpath(os.path.join(dirpath, f), summary).replace(os.sep, "/")
-            out["Reports/summary/" + rel] = os.path.join(dirpath, f)
-    for name in os.listdir(reports):
-        # latest_convert.log belongs to convert (rounds 1-3), a guide-listed channel; its content is
-        # reported by finding R4-F-017, not counted here.
-        if name == "latest_convert.log":
-            continue
-        if name in (".naming_cache.json", "renamed_uploads.csv") or name.endswith(".log") or ".log." in name:
-            out["Reports/" + name] = os.path.join(reports, name)
+                path = os.path.join(dirpath, f)
+                out[f"{tag}/" + os.path.relpath(path, root).replace(os.sep, "/")] = path
     return out
 
 
@@ -104,11 +89,92 @@ def test_r4_prv_01_no_sentinel_in_new_outputs(sentinel_run):
     assert any(k.startswith("Reports/summary/") for k in files)
     hits = {}
     for rel, path in files.items():
-        found = sentinels.scan_file(path, sentinels.needles_for_prv01())
+        found = sentinels.forbidden_output_values(rel, path)
         if found:
             hits[rel] = found
     e2e.record("sentinel_scan", {"test": "R4-PRV-01", "files": len(files), "hits": hits})
     assert not hits, hits
+    csv_paths = [k for k in files if k.startswith("Niftis/Subjects/") and k.endswith("/sessions_scan_info.csv")]
+    assert csv_paths
+    for path in ("Niftis/sessions_scan_info.csv", *csv_paths):
+        assert sentinels.scan_file(files[path], sentinels.DESCRIPTION_CHANNELS)
+
+
+def test_description_sentinels_are_forbidden_outside_their_published_fields(tmp_path):
+    values = {json_key: marker for marker, (json_key, _) in sentinels.DESCRIPTION_CHANNELS.items()}
+    for rel in ("Reports/latest_convert.log", "Reports/.state/index.json", "Reports/issues.csv",
+                "Reports/.selection_cache/S001/date.json", "Reports/.set_aside_record.json",
+                "Reports/summary/run/summary.txt", "Reports/summary/run/tables/counts.csv",
+                "Reports/summary/run/plots/deidentified/panel.svg", "Reports/summary/run/data/scans.csv",
+                "Reports/review/run/rows/R001.html", "Selected/selection.csv", "Selected/selection_volumes.csv",
+                "BIDS/selection_run.json", "Export/sub-label/ses-01/anat/image.json",
+                "Niftis/.pending/S001/date/attempt/T1/scan.json"):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(values), encoding="utf-8")
+        assert set(sentinels.forbidden_output_values(rel, path)) == set(values.values()), rel
+
+    for rel in ("Niftis/Subjects/S001/date/T1/scan.json", "Selected/Subjects/S001/date/T1/scan.json",
+                "Selected/Subjects/S001/date/OTHER/T1/scan.json",
+                "BIDS/sub-S001/ses-date/anat/scan.json"):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.with_suffix(".nii.gz").touch()
+        path.write_text(json.dumps(values), encoding="utf-8")
+        assert not sentinels.forbidden_output_values(rel, path)
+        wrong_field = {"WrongField": values["StudyDescription"], "PatientID": "R4SENT_PatientID"}
+        path.write_text(json.dumps(dict(values, **wrong_field)), encoding="utf-8")
+        assert sentinels.forbidden_output_values(rel, path) == ["R4SENT_PatientID", values["StudyDescription"]]
+
+    for rel in ("Niftis/sessions_scan_info.csv", "Niftis/Subjects/S001/sessions_scan_info.csv"):
+        path = tmp_path / rel
+        cell_values = {column: marker for marker, (_, column) in sentinels.DESCRIPTION_CHANNELS.items()}
+        with path.open("w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.DictWriter(f, fieldnames=[*cell_values, "file"])
+            writer.writeheader()
+            writer.writerow(cell_values)
+            f.flush()
+            assert not sentinels.forbidden_output_values(rel, path)
+            writer.writerow(dict(cell_values, file=values["ProtocolName"]))
+        assert sentinels.forbidden_output_values(rel, path) == [values["ProtocolName"]]
+
+
+def test_description_sentinels_in_converter_diagnostics_only(tmp_path):
+    values = " ".join(sentinels.DESCRIPTION_CHANNELS)
+    rel = "Reports/latest_convert.log"
+    path = tmp_path / rel
+    path.parent.mkdir()
+    diagnostic = f"20260725 12:00:00 INFO dcm2niix: {values}\n"
+    path.write_text(diagnostic, encoding="utf-8")
+    assert not sentinels.forbidden_output_values(rel, path)
+    assert set(sentinels.forbidden_output_values("Reports/pipeline.log", path)) == set(sentinels.DESCRIPTION_CHANNELS)
+    path.write_text(diagnostic + f"20260725 12:00:01 INFO Converted {values}\n", encoding="utf-8")
+    assert set(sentinels.forbidden_output_values(rel, path)) == set(sentinels.DESCRIPTION_CHANNELS)
+    path.write_text(diagnostic + "20260725 12:00:02 INFO dcm2niix: R4SENT_PatientID\n", encoding="utf-8")
+    assert sentinels.forbidden_output_values(rel, path) == ["R4SENT_PatientID"]
+    uid = sentinels.UID_ROOT + "3.1.1"
+    output = f"20260725 12:00:00 INFO dcm2niix: Convert 1 DICOM as raw/series_{uid}_2_0 (1x1x1x1)\n"
+    path.write_text(output, encoding="utf-8")
+    assert not sentinels.forbidden_output_values(rel, path)
+    assert sentinels.forbidden_output_values("Reports/pipeline.log", path) == [sentinels.UID_ROOT]
+    path.write_text(output + f"20260725 12:00:01 INFO dcm2niix: Unexpected UID {uid}\n", encoding="utf-8")
+    assert sentinels.forbidden_output_values(rel, path) == [sentinels.UID_ROOT]
+
+
+def test_review_sentinels_are_allowed_only_in_private_page_names(tmp_path):
+    rel = "Reports/review/run/rows/R001.html"
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True)
+    names = " ".join(sorted(sentinels.REVIEW_SENTINELS)).replace("_", "_&#8203;")
+    name_cell = f'<span class="series-description">{names}</span>'
+    path.write_text(name_cell, encoding="utf-8")
+    assert not sentinels.forbidden_output_values(rel, path)
+    assert set(sentinels.forbidden_output_values("Reports/review/run/index.html", path)) == sentinels.REVIEW_SENTINELS
+    path.write_text(name_cell + f"<p>{names}</p>", encoding="utf-8")
+    assert set(sentinels.forbidden_output_values(rel, path)) == sentinels.REVIEW_SENTINELS
+    study = next(hit for hit, (field, _) in sentinels.DESCRIPTION_CHANNELS.items() if field == "StudyDescription")
+    path.write_text(name_cell + f'<span class="series-description">{study}</span>', encoding="utf-8")
+    assert sentinels.forbidden_output_values(rel, path) == [study]
 
 
 def test_a_select_folders_summary_holds_no_identifier_and_no_file_a_path(sentinel_run):

@@ -33,7 +33,7 @@ SENTINEL_FIELDS = (
     "AccessionNumber", "StudyID", "StudyDescription", "StudyComments",
     "InstitutionName", "InstitutionAddress", "ReferringPhysicianName", "PerformingPhysicianName",
     "OperatorsName", "StationName", "DeviceSerialNumber",
-    "SeriesDescription", "ProtocolName", "ImageComments",
+    "SeriesDescription", "ProtocolName", "PerformedProcedureStepDescription", "ImageComments",
 )
 SENTINEL_DATE = "19010101"
 SENTINEL_TIME = "010101.000"

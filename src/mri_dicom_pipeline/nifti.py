@@ -11,8 +11,9 @@ import struct
 import zlib
 
 
-# Free-text descriptions are used in memory for classification, never copied
-# to public metadata. Technical numeric fields are selected explicitly.
+# Private conversion and selection sidecars keep these scanner names for scan identification.
+# Keep them separate from the technical allowlist used by export.
+DESCRIPTION_FIELDS = ("SeriesDescription", "ProtocolName", "StudyDescription", "ProcedureStepDescription")
 TECH_FIELDS = {"Modality", "Manufacturer", "ManufacturersModelName", "MagneticFieldStrength",
     "SeriesNumber", "EchoNumber", "EchoTime", "RepetitionTime", "InversionTime", "FlipAngle",
     "ImageType", "ImageOrientationPatientDICOM", "PixelSpacing", "SliceThickness",
@@ -343,3 +344,9 @@ def clean_metadata(metadata):
             except ValueError:
                 pass
     return result
+
+
+def descriptions(metadata):
+    """The nonempty scanner descriptions, with only surrounding space removed."""
+    return {key: value.strip() for key in DESCRIPTION_FIELDS
+            if isinstance(value := metadata.get(key), str) and value.strip()}

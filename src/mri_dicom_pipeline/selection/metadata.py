@@ -496,11 +496,13 @@ def read_volumes(folder, nifti_root):
 
 
 def session_metadata(entry, conversion, cfg, stop=None, several=False):
-    """(series, volumes, cache_hit) for one ready session, from the cache when its keys match (7.3).
+    """(series, volumes, cached_series) for one ready session (7.3).
 
     several: the session's visit has more than one session. Its sitting fields (SITTING_FIELDS, 0.19.0) are then
     needed, so a cache entry written without them is read again, once, and written with them. A one-session visit
     never needs them and keeps its entry as it is.
+
+    A changed conversion receipt refreshes only the volumes when the cached header facts still apply.
 
     Every entry written since 0.21.0 has the clock field (CLOCK). An entry without it whose times are more than 12 h
     apart (spans_half_day) may hold a session that crossed midnight on the old clock, so it is read again, once, and
@@ -511,24 +513,37 @@ def session_metadata(entry, conversion, cfg, stop=None, several=False):
     path = cfg.reports / ".selection_cache" / sid / f"{label}.json"
     keys = {"cache_version": CACHE_VERSION, "extraction_content_sha256": entry["content_sha256"],
             "conversion_receipt_id": conversion.get("receipt_id")}
+    series = None
     if not cfg.audit:
         try:
             cached = fsutil.read_json(path)
-            if current_entry(cached, keys) and (
-                    not several or all(f in r for r in cached["series"].values() for f in SITTING_FIELDS)):
+            if current_entry(cached, keys, several):
                 return cached["series"], cached["volumes"], True
-        except (OSError, ValueError, KeyError, AttributeError):
+            if current_series(cached, keys, several):
+                series = cached["series"]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
-    inventory = fsutil.read_json(entry["extraction"]["inventory"])
-    series = read_series(entry["extraction"]["root"], inventory, stop)
+    cached_series = series is not None
+    if series is None:
+        inventory = fsutil.read_json(entry["extraction"]["inventory"])
+        series = read_series(entry["extraction"]["root"], inventory, stop)
     volumes = read_volumes(Path(conversion["root"]), cfg.niftis)
     if not cfg.dry_run:
         fsutil.atomic_json(path, dict(keys, series=series, volumes=volumes, clock=CLOCK))
-    return series, volumes, False
+    return series, volumes, cached_series
 
 
-def current_entry(cached, keys):
-    """True when a cache entry matches its keys and its clock is right: written with CLOCK, or holding no times more
-    than 12 h apart (session_metadata). review reads entries with this check too, and never writes one."""
-    return all(cached.get(k) == v for k, v in keys.items()) and (
-        cached.get("clock") == CLOCK or not spans_half_day(cached["series"]))
+def current_series(cached, keys, several=False):
+    """Whether the extraction's cached header facts still apply."""
+    series = cached["series"]
+    return (cached.get("cache_version") == keys["cache_version"]
+            and cached.get("extraction_content_sha256") == keys["extraction_content_sha256"]
+            and isinstance(series, dict)
+            and (cached.get("clock") == CLOCK or not spans_half_day(series))
+            and (not several or all(f in r for r in series.values() for f in SITTING_FIELDS)))
+
+
+def current_entry(cached, keys, several=False):
+    """Whether both the header facts and the conversion's volume facts still apply."""
+    return (cached.get("conversion_receipt_id") == keys["conversion_receipt_id"]
+            and isinstance(cached.get("volumes"), list) and current_series(cached, keys, several))

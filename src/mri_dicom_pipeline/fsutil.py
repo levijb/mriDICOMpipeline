@@ -164,7 +164,7 @@ def swap_names(destination):
             destination.with_name(".previous_" + uuid.uuid4().hex[:12]))
 
 
-def publish_tree(stage, destination, ownership_root, incoming, previous):
+def publish_tree(stage, destination, ownership_root, incoming, previous, *, copy_function=None):
     """Copy to a sibling, then swap; retain the previous version until committed.
 
     The caller picks the swap names (swap_names) and records them in its
@@ -182,7 +182,10 @@ def publish_tree(stage, destination, ownership_root, incoming, previous):
         except OSError as e:
             if e.errno != errno.EXDEV and getattr(e, "winerror", None) != 17:
                 raise
-            shutil.copytree(stage, incoming)
+            if copy_function is None:
+                shutil.copytree(stage, incoming)
+            else:
+                shutil.copytree(stage, incoming, copy_function=copy_function)
         if destination.exists():
             retry_locked(lambda: destination.rename(previous))
         try:

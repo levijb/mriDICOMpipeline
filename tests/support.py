@@ -350,6 +350,13 @@ for uid, ds in series.items():
                'PatientID': 'FAKE_PRIVATE_ID', 'AccessionNumber': 'FAKE_PRIVATE_ACCESSION',
                'SeriesNumber': int(ds.get('SeriesNumber', 1)), 'EchoTime': 0.03,
                'ConversionSoftware': 'fake', 'ConversionSoftwareVersion': 'fake-1.0'}
+    for field, tag in (('ProtocolName', 'ProtocolName'), ('StudyDescription', 'StudyDescription'),
+                       ('ProcedureStepDescription', 'PerformedProcedureStepDescription')):
+        if tag in ds:
+            sidecar[field] = str(ds.get(tag))
+    if os.environ.get('FAKE_CONVERTER_PRINT_DESCRIPTIONS'):
+        print(' | '.join(str(sidecar.get(field, '')) for field in (
+            'SeriesDescription', 'ProtocolName', 'StudyDescription', 'ProcedureStepDescription')), flush=True)
     if 'ImageType' in ds:
         sidecar['ImageType'] = list(ds.ImageType)
     if dims_mode:
@@ -414,6 +421,8 @@ def state(root):
 # Crash points for run_with_crash: (kind, rule). A "rename" point kills the
 # process right after a Path.rename that matches the rule (source, target), a "before-rename" point right before it.
 CRASH_POINTS = {
+    # A description update has an intent but has not created its staging folder.
+    'description-intent': ('replace', lambda src, dst: Path(dst).parent.name == 'intents'),
     # The upload ZIP was renamed into SubjectsSorted; no publish intent yet.
     'zip-moved': ('rename', lambda src, dst: src.suffix.lower() == '.zip'),
     # The stage became .incoming_*; the old destination has not moved aside.
@@ -496,16 +505,17 @@ def _crash_child(point, phase, argv):
         Path.rename = rename
         original_copytree, copied = shutil.copytree, []
 
-        def copy_then_die(src, dst, *args, **kwargs):
+        def copy_then_die(copy_file, src, dst, *args, **kwargs):
             if len(copied) == rule:
                 die()
             copied.append(src)
-            return shutil.copy2(src, dst, *args, **kwargs)
+            return copy_file(src, dst, *args, **kwargs)
 
         def copytree(src, dst, *args, **kwargs):
             # copytree calls itself for subfolders, passing copy_function positionally.
-            if len(args) < 3 and 'copy_function' not in kwargs:
-                kwargs['copy_function'] = copy_then_die
+            if len(args) < 3:
+                copy_file = kwargs.get('copy_function', shutil.copy2)
+                kwargs['copy_function'] = lambda src, dst, *a, **kw: copy_then_die(copy_file, src, dst, *a, **kw)
             return original_copytree(src, dst, *args, **kwargs)
         shutil.copytree = copytree
     elif kind == 'clear-intents':

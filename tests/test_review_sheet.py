@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 
+import pydicom
 from pydicom.uid import generate_uid
 import pytest
 
@@ -22,7 +23,7 @@ from test_selection import (FLAIR, LOCALIZER, T1, convert_sessions, digest, exam
 
 KEY = ('S001', '20260725')
 REPEAT = [(11, 'SAG 3D T1 BRAVO', '103000', T1)]
-DESCRIPTION = 'SAG 3D T1 BRAVO'  # its words in the vocabulary are fewer: the page shows it only from DICOM
+DESCRIPTION = 'SAG 3D T1 BRAVO SYNTHETICLABEL'
 
 
 @pytest.fixture(autouse=True)
@@ -164,7 +165,7 @@ def test_sheet_for_a_repeat_review(project, tmp_path, converter, capsys):
     assert record['overrides'] == str((project / 'selection_overrides.csv').resolve())
     linked = page_links(folder)
     page = linked[folder / 'rows/R001.html'][0]
-    assert DESCRIPTION in page and 'repeat_needs_review' in page
+    assert 'SAG 3D T1 BRAVO' in page and 'repeat_needs_review' in page and pages.PRIVATE in page
     assert 'two or more scans of one protocol' in page  # the runbook's words
     for text, links in linked.values():
         assert all(link.exists() for link in links), [str(link) for link in links if not link.exists()]
@@ -176,7 +177,34 @@ def test_sheet_for_a_repeat_review(project, tmp_path, converter, capsys):
         assert private not in (folder / 'sheet.json').read_text()
         assert private not in (folder / 'decisions.csv').read_text(encoding='utf-8-sig')
     log = (folder / 'review.log').read_text()
-    assert 'rows: 1 (choice 1, spot-check 0)' in log and 'header reads' in log and 'images written: 6' in log
+    assert 'rows: 1 (choice 1, spot-check 0)' in log and 'images written: 6' in log
+
+
+@pytest.mark.parametrize(("series_name", "protocol", "expected"), [
+    ("Sidecar name <example>", "Lower priority protocol", "Sidecar name &lt;example&gt;"),
+    ("   ", "Sidecar fallback protocol", "Sidecar fallback protocol"),
+    (None, None, "(words only)"),
+])
+def test_review_uses_sidecar_names(project, tmp_path, converter, monkeypatch, series_name, protocol, expected):
+    repeat = [(11, DESCRIPTION, '103000', T1)]
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': exam(tmp_path, extra=repeat)})
+    assert select(project, tmp_path) == 2
+    [source] = [v['source'] for v in rows(project / 'Selected/selection_volumes.csv')
+                if v['role'] == 'T1' and v['series_number'] == '11']
+    path = project / 'Niftis' / (source[:-7] + '.json')
+    raw = json.loads(path.read_text())
+    for field, value in (('SeriesDescription', series_name), ('ProtocolName', protocol)):
+        if value is None:
+            raw.pop(field, None)
+        else:
+            raw[field] = value
+    path.write_text(json.dumps(raw), encoding='utf-8')
+    monkeypatch.setattr(pydicom, "dcmread", lambda *a, **kw: pytest.fail("review sampled a DICOM header"))
+    assert review(project) == 0
+    page = (only_sheet(project) / 'rows/R001.html').read_text(encoding='utf-8')
+    assert expected in page and DESCRIPTION not in page and 'Lower priority protocol' not in page
+    if series_name is None:
+        assert re.search(r'\(words only\)[^<]*BRAVO', page)
 
 
 def contrast_exam(tmp_path):
@@ -206,8 +234,8 @@ def test_contrast_row_shows_the_timeline_in_minutes(project, tmp_path, converter
     page = (folder / 'rows/R001.html').read_text(encoding='utf-8')
     lines = timeline_rows(page)
     assert [re.findall(r'\|(\d+\.\d)\|', line)[0] for line in lines] == ['0.0', '5.0', '10.0', '15.0']
-    post = next(line for line in lines if 'AX T1 POST GAD' in line)
-    assert 'post: description' in post and 'first acquired post series' in post
+    post = next(line for line in lines if '|4|' in line)
+    assert 'AX T1 POST GAD' in post and 'post: description' in post and 'first acquired post series' in post
     assert sum('first acquired post series' in line for line in lines) == 1
     assert len(re.findall(r'<tr class="marker">', page)) == 1
     assert pages.MARKED in page and pages.UNMARKED not in page
@@ -217,8 +245,8 @@ def test_contrast_row_shows_the_timeline_in_minutes(project, tmp_path, converter
     for row in timeline['rows'][1:]:
         marked = 'first acquired post series' in row[-1]['text']
         assert all(cell['attrs'].get('bgcolor') == (pages.MARKER_COLOUR if marked else None) for cell in row)
-    t1_line = next(line for line in lines if DESCRIPTION in line)
-    assert 'T1 A' in t1_line and 'post' not in t1_line
+    t1_line = next(line for line in lines if '|30|' in line)
+    assert DESCRIPTION in t1_line and 'T1 A' in t1_line and 'post' not in t1_line
     # Minutes, never clock times. The page names its sheet, whose folder name holds the time the sheet was made, so
     # that name is left out of the search for the series' acquisition time.
     assert '100500' not in page.replace(folder.name, '') and not re.search(r'\b\d{1,2}:\d{2}\b', page)
@@ -338,7 +366,9 @@ def test_review_prints_no_identifying_values(project, tmp_path, converter, capsy
     for text in (out.out, out.err, (folder / 'review.log').read_text()):
         for private in ('S001', '20260725', 'BRAVO', 'POST GAD', 'FAKE_PRIVATE'):
             assert private not in text
-    assert 'BRAVO' in (folder / 'rows/R001.html').read_text(encoding='utf-8')  # the page shows it by design
+    assert DESCRIPTION in (folder / 'rows/R001.html').read_text(encoding='utf-8')
+    assert DESCRIPTION not in (folder / 'sheet.json').read_text()
+    assert DESCRIPTION not in (folder / 'decisions.csv').read_text(encoding='utf-8-sig')
 
 
 def test_changed_files_mark_the_row_out_of_date(project, tmp_path, converter):
@@ -420,16 +450,8 @@ def test_review_needs_no_numpy(project, tmp_path, converter):
     assert 'dependencies = ["pydicom>=3.0.2,<4"]' in text
 
 
-def test_description_search_reads_the_gaps_between_series_first():
-    """Objects 0-5 are series a, 6 a one-object series b, 7-11 series c; every fourth object was read first. A series
-    no sample hit lies between samples of different series or after the last one, so those gaps are read first."""
-    assert review_sheet.search_order(12, [0, 4, 8], {0: 'a', 4: 'a', 8: 'c'}) == [5, 6, 7, 9, 10, 11, 1, 2, 3]
-    # An object that could not be read may border anything, on either side.
-    assert review_sheet.search_order(12, [0, 4, 8], {0: 'a', 4: None, 8: 'a'}) == [1, 2, 3, 5, 6, 7, 9, 10, 11]
-
-
 def test_timeline_without_a_marked_row_says_so():
-    line = {'part': 0, 'label': 'x', 'phase': '', 'evidence': '', 'words_only': True, 'description': '',
+    line = {'part': 0, 'label': 'x', 'phase': '', 'evidence': '', 'tokens': '', 'description': '',
             'became': ['T1 A'], 'marker': False, 'minutes': 0.0, 'mixed': False, 'number': 2, 'mr_acq': '3D',
             'image_type': '', 'acquired': True, 'usable': True}
     page = pages._timeline({'timeline': [line], 'sessions': ['x']})

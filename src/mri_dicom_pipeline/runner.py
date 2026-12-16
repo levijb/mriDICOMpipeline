@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 
-from . import config, convert, locks, naming, prepare, recovery, reports, roster, setaside
+from . import config, convert, locks, naming, prepare, recovery, reports, roster, scan_info, setaside
 from .selection import command as select_command
 from .state import State, refuse_moved_project
 
@@ -56,7 +56,16 @@ def process_subject(items, cfg, phase, session_state, events, stop):
             if event.get("session"):
                 local_sessions[key] = event["session"]
         else:
-            event = convert.convert_one(item, cfg, stop)
+            key = f"{item['subject_id']}/{item['label']}"
+            entry = local_sessions.get(key, item)
+            if item.get("add_scan_descriptions"):
+                event = convert.add_scan_descriptions(entry, cfg, stop)
+                if event is None:
+                    continue
+            else:
+                event = convert.convert_one(entry, cfg, stop)
+            if event.get("session"):
+                local_sessions[key] = event["session"]
         events.put(event)
 
 
@@ -208,6 +217,14 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         return 2 if counts["held"] else 0
     if phase == "convert" and pending and not (Path(cfg.dcm2niix_bin).is_file() or shutil.which(cfg.dcm2niix_bin)):
         raise ValueError("dcm2niix not found; load its module/environment or pass --dcm2niix-bin")
+    if phase == "convert":
+        updates = convert.plan_description_updates(cfg, state, logger, stopper.event)
+        n_updates = sum(map(len, updates.values()))
+        if n_updates:
+            logger.info("Plan: check %s published conversions for scan descriptions", n_updates)
+        for sid, items in updates.items():
+            tasks.setdefault(sid, []).extend(items)
+        pending += n_updates
     if phase == "prepare" and pending:
         try:
             import pydicom
@@ -225,6 +242,7 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         tasks = {}
 
     def accept(event):
+        detail = event.pop("detail", "")
         stays = False
         if event["outcome"] == "duplicate":
             # Set aside in DUPLICATES; record_duplicate saves the event (without the ZIP's cache entry if it moves).
@@ -252,12 +270,13 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         level = (logging.ERROR if outcome in ("failed", "interrupted")
                  else logging.WARNING if outcome == "held" or stays else logging.INFO)
         logger.log(level, "%s %s: %s", outcome.upper(), event["key"], event.get("note", "identical archive/content; skipped"))
-        if event.get("detail"):
-            # Converter verbosity belongs only in the latest detailed log.
+        if detail:
+            # Keep converter output out of the state journal and identify its lines in the detailed log.
             for handler in logger.handlers:
                 if isinstance(handler, logging.FileHandler) and not isinstance(handler, RotatingFileHandler):
-                    record = logger.makeRecord(logger.name, logging.INFO, "", 0, "%s", (event["detail"],), None)
-                    handler.handle(record)
+                    for line in detail.splitlines():
+                        record = logger.makeRecord(logger.name, logging.INFO, "", 0, "dcm2niix: %s", (line,), None)
+                        handler.handle(record)
 
     pool = futures.ThreadPoolExecutor(max_workers=cfg.workers)
     jobs = [pool.submit(process_subject, items, cfg, phase, copy.deepcopy({k: v for k, v in state.data["sessions"].items() if k.startswith(sid + "/")}), events, stop) for sid, items in tasks.items()]
@@ -299,6 +318,12 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         except (OSError, ValueError) as e:
             logger.warning("Could not list the set-aside ZIPs in their folders' CSVs (%s); the next run does",
                            type(e).__name__)
+    else:
+        try:
+            scan_info.finish(cfg, state)
+        except (OSError, ValueError, EOFError, KeyError, TypeError, AttributeError) as e:
+            save_failed = True
+            logger.error("Could not refresh the scan CSVs (%s); the next convert run retries", type(e).__name__)
     if moved:
         # After the workers, so no folder is deleted while a ZIP in it is still being worked on.
         prepare.remove_emptied_folders(cfg, moved, logger)

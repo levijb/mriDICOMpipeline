@@ -65,6 +65,7 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # sitting needs one scanner, a reviewer's none goes stale when a new eligible candidate appears, and the warnings
 # sessions_one_sitting and new_candidates_since_review), so every visit is republished once.
 # 0.22.0 adds recovered exam dates to prepare's damaged ZIP report, which select never reads, and keeps it.
+# 0.23.0 republishes descriptions through changed conversion receipts and keeps it.
 SELECTION_RELEASE = "0.21.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
@@ -351,8 +352,10 @@ def readiness(entry, cfg, blocked, intent_keys, profile, holds=None):
     """('', conversion record) when the session can be evaluated, else (reason, None) (7.2).
 
     holds (open_holds, 0.21.0): a session convert would refuse now is not ready either, also when it was converted
-    before the hold; the first reason that applies is given, so a session never converted stays not_converted."""
+    before the hold. Open recovery takes precedence over an absent folder or an old receipt."""
     key = f"{entry['subject_id']}/{entry['label']}"
+    if key in blocked or key in intent_keys:
+        return "recovery_open", None
     conversion = convert.complete_record(entry, cfg.niftis / "Subjects" / entry["subject_id"] / entry["label"])
     if conversion is None:
         return "not_converted", None
@@ -362,8 +365,6 @@ def readiness(entry, cfg, blocked, intent_keys, profile, holds=None):
         return "needs_conversion", None
     if not receipts.fast_valid(entry.get("extraction") or {}, "extract", cfg.audit):
         return "extraction_invalid", None
-    if key in blocked or key in intent_keys:
-        return "recovery_open", None
     if (holds or {}).get(key):
         return holds[key], None
     if conversion.get("accepted_errors") and not profile["allow_accepted_partial"]:
