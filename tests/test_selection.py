@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import zipfile
 
 from pydicom.uid import generate_uid
@@ -1375,7 +1376,8 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
 def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeypatch, capsys):
     """After 0.9.0 prepared, converted and published (both layouts), 0.10.0 hashes and extracts no ZIP and converts
     nothing; summarize reads every visit from 0.9.0's header cache, opening no DICOM file; summarize --output-root
-    reads 0.9.0's selection.csv and run record with no warning, and writes its plots. 0.10.0 to 0.13.1 republished
+    reads 0.9.0's selection.csv and run record, warns only that convert did work after that select (the
+    description update), and writes its plots. 0.10.0 to 0.13.1 republished
     nothing; 0.14.0 (0.14.0+rules6) republished each visit once, and so do 0.19.0 (0.19.0+rules7) and 0.21.0
     (0.21.0+rules8). The description update refreshes the cached volumes while retaining the older series records.
     Published sidecars gain descriptions while image files are unchanged. The next run republishes nothing."""
@@ -1387,6 +1389,8 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
     run_release(env, tmp_path, 'convert', project, '--dcm2niix-bin', converter)
     run_release(env, tmp_path, 'select', project, '--profile', profile, '--bids', '--publish')
     run_release(env, tmp_path, 'select', project, '--profile', profile, '--publish')
+    # Run IDs are compared to the second: a convert that starts in the select's second is not seen as later.
+    time.sleep(1.1)
     published = {root: digest_without_descriptions(project / root, RECORD) for root in ('Selected', 'BIDS')}
     cache = {p: json.loads(data) for p, data in cache_files(project).items()}
     allow_sidecar_hashes_only(monkeypatch)
@@ -1406,7 +1410,11 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
     assert runner.main('summarize', ['--project-root', str(project), '--output-root', str(project / 'Selected'),
                                      '--min-visits', '1']) == 0  # 0.9.0's selection.csv and run record
     out = capsys.readouterr().out
-    assert 'WARNING' not in out and '2 qualify now' in out and 'by select 0.9.0' in out
+    # The description update is convert work after 0.9.0's select: the one warning says so.
+    assert [line for line in out.splitlines() if line.startswith('WARNING')] == [
+        'WARNING: prepare or convert did work after this select (1 run in the run history): selection.csv may be '
+        'out of date; rerun select']
+    assert '2 qualify now' in out and 'by select 0.9.0' in out
     folder = next((project / 'Selected/summary').iterdir())
     assert (folder / 'tables/chain_quality.csv').is_file()
     assert (folder / 'plots/timelines.pdf').is_file() == plots.available()
