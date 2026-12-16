@@ -7,6 +7,7 @@ from pathlib import Path
 from . import config, fsutil
 
 RECEIPT, INVENTORY = ".pipeline_complete.json", ".inventory.json"
+SCAN_DESCRIPTIONS = "scan_descriptions"
 
 
 def fast_valid(entry, kind, audit=False):
@@ -33,9 +34,11 @@ def fast_valid(entry, kind, audit=False):
 def receipt_info(root, receipt, inventory):
     dirs = {str(p): p.stat().st_mtime_ns for p in root.rglob("*") if p.is_dir()}
     dirs[str(root)] = root.stat().st_mtime_ns
+    data = fsutil.read_json(receipt)
     return {"version": config.SCHEMA_VERSION, "root": str(root), "receipt": str(receipt),
             "receipt_signature": fsutil.signature(receipt), "directories": dirs, "inventory": str(inventory),
-            "receipt_id": fsutil.read_json(receipt).get("receipt_id")}
+            "receipt_id": data.get("receipt_id"),
+            **({SCAN_DESCRIPTIONS: True} if data.get(SCAN_DESCRIPTIONS) is True else {})}
 
 
 def receipt_id(root):

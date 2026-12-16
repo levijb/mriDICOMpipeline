@@ -411,6 +411,17 @@ def test_raw_converter_output_never_written(project, tmp_path, converter, monkey
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
     watcher.join()
     assert seen and 'FAKE_PRIVATE' not in seen[0]
+    latest = (project / 'Reports/latest_convert.log').read_text(encoding='utf-8')
+    assert 'INFO dcm2niix: Conversion diagnostic: done' in latest
+    assert 'FAKE_PRIVATE' not in latest
+    for path in (project / 'Reports/.state/pending').glob('*.json'):
+        assert b'Conversion diagnostic: done' not in path.read_bytes()
+
+
+def test_converter_log_keeps_ordinary_diagnostics_and_caps_long_lines():
+    assert convert.redact_line('Warning: slice spacing differs') == 'Warning: slice spacing differs'
+    assert convert.redact_line('PatientName sample') == '[identifying metadata diagnostic omitted]'
+    assert convert.redact_line('x' * 2100) == 'x' * 2000
 
 
 # ---- Provenance and labels (Q8, Q11) ------------------------------------------------

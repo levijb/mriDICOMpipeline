@@ -1,7 +1,7 @@
 """review: a page for each choice select left to a person, and a to-do file for the answers (0.7.0).
 
 Read-only toward the project. It reads the selection reports, the select cache, the extraction and conversion
-inventories, the NIfTI files of the candidates and, for series descriptions, a few DICOM headers. It writes only a
+inventories and the NIfTI files of the candidates. It writes only a
 new folder under the review root, built under a hidden name and renamed when complete. It takes no lock, so it
 never waits for or blocks select, prepare or convert; what it reads while select rewrites its reports is caught by
 the checks below. It never writes pipeline.log or the state, and never calls code that writes the select cache.
@@ -20,7 +20,7 @@ import signal
 import time
 import uuid
 
-from .. import __version__, fsutil, receipts
+from .. import __version__, fsutil, nifti, receipts
 from ..selection import command, identity, rules
 from ..selection import metadata as meta
 from . import images, pages, wording
@@ -37,7 +37,6 @@ VOLUME_COLUMNS = {"subject_id", "session", "volume_id", "source", "folder", "rol
                   "n_volumes", "contrast_phase", "contrast_evidence", "desc_tokens"}
 DECISION_FIELDS = ["review_row", "subject_id", "session", "role", "action", "candidate_id", "note", "candidates",
                    "recommended", "runner_up", "selected", "reasons", "warnings", "page", "sheet"]
-DICOM_TAGS = ["SeriesInstanceUID", "SeriesDescription", "ProtocolName"]
 PROGRESS_SECONDS = 30
 ROLE_ORDER = {role: i for i, role in enumerate(rules.REPORT_ROLES)}
 
@@ -176,7 +175,7 @@ def _candidate(cid, kind, role, members):
     numbers = sorted({m["series_number"] for m in members if m["series_number"]}, key=_number_key)
     return {"id": cid, "kind": kind, "role": role, "members": members, "primary": primary, "image": image,
             "n_echoes": len(echoes) or 1, "has_phase": any(m["part"] == "phase" for m in members),
-            "series_numbers": numbers, "letter": "", "description": "", "words_only": False, "render": None,
+            "series_numbers": numbers, "letter": "", "render": None,
             "series_key": None}
 
 
@@ -213,9 +212,10 @@ class Visit:
         for label in sessions:
             extraction = cfg.dicoms / "Subjects" / subject / label
             conversion = cfg.niftis / "Subjects" / subject / label
-            part = {"label": label, "extraction": extraction, "inventory": None, "converted": {}, "cache": None}
+            part = {"converted": {}, "cache": None}
+            inventory = {}
             try:
-                part["inventory"] = fsutil.read_json(extraction / receipts.INVENTORY)
+                inventory = fsutil.read_json(extraction / receipts.INVENTORY)
             except (OSError, ValueError):
                 pass
             try:
@@ -226,10 +226,10 @@ class Visit:
             try:
                 cache = fsutil.read_json(cfg.reports / ".selection_cache" / subject / f"{label}.json")
                 keys = {"cache_version": meta.CACHE_VERSION,
-                        "extraction_content_sha256": (part["inventory"] or {}).get("content_sha256"),
+                        "extraction_content_sha256": (inventory or {}).get("content_sha256"),
                         "conversion_receipt_id": receipts.receipt_id(conversion)}
                 # As select's own check, the clock too (0.21.0): an entry that select will read again is out of date.
-                if None not in keys.values() and meta.current_entry(cache, keys):
+                if None not in keys.values() and meta.current_entry(cache, keys, len(sessions) > 1):
                     part["cache"] = cache
             except (OSError, ValueError, AttributeError, KeyError, TypeError):
                 pass
@@ -238,6 +238,7 @@ class Visit:
         self.records = command.visit_series([p["cache"]["series"] for p in self.parts]) if self.cached else {}
         # Each session's sitting (one exam: command.visit_series); without the cache, each session is its own.
         self.sitting = {r.get("visit_part", 0): identity.sitting_of(r) for r in self.records.values()}
+        self.sidecars = {}
         self.series_of = {}  # NIfTI relpath -> series key
         for p in self.parts:
             for v in (p["cache"] or {}).get("volumes", []):
@@ -248,12 +249,31 @@ class Visit:
     def series_key(self, cfg, relpath):
         """The series a volume was converted from: from the cache, else from its sidecar in Niftis/."""
         if relpath not in self.series_of:
-            try:
-                sidecar = fsutil.read_json(cfg.niftis / (relpath[:-7] + ".json"))
-                self.series_of[relpath] = sidecar.get("source_series_key") if isinstance(sidecar, dict) else None
-            except (OSError, ValueError):
-                self.series_of[relpath] = None
+            self.series_of[relpath] = self.sidecar(cfg, relpath).get("source_series_key")
         return self.series_of[relpath]
+
+    def sidecar(self, cfg, relpath):
+        """Read the series key and name fields of a conversion sidecar at most once."""
+        if relpath not in self.sidecars:
+            data = {}
+            parts = Path(relpath).parts
+            if len(parts) >= 5 and parts[:2] == ("Subjects", self.subject) and parts[2] in self.sessions:
+                root = cfg.niftis / "Subjects" / self.subject / parts[2]
+                try:
+                    path = fsutil.owned(cfg.niftis / (relpath.removesuffix(".nii.gz") + ".json"), root)
+                    raw = fsutil.read_json(path)
+                    if isinstance(raw, dict):
+                        names = nifti.descriptions(raw)
+                        data = {key: names[key] for key in ("SeriesDescription", "ProtocolName") if key in names}
+                        data["source_series_key"] = raw.get("source_series_key")
+                except (OSError, ValueError):
+                    pass
+            self.sidecars[relpath] = data
+        return self.sidecars[relpath]
+
+    def description(self, cfg, relpath):
+        data = self.sidecar(cfg, relpath)
+        return data.get("SeriesDescription") or data.get("ProtocolName", "")
 
     def part_of(self, relpath):
         parts = Path(relpath).parts
@@ -265,70 +285,6 @@ class Visit:
         parts = Path(relpath).parts
         part = self.parts[self.part_of(relpath)]
         return part["converted"].get("/".join(parts[3:]))
-
-
-def read_descriptions(part, wanted, stop, cost):
-    """{series_key: description} for the wanted series of one session, from one extracted DICOM object each.
-
-    Headers only (stop_before_pixels, specific_tags). Extracted objects are stored in ZIP member order, which
-    exports group by series, so every k-th object is read first (about four per series), then the rest
-    (search_order) until each wanted series is found. The description stays in memory and goes onto the private
-    pages only.
-    """
-    inventory = part["inventory"]
-    if not inventory or not wanted:
-        return {}
-    known = {row.get("series_key") for row in inventory.get("series", [])}
-    wanted = set(wanted) & known
-    files = [item["name"] for item in inventory.get("files", [])]
-    if not wanted or not files:
-        return {}
-    import pydicom
-    from pydicom.errors import InvalidDicomError
-    found, keys = {}, {}
-
-    def read(i):
-        """Reads object i; True once every wanted series is found."""
-        if stop.is_set():
-            raise Stopped()
-        cost["reads"] += 1
-        try:
-            path = part["extraction"] / files[i]
-            try:
-                ds = pydicom.dcmread(path, stop_before_pixels=True, specific_tags=DICOM_TAGS)
-            except InvalidDicomError:
-                ds = pydicom.dcmread(path, force=True, stop_before_pixels=True, specific_tags=DICOM_TAGS)
-            uid = str(ds.get("SeriesInstanceUID") or "")
-        except Exception:  # an unreadable object only costs its description
-            cost["unreadable"] += 1
-            keys[i] = None
-            return False
-        key = keys[i] = hashlib.sha256(uid.encode()).hexdigest()[:20]
-        if key in wanted and key not in found:
-            found[key] = str(ds.get("SeriesDescription") or "").strip() or str(ds.get("ProtocolName") or "").strip()
-        return len(found) == len(wanted)
-
-    step = max(1, len(files) // (4 * max(1, len(known))))
-    sampled = list(range(0, len(files), step))
-    # any() stops at the first read that completes the set.
-    if not any(read(i) for i in sampled):
-        any(read(i) for i in search_order(len(files), sampled, keys))
-    return found
-
-
-def search_order(count, sampled, keys):
-    """The objects the strided pass did not read, the likeliest first.
-
-    A series too small to be sampled lies between two sampled objects of different series (or after the last
-    one), because exports keep each series together; those gaps come first, in order, then every other object.
-    """
-    first, rest = [], []
-    for n, start in enumerate(sampled):
-        end = sampled[n + 1] if n + 1 < len(sampled) else count
-        gap = range(start + 1, end)
-        boundary = end == count or keys.get(start) is None or keys.get(start) != keys.get(end)
-        (first if boundary else rest).extend(gap)
-    return first + rest
 
 
 # ---- the timeline ---------------------------------------------------------------------------------------------
@@ -387,7 +343,7 @@ def timeline(visit, volume_rows, row_candidates):
                 "mixed": bool(r.get("mixed")), "phase": phase, "evidence": EVIDENCE_WORDS.get(evidence, evidence),
                 "acquired": acquired, "usable": numbers.get(key) is not None,
                 "became": became.get(key) or ["not converted"], "tokens": " ".join(r.get("desc_tokens") or []),
-                "marker": False, "description": "", "words_only": True}
+                "marker": False}
         lines.append(line)
         if phase == "post" and acquired and t is not None and numbers.get(key) is not None:
             posts.append((t, numbers[key], line))
@@ -480,8 +436,7 @@ def run(cfg, stopper):
 def build(cfg, stopper, rows, volumes_by_visit, folder):
     """Read each visit's files and render each candidate's image; fill the rows. Returns the costs."""
     stop = stopper.event
-    cost = {"reads": 0, "unreadable": 0, "visits": 0, "words_only": 0, "description_seconds": [],
-            "images": 0, "image_failures": 0, "image_seconds": 0.0, "pngs": 0}
+    cost = {"images": 0, "image_failures": 0, "image_seconds": 0.0, "pngs": 0}
     overrides, override_error = read_override_rows(cfg.overrides)
     cost["override_error"] = override_error
     (folder / "img").mkdir()
@@ -518,7 +473,7 @@ def build(cfg, stopper, rows, volumes_by_visit, folder):
                         r["flags"].append("out_of_date")
                         r["notes"].append("A candidate's file changed since select ran: run select again, then "
                                           "make a new sheet.")
-        describe(cfg, visit, visit_rows, volume_rows, stop, cost)
+        describe(cfg, visit, visit_rows, volume_rows)
         for r in visit_rows:
             r["decidable"] = bool(r["candidates"]) and not r["flags"]
             r["prefill"] = r["recommended"] if r["kind"] == "choice" else r["selected"]
@@ -589,50 +544,31 @@ def render_volume(cfg, visit, v, folder, cost):
             "note": result["note"]}
 
 
-def describe(cfg, visit, visit_rows, volume_rows, stop, cost):
-    """Series descriptions for the candidates and, on contrast rows, every series of the visit's timeline."""
-    started = time.monotonic()
-    contrast = [r for r in visit_rows if set(map(wording.code_of, r["reasons"] + r["warnings"]))
-                & wording.CONTRAST_CODES]
-    lines = {}
-    for r in contrast:
+def describe(cfg, visit, visit_rows, volume_rows):
+    """Display sidecar names for candidates and for converted series on the contrast timeline."""
+    names = None
+    for row in visit_rows:
+        for candidate in row["candidates"]:
+            record = visit.records.get(candidate["series_key"]) or {}
+            candidate["description"] = visit.description(cfg, candidate["primary"]["source"])
+            candidate["terms"] = " ".join(record.get("desc_tokens") or split(candidate["primary"]["desc_tokens"]))
+        if not set(map(wording.code_of, row["reasons"] + row["warnings"])) & wording.CONTRAST_CODES:
+            continue
         if visit.cached:
-            r["timeline"] = timeline(visit, volume_rows, r["candidates"])
-            for line in r["timeline"]:
-                lines.setdefault(line["key"], []).append(line)
+            if names is None:
+                names = {}
+                for volume in volume_rows:
+                    source = volume["source"]
+                    key = visit.series_of.get(source)
+                    part = visit.part_of(source)
+                    if key and (part, key) not in names and (name := visit.description(cfg, source)):
+                        names[part, key] = name
+            row["timeline"] = timeline(visit, volume_rows, row["candidates"])
+            for line in row["timeline"]:
+                line["description"] = names.get((line["part"], line["key"]), "")
         else:
-            r["notes"].append("No timeline: the select cache for this visit is missing or out of date; run select "
-                              "to refresh the header facts.")
-    wanted = {}
-    for r in visit_rows:
-        for c in r["candidates"]:
-            if c["series_key"]:
-                wanted.setdefault(visit.part_of(c["primary"]["source"]), set()).add(c["series_key"])
-    for key, found in lines.items():
-        part = visit.records[key].get("visit_part", 0)
-        wanted.setdefault(part, set()).add(key)
-    texts = {}
-    for part, keys in wanted.items():
-        texts.update(read_descriptions(visit.parts[part], keys, stop, cost))
-    words = 0
-    for r in visit_rows:
-        for c in r["candidates"]:
-            if c["series_key"] in texts:
-                c["description"] = texts[c["series_key"]]
-            else:
-                record = visit.records.get(c["series_key"]) or {}
-                c["description"] = " ".join(record.get("desc_tokens") or split(c["primary"]["desc_tokens"]))
-                c["words_only"] = True
-                words += 1
-    for key, found in lines.items():
-        for line in found:
-            if key in texts:
-                line["description"], line["words_only"] = texts[key], False
-            else:
-                line["description"] = line["tokens"]
-    cost["visits"] += 1
-    cost["words_only"] += bool(words)
-    cost["description_seconds"].append(time.monotonic() - started)
+            row["notes"].append("No timeline: the select cache for this visit is missing or out of date; run select "
+                                "to refresh the header facts.")
 
 
 def decision_lines(rows, name):
@@ -685,7 +621,6 @@ def write_sheet(cfg, data, rows, session_rows, folder, name, cost, started):
         writer.writeheader()
         writer.writerows(lines)
     fsutil.atomic_json(folder / "sheet.json", sheet_record(cfg, data, rows, name))
-    seconds = cost["description_seconds"]
     kinds = Counter(r["kind"] for r in rows)
     flags = Counter(f for r in rows for f in r["flags"])
     log = [f"review sheet {name}, mri-dicom-pipeline {__version__}", f"read: {cfg.summary}",
@@ -697,9 +632,6 @@ def write_sheet(cfg, data, rows, session_rows, folder, name, cost, started):
            f"candidates: {sum(len(r['candidates']) for r in rows)}; volumes read: {cost['images']} in "
            f"{cost['image_seconds']:.1f} s; images written: {cost['pngs']}; volumes that could not be shown: "
            f"{cost['image_failures']}",
-           f"descriptions: {cost['visits']} visits, {cost['reads']} header reads ({cost['unreadable']} unreadable) in "
-           f"{sum(seconds):.1f} s; seconds per visit: mean {sum(seconds) / max(1, len(seconds)):.2f}, at most "
-           f"{max(seconds, default=0):.2f}; visits with words only: {cost['words_only']}",
            f"total {time.monotonic() - started:.1f} s"]
     if cost["override_error"]:
         log.append("the overrides file could not be used: existing rows are not shown")

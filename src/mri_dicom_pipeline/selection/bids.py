@@ -355,9 +355,9 @@ def unexported_roles(entries, decisions, profile):
 
 
 def sidecar(raw, extra):
-    """A BIDS sidecar: the converted sidecar's technical fields (no pipeline keys or dates) plus extra (4.5)."""
+    """A private BIDS sidecar: converted technical fields and descriptions, plus the BIDS additions."""
     data = json.loads(raw)
-    return dict({k: data[k] for k in sorted(data) if k in nifti.TECH_FIELDS}, **extra)
+    return dict({k: data[k] for k in sorted(data) if k in nifti.TECH_FIELDS}, **nifti.descriptions(data), **extra)
 
 
 def scans_tsv(entries):

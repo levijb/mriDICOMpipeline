@@ -17,6 +17,8 @@ import uuid
 
 from . import config, fsutil, receipts, reports
 
+DESCRIPTION_STAGE = ".descriptions_"
+
 
 def intents_dir(reports_root):
     return Path(reports_root) / ".state" / "intents"
@@ -97,6 +99,8 @@ def _adoption_event(intent, state, destination):
             return {"key": key, "session": entry, "sources": [source]}
         entry = copy.deepcopy(state.data["sessions"][key])
         entry["conversion"] = receipts.adopted_conversion(destination, digest)
+        if intent.get("description_update"):
+            return {"key": key, "session": entry}
         entry.pop("last_attempt", None)
         return {"key": key, "session": entry, "clear_issues": ["convert:" + key, "output:" + key]}
     except (OSError, ValueError, KeyError):
@@ -192,3 +196,6 @@ def _remove_stage(intent, state, cfg):
         return
     if stage.resolve().is_relative_to(cfg.work):
         fsutil.remove_tree(stage, cfg.work)
+    elif intent.get("description_update") and stage.name.startswith(DESCRIPTION_STAGE):
+        if stage.parent == Path(intent["destination"]).parent:
+            fsutil.remove_tree(stage, cfg.niftis)
