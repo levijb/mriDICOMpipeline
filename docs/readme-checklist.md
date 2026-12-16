@@ -248,3 +248,23 @@ whenever either of them changes.
 | Defacing needs Linux or macOS, numpy and nibabel, pydeface's files (found without importing pydeface), `flirt` and `FSLDIR`: without them public mode and `--deface` refuse with one line naming what is missing and only the fixes that apply; a dry run counts what it would deface and writes nothing; without matplotlib the QC sheet is skipped; a stop removes the copy and the work folders | `test_export_deface.py::test_defacing_refuses_without_its_tools`, `test_pydeface_data_is_found_without_importing_pydeface`, `test_dry_run_with_defacing_counts_and_writes_nothing`, `test_without_matplotlib_the_qc_sheet_is_skipped`, `test_a_stop_while_defacing_removes_everything_unfinished` |
 | `flirt` runs with pydeface's template command line, a rigid one from the headers without a search, with mutual information (`-usesqform -nosearch -cost mutualinfo`), `FSLOUTPUTTYPE=NIFTI_GZ`, a stop and a time limit; a failure or a timeout is `deface_tool_failed`; a flirt matrix that keeps the headers is the identity in world space for every storage order | `test_export_deface.py::test_the_flirt_command_lines`, `test_fsl_tools_run_flirt_with_a_stop_a_time_limit_and_its_failures` (POSIX), `test_a_flirt_matrix_that_keeps_the_headers_is_the_identity_in_world_space` |
 | License | `LICENSE`, `NOTICE`, `pyproject.toml` (`license = "Apache-2.0"`) |
+
+### Exam dates from damaged ZIPs
+
+| Guarantee | Evidence |
+|---|---|
+| Read a truncated ZIP with or without descriptors | `test_salvage.py::test_dates_from_zip_cut_at_sixty_percent` |
+| Give a reason when no date was recovered | `test_salvage.py::test_why_no_date_was_recovered` |
+| Read dates in stored or deflated ZIPs | `test_salvage.py::test_two_dates_in_an_intact_zip_with_a_non_dicom_member` |
+| Inflate and parse a member larger than one chunk | `test_salvage.py::test_deflate_reads_a_member_across_chunks` |
+| Drain buffered deflate output at EOF | `test_salvage.py::test_deflate_drains_buffered_output_at_the_end_of_the_file` |
+| Stop after ten dated files | `test_salvage.py::test_stops_after_ten_dated_files` |
+| Stop after 300 members | `test_salvage.py::test_stops_after_three_hundred_members` |
+| Damaged ZIP statuses | `test_set_aside_folders.py::test_damaged_zip_report_uses_content_and_current_state` |
+| Mixed date statuses | `test_set_aside_folders.py::test_multiple_dates_use_only_unprepared_dates_for_roster_status` |
+| Keep notes across the CSV change and Excel save | `test_set_aside_folders.py::test_damaged_zip_notes_survive_excel` |
+| Cache dates and drop deleted rows | `test_set_aside_folders.py::test_damaged_zip_cache_skips_unchanged_copies` |
+| Read a damaged ZIP from 0.21.0 once | `test_set_aside_folders.py::test_a_record_from_0_21_0_reads_damaged_zip_once` |
+| Retry a read error and skip dry-run reads | `test_set_aside_folders.py::test_damaged_zip_retry_and_dry_run` |
+| Refuse corrupt date cache fields | `test_set_aside_folders.py::test_bad_damaged_zip_cache_stops_prepare` |
+| Keep recovered dates in private records and log counts only | `acceptance/test_privacy.py` |

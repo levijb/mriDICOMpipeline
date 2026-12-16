@@ -20,7 +20,7 @@ import zipfile
 from pydicom.uid import generate_uid
 import pytest
 
-from mri_dicom_pipeline import fsutil, naming, prepare, setaside
+from mri_dicom_pipeline import fsutil, naming, prepare, salvage, setaside
 from mri_dicom_pipeline.state import State
 from mri_dicom_pipeline.summarize import health, study
 from support import archive_objects, call, mr_series, run_with_crash, state
@@ -81,11 +81,13 @@ def rows(project, folder):
 def write_notes(project, folder, notes, encoding='utf-8-sig', delimiter=','):
     """Type notes into the CSV and save it as a spreadsheet program would: CRLF, Excel's quoting, the encoding and
     cell separator given."""
-    table = rows(project, folder)
+    with csv_path(project, folder).open(newline='', encoding='utf-8-sig') as source:
+        reader = csv.DictReader(source)
+        columns, table = reader.fieldnames, list(reader)
     for row in table:
         row['notes'] = notes.get(row['file'], row['notes'])
     buffer = io.StringIO()
-    writer = csv.DictWriter(buffer, fieldnames=setaside.COLUMNS, delimiter=delimiter, lineterminator='\r\n')
+    writer = csv.DictWriter(buffer, fieldnames=columns, delimiter=delimiter, lineterminator='\r\n')
     writer.writeheader()
     writer.writerows(table)
     csv_path(project, folder).write_bytes(buffer.getvalue().encode(encoding))
@@ -190,6 +192,191 @@ def test_the_csv_columns_encoding_and_line_endings(project, tmp_path):
     assert raw[3:].split(b'\r\n')[0].decode() == \
         'subject_id,file,original_folder,original_name,set_aside,reason,notes' == ','.join(setaside.COLUMNS)
     assert not uploads(project, CORRUPTED).exists() and not uploads(project, DUPLICATES).exists()  # made when needed
+
+
+def damaged_zip(project, tmp_path, relative, date='20260725'):
+    return truncate(zip_at(uploads(project, CORRUPTED, relative), objects(tmp_path, date)))
+
+
+def test_damaged_zip_report_uses_content_and_current_state(project, tmp_path, monkeypatch):
+    monkeypatch.setattr(prepare, 'quiet', lambda path: True)
+    upload(project, 'S001_20260725_2.zip', objects(tmp_path))
+    upload(project, 'S001_20260802.zip', objects(tmp_path, '20260802'))
+    assert call(project, 'prepare') == 2
+    assert 'S001/20260725_2' in state(project)['sessions']
+    archived = uploads(project, 'SubjectsSorted/S001/S001_20260725_2.zip')
+    shutil.copy2(archived, uploads(project, 'Uploads/S001_20260725_2.zip'))
+    assert call(project, 'prepare') == 2
+    other_csvs = {folder: csv_path(project, folder).read_bytes() for folder in (HELD, DUPLICATES)}
+    assert all(raw.decode('utf-8-sig').splitlines()[0].split(',') == setaside.COLUMNS for raw in other_csvs.values())
+
+    truncate(upload(project, 'batch/S001_20260801.zip', objects(tmp_path)))
+    damaged_zip(project, tmp_path, 'old/S001/listed.zip', '20260801')
+    damaged_zip(project, tmp_path, 'Subjects/S001/unlisted.zip', '20260802')
+    uploads(project, CORRUPTED, 'Subjects/S001/empty.zip').touch()
+    plan_prepare = prepare.plan_prepare
+
+    def plan_with_late_arrival(*args, **kwargs):
+        result = plan_prepare(*args, **kwargs)
+        # The owner can put another ZIP in the folder after the naming and planning scans.
+        damaged_zip(project, tmp_path, 'Subjects/UNKNOWN_SUBJECT/unknown.zip')
+        return result
+
+    monkeypatch.setattr(prepare, 'plan_prepare', plan_with_late_arrival)
+    assert call(project, 'prepare') == 2
+    raw = csv_path(project, CORRUPTED).read_bytes()
+    assert raw.startswith(codecs.BOM_UTF8) and raw.count(b'\r\n') == raw.count(b'\n') == 6
+    assert raw.decode('utf-8-sig').splitlines()[0] == (
+        'subject_id,file,original_folder,original_name,set_aside,reason,exam_date,exam_status,notes')
+    actual = {row['file']: (row['exam_date'], row['exam_status']) for row in rows(project, CORRUPTED)}
+    assert actual == {
+        'Subjects/S001/S001_20260801.zip': ('2026-07-25', 'already prepared from another copy; delete this ZIP'),
+        'Subjects/S001/listed.zip': ('2026-08-01', 'listed in sessions.csv, not prepared; download this exam again'),
+        'Subjects/S001/unlisted.zip': ('2026-08-02',
+                                       'not in sessions.csv; add it if it belongs, then download it again'),
+        'Subjects/S001/empty.zip': ('', 'no date (empty file)'),
+        'Subjects/UNKNOWN_SUBJECT/unknown.zip': ('2026-07-25', 'no subject: see the original_folder'),
+    }
+    assert {folder: csv_path(project, folder).read_bytes() for folder in other_csvs} == other_csvs
+    assert prepare_log(project).count('Damaged ZIPs:') == 1
+    assert ('Damaged ZIPs: 4 with an exam date (1 already prepared, 1 to download again, 1 not in sessions.csv, '
+            '1 without a subject), 1 without one') in prepare_log(project)
+    assert_backup(project)
+
+
+def test_multiple_dates_use_only_unprepared_dates_for_roster_status(project, tmp_path):
+    upload(project, 'S001_20260725.zip', objects(tmp_path))
+    assert call(project, 'prepare') == 0
+    first = objects(tmp_path)[0]
+    second = objects(tmp_path, '20260802')[0]
+    truncate(zip_at(uploads(project, CORRUPTED, 'Subjects/S001/two.zip'), [second, first] * 4))
+    assert call(project, 'prepare') == 2
+    [row] = rows(project, CORRUPTED)
+    assert row['exam_date'] == '2026-07-25; 2026-08-02' and row['exam_status'].startswith('not in sessions.csv;')
+
+
+def test_damaged_zip_notes_survive_excel(project, tmp_path):
+    relative = 'Subjects/S001/export.zip'
+    damaged_zip(project, tmp_path, relative)
+    path = csv_path(project, CORRUPTED)
+    with path.open('w', newline='', encoding='utf-8-sig') as output:
+        writer = csv.DictWriter(output, fieldnames=setaside.COLUMNS)
+        writer.writeheader()
+        writer.writerow({'file': relative, 'notes': 'Old note'})
+    assert call(project, 'prepare') == 2
+    assert rows(project, CORRUPTED)[0]['notes'] == 'Old note'
+    write_notes(project, CORRUPTED, {relative: 'Récupérer; « copie »'}, 'cp1252', ';')
+    assert call(project, 'prepare') == 2
+    [row] = rows(project, CORRUPTED)
+    assert (row['notes'], row['exam_date']) == ('Récupérer; « copie »', '2026-07-25')
+
+
+def test_damaged_zip_cache_skips_unchanged_copies(project, tmp_path, monkeypatch):
+    relative = 'Subjects/S001/cached.zip'
+    cached = damaged_zip(project, tmp_path, relative)
+    deleted = damaged_zip(project, tmp_path, 'Subjects/S001/deleted.zip')
+    actual_open, opens = io.open, []
+
+    def count_reads(file, mode='r', *args, **kwargs):
+        if isinstance(file, (str, os.PathLike)) and Path(file) in (cached, deleted) and mode == 'rb':
+            opens.append(Path(file))
+        return actual_open(file, mode, *args, **kwargs)
+
+    assert call(project, 'prepare') == 2
+    entry = record(project)[CORRUPTED][relative]
+    assert entry['exam_dates'] == ['20260725'] and entry['dicom_files_read'] > 0 and entry['no_date'] == ''
+    assert entry['dates_signature'] == fsutil.signature(cached)
+    monkeypatch.setattr(io, 'open', count_reads)
+    assert call(project, 'prepare') == 2
+    assert not opens
+    deleted.unlink()
+    assert call(project, 'prepare') == 2
+    assert not opens
+    assert [row['file'] for row in rows(project, CORRUPTED)] == [relative]
+    assert record(project)[CORRUPTED] == {relative: entry}
+    assert_backup(project)
+
+    damaged_zip(project, tmp_path, relative, '20260802')
+    real_read, reads = salvage.exam_dates, []
+
+    def read(path):
+        reads.append(path)
+        return real_read(path)
+
+    monkeypatch.setattr(salvage, 'exam_dates', read)
+    assert call(project, 'prepare') == 2
+    assert reads == [cached]
+    assert record(project)[CORRUPTED][relative]['exam_dates'] == ['20260802']
+    opens.clear()
+    add_roster_row(project, 'S001', '8/2/2026')
+    assert call(project, 'prepare') == 2
+    assert not opens and reads == [cached]
+    assert rows(project, CORRUPTED)[0]['exam_status'].startswith('listed in sessions.csv,')
+
+
+def test_a_record_from_0_21_0_reads_damaged_zip_once(project, tmp_path, monkeypatch):
+    zip_path = damaged_zip(project, tmp_path, 'Subjects/S001/legacy.zip')
+    env = old_release(tmp_path, '8e532b8', '0.21.0')
+    run_release(env, tmp_path, project, 2)
+    [entry] = record(project)[CORRUPTED].values()
+    assert 'dates_signature' not in entry and 'exam_date' not in rows(project, CORRUPTED)[0]
+    original, reads = salvage.exam_dates, []
+
+    def read(path):
+        reads.append(path)
+        return original(path)
+
+    monkeypatch.setattr(salvage, 'exam_dates', read)
+    for _ in range(2):
+        assert call(project, 'prepare') == 2
+        assert rows(project, CORRUPTED)[0]['exam_date'] == '2026-07-25'
+    assert reads == [zip_path]
+
+
+def test_damaged_zip_retry_and_dry_run(project, tmp_path, monkeypatch):
+    path = damaged_zip(project, tmp_path, 'Subjects/S001/try_again.zip')
+    original, reads = salvage.exam_dates, []
+
+    def read(candidate):
+        reads.append(candidate)
+        if len(reads) == 1:
+            raise PermissionError('locked')
+        return original(candidate)
+
+    monkeypatch.setattr(salvage, 'exam_dates', read)
+    before = snapshot(project)
+    assert call(project, 'prepare', '--dry-run') == 2
+    assert snapshot(project) == before and not reads
+    assert call(project, 'prepare') == 2
+    [row] = rows(project, CORRUPTED)
+    assert (row['exam_date'], row['exam_status']) == ('', 'no date')
+    [entry] = record(project)[CORRUPTED].values()
+    assert entry['no_date'] == '' and entry['dates_signature'] is None
+    assert call(project, 'prepare') == 2
+    assert rows(project, CORRUPTED)[0]['exam_date'] == '2026-07-25' and reads == [path, path]
+
+
+@pytest.mark.parametrize('field, value, explanation', [
+    ('exam_dates', '20260725', 'a list of text values'),
+    ('exam_dates', [20260725], 'a list of text values'),
+    ('dicom_files_read', True, 'an integer'),
+    ('no_date', [], 'text'),
+    ('dates_signature', {}, 'a list'),
+])
+def test_bad_damaged_zip_cache_stops_prepare(project, tmp_path, capsys, monkeypatch, field, value, explanation):
+    damaged_zip(project, tmp_path, 'Subjects/S001/invalid.zip')
+    assert call(project, 'prepare') == 2
+    current = record(project)
+    [entry] = current[CORRUPTED].values()
+    entry[field] = value
+    fsutil.atomic_json(project / 'Reports' / setaside.RECORD, current)
+    before = snapshot(project)
+    capsys.readouterr()
+    monkeypatch.setattr(salvage, 'exam_dates', fail)
+    assert call(project, 'prepare') == 2
+    assert snapshot(project) == before
+    assert (f'The set-aside record Reports/{setaside.RECORD} cannot be used (the {field} of an entry in its '
+            f'CORRUPTED_FILE part is not {explanation}); prepare changed nothing') in capsys.readouterr().err
 
 
 @pytest.mark.parametrize('relative, waits', [('b1/a.zip', 'UNKNOWN_SUBJECT/b1/a.zip'),

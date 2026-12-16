@@ -219,9 +219,24 @@ they are too.
   The export contains conflicting copies of an image. Re-export the session
   and upload the new ZIP as a new `_N` session.
 * **`prepare:` issue, "Cut short or damaged ZIP (...)".** The ZIP itself
-  cannot be read and waits in `CORRUPTED_FILE/Subjects/<ID>/`. Get a fresh copy into
-  `Uploads/` (see "Where held ZIPs wait"). The reason names the error type
-  only, never a member name.
+  cannot be prepared and waits in `CORRUPTED_FILE/Subjects/<ID>/`. Check
+  `exam_date` and `exam_status` in `corrupted_file.csv` before acting.
+
+  * `already prepared from another copy; delete this ZIP` means you can delete
+    the damaged copy. There is a prepared session for every recovered date.
+  * `listed in sessions.csv, not prepared; download this exam again` means you
+    should put a fresh copy of the listed exam in `Uploads/`. Check each date
+    against the reference CSV when a ZIP held several exams.
+  * `not in sessions.csv; add it if it belongs, then download it again` means
+    you should confirm that the exam belongs, add it, and put a fresh copy in
+    `Uploads/`.
+  * `no subject: see the original_folder` means you should use that column to
+    identify the subject before comparing the dates or obtaining a fresh copy.
+  * `no date` means you should use the reason, original folder, file name or
+    download source to identify the exam. If the ZIP could not be read, the
+    next `prepare` tries again.
+
+  `prepare` leaves deletion of the damaged ZIP to you.
 * **`prepare:` issue, "Damaged or still-copying ZIP (...)".** The same, for a
   ZIP changed less than an hour ago: it stays in `Uploads/` in case it is
   still being copied. If a copy is running, let it finish; otherwise the ZIP
@@ -924,6 +939,14 @@ record and the state are as they were. Choose one:
 
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
+
+## Upgrading to 0.22.0
+
+The first `prepare` after upgrading reads the start of every damaged ZIP
+still in `CORRUPTED_FILE/` once. It adds `exam_date` and `exam_status` to
+`corrupted_file.csv` and keeps existing notes. Later runs read a ZIP's
+start again if the copy changes or a read failed. They update the statuses
+from the current state and reference CSV.
 
 ## Upgrading to 0.21.0
 

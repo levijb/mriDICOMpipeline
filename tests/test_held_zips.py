@@ -92,8 +92,9 @@ def emptied(project, name):
     root = folder(project, name)
     with (root / setaside.CSV_NAMES[name]).open(newline='', encoding='utf-8-sig') as f:
         rows = list(csv.reader(f))
+    columns = setaside.CORRUPTED_COLUMNS if name == setaside.CORRUPTED else setaside.COLUMNS
     return (sorted(p.name for p in root.iterdir()) == sorted(['Subjects', setaside.CSV_NAMES[name]])
-            and not list((root / 'Subjects').iterdir()) and rows == [setaside.COLUMNS])
+            and not list((root / 'Subjects').iterdir()) and rows == [columns])
 
 
 def assert_moved(project, old, new):

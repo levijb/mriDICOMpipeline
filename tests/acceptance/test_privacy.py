@@ -10,9 +10,12 @@ testing agent's (C).
 from __future__ import annotations
 
 import csv
+import io
 import json
 import os
+from pathlib import Path
 import re
+import zipfile
 
 import pytest
 
@@ -393,6 +396,45 @@ def test_r4_prv_02b_dataset_name_is_listed_or_reported(sentinel_run):
     if name == "project":
         assert "dataset_description" in privacy or "project folder" in privacy.lower(), \
             "dataset_description.json Name holds the project folder name; the guide's privacy section does not list it"
+
+
+def test_damaged_zip_dates_stay_in_the_private_csv_and_record(tmp_path):
+    import pydicom
+    from pydicom.dataset import Dataset
+
+    project = TempProject(tmp_path / "project")
+    project.write_roster([("7701", "20310410")])
+    folder = Path(project.root) / "DicomUploads" / "CORRUPTED_FILE"
+    source = folder / "Subjects" / "7701" / "damaged.zip"
+    source.parent.mkdir(parents=True)
+    ds = Dataset()
+    ds.StudyDate, ds.PatientID = "20310409", "S001"
+    body = io.BytesIO()
+    pydicom.dcmwrite(body, ds, implicit_vr=True, little_endian=True)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as output:
+        output.writestr("image", body.getvalue())
+    data = archive.getvalue()
+    source.write_bytes(data[:data.index(b"PK\x01\x02")])
+    source.with_name("empty.zip").touch()
+
+    result = project.run("prepare")
+    assert result.code == 2
+    counts = ("Damaged ZIPs: 1 with an exam date (0 already prepared, 0 to download again, 1 not in sessions.csv, "
+              "0 without a subject), 1 without one")
+    reports = Path(project.root) / "Reports"
+    for log in [result.stdout, *(path.read_text(encoding="utf-8") for path in reports.glob("*.log"))]:
+        lines = log.splitlines()
+        [summary] = [i for i, line in enumerate(lines) if "Damaged ZIPs:" in line]
+        assert lines[summary].endswith(" INFO " + counts)
+        assert "Set-aside ZIPs listed" in lines[summary - 1]
+        assert all(needle not in log for needle in ("20310409", "2031-04-09", "S001"))
+    assert all(needle not in result.stderr for needle in ("20310409", "2031-04-09", "S001"))
+
+    with (folder / "corrupted_file.csv").open(encoding="utf-8-sig", newline="") as table:
+        assert [row["exam_date"] for row in csv.DictReader(table)] == ["2031-04-09", ""]
+    assert sentinels.scan_tree(str(reports), ["20310409", "2031-04-09"]) == {
+        ".set_aside_record.json": ["20310409"], ".set_aside_record.json.bak": ["20310409"]}
 
 
 # ---------------------------------------------------------------------------- R4-PRV-03

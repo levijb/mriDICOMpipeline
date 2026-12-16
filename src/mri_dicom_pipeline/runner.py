@@ -295,7 +295,7 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         # Each set-aside folder's CSV and the record (0.20.0), from the ZIPs there now; it returns the places the
         # record knew that hold no ZIP now, whose subject folders may be empty.
         try:
-            moved += setaside.finish(cfg, state, ids, logger)
+            moved += setaside.finish(cfg, state, ids, pairs, logger)
         except (OSError, ValueError) as e:
             logger.warning("Could not list the set-aside ZIPs in their folders' CSVs (%s); the next run does",
                            type(e).__name__)
