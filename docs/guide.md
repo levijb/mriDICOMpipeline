@@ -494,10 +494,59 @@ Subject identity never comes from patient identification fields or a matching
 spreadsheet. Generated sidecars include selected technical fields and the
 validated filename identity. Two date fields sit side by side so they can be
 compared: `session_date` is the date in the ZIP name, and `dicom_study_date`
-is the StudyDate read from the session's DICOM headers (normally one date;
-several are comma-separated; `null` when the headers carry none). Free-text
-source descriptions are used for the heuristic scan classifier but are not
-copied into published metadata.
+is the StudyDate read from the session's DICOM headers. If there are several
+dates, they are comma-separated. If there is no date, the field is `null`.
+
+Since 0.23.0, published sidecars also keep the scanner's `SeriesDescription`,
+`ProtocolName`, `StudyDescription` and `ProcedureStepDescription`. The latter is
+dcm2niix's name for the DICOM `PerformedProcedureStepDescription`. New
+conversions take these fields from the converter JSON, trim surrounding
+whitespace and omit empty fields. Standard and BIDS select publications
+carry the same descriptions. The export command omits them.
+
+### Scan lists
+
+Every `convert` run except a dry run maintains one `sessions_scan_info.csv` in
+`Niftis/Subjects/<ID>/` and one combined `Niftis/sessions_scan_info.csv`.
+There is a row for each published NIfTI, including derived images such as
+overlay masks. Sessions in `Niftis/.pending/` are excluded. The file path
+is relative to `Niftis/`. Rows are sorted by session label, then numeric
+series number and file. The files use UTF-8 with a BOM and CRLF for Excel.
+
+The columns appear in this order.
+
+    subject_id, session, file, scan_type, series_number, series_description,
+    protocol_name, study_description, procedure_step_description, image_type,
+    mr_acquisition_type, manufacturer, model, field_strength_t, tr_ms, te_ms,
+    ti_ms, flip_deg, slice_thickness_mm, voxel_mm, matrix, n_volumes, echo_number
+
+Image type words are separated by a backslash. TR, TE and TI are in
+milliseconds. Voxel size in millimeters, matrix and volume count come from
+the NIfTI header. The spatial columns use x × y × z.
+
+`convert` atomically rewrites a subject's CSV after a publication changes
+or is removed, or if its CSV is missing or unreadable. A subject with no
+publication has no CSV. Every real run rebuilds the combined file from the
+subject rows. An unchanged run with readable CSVs reads no sidecars for
+this step. A dry run writes neither file.
+
+### Adding descriptions to existing conversions
+
+The first `convert` after upgrading to 0.23.0 also updates existing
+publications. It searches the extracted DICOM objects for one usable header
+per converted series, stopping once it has found them all. It uses each
+series' own study and procedure text, including in a ZIP with multiple
+studies. The update writes new sidecars, inventory and receipt, and uses
+hard links to retain the image and companion bytes. On a filesystem where
+linking fails, it copies unchanged files. The existing conversion recovery
+mechanism handles a killed run. Stop and rerun `convert` to resume.
+With `--session SUBJECT/SESSION`, the update checks only the named
+sessions. Omit `--session` to update all eligible publications.
+
+If the extraction changed or is missing or invalid, `convert` logs the
+count and leaves the old publication alone. Its scan CSV description cells
+are blank until you explicitly reconvert it. Fields from an individual
+series whose header cannot be found or read also stay blank.
 
 ## Fast repeated runs
 
@@ -706,8 +755,11 @@ Selected/Subjects/S001/20260725/
 * **Identity comes from the DICOM headers,** not only from the description:
   sequence parameters decide T1, T1_POST, T2 and FLAIR; gradient files decide
   DWI. Headers are read once per session and cached in
-  `Reports/.selection_cache/`, so reruns open no DICOM file (a release that
-  changes the cached facts reads them once more).
+  `Reports/.selection_cache/`, so reruns open no DICOM file when the cached
+  header facts still apply. When only the conversion receipt changes,
+  `select` and master `summarize` retain the series header facts and refresh
+  the NIfTI volume facts in their shared cache. This also applies after a
+  later reconversion of the same extraction.
 * **The description's label is a hint.** A "T1 FLAIR" (a T1-weighted
   inversion recovery that the classifier files under `FLAIR/`) is selected as
   the T1, and a dark-fluid SPACE labelled T2 as the FLAIR, when their
@@ -920,9 +972,8 @@ mri-dicom-pipeline review --roles T1 --warnings contrast_timing_unconfirmed,fami
 mri-dicom-pipeline review --apply Reports/review/20261206_101500/decisions.csv
 ```
 
-It reads the selection reports, the header cache, the candidates' NIfTI
-files and a few DICOM headers (for the series descriptions), and writes one
-new folder:
+It reads the selection reports, the header cache and the candidates' NIfTI
+files and conversion sidecars. It writes one new folder:
 
 ```text
 Reports/review/20261206_101500/
@@ -945,7 +996,10 @@ Reports/review/20261206_101500/
   middle slice in each plane, with the subject's left on the left. Rows about
   contrast add the exam's series in acquisition order, in minutes from the
   first series (never clock times), with each series' own post-contrast
-  evidence.
+  evidence. The page takes the name from the conversion sidecar's
+  `SeriesDescription`, then `ProtocolName` when there is no series description.
+  When both are empty or the sidecar is unavailable, the page marks the
+  selection vocabulary as “(words only)”.
 * **Letters, not IDs.** Each candidate gets a letter (A, B, ...) in
   acquisition order. In `decisions.csv` the reviewer writes `choose`,
   `exclude` or `none` in `action`; `candidate_id` holds the recommendation's
@@ -989,7 +1043,7 @@ Reports/review/20261206_101500/
   table), with the same fact on the same line and the slices side by side,
   and `decisions.csv` can be filled in with LibreOffice Calc (save it with
   Use Text CSV Format and a comma separator). Its pages show subject
-  IDs, dates, series descriptions and images: keep it private. It is never
+  IDs, dates, series descriptions and images. Keep it private. It is never
   written into the output folder that collaborators read, and a review root
   inside it is refused.
 * **No new dependency:** the images are drawn with the standard library.
@@ -1037,8 +1091,9 @@ BIDS/
 * **Sessions are visit dates** (`ses-20260725`); the sessions of one date are
   one BIDS session, as in the default layout. Subject IDs must be letters and
   digits only; a visit of any other ID is refused, never renamed.
-* **Sidecars** keep the converted sidecar's technical fields only; the
-  pipeline's keys (subject, session, dates, source hashes) are removed.
+* **Sidecars** keep the converted sidecar's technical fields and scan
+  descriptions. The pipeline's keys (subject, session, dates and source
+  hashes) are removed.
 * **Post-contrast T1w files** are `ce-<agent>_T1w`. The agent is a dataset
   setting, `unknown` until `--bids-contrast-agent` sets it; the root records
   it and later runs reuse it. NiPreps apps take post-contrast T1w images too
@@ -2328,8 +2383,11 @@ away is for your IRB or privacy office to decide.
   `Reports/.naming_cache.json` also holds the log rows of renames in
   progress (subject ID, session, old and new path) until they are written
   to `renamed_uploads.csv`;
-* JSON sidecar fields (a selected technical list; no patient names, IDs or
-  free text);
+* JSON sidecars in `Niftis/Subjects/` and in the `select` output root,
+  and both `sessions_scan_info.csv` files. The owner's decision of
+  2026-12-15 includes series descriptions, protocol names, study
+  descriptions and procedure step descriptions. These fields can contain
+  names. Keep the files private. `export` leaves all four fields out;
 * the header cache, `Reports/.selection_cache/`: the sitting key is a hash
   of StudyDate and StudyTime that can be reversed by trying every date and
   second, so the cache holds them in that form;
@@ -2346,9 +2404,9 @@ away is for your IRB or privacy office to decide.
   number, protocol and descriptions, when the DICOM headers hold them;
 * hashes;
 * logs, where converter lines that look identifying are replaced before they
-  reach disk; this matches line patterns and can miss identifiers.
+  reach disk. The filter matches line patterns and can miss identifiers.
   `Reports/latest_convert.log` can hold series descriptions and UIDs from
-  the converter's own output;
+  the converter's own output, marked with `dcm2niix:`;
 * the `Name` in a BIDS export's `dataset_description.json`, which is taken
   from the project folder's name. Edit it before sharing the dataset if the
   name identifies anyone; later runs keep the edited file. An `export` copy
@@ -2361,10 +2419,10 @@ away is for your IRB or privacy office to decide.
   label to its study code. Keep both with the study's private files; the copy
   never names them;
 * review sheets (`Reports/review/`, or the `--review-root` folder), whose
-  pages show subject IDs, dates, series descriptions and images to the
-  reviewer by design; their `decisions.csv` and `sheet.json` hold subject IDs
-  and dates, and the backups `--apply` makes of the overrides file hold what
-  it held;
+  pages show subject IDs, dates, series descriptions from the conversion
+  sidecars and images to the reviewer. Their `decisions.csv` and `sheet.json`
+  hold subject IDs and dates. The `review.log` and console show counts and
+  timings. Backups of overrides made by `--apply` keep the original content;
 * the `data/` folder of a summary folder (`Reports/summary/<date_time>/data/`,
   or `summary/<date_time>/data/` in a `select` output folder), whose CSV files
   hold subject IDs, session labels, visit dates and NIfTI paths relative to
@@ -2401,11 +2459,9 @@ away is for your IRB or privacy office to decide.
 
 File and folder names inside the ZIPs, which can contain patient names, are
 not written to reports, logs or state. `select` copies NIfTI files
-unchanged, so its output carries the same channels; its reports and cache
-keep series descriptions only as words from a fixed MRI vocabulary. The
-review sheet's pages show the descriptions in full, read from the DICOM
-headers; its `decisions.csv`, `sheet.json` and `review.log` hold none, and
-`review` prints counts only.
+unchanged. Summaries, selection reports, header caches and pipeline-authored
+log lines omit the four free-text fields. Selection reports can show terms
+drawn from a fixed MRI vocabulary.
 
 ## Where to look
 
@@ -2429,7 +2485,9 @@ No timestamped report folder is created, apart from the review sheets that
 | Selected/not_current.csv | The visit folders in the output root that are not in the current selection, with why (0.21.0; a `--publish` run without `--session` writes it); the folders stay |
 | Selected/summary/<date_time>/ | A `summarize --output-root` run on that folder: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds the CSV files with subject IDs and visit dates, with criteria `qualifying_subjects.csv`; `plots/` the timelines labelled with the IDs on calendar years; `plots/deidentified/` is the copy to share; the rest holds counts only |
 | Reports/summary/<date_time>/ | A `summarize` run on the master data: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds the CSV files with subject IDs and visit dates, with criteria `qualifying_subjects.csv`, and with `--measure` the measure's tests; `plots/` the timelines labelled with the IDs on calendar years, and with `--measure` the measure timeline; `plots/deidentified/` is the copy to share; the rest holds counts only |
-| Reports/.selection_cache | Normalized header facts per session for `select` and `summarize`; safe to delete; holds each session's StudyDate and StudyTime as a hash that can be reversed (see [Privacy](#privacy)) |
+| Reports/.selection_cache | Series and volume facts for `select` and `summarize`, including the sitting key |
+| Niftis/sessions_scan_info.csv | Combined private inventory of published scans |
+| Niftis/Subjects/<ID>/sessions_scan_info.csv | Private inventory of one subject's published scans |
 | Reports/review/<date_time>/ | A review sheet (`review`): a page per open choice, `decisions.csv` to fill in, `sheet.json` for `--apply`, `review.log`; private |
 
 `session_status.csv` columns: `subject_id`, `session`, `prepare_status`

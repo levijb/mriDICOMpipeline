@@ -940,6 +940,26 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.23.0
+
+Run `convert` on the 8-CPU node with `--workers 8`. On its first run,
+it adds scan descriptions to existing conversions with valid, matching
+extractions. It does this by sampling headers per series and publishing
+new sidecars and receipts with the original images. It also generates
+the private `sessions_scan_info.csv` files. You can stop the run and
+restart it. A run interrupted during publishing is reconciled at the
+next `convert` startup. Before that recovery, `select` and master
+`summarize` report `recovery_open` for the affected session.
+To update just named sessions, pass `--session SUBJECT/SESSION`. A later
+run without `--session` picks up other eligible publications.
+
+The next `select --publish` republishes visits with updated receipts
+once. `select` and master `summarize` share the cache and refresh only
+the NIfTI volume facts when the cached extraction header facts still
+apply. Reconversion with an unchanged extraction uses the same rule.
+For a changed or unusable extraction, restore or prepare the input and
+explicitly reconvert the session to add the descriptions.
+
 ## Upgrading to 0.22.0
 
 The first `prepare` after upgrading reads the start of every damaged ZIP
