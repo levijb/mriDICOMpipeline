@@ -166,11 +166,22 @@ jobs:
           python -m pip install --no-deps --require-hashes -r "$RUNNER_TEMP/pydeface.txt"
       - name: Install flirt from FSL's conda channel
         run: |
-          "$CONDA/bin/conda" create -y -q -p "$RUNNER_TEMP/fsl" --override-channels \
+          # GitHub's Ubuntu image no longer carries conda: a pinned micromamba, checked against its release's sum.
+          curl -fsSL -o "$RUNNER_TEMP/micromamba" \
+              https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-linux-64
+          echo "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd  $RUNNER_TEMP/micromamba" \
+              | sha256sum --check
+          chmod +x "$RUNNER_TEMP/micromamba"
+          "$RUNNER_TEMP/micromamba" create -y -r "$RUNNER_TEMP/mamba" -p "$RUNNER_TEMP/fsl" --override-channels \
               -c https://fsl.fmrib.ox.ac.uk/fsldownloads/fslconda/public/ -c conda-forge "$FSL_FLIRT"
-          # conda checks each package against its channel's index; flirt itself against the sum pinned here.
-          grep -q "\"sha256\": \"$FSL_FLIRT_SHA256\"" "$RUNNER_TEMP"/fsl/conda-meta/fsl-flirt-*.json
-          "$CONDA/bin/conda" list -p "$RUNNER_TEMP/fsl" --explicit
+          # micromamba checks each package against its channel's index; flirt itself against the sum pinned here.
+          python - <<'PY'
+          import glob, json, os, sys
+          [meta] = glob.glob(os.environ["RUNNER_TEMP"] + "/fsl/conda-meta/fsl-flirt-*.json")
+          found = json.load(open(meta)).get("sha256")
+          sys.exit(None if found == os.environ["FSL_FLIRT_SHA256"] else f"fsl-flirt's sha256 is {found}")
+          PY
+          "$RUNNER_TEMP/micromamba" list -r "$RUNNER_TEMP/mamba" -p "$RUNNER_TEMP/fsl"
           # Only flirt goes on PATH: the environment may hold a python of its own.
           mkdir "$RUNNER_TEMP/flirt"
           ln -s "$RUNNER_TEMP/fsl/bin/flirt" "$RUNNER_TEMP/flirt/flirt"
