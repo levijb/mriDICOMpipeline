@@ -275,10 +275,10 @@ CAUSES = [('A/20200101', session('A', '20200101', 'failed'), 'not_converted', 'n
           ('Q/20200101', session('Q', '20200101'), 'held by convert', 'held by convert'),
           ('I/20200101', session('I', '20200101'), 'accepted_partial', 'accepted partial, not allowed'),
           ('J/20200101', session('J', '20200101'), 'metadata_read_failed', 'headers unreadable'),
-          ('K/2020XX01', session('K', '2020XX01'), 'undated', 'no visit date'),
-          ('L/20200101', session('L', '20200101'), data.WAITING, 'another session of its visit is not ready')]
+          ('K/2020XX01', session('K', '2020XX01'), 'undated', 'no session date'),
+          ('L/20200101', session('L', '20200101'), data.WAITING, 'another upload of its session is not ready')]
 NEXT_RUN = {'not converted yet', 'needing a new conversion', "waiting for an interrupted run's recovery",
-            'another session of its visit is not ready'}
+            'another upload of its session is not ready'}
 
 
 def cause_rows():
@@ -336,16 +336,16 @@ def test_the_zips_by_category_and_folder_and_the_fixed_table(tmp_path):
                                                                   for f in ('HELD_FOR_REVIEW', 'CORRUPTED_FILE',
                                                                             'Uploads', 'elsewhere')]
     assert sum(r['count'] for r in plot.rows[:15]) == 18 - 1 - 1  # every session but the described and outside
-    assert '1 of 18 sessions described; the other 16 by cause' in plot.subtitle
-    assert '5 ZIPs not prepared' in plot.subtitle and '3 duplicate copies of prepared sessions wait in DUPLICATES/' \
+    assert 'A: 1 of 18 uploads described; the other 16 by cause' in plot.subtitle
+    assert 'B: 5 ZIPs not prepared' in plot.subtitle and '3 duplicate copies of prepared uploads wait in DUPLICATES/' \
         in plot.subtitle
     needles = {'S9', '20200101', '20200102', str(tmp_path), *[i['reason'] for i in issues]}
     assert not [(v, n) for r in plot.rows for v in map(str, r.values()) for n in needles if n in v]
     # With dates, the subtitle counts the sessions outside them.
     counts = health.pipeline_counts(state_of(issues=issues), cause_rows(), cfg_at(tmp_path, date(2015, 1, 1)), status)
-    assert counts['outside'] == 1 and '1 of 18 sessions described; 1 outside the dates; the other 16 by cause' in \
+    assert counts['outside'] == 1 and '1 of 18 uploads described; 1 outside the dates; the other 16 by cause' in \
         tables.pipeline_status(counts, HEAD).subtitle
-    assert '1 duplicate copy of prepared sessions waits' in tables.pipeline_status(
+    assert '1 duplicate copy of prepared uploads waits' in tables.pipeline_status(
         dict(counts, duplicates=1), HEAD).subtitle
 
 
@@ -369,7 +369,7 @@ def test_pipeline_status_draws_its_bars_and_says_when_a_panel_is_empty(tmp_path)
     counts = health.pipeline_counts(state_of(), rows, cfg_at(tmp_path), status)
     with style.context():
         texts = figure_texts(draw.status_bars(tables.pipeline_status(counts, HEAD)))
-        assert 'every session is in the summary' in texts and 'no ZIP is held' in texts
+        assert 'every upload is in the summary' in texts and 'no ZIP is held' in texts
         issues = [hold(tmp_path / FOLDER_PATHS[f], prepare.ENCRYPTED) for f in ('HELD_FOR_REVIEW', 'Uploads')]
         counts = health.pipeline_counts(state_of(issues=issues), cause_rows(), cfg_at(tmp_path), status)
         fig = draw.status_bars(tables.pipeline_status(counts, HEAD))
@@ -419,7 +419,7 @@ def test_date_gaps_counts_prepared_against_held_and_the_csv_gaps(tmp_path):
     assert not plot.skip and len(plot.rows) == 6 * 2 + 8
     assert [r['bin'] for r in plot.rows if r['panel'] == 'right'] == [*health.GAP_BINS, health.NOT_KNOWN,
                                                                      health.NO_DATES]
-    assert '3 prepared sessions' in plot.subtitle and '2 ZIPs held for it' in plot.subtitle
+    assert 'A: 3 prepared uploads' in plot.subtitle and '2 ZIPs held for it' in plot.subtitle
     empty = tables.date_gaps(health.gap_counts(state_of(issues=issues[-1:])), HEAD, health.GAP_BINS,
                              (health.NOT_KNOWN, health.NO_DATES), (health.PREPARED_PART, health.HELD_PART))
     assert empty.skip == 'no dates differ'
@@ -450,7 +450,7 @@ def problem_state(tmp_path):
     held ZIP of 2019. Unplaced: an undated session, a session of no subject, an unnamed held ZIP. Outside the dates
     (from 2015): a held ZIP of 2012."""
     path = tmp_path / 'DicomUploads/HELD_FOR_REVIEW'
-    rows = [{'subject_id': s, 'session': label, 'visit': visit, 'prepared': 'ready', 'conversion': conversion,
+    rows = [{'subject_id': s, 'upload': label, 'date': visit, 'prepared': 'ready', 'conversion': conversion,
              'accepted_partial': '', 'described': described, 'reason': reason, 'outside_dates': 'false'}
             for s, label, visit, conversion, described, reason in (
                 ('S1', '20150101', '2015-01-01', 'converted', 'true', ''),
@@ -503,7 +503,7 @@ def test_the_problem_visits_their_kinds_and_the_unplaced(tmp_path):
     assert [timelines.lane_label(lane, False) for lane in lanes] == ['row 1', 'row 2', 'other 1']
     assert [timelines.lane_label(lane, True) for lane in lanes] == ['S1', 'S2', 'S9']
     assert data_['x_max'] == 3
-    assert tables.problem_timeline([], HEAD, None, 3).skip == 'no visit has a problem'
+    assert tables.problem_timeline([], HEAD, None, 3).skip == 'no session has a problem'
 
 
 def test_the_four_kinds_are_drawn_and_a_problem_on_a_described_visit_keeps_both(tmp_path):
@@ -514,7 +514,7 @@ def test_the_four_kinds_are_drawn_and_a_problem_on_a_described_visit_keeps_both(
     pytest.importorskip('matplotlib')
     from mri_dicom_pipeline.plots import timelines
     state, rows, scope = problem_state(tmp_path)
-    rows.append(dict(rows[0], subject_id='S2', session='20170601', visit='2017-06-01', described='false',
+    rows.append(dict(rows[0], subject_id='S2', upload='20170601', date='2017-06-01', described='false',
                      reason='metadata_read_failed'))
     found = health.problems(state, rows, cfg_at(tmp_path, date(2015, 1, 1)))
     lanes = health.problem_lanes(scope, found['placed'])
@@ -539,23 +539,23 @@ def test_the_four_kinds_are_drawn_and_a_problem_on_a_described_visit_keeps_both(
     box_y = [path.vertices[:, 1].min() for path in boxes.get_paths()]
     assert any(abs(x - 1.0) < 0.05 and y > 3 for x, y in zip(box_x, box_y))  # the box above the line, the mark below
     assert s1_held[0][1] < 3
-    assert [t for t in texts if t in ('described visit', 'held ZIP', 'damaged ZIP', 'not converted',
-                                      'other problem')] == ['described visit', 'held ZIP', 'damaged ZIP',
+    assert [t for t in texts if t in ('described session', 'held ZIP', 'damaged ZIP', 'not converted',
+                                      'other problem')] == ['described session', 'held ZIP', 'damaged ZIP',
                                                             'not converted', 'other problem']
     joined = ' '.join(' '.join(texts).split())
     assert '3 problems have no subject or date and are not drawn' in joined and 'could qualify' not in joined
-    assert "years since the subject's first described or problem visit" in texts
+    assert "years since the subject's first described or problem session" in texts
     assert [t for t in texts if t.startswith(('row ', 'other ')) and t != 'other problem'] == [
         'row 1', 'row 2', 'other 1']
     assert [t for t in copy if t in ('S1', 'S2', 'S9')] == ['S1', 'S2', 'S9'] and 'other 1' not in copy
-    assert '"row N" is the subject\'s row in subjects.csv; "other N" is a subject with no described visit' in texts
+    assert '"row N" is the subject\'s row in subjects.csv; "other N" is a subject with no described session' in texts
     assert timelines.fit(plot, False)['box'] == timelines.box_inches(like, False)
     # 0.17.0: on calendar years, from 1 January 2015 to 1 January 2020 (S9's held ZIP of 2019), labelled "year".
     from mri_dicom_pipeline.plots.measure_timeline import year_x
     ax = calendar.axes[0]
     span = 2020 - 2015
     assert ax.get_xlim() == (2015 + timelines.X_FROM * span, 2015 + span * timelines.X_TO)
-    assert ax.get_xlabel() == 'year' and "x is the visit's date" in ' '.join(' '.join(copy).split())
+    assert ax.get_xlabel() == 'year' and "x is the session's date" in ' '.join(' '.join(copy).split())
     boxes = next(c for c in ax.collections if c.get_gid() == 'filled')
     days = [v['day'] for lane in lanes for v in lane['visits'] if v['described']]
     middles = [(path.get_extents().x0 + path.get_extents().x1) / 2 for path in boxes.get_paths()]
@@ -582,7 +582,7 @@ def test_up_to_n_more_once_every_problem_visit_qualified():
     assert health.more_once_fixed(scope, {'C': {30: {'other'}}}, cfg) == 0
     plot = tables.problem_timeline(health.problem_lanes([], {'D': placed['D']}), HEAD, None, 0, 2)
     from mri_dicom_pipeline.plots import timelines
-    assert '; up to 2 more subjects could qualify, if every problem visit qualified' in timelines._problem_notes(
+    assert '; up to 2 more subjects could qualify, if every problem session qualified' in timelines._problem_notes(
         plot.data)
 
 
@@ -595,8 +595,8 @@ def result_text(once_fixed, master=True):
 
 
 def test_the_once_fixed_line_shows_only_with_a_number():
-    assert '  once fixed      up to 3 more subjects, if every problem visit qualified' in result_text(3)
-    assert '  once fixed      up to 1 more subject, if every problem visit qualified' in result_text(1)
+    assert '  once fixed      up to 3 more subjects, if every problem session qualified' in result_text(3)
+    assert '  once fixed      up to 1 more subject, if every problem session qualified' in result_text(1)
     assert 'once fixed' not in result_text(0) and 'once fixed' not in result_text(None)
     assert 'once fixed' not in result_text(3, master=False)
 
@@ -611,17 +611,17 @@ AVAILABILITY = {'evaluated': 980, 'not_ready': 3, 'outside': None,
 
 def test_select_outcomes_lists_every_outcome_and_draws_review_in_the_review_gray():
     plot = tables.select_outcomes(AVAILABILITY, HEAD, summary.OUTCOME_ORDER)
-    assert plot.columns == ['modality', 'outcome', 'visits', 'percent']
+    assert plot.columns == ['modality', 'outcome', 'sessions', 'percent']
     assert [(r['modality'], r['outcome']) for r in plot.rows] == [(m, o) for m in ('T1', 'FLAIR')
                                                                   for o in summary.OUTCOME_ORDER]
-    assert {(r['modality'], r['outcome']): r['visits'] for r in plot.rows if r['visits']} == {
+    assert {(r['modality'], r['outcome']): r['sessions'] for r in plot.rows if r['sessions']} == {
         (m, o): n for m, c in AVAILABILITY['roles'] for o, n in c.items()}
     assert next(r['percent'] for r in plot.rows if (r['modality'], r['outcome']) == ('T1', 'review_required')) == 5.1
-    assert '980 evaluated visits; 3 visits not ready (source_not_ready) not in the bars' in plot.subtitle
+    assert '980 evaluated sessions; 3 sessions not ready (source_not_ready) not in the bars' in plot.subtitle
     assert tables.select_outcomes(dict(AVAILABILITY, roles=[]), HEAD, summary.OUTCOME_ORDER).skip == \
         'select listed no modality'
     assert tables.select_outcomes(dict(AVAILABILITY, evaluated=0, roles=[('T1', Counter())]), HEAD,
-                                  summary.OUTCOME_ORDER).skip == 'no evaluated visit'
+                                  summary.OUTCOME_ORDER).skip == 'no evaluated session'
     assert style.OUTCOME_COLORS['review_required'] == style.OTHER == '#b3b3b3'
     pytest.importorskip('matplotlib')
     from matplotlib.colors import to_hex
@@ -686,7 +686,7 @@ def test_a_failed_new_session_is_one_other_problem(tmp_path, monkeypatch):
     status = {'zips': [('held for review', 1), ('damaged', 0), (('duplicate to delete', 'duplicates to delete'), 0)]}
     counts = health.pipeline_counts(state, rows, cfg, status)
     assert counts['zips'] == Counter({(OTHER, 'elsewhere'): 1, (CONFLICT, 'HELD_FOR_REVIEW'): 1})
-    assert health.held_why(counts) == ['1 conflicts with a prepared session', '1 other']
+    assert health.held_why(counts) == ['1 conflicts with a prepared upload', '1 other']
     assert counts['sessions'] == Counter({health.NOT_PREPARED: 1})
     pytest.importorskip('matplotlib')
     with style.context():

@@ -130,7 +130,7 @@ def test_folders_not_in_the_current_selection_are_listed_and_stay(project, tmp_p
     assert (out / selection.NOT_CURRENT).read_bytes() == first
     assert {visit: digest(out / 'Subjects' / visit) for visit in stale} == before
     text = summarize_output(project, out, capsys)
-    assert 'not current 4 visit folders in not_current.csv: these folders are not in the current selection, and ' \
+    assert 'not current 4 session folders in not_current.csv: these folders are not in the current selection, and ' \
            'analyses should use selection.csv' in words(text)
     assert 'WARNING: not_current.csv' not in text
     capsys.readouterr()
@@ -436,7 +436,7 @@ def test_summarize_counts_sitting_keys_found_under_two_subjects(project, tmp_pat
     assert f'shared sittings {shared} (one StudyDate and StudyTime under two or more subjects){tail}' in words(text)
     assert 'S001' not in text and 'S002' not in text
     pairs = rows(folder / 'data/shared_sittings.csv')
-    assert pairs == ([{'sitting': '1', 'subject_id': 'S001', 'session': '20260725', 'other_subject_id': 'S002',
-                       'other_session': '20260725'}] if shared else [])
+    assert pairs == ([{'sitting': '1', 'subject_id': 'S001', 'upload': '20260725', 'other_subject_id': 'S002',
+                       'other_upload': '20260725'}] if shared else [])
     assert Path(folder / 'data/shared_sittings.csv').read_text(encoding='utf-8').splitlines()[0] == \
-        'sitting,subject_id,session,other_subject_id,other_session'
+        'sitting,subject_id,upload,other_subject_id,other_upload'

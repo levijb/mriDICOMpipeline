@@ -1,5 +1,6 @@
 """summarize --measure (0.11.0): an outside test, any measure with a subject, a date and a value (a cognitive score, a
-disability scale, a blood test), matched to the described MRI visits.
+disability scale, a blood test), matched to the described MRI sessions (visits until 0.23.0: the code keeps that
+word; since 0.24.0 every column, plot and line of words says session: test_fields and subject_fields).
 
 The file is read once, before the lock and before any header (read), so a problem with it or with the --measure
 options stops the run at once: a first run reads headers for hours. One check needs the pipeline's subject IDs and runs
@@ -57,7 +58,7 @@ OUTCOMES = ("blank_value", "no_subject_id", "unreadable_date", "duplicate")
 # The span steps' flags (0.17.0), measure_subjects.csv's <set>_span_<flag> columns: "at least", as describe.SPAN_STEPS.
 # Until 0.16.1 the bins' (SPAN_FLAGS): under_1y, 1_2y, 2_5y and 5y_plus, which meant what it means now.
 SPAN_STEP_FLAGS = dict(zip(SPAN_STEPS, ("any", "1y_plus", "2y_plus", "5y_plus")))
-VISIT_STEPS = (1, 2, 3, 4, 5)  # the funnel's bars after all subjects: 1+ to 5+ visits with the set (0.13.0)
+VISIT_STEPS = (1, 2, 3, 4, 5)  # the funnel's bars after all subjects: 1+ to 5+ sessions with the set (0.13.0)
 FILES =("measure_tests.csv", "measure_subjects.csv")
 UNICODE_TEXT = "the --measure file is not text saved as UTF-8 or Windows-1252 (Excel's \"Unicode Text\" is UTF-16): " \
                "save it as CSV"
@@ -406,8 +407,8 @@ def flags(record, s):
     out = {}
     for key in s["sets"]:
         days, picks = record["sets"][key]["days"], record["sets"][key]["picks"]
-        for n in VISIT_STEPS:  # 1+ to 5+ visits with the set (0.13.0: 3+, 4+ and 5+ join)
-            out[f"{key}_visits_{n}plus"] = len(days) >= n
+        for n in VISIT_STEPS:  # 1+ to 5+ sessions with the set (0.13.0: 3+, 4+ and 5+ join)
+            out[f"{key}_sessions_{n}plus"] = len(days) >= n  # 0.24.0: <set>_visits_<n>plus until 0.23.0
         for w in s["sensitivity"]:
             out[f"{key}_w{w}"] = picks[w] is not None
         main = picks[s["main"]]
@@ -518,7 +519,7 @@ def counts(result):
     sets = []
     for key in s["sets"]:
         sets.append({"key": key, "name": MEASURE_SET_NAMES[key], "subjects": len(records),
-                     **{f"visits_{n}plus": sums[f"{key}_visits_{n}plus"] for n in VISIT_STEPS},
+                     **{f"visits_{n}plus": sums[f"{key}_sessions_{n}plus"] for n in VISIT_STEPS},
                      "windows": {w: sums[f"{key}_w{w}"] for w in s["sensitivity"]},
                      "spans": {step: sums[f"{key}_span_{flag}"] for step, flag in SPAN_STEP_FLAGS.items()},
                      "min_spans": [{"years": y, "days": d, "pair": sums[f"{key}_ge{number(y)}y"],
@@ -534,7 +535,7 @@ def skip(m):
         return "no subject"
     if not m["with_test"]:
         return "no subject has a test"
-    return "" if m["two_visits"] else "no subject has two visits with a scan set"
+    return "" if m["two_visits"] else "no subject has two sessions with a scan set"
 
 
 def timeline_skip(m):
@@ -566,19 +567,22 @@ def _iso(day):
     return date.fromordinal(day).isoformat() if day is not None else None
 
 
+# 0.24.0: the measure files' columns say session where they said visit (measure_tests.csv's <set>_w<W>_session;
+# measure_subjects.csv's sessions, <set>_sessions, <set>_first_session, <set>_last_session, <set>_w<W>_later_session
+# and the flags <set>_sessions_<n>plus).
 def test_fields(s):
     return ["file_row", "counted", "reason", "matched", "subject_id", "matched_subject", "date", "test_date",
             "value", *[f"{key}_w{w}_{part}" for key in s["sets"] for w in s["widest"]
-                       for part in ("visit", "gap_days")]]
+                       for part in ("session", "gap_days")]]
 
 
 def subject_fields(s):
-    names = ["row", "subject_id", "group", "visits", "tests"]
+    names = ["row", "subject_id", "group", "sessions", "tests"]
     for key in s["sets"]:
-        names += [f"{key}_visits", f"{key}_first_visit", f"{key}_last_visit", f"{key}_first_to_last_days"]
+        names += [f"{key}_sessions", f"{key}_first_session", f"{key}_last_session", f"{key}_first_to_last_days"]
     for key in s["sets"]:
         names += [f"{key}_w{w}_{part}" for w in s["widest"]
-                  for part in ("later_visit", "span_days", "test_date", "gap_days", "value", "test_near_earlier")]
+                  for part in ("later_session", "span_days", "test_date", "gap_days", "value", "test_near_earlier")]
     empty = {"sets": {key: {"days": [], "picks": {w: None for w in s["sensitivity"]}} for key in s["sets"]}}
     return names + list(flags(empty, s))
 
@@ -601,7 +605,7 @@ def test_rows(result):
                     for w in s["widest"]:
                         visit = nearest_visit(record["sets"][key]["days"], r["day"], w, s["side"])
                         if visit is not None:
-                            row[f"{key}_w{w}_visit"] = _iso(visit)
+                            row[f"{key}_w{w}_session"] = _iso(visit)
                             row[f"{key}_w{w}_gap_days"] = r["day"] - visit
         out.append({k: fmt(row.get(k)) for k in test_fields(s)})
     return out
@@ -614,17 +618,17 @@ def subject_rows(result):
     out = []
     for record in result["subjects"]:
         row = {"row": record["row"], "subject_id": record["subject"], "group": record["group"] or "none",
-               "visits": len(record["visits"]), "tests": len(record["tests"])}
+               "sessions": len(record["visits"]), "tests": len(record["tests"])}
         for key in s["sets"]:
             days = record["sets"][key]["days"]
-            row[f"{key}_visits"] = len(days)
+            row[f"{key}_sessions"] = len(days)
             if days:
-                row.update({f"{key}_first_visit": _iso(days[0]), f"{key}_last_visit": _iso(days[-1]),
+                row.update({f"{key}_first_session": _iso(days[0]), f"{key}_last_session": _iso(days[-1]),
                             f"{key}_first_to_last_days": days[-1] - days[0]})
             for w in s["widest"]:
                 p = record["sets"][key]["picks"][w]
                 if p:
-                    row.update({f"{key}_w{w}_later_visit": _iso(p["later"]), f"{key}_w{w}_span_days": p["span"],
+                    row.update({f"{key}_w{w}_later_session": _iso(p["later"]), f"{key}_w{w}_span_days": p["span"],
                                 f"{key}_w{w}_test_date": _iso(p["test"][0]), f"{key}_w{w}_gap_days": p["gap"],
                                 f"{key}_w{w}_value": p["test"][1], f"{key}_w{w}_test_near_earlier": p["near_earlier"]})
         row.update(record["flags"])
@@ -657,13 +661,14 @@ def timeline(result):
             "side": s["side"]}
 
 
-def timeline_plot(result, m):
+def timeline_plot(result, m, head=()):
     """The measure timeline as one of summarize's plots (0.17.0): plots.write draws it into plots/ beside the
     timelines labelled by subject ID (measure_timeline.write: a PNG per page and one PDF), and never into
-    plots/deidentified/; --no-data leaves it out with them. Its data are timeline's lanes; no table. Skipped with
-    timeline_skip's reason. Until 0.16.1 write_data drew it into data/."""
+    plots/deidentified/; --no-data leaves it out with them. Its data are timeline's lanes and (0.24.0) head,
+    summarize's head lines, which start its subtitle; no table. Skipped with timeline_skip's reason. Until 0.16.1
+    write_data drew it into data/."""
     return Plot("measure_timeline", "measure_timeline", "measure timeline", f"{result['settings']['name']}: MRI "
-                "visits and tests", "", None, [], timeline_skip(m), timeline(result))
+                "sessions and tests", "", None, [], timeline_skip(m), dict(timeline(result), head=list(head)))
 
 
 def write_data(folder, result):

@@ -56,6 +56,10 @@ page; in the copy to share its x is years since the subject's first described or
 and in plots/'s the run's calendar axis (0.17.0). data["problems"] marks
 it; every other timeline draws as before. Since 0.16.1 the marks of one visit sit side by side on the row of a single
 mark, centred on the visit's x (_problem_marks).
+
+0.24.0: the words a timeline draws say session for visit (one subject's scans on one date), and every page's subtitle
+starts with summarize's head lines, the Included line first (data["head"]). No letters: the pages hold lanes, not
+panels.
 """
 
 from __future__ import annotations
@@ -95,7 +99,7 @@ EXTRA_KEYS = (("review", REVIEW, "waiting for review"), ("circle", INK2, "not co
 # select folder timelines' "not converted yet" circle.
 PROBLEM_WORDS = {"held": "held ZIP", "damaged": "damaged ZIP", "not converted": "not converted",
                  "other": "other problem"}
-PROBLEM_KEYS = (("filled", style.DESCRIBED, "described visit"),
+PROBLEM_KEYS = (("filled", style.DESCRIBED, "described session"),
                 *((kind if kind != "not converted" else "circle", style.PROBLEM_MARKS[kind][0], PROBLEM_WORDS[kind])
                   for kind in style.PROBLEM_MARKS))
 MARK_STATES = {"held": "held", "damaged": "damaged", "other": "other"}  # legend states drawn as a kind's mark
@@ -117,7 +121,7 @@ def note(plot, ids):
     if ids:
         return f"Lanes are labelled by subject ID; plots/deidentified/{files(plot)[0]} is the copy to share"
     if plot.data.get("problems") and plot.data["problems"]["others"]:
-        return "\"row N\" is the subject's row in subjects.csv; \"other N\" is a subject with no described visit"
+        return "\"row N\" is the subject's row in subjects.csv; \"other N\" is a subject with no described session"
     return "\"row N\" is the subject's row in subjects.csv"
 
 
@@ -152,7 +156,7 @@ def _widest(texts):
 
 def label_right(plot, left):
     """The axes' right edge, a figure fraction (0.13.0): RIGHT, or less when the widest of the lanes' right labels
-    (a scan set's '15 visits with the set · 12.3 y') would run past the page; the same on every page. A right label
+    (a scan set's '15 sessions with the set · 12.3 y') would run past the page; the same on every page. A right label
     starts (RIGHT_X - X_FROM) / (X_TO - X_FROM) of the axes' width right of its left edge."""
     widest = _widest(_right_label(plot.data, lane) for lane in plot.data["lanes"])
     share = (RIGHT_X - X_FROM) / (X_TO - X_FROM)
@@ -248,11 +252,11 @@ def _key(fig, x, y, state, color):
 
 
 def _cells_legend(fig, top, plotted, kind):
-    """The cells' keys under the header, top inches from the top: "Cells, top to bottom:" ("Visits:" on the problem
+    """The cells' keys under the header, top inches from the top: "Cells, top to bottom:" ("Sessions:" on the problem
     timeline), then each group of cell_keys; a group that would run past the right edge starts a new line under the
     first. Returns the lines."""
     y = style.y_at(fig, top + 0.12)
-    words = "Visits:" if kind == "problems" else "Cells, top to bottom:"
+    words = "Sessions:" if kind == "problems" else "Cells, top to bottom:"
     lead = fig.text(0.012, y, words, fontsize=8.5, color=INK, va="center", weight="bold")
     indent = 0.012 + style.text_width(fig, lead) + 0.012
     x, line = indent, 0
@@ -317,11 +321,11 @@ def _who(data):
     """Which subjects the lanes are, for the subtitle."""
     if data.get("problems"):
         p = data["problems"]
-        who = f"the subjects with a problem visit: {p['listed']} in subjects.csv order"
-        return who + (f", then {p['others']} with no described visit, by ID" if p["others"] else "")
-    if data.get("set"):  # 0.17.0: and only their visits with the set
-        return f"the subjects with at least one visit with {data['set']} ({data['scans']}), in subjects.csv order, " \
-               "and only their visits with the set"
+        who = f"the subjects with a problem session: {p['listed']} in subjects.csv order"
+        return who + (f", then {p['others']} with no described session, by ID" if p["others"] else "")
+    if data.get("set"):  # 0.17.0: and only their sessions with the set
+        return f"the subjects with at least one session with {data['set']} ({data['scans']}), in subjects.csv " \
+               "order, and only their sessions with the set"
     if not data.get("criteria", True):
         return "every subject in scope, in subjects.csv order"
     who = f"{data['now']} subjects who qualify now" if data["now"] != 1 else "1 subject who qualifies now"
@@ -338,10 +342,10 @@ def _right_label(data, lane):
         return " · ".join(f"{counts[k]} {k}" for k in ("described", *style.PROBLEM_MARKS) if counts[k])
     if data.get("set"):  # 0.13.0: as the scan_sets plot counts them
         n = lane["set_visits"]
-        return f"{n} visit{'' if n == 1 else 's'} with the set · {lane['set_span']:.1f} y"
+        return f"{n} session{'' if n == 1 else 's'} with the set · {lane['set_span']:.1f} y"
     if not data.get("criteria", True):
         n = sum(not visit["not_ready"] for visit in lane["visits"])
-        return f"{n} visit{'' if n == 1 else 's'} · {lane['follow']:.1f} y"
+        return f"{n} session{'' if n == 1 else 's'} · {lane['follow']:.1f} y"
     if lane["chain"]:
         return f"qualifies · {lane['chain'][1] - lane['chain'][0]:.1f} y"
     if lane["group"] == "after review":
@@ -351,14 +355,14 @@ def _right_label(data, lane):
 
 def _subtitle(plot, k, ids=False):
     """Page k's subtitle: the head lines, then which lanes the page holds and who they are, and what x is: in
-    plots/'s copy (ids, 0.17.0) the visit's date."""
+    plots/'s copy (ids, 0.17.0) the session's date."""
     data = plot.data
     per, total = per_page(plot), len(data["lanes"])
     first, last = k * per + 1, k * per + len(data["lanes"][k * per:(k + 1) * per])
-    x_words = "x is the visit's date" if ids else "x is years since the subject's first visit"
+    x_words = "x is the session's date" if ids else "x is years since the subject's first session"
     numbers = f"lanes {first}-{last} of {total}: {_who(data)}; {x_words}"
     if data.get("problems"):
-        numbers = numbers.replace("first visit", "first described or problem visit") + _problem_notes(data)
+        numbers = numbers.replace("first session", "first described or problem session") + _problem_notes(data)
     if data["window"]:
         numbers += f"; {data['window']}"
     return "\n".join(data["head"] + [numbers])
@@ -374,7 +378,7 @@ def _problem_notes(data):
                 f"{'is' if p['unplaced'] == 1 else 'are'} not drawn"
     if p["more"] is not None:
         text += f"; up to {p['more']} more subject{'' if p['more'] == 1 else 's'} could qualify, if every problem " \
-                "visit qualified"
+                "session qualified"
     return text
 
 
@@ -565,8 +569,8 @@ def page(plot, k, ids=False, shared=None, years=None):
         ax.set_xlabel("year")
     else:
         ax.set_xticks(range(0, x_max + 1, 1 if x_max <= 12 else 2))
-        ax.set_xlabel("years since the subject's first described or problem visit" if problems is not None
-                      else "years since the subject's first visit")
+        ax.set_xlabel("years since the subject's first described or problem session" if problems is not None
+                      else "years since the subject's first session")
     style.hgrid(ax, "x")
     fig.text(0.988, NOTE_IN / height, note(plot, ids), fontsize=8, color=INK2, ha="right")
     return fig

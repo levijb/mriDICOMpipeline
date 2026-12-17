@@ -73,9 +73,9 @@ def _set_timelines(names):
 
 
 def _skips(found):
-    """'gaps (no subject has two visits); the cohort's scans (no subject qualifies now)': plots with one label and
+    """'gaps (no subject has two sessions); the cohort's scans (no subject qualifies now)': plots with one label and
     one reason are named once. The scan sets' timelines (0.13.0) skipped for one reason are named together, where the
-    first of them is: '3D T1 + FLAIR + SWI and 3D T1 + FLAIR + QSM timelines (no subject has a visit with the set)';
+    first of them is: '3D T1 + FLAIR + SWI and 3D T1 + FLAIR + QSM timelines (no subject has a session with the set)';
     all of them (seven since 0.15.0) as 'the scan sets' timelines'. The seven-modality timeline (0.15.0) is no scan
     set's: it is named alone, by its label."""
     groups = {}
@@ -101,10 +101,10 @@ def timeline_words(pdfs, pages):
 
 def summary_line(found, how, notes=(), ids=True):
     """The summary's Plots line (0.17.0): the files in plots/ and in plots/deidentified/, the timelines' PDFs and pages
-    (0.13.0: '(timelines: 7 PDFs, 31 pages)'), the measure timeline's pages, that plots/ holds subject IDs and visit
-    dates and that plots/deidentified/ is the copy to share: 'Plots: 31 written in plots/ (subject IDs and visit dates;
-    timelines: 8 PDFs, 30 pages; measure timeline: 1 page), 29 in plots/deidentified/ to share, with their tables in
-    tables/'. ids False (--no-data): plots/ holds no subject ID or date, and the timelines are named with
+    (0.13.0: '(timelines: 7 PDFs, 31 pages)'), the measure timeline's pages, that plots/ holds subject IDs and session
+    dates and that plots/deidentified/ is the copy to share: 'Plots: 31 written in plots/ (subject IDs and session
+    dates; timelines: 8 PDFs, 30 pages; measure timeline: 1 page), 29 in plots/deidentified/ to share, with their tables
+    in tables/'. ids False (--no-data): plots/ holds no subject ID or date, and the timelines are named with
     plots/deidentified/. Until 0.16.1: 'Plots: 20 written in plots/ (timelines: 6 PDFs, 6 pages), with their tables in
     tables/'."""
     notes = "".join(f"; {note}" for note in notes)
@@ -127,7 +127,7 @@ def summary_line(found, how, notes=(), ids=True):
         n = sum(_files(p) for p in every)
         what = [timelines] if timelines else []
         what += [f"measure timeline: {plural(_files(p) - 1, 'page')}" for p in private if p.kind == "measure_timeline"]
-        held = f" (subject IDs and visit dates; {'; '.join(what)})" if what else ""
+        held = f" (subject IDs and session dates; {'; '.join(what)})" if what else ""
         share = ""
     else:
         n = sum(_files(p) for p in shared if p.kind not in PRIVATE_KINDS)

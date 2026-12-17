@@ -2,11 +2,14 @@
 timelines_problems plots, the summary's "held, why" line and the Result block's "once fixed" line.
 
 Nothing new is read: the pipeline state summarize has loaded, the upload folders' listing (study.pipeline_status) and
-data/pipeline_sessions.csv's rows (data.session_rows), so the plots and the text agree with that file. An issue's
-reason, path, subject or session never leaves this module except as a count, a category's fixed words, a gap in
+data/pipeline_uploads.csv's rows (data.session_rows; pipeline_sessions.csv until 0.23.0), so the plots and the text
+agree with that file. An issue's
+reason, path, subject or upload never leaves this module except as a count, a category's fixed words, a gap in
 days, or (for the problem timeline's lanes, drawn with IDs only into data/) the subject it belongs to.
 
-- A session not in the summary gets one cause (SESSION_CAUSES, session_cause): first match wins.
+- An upload not in the summary gets one cause (SESSION_CAUSES, session_cause): first match wins. 0.24.0: the
+  pipeline's own sessions are uploads in every word summarize writes; a session is one subject's scans on one date
+  (a visit until 0.23.0).
 - A ZIP not prepared is an open prepare: issue. It gets one category (HOLD_CATEGORIES, hold_category; first match
   wins, on held_reason when the issue has one, else on reason) and a folder (prepare.upload_root). The patterns
   follow the texts prepare.py, naming.py and roster.py write, in every wording since 0.1.0, as
@@ -29,7 +32,7 @@ from .summary import REASON_WORDS
 
 NEXT_RUN, PERSON = "the next run", "a person"
 NOT_PREPARED = "not prepared"
-WAITING_WORDS = "another session of its visit is not ready"
+WAITING_WORDS = "another upload of its session is not ready"
 NOT_IDENTIFIED_WORDS = "no subject ID or label"
 # A session whose reason is not_converted, by its conversion group (study.CONVERSION_GROUPS); any other group (none
 # is expected) counts as not converted yet.
@@ -47,7 +50,7 @@ WHO = dict(SESSION_CAUSES)
 NOT_CONVERTED = frozenset(CONVERSION_CAUSES.values())
 
 DAMAGED, TOO_FAR, UNLISTED, CONFLICT, OTHER = ("damaged or cut short", "DICOM date too far from the ZIP name",
-                                               "not in the reference CSV", "conflicts with a prepared session",
+                                               "not in the reference CSV", "conflicts with a prepared upload",
                                                "other")
 # The hold categories, first match wins: (words, patterns). Each pattern names the texts it covers; the old
 # wordings (before 51fbb10) are covered by the same opening words.
@@ -131,7 +134,7 @@ def held(state):
 
 
 def session_cause(row):
-    """The cause of a session of data/pipeline_sessions.csv (its text row) that is neither described nor outside the
+    """The cause of an upload of data/pipeline_uploads.csv (its text row) that is neither described nor outside the
     dates; None for one that is."""
     if row["described"] == "true" or row["outside_dates"] == "true":
         return None
@@ -210,7 +213,7 @@ def problems(state, rows, cfg):
     date}. A session that is not described has its visit's day (its kind: not converted for a conversion not done,
     partial or failed, else other); a session waiting for another of its visit is left out, the visit being placed
     by that session. An open prepare: issue with a subject and a session label is at the label's date (held, or
-    damaged for that category), when that date is inside --visits-from/--visits-to.
+    damaged for that category), when that date is inside --sessions-from/--sessions-to.
 
     0.16.1: a new session whose prepare failed for a reason other than a hold (no free space, an unreadable object)
     has a session entry (failed or interrupted) and a prepare: issue for its ZIP. Its session row is placed as other
@@ -221,13 +224,13 @@ def problems(state, rows, cfg):
         cause = session_cause(row)
         if cause is None or cause == WAITING_WORDS:
             continue
-        if not row["subject_id"] or not row["visit"]:
+        if not row["subject_id"] or not row["date"]:
             unplaced += 1
             continue
-        day = date.fromisoformat(row["visit"]).toordinal()
+        day = date.fromisoformat(row["date"]).toordinal()
         placed.setdefault(row["subject_id"], {}).setdefault(day, set()).add(_kind(cause))
-        if cause == NOT_PREPARED and row["session"]:
-            failed.add((row["subject_id"], row["session"]))
+        if cause == NOT_PREPARED and row["upload"]:
+            failed.add((row["subject_id"], row["upload"]))
     for issue in held(state):
         subject, label = issue.get("subject") or "", issue.get("session") or ""
         if (subject, label) in failed:
@@ -264,14 +267,15 @@ def shared_sittings(sittings):
     """{"count", "rows"} of the sitting keys found under more than one subject (0.21.0): one exam (one StudyDate and
     StudyTime) filed under two subjects is the likeliest cause, as the archive renames every UID on export, but it is
     no proof, so nothing is held and a person checks the pairs. sittings: {sitting key: {(subject, session)}} of the
-    sessions read (read_visits). rows: data/shared_sittings.csv's, one per pair of sessions under different subjects,
-    each shared sitting numbered from 1 in the order of its first pair; the key itself is not written."""
+    sessions read (read_visits). rows: data/shared_sittings.csv's, one per pair of uploads under different subjects,
+    each shared sitting numbered from 1 in the order of its first pair; the key itself is not written. 0.24.0: its
+    columns upload and other_upload (session and other_session until 0.23.0)."""
     shared = sorted(sorted(found) for found in sittings.values() if len({subject for subject, _ in found}) > 1)
     rows = []
     for number, found in enumerate(shared, 1):
         for i, (subject, session) in enumerate(found):
-            rows += [{"sitting": number, "subject_id": subject, "session": session, "other_subject_id": other,
-                      "other_session": other_session}
+            rows += [{"sitting": number, "subject_id": subject, "upload": session, "other_subject_id": other,
+                      "other_upload": other_session}
                      for other, other_session in found[i + 1:] if other != subject]
     return {"count": len(shared), "rows": rows}
 

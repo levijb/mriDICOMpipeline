@@ -71,7 +71,7 @@ def process_subject(items, cfg, phase, session_state, events, stop):
 
 # cohort (0.9.0 to 0.11.0) became summarize --output-root in 0.12.0.
 COHORT_GONE = ("ERROR: cohort is now summarize --output-root DIR: run mri-dicom-pipeline summarize --output-root DIR "
-               "with the same criteria (--require, --min-visits, --min-interval, --max-interval, --min-span)")
+               "with the same criteria (--require, --min-sessions, --min-interval, --max-interval, --min-span)")
 
 
 def main(phase, argv=None):

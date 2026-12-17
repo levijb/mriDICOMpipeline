@@ -49,7 +49,7 @@ def run_sentinel_project(base, converter):
     # summarize --output-root (0.12.0; cohort in 0.9.0-0.11.0) with criteria and every path option absolute: none may
     # reach its files (criteria.json records only that they were given).
     result = project.run("summarize", "--output-root", selected, "--report-root", os.path.join(project.root, "Reports"),
-                         "--min-visits", "1")
+                         "--min-sessions", "1")
     steps["selected"], steps["selected_out"] = result.code, result.stdout
     # summarize (0.10.0), with every root option absolute; its folder goes to the default Reports/summary/.
     result = project.run("summarize", "--report-root", os.path.join(project.root, "Reports"),
@@ -277,7 +277,7 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
                                      "--summary-root", summaries, "--modalities", "all"]) == 0
     before = set(os.listdir(selected_summaries))
     assert runner.main("summarize", ["--project-root", project.root, "--output-root", selected, "--report-root",
-                                     reports, "--require", "T1", "--min-visits", "1"]) == 0
+                                     reports, "--require", "T1", "--min-sessions", "1"]) == 0
     out = capsys.readouterr().out
     assert len(texts) > 100, len(texts)  # every plot drew
     summary = os.path.join(summaries, os.listdir(summaries)[0])
@@ -311,7 +311,7 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     with open(os.path.join(summary, "criteria.json"), encoding="utf-8") as f:
         assert listed == sorted(name.split("/", 1)[1] for name in json.load(f)["data"]["files"])
     # shared_sittings.csv (0.21.0): the pairs of sessions under two subjects with one sitting key.
-    assert listed == ["pipeline_sessions.csv", "scans.csv", "shared_sittings.csv", "subjects.csv", "visits.csv"]
+    assert listed == ["pipeline_uploads.csv", "scans.csv", "sessions.csv", "shared_sittings.csv", "subjects.csv"]
     figures = [n for n in os.listdir(os.path.join(summary, "plots")) if n.startswith("timelines")]
     assert {"timelines.pdf", "timelines_p1.png", "timelines_modalities.pdf", "timelines_modalities_p1.png"} <= \
         set(figures)

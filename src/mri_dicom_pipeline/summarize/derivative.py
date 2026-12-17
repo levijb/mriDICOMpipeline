@@ -59,7 +59,7 @@ UNREADABLE = ("WARNING: the run record (selection_run.json) cannot be read; it i
               "unknown, and no modality is required unless --require names one")
 MISMATCH = ("WARNING: the run record does not match selection.csv (its SHA-256 differs): another select run wrote "
             "one of them, or selection.csv was edited; the record is ignored; rerun select")
-STOPPED = ("WARNING: select was stopped before it finished: selection.csv lacks the visits it did not reach; "
+STOPPED = ("WARNING: select was stopped before it finished: selection.csv lacks the sessions it did not reach; "
            "rerun select")
 OVERRIDES_CHANGED = ("WARNING: the overrides file changed after this select (a review --apply?): pending counts may "
                      "be out of date; rerun select")
@@ -144,7 +144,7 @@ def parse_selection(raw):
             fail("unknown outcome")
         key = (values["subject_id"], values["session"], values["role"])
         if key in seen:
-            fail("a second row for this visit and modality")
+            fail("a second row for this session and modality")
         seen.add(key)
         rows.append(values)
     return rows, columns
@@ -320,7 +320,7 @@ def unit(row):
 def scan_row(day, row, found, volume):
     """A derivative's scans.csv row (as text): the chosen scan's facts from selection.csv, its volume columns from
     selection_volumes.csv (empty without it), and select's outcome, deciding rule, reasons and candidate."""
-    out = {"subject_id": row["subject_id"], "session": row["session"], "visit": day.isoformat(), "role": row["role"],
+    out = {"subject_id": row["subject_id"], "session": row["session"], "date": day.isoformat(), "role": row["role"],
            "family": row.get("family", ""), "counted": "true", "quality": found["quality"],
            "source": row.get("source", ""), "outcome": row["outcome"], "decided_by": row.get("decided_by", ""),
            "reasons": row["reasons"], "candidate_id": row.get("candidate_id", "")}
@@ -398,8 +398,8 @@ def read(cfg):
         sessions = (record.get("scope") or {}).get("sessions")
         if sessions:
             n = sessions.get("count")
-            warnings.append(f"WARNING: select was limited to {n} session{'' if n == 1 else 's'} (--session): "
-                            "selection.csv holds only their visits")
+            warnings.append(f"WARNING: select was limited to {n} upload{'' if n == 1 else 's'} (--session): "
+                            "selection.csv holds only their sessions")
         if record.get("complete") is False:
             warnings.append(STOPPED)
     since, more = since_select(cfg, record, mtime)

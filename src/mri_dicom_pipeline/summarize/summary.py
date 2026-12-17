@@ -1,13 +1,17 @@
-"""The words of the summarize command's summary (0.10.0): counts only, never a subject ID, a visit date or a path,
+"""The words of the summarize command's summary (0.10.0): counts only, never a subject ID, a session date or a path,
 so the owner can share it. ASCII only, so it prints the same in a console, a redirected Windows console and a Slurm
 log.
 
 Since 0.12.0 it describes either data set. The master data's blocks are 0.10.1's; a select folder's add the cohort
-command's Availability block and drop the pipeline status; with criteria, both end with the Result block. The
-header's included line (0.13.0; the counted line before) says what was counted. Since 0.16.0 the Pipeline status block
-says why the ZIPs not prepared are held ("held, why", summarize.health's categories, as the pipeline_status plot words
-them), and the master data's Result block how many more subjects could qualify once every problem visit did ("once
-fixed", only when there are any).
+command's Availability block and drop the pipeline status; with criteria, both end with the Result block. Since 0.16.0
+the Pipeline status block says why the ZIPs not prepared are held ("held, why", summarize.health's categories, as the
+pipeline_status plot words them), and the master data's Result block how many more subjects could qualify once every
+problem session did ("once fixed", only when there are any).
+
+0.24.0, the owner's words: a session is one subject's scans on one date (a "visit" until 0.23.0), and one prepared
+upload of the pipeline (a "session" until 0.23.0) is an upload. The header's second line is the Included line
+(included_line: the data set's name, its subjects and sessions), the first subtitle line of every plot too; the words
+it replaced (0.13.0's "included: ..." line) follow as the counted line.
 """
 
 from __future__ import annotations
@@ -18,16 +22,16 @@ from ..describe import (FOLLOW_LABELS, LABEL, MODALITY_ORDER, QUALITY_BINS, SPAN
                         bins_text, join_words, line, number, plural, ranked_items, share_text, wrap_items)
 from ..plots.tables import SCAN_SETS, SET_NAMES, measure_rule, units_text
 
-# The header line (0.13.0: "included", the owner's word, was "counted"), in summary.txt, the console and every plot's
-# subtitle.
-MASTER_COUNTED = "included: All data: every converted visit and every acquisition; each visit's best scan for quality"
-DERIVATIVE_COUNTED = "included: select's choices: the scans select chose or kept, one per modality and visit; " \
-                     "pending reviews apart"
+# What was counted, the line after the Included line in summary.txt and the console (0.24.0; until 0.23.0 these words
+# were the "included:" line, and every plot's first subtitle line).
+MASTER_COUNTED = "counted: every converted session and every acquisition; each session's best scan for quality"
+DERIVATIVE_COUNTED = "counted: the scans select chose or kept, one per modality and session; pending reviews apart"
+MASTER_NAME = "All data"  # the master data's name in the Included line (0.24.0)
 STATUS_WORDS = (("qualifying", "qualifying"), ("pending", "pending review"), ("not_qualifying", "not qualifying"),
                 ("not_ready", "not ready"), ("excluded", "excluded"))
 MASTER_STATUS_WORDS = (("qualifying", "qualifying"), ("not_qualifying", "not qualifying"))
-FAIL_WORDS = (("too_few_visits", "too few visits"), ("intervals", "intervals"), ("span", "span"),
-              ("no_qualifying_visit", "no qualifying visit"))
+FAIL_WORDS = (("too_few_visits", "too few sessions"), ("intervals", "intervals"), ("span", "span"),
+              ("no_qualifying_visit", "no qualifying session"))
 OUTCOME_ORDER = ("selected", "selected_fallback", "kept_all", "review_required", "no_eligible_candidate", "missing",
                  "session_excluded")
 
@@ -36,9 +40,16 @@ REASON_WORDS = {"not_converted": "waiting for a conversion", "output_modified": 
                 "recovery_open": "waiting for an interrupted run's recovery",
                 "held by prepare": "held by prepare", "held by convert": "held by convert",
                 "accepted_partial": "accepted partial, not allowed", "metadata_read_failed": "headers unreadable",
-                "undated": "no visit date"}
+                "undated": "no session date"}
 FAMILIES = 5  # past this many, the protocols line folds families into other
 WIDTH = 118
+
+
+def included_line(name, subjects, sessions, window=""):
+    """The Included line (0.24.0): 'Included: All data; 127 subjects with 1043 sessions', the data set's name, then its
+    subjects and sessions as summarize counts them, then with --sessions-from or --sessions-to the window (window:
+    '; sessions dated ... only'). The second line of summary.txt and the first subtitle line of every plot."""
+    return f"Included: {name}; {plural(subjects, 'subject')} with {plural(sessions, 'session')}{window}"
 
 
 def _wrapped(label, items):
@@ -82,13 +93,13 @@ def _status(f):
     gone = sum(f["not_described"].values())
     reasons = ", ".join(f"{n} {REASON_WORDS.get(k, k)}" for k, n in sorted(f["not_described"].items(),
                                                                             key=lambda kv: (-kv[1], kv[0])))
-    described = f"{plural(f['n_visits'], 'visit')} ({plural(f['sessions_described'], 'session')}); " \
+    described = f"{plural(f['n_visits'], 'session')} ({plural(f['sessions_described'], 'upload')}); " \
                 f"{gone} not described" + (f": {reasons}" if gone else "")
-    out = ["", f"Pipeline status, {plural(s['sessions'], 'session')}", line("prepared", text),
+    out = ["", f"Pipeline status, {plural(s['sessions'], 'upload')}", line("prepared", text),
            line("conversion", conversion), line("ZIPs waiting", zips),
            *_wrapped("held, why", f["held_why"] or ["none"]), *_shared(f.get("shared")), line("described", described)]
     if f["outside"] is not None:
-        out.append(line("outside dates", plural(f["outside"], "visit")))
+        out.append(line("outside dates", plural(f["outside"], "session")))
     return out
 
 
@@ -104,36 +115,36 @@ def _shared(shared):
 
 def _availability(f):
     """A select folder's Availability block (the cohort command's, 0.9.0): every listed modality's outcomes over the
-    evaluated visits, then the visits not ready and, with dates, those outside them."""
+    evaluated sessions, then the sessions not ready and, with dates, those outside them."""
     a = f["availability"]
-    out = ["", f"Availability, {a['evaluated']} evaluated visits"]
+    out = ["", f"Availability, {a['evaluated']} evaluated sessions"]
     out += [line(role, ", ".join(f"{c[o]} {o}" for o in OUTCOME_ORDER if c.get(o))) for role, c in a["roles"]]
     if not a["roles"]:
         out.append(line("(none)", ""))
-    out.append(line("not ready", f"{plural(a['not_ready'], 'visit')} (source_not_ready)"))
+    out.append(line("not ready", f"{plural(a['not_ready'], 'session')} (source_not_ready)"))
     if f.get("not_current") is not None:  # 0.21.0: select's not_current.csv
-        out += _prose("not current", f"{plural(f['not_current'], 'visit folder')} in not_current.csv: these folders "
-                                     "are not in the current selection, and analyses should use selection.csv")
+        out += _prose("not current", f"{plural(f['not_current'], 'session folder')} in not_current.csv: these "
+                                     "folders are not in the current selection, and analyses should use selection.csv")
     if a["outside"] is not None:
-        visits, subjects = a["outside"]
-        out.append(line("outside dates", f"{plural(visits, 'visit')}; {plural(subjects, 'subject')} with no visit "
-                                         "inside the dates"))
+        sessions, subjects = a["outside"]
+        out.append(line("outside dates", f"{plural(sessions, 'session')}; {plural(subjects, 'subject')} with no "
+                                         "session inside the dates"))
     return out
 
 
 def _result(r, master):
-    """The Result block (the cohort command's): the visits by status, the subjects, why the others don't qualify, and
-    the chain spans. The master data has nothing pending: no after-review words."""
+    """The Result block (the cohort command's): the sessions by status, the subjects, why the others don't qualify,
+    and the chain spans. The master data has nothing pending: no after-review words."""
     status, fail = r["status"], r["fail"]
     words = MASTER_STATUS_WORDS if master else STATUS_WORDS
-    out = ["", "Result", line("visits", ", ".join(f"{status.get(k, 0)} {w}" for k, w in words))]
-    subjects = f"{r['with_qualifying']} with a qualifying visit; {r['now']} qualify now"
+    out = ["", "Result", line("sessions", ", ".join(f"{status.get(k, 0)} {w}" for k, w in words))]
+    subjects = f"{r['with_qualifying']} with a qualifying session; {r['now']} qualify now"
     if not master:
         subjects += f"; up to {r['after']} could qualify after review ({r['after'] - r['now']} more)"
     out.append(line("subjects", subjects))
     if master and r.get("once_fixed"):
         n = r["once_fixed"]
-        out.append(line("once fixed", f"up to {n} more subject{'' if n == 1 else 's'}, if every problem visit "
+        out.append(line("once fixed", f"up to {n} more subject{'' if n == 1 else 's'}, if every problem session "
                                       "qualified"))
     out += [line("not now", f"{sum(fail.values())}: " + ", ".join(f"{w} {fail.get(k, 0)}" for k, w in FAIL_WORDS)),
             *_wrapped("chain span", bins_items(r["chain_span"], FOLLOW_LABELS))]
@@ -144,7 +155,7 @@ def _modality(m, facts, n_visits, chosen=False, has_family=True):
     n = facts["visits"]
     share = f" ({share_text(n, n_visits)})" if n_visits else ""
     if not n:
-        return ["", f"{m}, 0 visits"]
+        return ["", f"{m}, 0 sessions"]
     families = facts["families"]
     total = sum(families.values())
     ordered = sorted(families, key=lambda k: (-families[k], k))
@@ -154,7 +165,7 @@ def _modality(m, facts, n_visits, chosen=False, has_family=True):
         shown.append(f"other {share_text(rest, total)}")
     shown[0] = f"{units_text(total, m, chosen)}: {shown[0]}"  # the total stays with the first family
     protocols = _wrapped("protocols", shown) if has_family else [line("protocols", "no family column in selection.csv")]
-    return ["", f"{m}, {plural(n, 'visit')}{share}",
+    return ["", f"{m}, {plural(n, 'session')}{share}",
             *_wrapped("quality", bins_items(facts["quality"], QUALITY_BINS)),
             *_wrapped("field strength", ranked_items(facts["field"])),
             *_wrapped("manufacturer", ranked_items(facts["maker"])),
@@ -162,18 +173,18 @@ def _modality(m, facts, n_visits, chosen=False, has_family=True):
 
 
 def _scan_set(key, facts, n_subjects, skipped=""):
-    """A scan set's block (0.10.1; six sets since 0.12.0, seven since 0.15.0): its subjects and visits, then the bins
-    over its subjects (visits 1 to 9 and 10+; first to last, one visit, then yearly to 10+ y). skipped (a select
+    """A scan set's block (0.10.1; six sets since 0.12.0, seven since 0.15.0): its subjects and sessions, then the bins
+    over its subjects (sessions 1 to 9 and 10+; first to last, one session, then yearly to 10+ y). skipped (a select
     folder): why the set is not counted, in one line."""
     name = SET_NAMES[key]
     if skipped:
-        return ["", f"{name} at one visit: skipped ({skipped})"]
+        return ["", f"{name} at one session: skipped ({skipped})"]
     share = f" ({share_text(facts['subjects'], n_subjects)})" if n_subjects else ""
-    out = ["", f"{name} at one visit, {facts['subjects']} of {plural(n_subjects, 'subject')}{share}, "
-               f"{plural(facts['visits'], 'visit')}",
+    out = ["", f"{name} at one session, {facts['subjects']} of {plural(n_subjects, 'subject')}{share}, "
+               f"{plural(facts['visits'], 'session')}",
            line("scans", next(words for set_key, _, _, words in SCAN_SETS if set_key == key))]
     if facts["subjects"]:
-        out += [*_wrapped("visits each", bins_items(facts["visits_each"], VISIT_BINS)),
+        out += [*_wrapped("sessions each", bins_items(facts["visits_each"], VISIT_BINS)),
                 *_wrapped("first to last", bins_items(facts["first_to_last"], FOLLOW_LABELS))]
     return out
 
@@ -186,7 +197,7 @@ def _measure(f):
     name = s["name"]
     windows = ", ".join(f"{w} d" + (" (main)" if k == 0 else "") for k, w in enumerate(s["windows"]))
     spans = ", ".join("any span" if not y else f"{number(y)} y ({d} d)" for y, d in zip(s["min_years"], s["min_days"]))
-    out = ["", f"{name}, an outside measure matched to the MRI visits",
+    out = ["", f"{name}, an outside measure matched to the MRI sessions",
            *_wrapped("rows", [f"{read['rows']} read: {plural(read['tests'], 'test')}",
                               plural(read["blank_value"], "blank value"),
                               f"{read['no_subject_id']} without a subject ID",
@@ -206,7 +217,7 @@ def _measure(f):
                                  for name, missing in s["left_out"]])
     for c in m["sets"]:
         qualify = c["windows"][s["main"]]
-        funnel = [plural(c["subjects"], "subject"), f"{c['visits_1plus']} with 1+ visits with the scans",
+        funnel = [plural(c["subjects"], "subject"), f"{c['visits_1plus']} with 1+ sessions with the scans",
                   f"{c['visits_2plus']} with 2+"]
         funnel += [f"{c['windows'][w]} {'with a test ' if k == 0 else ''}within {w} d"
                    for k, w in enumerate(s["widest"])]
@@ -230,18 +241,18 @@ def render(f):
     master = f.get("kind", "master") == "master"
     chosen = not master
     out = list(f.get("warnings", ()))
-    out += [f"mri-dicom-pipeline summarize {f['version']}", MASTER_COUNTED if master else DERIVATIVE_COUNTED,
-            f"scope: {f['scope']}"]
+    out += [f"mri-dicom-pipeline summarize {f['version']}", f["included"], MASTER_COUNTED if master else
+            DERIVATIVE_COUNTED, f"scope: {f['scope']}"]
     if not master:
         out += [f"selection.csv: {f['written']}; {plural(f['n_subjects_file'], 'subject')}, "
-                f"{plural(f['n_visits_file'], 'visit')}", f"since select: {f['since']}", f"select: {f['select']}"]
+                f"{plural(f['n_visits_file'], 'session')}", f"since select: {f['since']}", f"select: {f['select']}"]
     out += [f["modalities"], f["criteria_line"]]
     out += _status(f) if master else _availability(f)
-    out += ["", f"Visits, {c['visits']} of {plural(c['subjects'], 'subject')}"]
+    out += ["", f"Sessions, {c['visits']} of {plural(c['subjects'], 'subject')}"]
     if c["visits"]:
         labels = (("0",) if c["visits_each"].get("0") else ()) + VISIT_BINS
         present = [f"{m} {c['presence'][m]}" for m in MODALITY_ORDER if c["presence"].get(m)]
-        out += [*_wrapped("visits each", bins_items(c["visits_each"], labels)),
+        out += [*_wrapped("sessions each", bins_items(c["visits_each"], labels)),
                 *_wrapped("first to last", bins_items(c["first_to_last"], FOLLOW_LABELS)),
                 *_wrapped("by year", [f"{y} {c['by_year'][y]}" for y in sorted(c["by_year"])]),
                 *_wrapped("modalities", present or ["none"])]
@@ -252,7 +263,7 @@ def render(f):
         out += _scan_set(key, facts, c["subjects"], skipped.get(key, ""))
     if "measure" in f:
         out += _measure(f["measure"])
-    out += ["", "Scanners", *_wrapped("visits", ranked_items(c["scanners"]))]
+    out += ["", "Scanners", *_wrapped("sessions", ranked_items(c["scanners"]))]
     if f.get("result"):
         out += _result(f["result"], master)
     out += [""] + f["ending"]
