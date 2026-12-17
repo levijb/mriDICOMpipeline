@@ -1140,8 +1140,10 @@ def test_select_outcomes_draws_the_availability_block_and_the_master_plots_are_n
     if found:
         texts = dict(found)['select_outcomes.png']
         assert 'What select did for each modality' in [t for t, _ in texts]
-        assert '15 evaluated sessions; 1 session not ready (source_not_ready) not in the bars' in ' '.join(
-            ' '.join(t for t, _ in texts).split())
+        # 0.24.1: the 15 evaluated sessions are the Included line's ("15 evaluated sessions; " until 0.24.0)
+        joined = ' '.join(' '.join(t for t, _ in texts).split())
+        assert 'with 15 sessions Select: ' in joined and 'evaluated sessions;' not in joined
+        assert '1 session not ready (source_not_ready) not in the bars' in joined
 
 
 def test_nobody_qualifying_skips_the_chain_plots(project, capsys):

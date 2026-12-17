@@ -6,7 +6,7 @@ This file starts with 0.24.0. Earlier releases are described in `docs/runbook.md
 
 `export` is hardened before its first shared release, after two external audits. A copy now holds the current selection
 only, a defaced copy is released only after a recorded approval, and every defaced scan is checked on its own data.
-`prepare`, `convert`, `select`, `review` and `summarize` write what 0.24.0 wrote, and `SELECTION_RELEASE` stays 0.21.0.
+`prepare`, `convert`, `select`, `review` and `summarize` write what 0.24.1 wrote, and `SELECTION_RELEASE` stays 0.21.0.
 
 ### Added
 
@@ -47,6 +47,43 @@ only, a defaced copy is released only after a recorded approval, and every defac
 
 - The final check reports a planned file that is missing, and bytes after an image's voxel data. Such bytes are no
   longer copied.
+
+## 0.24.1
+
+Plot polish after 0.24.0 was checked on real data. Only `summarize`'s plots change: four subtitles get new line
+breaks, five leads lose a repeated count, and two drawings change. Every number, table, file and column is as in
+0.24.0, and so is `summary.txt`. No colour or figure size changes, and the other plots are drawn byte for byte as
+before.
+
+### Changed
+
+- **One line per lettered part.** In the subtitles of `sessions_follow_up`, `scan_sets`, `pipeline_status` and
+  `date_gaps`, each lettered part (`A: ...`, `B: ...`, `B to O: ...`) starts a line of its own, after the plot's own
+  lead line when it has one. The wrap no longer leaves a letter alone at the end of a line. A note that names no
+  panel takes a line of its own after the lettered parts: the scan sets a `select` folder leaves out, and
+  `pipeline_status`'s duplicate copies.
+- **No lead repeats the Included line's count.** These leads gave a count that is always the Included line's
+  subjects or sessions, and no longer give it:
+  - `modality_combinations`: "A session counts in every bar ..." (until 0.24.0 "N sessions; a session counts ...").
+    The chain copy's count stays in its scope, "the N chain sessions of the S subjects who qualify now".
+  - `scan_sets`: "A session has a set when ..." (until 0.24.0 "S subjects; a session has a set ...").
+  - `select_outcomes`: "N sessions not ready (source_not_ready) not in the bars" (until 0.24.0 it started with "N
+    evaluated sessions; ").
+  - `overview`: "Subjects in scope, one thin row each, ..." (until 0.24.0 "S subjects in scope, ...").
+  - `funnel`: "Subjects in scope, N with a qualifying session, ..." (until 0.24.0 "S subjects in scope, ..."). The
+    funnel's first bar and its table keep the count.
+
+  Every count that can differ from the Included line stays: each modality's count in `scan_quality` and `protocols`,
+  the gaps', the chain plots' scope, the timelines' lane numbers and the measure timeline's subjects.
+
+### Fixed
+
+- **`gaps` and `qualifying_gaps`:** with gaps past 10 years folded into one bar, its `10+` label overlapped a `10`
+  tick and read "1010+". The whole-year ticks now stop at 9.
+- **`protocols` and `chain_protocols`:** a share at a bar's tip could end past the figure's right edge, for example
+  "100%" when one modality has a single family (0.23.0 did the same). When a share would end past the edge, or
+  within 6 pixels of it, every panel's x axis now runs a little past 100, all panels alike, until the share ends 6
+  pixels inside. The bars keep their percents, and a figure whose shares already fit is unchanged.
 
 ## 0.24.0
 

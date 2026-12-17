@@ -206,10 +206,16 @@ def test_the_included_line_heads_the_summary_and_every_figure(written):
         assert included.startswith('Included: All data; ' if kind == 'master' else 'Included: cohort_a cohort; ')
         assert run_.out == text
         for plot in run_.plots:
-            heads = plot.data['head'] if plot.kind in ('timelines', 'measure_timeline') else \
-                plot.subtitle.split('\n')[:-1]
-            assert heads[0] == included, (kind, plot.name)
-            assert all(line.startswith(('Select: ', 'Criteria: ')) for line in heads[1:]), (kind, plot.name)
+            lines = plot.data['head'] if plot.kind in ('timelines', 'measure_timeline') else plot.subtitle.split('\n')
+            assert lines[0] == included, (kind, plot.name)
+            # 0.24.1: a lead can take several lines, a line per lettered part. The head lines after the Included line
+            # are the Select line (a select folder) and the Criteria line (the plots with criteria), in that order;
+            # no other line starts with either word, in any letter case.
+            heads = lines[:1 + sum(line.startswith(('Select: ', 'Criteria: ')) for line in lines[1:3])]
+            select = ['Select'] if kind == 'derivative' else []
+            assert [line.split(': ')[0] for line in heads[1:]] in (select, select + ['Criteria']), (kind, plot.name)
+            assert not [line for line in lines[len(heads):] if line.lower().startswith(('select', 'criteria'))], \
+                (kind, plot.name)
         if not run_.figures:
             continue
         names = {name for name, _ in run_.figures}
@@ -316,9 +322,14 @@ LETTERED = {'protocols', 'chain_protocols', 'sessions_follow_up', 'scan_sets', '
             'date_gaps'}
 
 
+def lead_lines(plot):
+    """A subtitle's lines after its head lines (0.24.1: a lead can take several, a line per lettered part)."""
+    return [line for line in plot.subtitle.split('\n') if not line.startswith(('Included: ', 'Select: ', 'Criteria: '))]
+
+
 def named_letters(plot):
     """The letters a subtitle names after its head lines: 'A: ...', 'B to O: ...', '(B, D, ..., N)'."""
-    lead = plot.subtitle.split('\n')[-1]
+    lead = '\n'.join(lead_lines(plot))
     return set(re.findall(r'(?<![\w+])([A-Z])(?=: | to |, |\))', lead))
 
 
@@ -326,7 +337,8 @@ def test_each_panel_has_its_letter_in_reading_order():
     """A figure with two or more panels draws Plot.data's letters, one per panel, bold, before each panel's title, in
     reading order (left to right, then top to bottom); every letter its subtitle names is drawn; in a lettered figure
     no text overlaps another or leaves the figure. A figure of one panel has none. The scan sets' subtitle names its
-    rows' letters from the panels drawn: a select folder that leaves two sets out has eleven."""
+    rows' letters from the panels drawn: a select folder that leaves two sets out has eleven. 0.24.1: each lettered
+    part of a subtitle starts a line of its own, so the wrap never leaves a letter at the end of a line."""
     pytest.importorskip('matplotlib')
     from matplotlib.text import Text
     from mri_dicom_pipeline.plots import draw, style
@@ -336,16 +348,30 @@ def test_each_panel_has_its_letter_in_reading_order():
     assert {p.name for p in found if p.data.get('letters')} == LETTERED | {n for n in names if n.startswith(
         'measure_pairs_')}
     assert len([n for n in names if n.startswith('measure_spans_')]) == 4
-    subtitles = {p.name: p.subtitle.split('\n')[-1] for p in found}
-    assert subtitles['sessions_follow_up'] == 'A: sessions per subject; B: years from each subject\'s first session ' \
-                                              'to the last'
-    assert 'A: subjects with at least one such session. B to O: one row per set: on the left (B, D, ..., N) its ' \
-           'subjects by their sessions with the set, on the right (C, E, ..., O) from their first such session to ' \
-           'the last' in subtitles['scan_sets']
-    assert 'B to K: one row per set: on the left (B, D, ..., J)' in subtitles['scan_sets_select']
-    assert subtitles['pipeline_status'].startswith('A: 1650 of 1650 uploads described; the other 0 by cause') and \
-        '. B: 120 ZIPs not prepared' in subtitles['pipeline_status']
-    assert subtitles['date_gaps'].startswith('A: ') and '. B: ' in subtitles['date_gaps']
+    # 0.24.1: after the plot's own lead line, when it has one, each lettered part starts a line; a note that names no
+    # panel (the sets left out, the duplicate copies) takes the last line
+    leads = {p.name: lead_lines(p) for p in found}
+    assert leads['sessions_follow_up'] == ['A: sessions per subject',
+                                           'B: years from each subject\'s first session to the last']
+    rows_line = 'B to O: one row per set: on the left (B, D, ..., N) its subjects by their sessions with the set, on ' \
+                'the right (C, E, ..., O) from their first such session to the last'
+    assert leads['scan_sets'] == [
+        'A session has a set when it has a 3D T1 and an acquisition, 2D or 3D, of each other modality of the set (a '
+        'phase-only SWI is no SWI)', 'A: subjects with at least one such session', rows_line]
+    assert leads['scan_sets_select'][1:] == [
+        'A: subjects with at least one such session',
+        'B to K: one row per set: on the left (B, D, ..., J) its subjects by their sessions with the set, on the right '
+        '(C, E, ..., K) from their first such session to the last',
+        '3D T1 + FLAIR + QSM not counted: select did not list QSM; 3D T1 + FLAIR + T1_POST not counted: select did '
+        'not list T1_POST']
+    assert [line.split(';')[0].split(' (')[0] for line in leads['pipeline_status']] == [
+        'A: 1650 of 1650 uploads described', 'B: 120 ZIPs not prepared',
+        '4 duplicate copies of prepared uploads wait in DUPLICATES/ to be deleted: leftovers, not problems']
+    assert [line[:3] for line in leads['date_gaps']] == ['A: ', 'B: ']
+    for plot in found:  # and the wrap (style.subtitle_lines) never ends a line with a letter
+        assert not re.search(r'[.;] [A-Z]( to [A-Z])?: ', '\n'.join(lead_lines(plot))), plot.name
+        assert not [line for line in style.subtitle_lines(plot.subtitle)
+                    if re.search(r'(?<![\w+])[A-Z](:| to|,)?$', line)], plot.name
     with style.context():
         for plot in found:
             fig = draw.DRAW[plot.kind](plot)

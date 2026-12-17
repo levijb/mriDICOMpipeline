@@ -1866,8 +1866,9 @@ The plots:
 * `sessions_follow_up` (`visits_follow_up` until 0.23.0): A, subjects by
   number of sessions (1 to 9, then 10+), and B, "years from first to last
   session", by first-to-last span (`1 session`, then one-year bins to
-  `10+ y`); the subtitle reads `A: sessions per subject; B: years from each
-  subject's first session to the last`. Labels sit on every second bin
+  `10+ y`); the subtitle reads `A: sessions per subject`, then on a line of
+  its own `B: years from each subject's first session to the last`
+  (0.24.1; one line until 0.24.0). Labels sit on every second bin
   and on the last; a one-year bin is labelled by its upper year (the `1-2 y`
   bar reads `2 y`), so the labels read `1 session`, `2 y`, `4 y`, `6 y`, `8 y`
   and `10+ y`. The table keeps the bin names.

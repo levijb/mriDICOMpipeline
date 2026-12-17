@@ -164,9 +164,23 @@ def quality(plot):
     return fig
 
 
+SHARE_PAD, SHARE_EDGE_PX = 1.5, 6  # protocols: a share's text after its bar's tip, in percent; its least room to the
+# figure's right edge, in pixels (0.24.1)
+
+
+def share_limit(fig, ax, percent, text):
+    """The x limit a protocols panel needs for a share's text, at percent + SHARE_PAD, to end SHARE_EDGE_PX inside the
+    figure's right edge (0.24.1); 100 or less when it fits on the 0 to 100 axis."""
+    box = ax.get_position()
+    room = style.WIDTH_IN - SHARE_EDGE_PX / style.DPI - _text_inches(fig, text, 8)[0] - box.x0 * style.WIDTH_IN
+    return (percent + SHARE_PAD) * box.width * style.WIDTH_IN / room if room > 0 else 100.0
+
+
 def protocols(plot):
     """One panel per modality: a horizontal bar per family, its share at the tip; with two or more, each panel's
-    letter before its title (0.24.0)."""
+    letter before its title (0.24.0). The x axes run from 0 to 100, every panel's the same; since 0.24.1 past 100,
+    every panel's equally, only when a share would end past the figure's right edge (share_limit: one modality with
+    one family at 100% drew "100%" past it until 0.24.0)."""
     modalities = _in_order(r["modality"] for r in plot.rows)
     columns = min(len(modalities), 3)
     lines = math.ceil(len(modalities) / columns)
@@ -176,18 +190,23 @@ def protocols(plot):
     height = fig.get_figheight()
     grid = fig.add_gridspec(lines, columns, left=0.13, right=0.96, top=style.y_at(fig, top + 0.42),
                             bottom=0.3 / height, wspace=0.75, hspace=0.6)
-    for i, m in enumerate(modalities):
-        ax = fig.add_subplot(grid[i // columns, i % columns])
+    axes = [fig.add_subplot(grid[i // columns, i % columns]) for i in range(len(modalities))]
+    shares = {}
+    for m in modalities:
         rows = [r for r in plot.rows if r["modality"] == m]
+        units = sum(_numbers(rows, "units"))  # the top families and other: every unit of the modality
+        shares[m] = [(r, share_text(r["units"], units, r["percent"])) for r in rows]
+    x_max = max([100.0] + [share_limit(fig, ax, r["percent"], text) for ax, m in zip(axes, modalities)
+                           for r, text in shares[m]])
+    for ax, m in zip(axes, modalities):
+        rows = [r for r, _ in shares[m]]
         ys = list(range(len(rows)))[::-1]
         ax.set_ylim(-0.6, most - 0.4)
-        ax.set_xlim(0, 100)
+        ax.set_xlim(0, x_max)
         ax.barh([y + most - len(rows) for y in ys], _numbers(rows, "percent"),
                 height=style.bar_size(ax, fig, most + 0.2, horizontal=True), color=BLUE)
-        units = sum(_numbers(rows, "units"))  # the top families and other: every unit of the modality
-        for y, r in zip(ys, rows):
-            ax.text(r["percent"] + 1.5, y + most - len(rows), share_text(r["units"], units, r["percent"]),
-                    va="center", fontsize=8, color=INK)
+        for y, (r, text) in zip(ys, shares[m]):
+            ax.text(r["percent"] + SHARE_PAD, y + most - len(rows), text, va="center", fontsize=8, color=INK)
         ax.set_yticks([y + most - len(rows) for y in ys], _numbers(rows, "family"), fontsize=8, color=INK)
         ax.tick_params(axis="y", length=0)
         ax.set_xticks([])
@@ -466,7 +485,8 @@ def grouped_steps(plot):
 
 def gaps(plot):
     """A histogram of gaps in 1-month bins, drawn on an axis in years (0.12.0): ticks at whole years, the bins past
-    10 years folded into one marked 10+; with a window row, the window shaded and the share inside it."""
+    10 years folded into one marked 10+ (0.24.1: the whole-year ticks stop before it, at 9); with a window row, the
+    window shaded and the share inside it."""
     bins = [r for r in plot.rows if r["kind"] == "bin"]
     window = next((r for r in plot.rows if r["kind"] == "window"), None)
     fig, top = _start(plot, 2.6, bottom_in=0.5)
@@ -487,8 +507,10 @@ def gaps(plot):
         ax.text(min(hi, end - 0.5 / 12), top_count * 1.1, f"  window: {share} of the gaps", ha="left", va="top",
                 fontsize=8.5, color=INK, clip_on=False)
     folded = bins[-1]["to_months"] == ""
-    whole = int(end - 1 / 12 + 1e-9) if folded else int(end + 1e-9)
-    ticks = list(range(0, whole + 1))
+    # 0.24.1: with the folded bin, no whole-year tick at or past its start, so its "10+" stands alone (the "10" tick at
+    # its left edge, 0.04 y from "10+", drew "1010+" until 0.24.0)
+    ticks = list(range(0, math.ceil(bins[-1]["from_months"] / 12 - 1e-9))) if folded else \
+        list(range(0, int(end + 1e-9) + 1))
     labels = [str(t) for t in ticks]
     if folded:
         ticks.append(end - 0.5 / 12)

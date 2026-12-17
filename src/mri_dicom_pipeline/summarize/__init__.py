@@ -381,7 +381,7 @@ def _finish(cfg, stopper, ds, extra, keys, row):
     how = plots.mode(cfg.dry_run, cfg.no_plots)
     found_plots = [] if cfg.dry_run else tables.study_plots(
         counted, listed, head, "", source == "all", chosen=not master, has_family=ds["has_family"],
-        skipped=skipped, n_subjects=subjects)
+        skipped=skipped)
     if not cfg.dry_run:  # 0.16.0: after the seven study plots, each on its own kind of data only
         found_plots += [tables.pipeline_status(held["counts"], head),
                         tables.date_gaps(held["gaps"], head, health.GAP_BINS, (health.NOT_KNOWN, health.NO_DATES),
