@@ -77,11 +77,13 @@ into a BIDS dataset; `Niftis/` is never changed. See [Scan selection](docs/guide
 [BIDS output](docs/guide.md#bids-output).
 
 Before any `select`, right after `convert`, the optional `summarize` command describes the whole study with plots:
-its modalities, scan quality, protocols, years and scanners. See [Summarizing the study](docs/guide.md#summarizing-the-study).
+its modalities, scan quality, protocols, years and scanners. Every summary and plot opens with its Included line, such
+as `Included: All data; 127 subjects with 1043 sessions`; a session is one subject's scans on one date. See
+[Summarizing the study](docs/guide.md#summarizing-the-study).
 After a `select` run without `--publish`, `summarize --output-root` describes the scans it chose, and with criteria
-counts the subjects with enough qualifying visits across time, for example two 3D T1 visits about a year apart. It
+counts the subjects with enough qualifying sessions across time, for example two 3D T1 sessions about a year apart. It
 reads `select`'s reports, never an image, and writes the subject list that `select --publish --subjects` takes. See
-[Criteria across visits](docs/guide.md#criteria-across-visits).
+[Criteria across sessions](docs/guide.md#criteria-across-sessions).
 
 After `select --bids --publish`, `export` writes a copy to share: for a collaborator under a data use agreement, or
 de-identified and defaced for the public. See
