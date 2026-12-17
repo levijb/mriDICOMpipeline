@@ -3,8 +3,15 @@
 A visit is a sub-<code>/ses-<date> folder with a complete select receipt (kind select, layout bids, its own subject and
 session, and the SHA-256 of its manifest, .selection.json). The manifest lists each data file with its role and export
 status (standard or conventional), its sidecar and, for dwi, its .bval and .bvec; the inventory gives each file's size
-and SHA-256. Nothing else in the root is read: not its tables, README, dataset_description.json, code/ or reports, and
-no other hidden file. So nothing a person added to the root reaches an export.
+and SHA-256.
+
+Only the current selection is read (0.25.0): select never moves or deletes a visit folder, so a root can hold visits the
+last select run no longer selected. Its three reports prove which are current (current_selection): selection_run.json
+must record a finished select --bids --publish without --session, with the SHA-256 of the selection.csv and the
+not_current.csv beside it, and as many visits published or found unchanged as the root holds. A folder outside that set
+is left out, counted on the console, and listed with its reason in the private report's not_current.csv. Nothing else in
+the root is read: not its tables, README, dataset_description.json or code/, and no other hidden file. So nothing a
+person added to the root reaches an export.
 
 The sidecars are small: they are read and checked against the inventory here, once, for the scanner columns and the
 IntendedFor targets. The images and the gradient files are checked while they are copied (export.copy_visit).
@@ -13,15 +20,19 @@ IntendedFor targets. The images and the gradient files are checked while they ar
 from __future__ import annotations
 
 from collections import Counter
+import csv
 from datetime import date
 import hashlib
+import io
 import json
+import math
 from pathlib import Path
 import re
 
 from .. import fsutil, nifti, receipts
 from ..selection import bids
-from ..selection.command import fmt, load_subjects
+from ..selection.command import NOT_CURRENT, RUN_RECORD, fmt, load_subjects
+from ..summarize import measure
 
 DATE = re.compile(r"([0-9]{4})([0-9]{2})([0-9]{2})")
 PATH = re.compile(r"(anat|dwi|fmap)/[A-Za-z0-9_.-]+\.nii\.gz")
@@ -30,6 +41,100 @@ PATH = re.compile(r"(anat|dwi|fmap)/[A-Za-z0-9_.-]+\.nii\.gz")
 ADDED = ("Units", "IntendedFor", "ContrastBolusIngredient")
 SCANNER = (("scanner_manufacturer", "Manufacturer"), ("scanner_model", "ManufacturersModelName"),
            ("field_strength", "MagneticFieldStrength"))
+MIXED = "mixed"  # a scanner column whose values differ among a visit's scanners
+
+
+# ---- what a public sidecar's values may be (0.25.0) ----------------------------------------------------------------
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _number(low, high):
+    return lambda value: _is_number(value) and low <= value <= high
+
+
+def _whole(low, high):
+    return lambda value: _is_number(value) and value == int(value) and low <= value <= high
+
+
+def _numbers(count, low, high):
+    return lambda value: isinstance(value, list) and len(value) == count and all(map(_number(low, high), value))
+
+
+def _one_of(*values):
+    return lambda value: isinstance(value, str) and value in values
+
+
+def _text(pattern):
+    found = re.compile(pattern)
+    return lambda value: isinstance(value, str) and found.fullmatch(value) is not None
+
+
+def _codes(*codes):
+    """DICOM code strings, as dcm2niix joins them (GR_IR), as DICOM does (GR\\IR), or as a list."""
+    def check(value):
+        parts = re.split(r"[_\\]", value) if isinstance(value, str) else value
+        return isinstance(parts, list) and 0 < len(parts) <= len(codes) and all(
+            isinstance(p, str) and p in codes for p in parts)
+    return check
+
+
+def _image_type(value):
+    token = _text(r"[A-Z0-9][A-Z0-9_+.-]{0,23}( [A-Z0-9_+.-]{1,12}){0,2}")
+    return isinstance(value, list) and 0 < len(value) <= 24 and all(map(token, value))
+
+
+def _manufacturer(value):
+    return isinstance(value, str) and " ".join(value.replace("_", " ").split()).lower() in MANUFACTURERS
+
+
+# The scanner makers as dcm2niix and DICOM write them, in lower case.
+MANUFACTURERS = frozenset((
+    "ge", "ge medical systems", "ge healthcare", "siemens", "siemens healthineers", "siemens healthcare",
+    "siemens healthcare gmbh", "philips", "philips medical systems", "philips healthcare", "canon",
+    "canon medical systems", "canon mec", "toshiba", "toshiba mec", "toshiba medical systems", "hitachi",
+    "hitachi medical corporation", "fujifilm", "fujifilm healthcare", "uih", "united imaging",
+    "united imaging healthcare", "bruker", "bruker biospin", "bruker biospin mri gmbh", "hyperfine", "mediso",
+    "mr solutions", "mrsolutions", "time medical systems", "esaote"))
+# A model is made of the words of the makers' product names, split at spaces, _, - and /, and of type numbers (MR750w,
+# 3T, 1.5T, 790): SIGNA Premier, Skyra_fit, Ingenia Elition X. Any other word, so any free text, drops the value.
+MODEL_WORDS = frozenset("""
+    magnetom signa discovery optima brivo genesis excite hdxt hdx hde hdi lx premier architect artist hero voyager
+    pioneer explorer creator victor prime uhp champion pet mr petmr
+    skyra prisma trio triotim verio vida aera avanto espree symphony symphonytim sonata allegra biograph mmr terra sola
+    lumina altea amira cima essenza spectra free max star flow viato mosaic connectom harmony concerto fit tim
+    investigational device plus
+    achieva ingenia intera gyroscan panorama multiva prodiva evolution elition ambition dstream cx x xt xr tx quasar
+    dual
+    vantage titan galan orian elan fortian excelart echelon oasis airis smart oval synergy umr omega jupiter swoop
+    biospec pharmascan nanoscan ultima""".split())
+TYPE_NUMBER = re.compile(r"[a-z]{0,2}[0-9]{1,3}(\.[0-9])?[a-z]{0,2}")
+
+
+def _model(value):
+    words = re.split(r"[ _/-]+", value.strip().lower().replace("terra.x", "terra x")) if isinstance(value, str) else []
+    return 0 < len(words) <= 5 and any(w in MODEL_WORDS for w in words) and all(
+        w in MODEL_WORDS or TYPE_NUMBER.fullmatch(w) for w in words)
+
+
+# Every key a sidecar keeps has one rule in public mode: its type, and for text a list of values or a short pattern. A
+# value that breaks its rule is dropped and counted, never copied: a key on the allowlist says nothing about what a
+# site or a converter wrote in it. The numbers' bounds are wide; a date (20160415) is outside every one.
+PUBLIC_VALUES = {
+    "Modality": _one_of("MR"), "Manufacturer": _manufacturer, "ManufacturersModelName": _model,
+    "MagneticFieldStrength": _number(0.01, 25), "SeriesNumber": _whole(0, 99_999), "EchoNumber": _whole(0, 999),
+    "EchoTime": _number(0, 10), "RepetitionTime": _number(0, 100), "InversionTime": _number(0, 100),
+    "FlipAngle": _number(0, 360), "ImageType": _image_type, "ImageOrientationPatientDICOM": _numbers(6, -1.01, 1.01),
+    "PixelSpacing": _numbers(2, 0, 100), "SliceThickness": _number(0, 500), "SpacingBetweenSlices": _number(-500, 500),
+    "MRAcquisitionType": _one_of("1D", "2D", "3D"), "ScanningSequence": _codes("SE", "IR", "GR", "EP", "RM"),
+    "SequenceVariant": _codes("SK", "MTC", "SS", "TRSS", "SP", "MP", "OSP", "TOF", "NONE"),
+    "PhaseEncodingDirection": _one_of("i", "j", "k", "i-", "j-", "k-"), "TotalReadoutTime": _number(0, 10),
+    "EffectiveEchoSpacing": _number(0, 1), "DiffusionBValue": _number(0, 100_000),
+    "ConversionSoftware": _one_of("dcm2niix"),
+    "ConversionSoftwareVersion": _text(r"v[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{8}[a-z]{0,2}"),
+    "Units": _one_of("arbitrary", "rad", "Hz", "rad/s", "T", "ppm"),
+    "ContrastBolusIngredient": _text(r"[A-Z0-9]{1,24}( DIOXIDE)?")}
 
 
 def day_of(label):
@@ -68,24 +173,35 @@ def _clean_text(value):
     return " ".join(str(value).split())
 
 
-def scanner_cells(sidecars):
-    """The sessions table's scanner columns from a visit's sidecars, in path order: the most common value of each, a
-    tie going to the first; n/a when none has it."""
-    cells = {}
-    for column, key in SCANNER:
-        values = []
-        for data in sidecars:
+def scanner_cells(sidecars, public=False):
+    """The sessions table's scanner columns from a visit's sidecars (0.25.0): the manufacturer, model and field strength
+    its files give together, n/a for one none gives. A file that only lacks a value another file has, and agrees
+    with it otherwise, is the same scanner. With more than one scanner, each column that differs among them is
+    mixed: no row shows a pair no file had. In public mode a value outside its rule (PUBLIC_VALUES) counts as
+    missing."""
+    scanners = []
+    for data in sidecars:
+        found = []
+        for _, key in SCANNER:
             value = data.get(key)
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                values.append(fmt(float(value)))
-            elif isinstance(value, str) and _clean_text(value):
-                values.append(_clean_text(value))
-        counts = Counter(values)
-        cells[column] = max(values, key=lambda v: (counts[v], -values.index(v))) if values else "n/a"
-    return cells
+            if public and not PUBLIC_VALUES[key](value):
+                value = None
+            if _is_number(value):
+                found.append(fmt(float(value)))
+            else:
+                found.append(_clean_text(value) or None if isinstance(value, str) else None)
+        if tuple(found) not in scanners:
+            scanners.append(tuple(found))
+
+    def within(a, b):
+        return a != b and all(x is None or x == y for x, y in zip(a, b))
+    scanners = [a for a in scanners if not any(within(a, b) for b in scanners)]
+    columns = [set(values) for values in zip(*scanners)] or [{None}] * len(SCANNER)
+    return {column: MIXED if len(values) > 1 else next(iter(values)) or "n/a"
+            for (column, _), values in zip(SCANNER, columns)}
 
 
-def _visit(folder, code, label, problems, log):
+def _visit(folder, code, label, problems, log, public):
     """One visit's files from its manifest, or None (counted in problems)."""
     try:
         receipt = fsutil.read_json(folder / receipts.RECEIPT)
@@ -147,24 +263,105 @@ def _visit(folder, code, label, problems, log):
                      "status": f["status"], "sidecar": sidecar, "companions": companions,
                      "hashes": {m: listed[m][1] for m in members}})
     return {"code": code, "session": label, "day": day, "folder": folder, "data": data,
-            "scanner": scanner_cells(sidecars)}
+            "scanner": scanner_cells(sidecars, public)}
+
+
+AGAIN = ": run select --bids --publish again, without --session"
+
+
+def _report(root, name, expected=None):
+    """A report select wrote in the root, whole; checked against the SHA-256 its run record holds."""
+    try:
+        raw = fsutil.retry_locked((root / name).read_bytes)
+    except FileNotFoundError:
+        raise ValueError(f"the BIDS root's {name} is missing" + AGAIN) from None
+    except OSError as e:
+        raise ValueError(f"the BIDS root's {name} can't be read ({e.strerror or type(e).__name__})" + AGAIN) from None
+    if expected is not None and hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError(f"the BIDS root's {name} is not the one its last select run wrote" + AGAIN)
+    return raw
+
+
+def current_selection(root):
+    """The current selection as the last select run left it: {"visits": every (subject, session) of selection.csv,
+    "not_current": {(subject, session): (reason, detail)} of the folders select listed as not current, "published": how
+    many visits that run published or found unchanged}. Refuses when the reports don't prove it."""
+    raw = _report(root, RUN_RECORD)
+    try:
+        record = json.loads(raw)
+        if record["kind"] != "select_run" or record["layout"] != "bids":
+            raise ValueError
+        complete, publish, sessions = record["complete"], record["publish"], record["scope"]["sessions"]
+        listed, selection = record["not_current"], record["selection_csv"]["sha256"]
+        published = record["counts"]["published"] + record["counts"]["unchanged"]
+        if not isinstance(selection, str) or listed is not None and not isinstance(listed["sha256"], str):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise ValueError(f"the BIDS root's {RUN_RECORD} can't be read" + AGAIN) from None
+    if not publish:
+        raise ValueError("the last select run on the BIDS root did not publish, so what is current isn't known" + AGAIN)
+    if sessions is not None:
+        raise ValueError("the last select run on the BIDS root was limited by --session, so what is current isn't "
+                         "known" + AGAIN)
+    if complete is not True:
+        raise ValueError("the last select run on the BIDS root was stopped before its end" + AGAIN)
+    if listed is None:
+        raise ValueError(f"the last select run on the BIDS root lists no {NOT_CURRENT} (0.21.0 or later writes it)"
+                         + AGAIN)
+    try:
+        rows = {name: list(csv.DictReader(io.StringIO(_report(root, name, digest).decode("utf-8-sig"), newline="")))
+                for name, digest in (("selection.csv", selection), (NOT_CURRENT, listed["sha256"]))}
+        return {"visits": {(r["subject_id"], r["session"]) for r in rows["selection.csv"]},
+                "not_current": {(r["subject_id"], r["session"]): (r["reason"], r["detail"])
+                                for r in rows[NOT_CURRENT]}, "published": published}
+    except (UnicodeDecodeError, KeyError, csv.Error):
+        raise ValueError("the BIDS root's selection reports can't be read" + AGAIN) from None
+
+
+def listed_codes(listed, codes):
+    """(the root's study codes --subjects lists, how many listed IDs match none). An ID matches a code as text, else as
+    an equal number, as the other inputs' IDs do (measure.matches); one that matches two codes as a number refuses."""
+    found, out, missing, many = measure.index(codes), set(), 0, 0
+    for cell in listed:
+        matched = {cell} if cell in codes else measure.matches(cell, found)
+        many += len(matched) > 1
+        missing += not matched
+        out |= matched
+    if many:
+        raise ValueError(f"{_n(many, 'subject ID')} in the --subjects file "
+                         f"{'matches' if many == 1 else 'each match'} more than one subject of the BIDS root as a "
+                         "number: write the codes as the root has them")
+    return out, missing
 
 
 def read_root(cfg, log):
-    """The root's visits, checked (refusal 4 of the plan, after check_marker), and the subjects (refusal 5).
+    """The root's current visits, checked (refusal 4 of the plan, after check_marker), and the subjects (refusal 5).
 
     Returns {"visits": the visits of exported subjects with a data file, "empty": visits with none (not exported),
-    "subjects": every subject of the root with a complete visit, "exported": the codes exported, "listed_missing":
-    subjects --subjects lists that have no visit}."""
+    "codes": every study code with a folder in the root, current or not, "exported": the codes exported,
+    "listed_missing": subjects --subjects lists that have no current visit, "not_current": the rows of the private
+    report's not_current.csv}."""
     root = cfg.bids_root
+    current = current_selection(root)
     problems = Counter()
-    visits = []
+    visits, not_current, codes, held = [], [], set(), 0
     for folder in sorted(p for p in root.glob("sub-*/ses-*") if p.is_dir()):
-        visit = _visit(folder, folder.parent.name[4:], folder.name[4:], problems, log)
+        key = folder.parent.name[4:], folder.name[4:]
+        codes.add(key[0])
+        if key in current["not_current"] or key not in current["visits"]:
+            reason, detail = current["not_current"].get(key, ("not_in_selection", ""))
+            not_current.append({"source": f"sub-{key[0]}/ses-{key[1]}", "reason": reason, "detail": detail})
+            log(f"Not in the current selection: {folder} ({reason})")
+            continue
+        held += 1
+        visit = _visit(folder, *key, problems, log, cfg.mode == "public")
         if visit is not None:
             visits.append(visit)
+    if held != current["published"]:
+        raise ValueError(f"the last select run on the BIDS root published {_n(current['published'], 'visit')}, and the "
+                         f"root holds {held}" + AGAIN)
     if not visits and not problems:
-        raise ValueError(f"{root} holds no complete visit")
+        raise ValueError(f"{root} holds no visit of the current selection")
     if problems["incomplete"]:
         raise ValueError(f"{_n(problems['incomplete'], 'ses- folder')} of the BIDS root "
                          f"{'lacks' if problems['incomplete'] == 1 else 'lack'} a complete select receipt: run "
@@ -180,40 +377,44 @@ def read_root(cfg, log):
                          f"{'is' if problems['missing'] == 1 else 'are'} missing or "
                          f"{'differs' if problems['missing'] == 1 else 'differ'} from the inventory: run select --bids "
                          "--publish again")
-    subjects = {v["code"] for v in visits}
     listed_missing = 0
     if cfg.subjects is not None:
         try:
             listed = load_subjects(cfg.subjects, cfg.subject_column)
         except OSError as e:
             raise ValueError(f"--subjects: the file can't be read ({e.strerror or type(e).__name__})") from None
-        listed_missing = len(listed - subjects)
-        if not listed & subjects:
-            raise ValueError("No subject --subjects lists has a visit in the BIDS root")
-        chosen = [v for v in visits if v["code"] in listed]
+        wanted, listed_missing = listed_codes(listed, codes)
+        chosen = [v for v in visits if v["code"] in wanted]
+        listed_missing += len(wanted - {v["code"] for v in chosen})
+        if not chosen:
+            raise ValueError("No subject --subjects lists has a visit in the BIDS root's current selection")
     else:
         chosen = visits
     return {"visits": [v for v in chosen if v["data"]], "empty": sum(not v["data"] for v in chosen),
-            "subjects": subjects, "exported": sorted({v["code"] for v in chosen if v["data"]}),
-            "listed_missing": listed_missing}
+            "codes": codes, "exported": sorted({v["code"] for v in chosen if v["data"]}),
+            "listed_missing": listed_missing, "not_current": not_current}
 
 
 def _n(n, word):
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
-def sidecar(data, target):
+def sidecar(data, target, public=False):
     """The export's sidecar: nifti.TECH_FIELDS (through clean_metadata's type checks) and select's additions. target
-    maps an IntendedFor URI to the new one, or gives None for a file that isn't exported. Returns (sidecar, keys
-    dropped, IntendedFor targets not exported)."""
+    maps an IntendedFor URI to the new one, or gives None for a file that isn't exported. In public mode a value that
+    breaks its key's rule (PUBLIC_VALUES) is dropped. Returns (sidecar, keys dropped, IntendedFor targets not exported,
+    the keys dropped for their value)."""
     out = nifti.clean_metadata(data)
     for key in ("Units", "ContrastBolusIngredient"):
         if isinstance(data.get(key), str):
             out[key] = data[key]
+    broken = sorted(key for key in out if not PUBLIC_VALUES[key](out[key])) if public else []
+    for key in broken:
+        del out[key]
     missing = 0
     if "IntendedFor" in data:
         uris = data["IntendedFor"] if isinstance(data["IntendedFor"], list) else [data["IntendedFor"]]
         mapped = [target(u) if isinstance(u, str) else None for u in uris]
         missing = sum(m is None for m in mapped)
         out["IntendedFor"] = [m for m in mapped if m is not None]
-    return dict(sorted(out.items())), len(set(data) - set(out)), missing
+    return dict(sorted(out.items())), len(set(data) - set(out)), missing, broken

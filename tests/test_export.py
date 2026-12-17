@@ -109,6 +109,12 @@ def inputs(tmp_path):
             '--measure', measure, '--measure-column', 'score', '--measure-name', 'SDMT']
 
 
+def write_key(path, text):
+    """A key as its owner keeps it: export refuses one that others can read (0.25.0, POSIX)."""
+    path.write_text(text)
+    path.chmod(0o600)
+
+
 def table(path):
     lines = Path(path).read_text(encoding='utf-8').splitlines()
     return [dict(zip(lines[0].split('\t'), line.split('\t'))) for line in lines[1:]]
@@ -321,7 +327,7 @@ def test_new_labels_come_in_a_random_order(monkeypatch):
 ])
 def test_a_malformed_key_is_refused(root, tmp_path, capsys, text, message):
     key = tmp_path / 'key.csv'
-    key.write_text(text)
+    write_key(key, text)
     assert run_export(tmp_path, root, '--renumber', '--key', key) == 2
     assert message in capsys.readouterr().err
     assert not (tmp_path / 'out').exists() and key.read_text() == text
@@ -532,8 +538,8 @@ def test_write_clean_clears_text_and_extensions_and_keeps_the_image(tmp_path):
     with pytest.raises(nifti.SourceChanged):
         nifti.write_clean(source, out / 'other.nii.gz', '0' * 64)
     assert not (out / 'other.nii.gz').exists()
-    assert leaks.check(out, {'clean.nii.gz'}, leaks.facts('dua', (), (), (), (), (), ())) == []
-    found = leaks.check(tmp_path, {source.name}, leaks.facts('dua', (), (), (), (), (), ()))
+    assert leaks.check(out, {'clean.nii.gz'}, leaks.facts('dua', (), (), (), (), ())) == []
+    found = leaks.check(tmp_path, {source.name}, leaks.facts('dua', (), (), (), (), ()))
     assert {(f, c) for f, c, _ in found} == {(source.name, 'gzip_header'), ('out/clean.nii.gz', 'unplanned_file')}
 
 
@@ -613,7 +619,8 @@ def test_the_leak_check_finds_each_planted_leak(root, tmp_path, capsys, monkeypa
 
 def test_the_leak_check_in_public_mode_finds_dates_but_not_its_own_labels(tmp_path):
     day = date(2016, 4, 15).toordinal()
-    f = leaks.facts('public', ['7701', '001'], ['001', '002'], ['01', '02'], {day}, set(), [tmp_path])
+    # No label equals a code (labels.assign), so 01 here is a session number only (0.25.0: labels had an exemption).
+    f = leaks.facts('public', ['7701', '01'], ['01', '02'], {day}, set(), [tmp_path])
     files = {
         'sub-001/sub-001_sessions.tsv': 'session_id\tdays_since_first_visit\tage\nses-01\t0\t90\nses-02\t402\t36.2\n',
         'sub-002/ses-01/anat/sub-002_ses-01_T1w.json': json.dumps(
@@ -659,7 +666,7 @@ def test_a_stop_removes_the_unfinished_export_and_keeps_the_key(root, tmp_path, 
             self(signal.SIGTERM, None)
     monkeypatch.setattr(runner, 'StopSignal', Stopping)
     key = tmp_path / 'key.csv'
-    key.write_text('study_code,export_label\n7702,sub-001\n')
+    write_key(key, 'study_code,export_label\n7702,sub-001\n')
     assert run_export(tmp_path, root, '--renumber', '--key', key) == 143
     assert 'Stopped; the unfinished export was removed' in capsys.readouterr().out
     assert not (tmp_path / 'out').exists() and not fsutil.building_name(tmp_path / 'out').exists()
@@ -670,8 +677,8 @@ def test_a_stop_removes_the_unfinished_export_and_keeps_the_key(root, tmp_path, 
 def test_source_sidecar_leaves_out_a_field_map_whose_target_is_not_exported():
     data = {'EchoTime': 0.05, 'PatientName': 'x', 'IntendedFor': ['bids::sub-7701/ses-20160415/dwi/a_dwi.nii.gz'],
             'Units': 'arbitrary', 'TotalReadoutTime': float('nan')}
-    out, dropped, missing = export.source.sidecar(data, lambda uri: None)
-    assert (out, dropped, missing) == ({'EchoTime': 0.05, 'IntendedFor': [], 'Units': 'arbitrary'}, 2, 1)
+    out, dropped, missing, broken = export.source.sidecar(data, lambda uri: None)
+    assert (out, dropped, missing, broken) == ({'EchoTime': 0.05, 'IntendedFor': [], 'Units': 'arbitrary'}, 2, 1, [])
 
 
 # ---- the BIDS validator (CI job bids) ------------------------------------------------------------------------------

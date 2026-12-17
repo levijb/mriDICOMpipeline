@@ -1,17 +1,20 @@
 """The leak check (export, 0.18.0): every file of the unfinished export read again, before it is put in place.
 
 It is a safety net: the writing code should never trip it. It looks at:
-- the file list: each file is one the export planned, no hidden file but .bidsignore, no link;
+- the file list, exactly (0.25.0): each file is one the export planned, each planned file is there, no hidden file but
+  .bidsignore, no link;
 - every file and folder name: study codes (with --renumber and in public mode), and dates (public mode);
 - every TSV, JSON, README and .bidsignore: absolute paths (both modes), study codes (with --renumber and in public
   mode), the exported subjects' dates and any calendar date from 1900 to today (public mode), and birth dates (both
   modes, since neither writes one);
 - .bval and .bvec files: numbers only (nifti.check_companion);
-- every NIfTI file: each header text field all zero bytes, no extension, vox_offset the header size plus 4; and its
-  gzip header: method 8, no flag (no file name, comment or extra field), an mtime of 0, and one member.
+- every NIfTI file: each header text field all zero bytes, no extension, vox_offset the header size plus 4, and no byte
+  after the voxel data the header declares (0.25.0); and its gzip header: method 8, no flag (no file name, comment or
+  extra field), an mtime of 0, and one member.
 
-A study code is a whole token, a token being a run of letters and digits, so sub-S001 holds S001; a label or session
-this export uses, right after sub- or ses-, is no study code. JSON numbers and TSV cells that are plain numbers are
+A study code is a whole token, a token being a run of letters and digits, so sub-S001 holds S001. A session number this
+export uses, right after ses-, is no study code; a subject's label has no such exemption since 0.25.0, as no label
+equals a code (labels.assign). JSON numbers and TSV cells that are plain numbers are
 not searched for study codes: the export fills them from numbers (days, ages, values, technical fields), and a numeric
 study code would otherwise match an age or a b-value. A TSV cell of exactly eight digits is still searched for dates.
 ConversionSoftwareVersion's value skips the any-date search, since dcm2niix's version looks like a date
@@ -23,7 +26,9 @@ check returns the findings as (file, check, count): counts only, never the text 
 from __future__ import annotations
 
 from datetime import date
+import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -36,6 +41,8 @@ from ..review.apply import cell_number
 # Console words per check: (one, many).
 WORDS = {
     "unplanned_file": ("file the export did not plan", "files the export did not plan"),
+    "missing_file": ("planned file is missing", "planned files are missing"),
+    "changed_file": ("file changed after it was written", "files changed after they were written"),
     "hidden_file": ("hidden file", "hidden files"),
     "link": ("link", "links"),
     "unreadable": ("file can't be read", "files can't be read"),
@@ -46,11 +53,12 @@ WORDS = {
     "companion_values": ("gradient file holds more than numbers", "gradient files hold more than numbers"),
     "nifti_header_text": ("NIfTI header holds text", "NIfTI headers hold text"),
     "nifti_extension": ("NIfTI file has a header extension", "NIfTI files have a header extension"),
+    "trailing_bytes": ("NIfTI file holds bytes after its voxel data", "NIfTI files hold bytes after their voxel data"),
     "gzip_header": ("gzip header holds a name, a time or a second member",
                     "gzip headers hold a name, a time or a second member"),
 }
 TOKEN = re.compile(r"[a-z0-9]+")
-LABELLED = re.compile(r"(sub|ses)-([a-z0-9]+)")
+SESSION = re.compile(r"ses-([a-z0-9]+)")
 DATES = re.compile(r"(?<![0-9])([0-9]{4})([-/]?)([0-9]{2})\2([0-9]{2})(?![0-9])")
 # A drive letter and a slash, a UNC prefix, or a POSIX path of two or more segments after a space, a quote, a bracket
 # or the start of the text.
@@ -60,9 +68,9 @@ NO_ANY_DATE = frozenset({"ConversionSoftwareVersion"})
 GZIP_TRAILER = 8
 
 
-def facts(mode, codes, labels, sessions, dates, births, paths):
-    """What check looks for. codes: the study codes to find (empty without --renumber in collaborator mode); labels
-    and sessions: the label and session numbers this export uses; dates: the exported subjects' visit, test and
+def facts(mode, codes, sessions, dates, births, paths):
+    """What check looks for. codes: the study codes to find (empty without --renumber in collaborator mode);
+    sessions: the session numbers this export uses; dates: the exported subjects' visit, test and
     birth days (searched in public mode); births: their birth days (searched in both modes); paths: the absolute paths
     to find in any letter case and either slash."""
     forms = set()
@@ -71,14 +79,14 @@ def facts(mode, codes, labels, sessions, dates, births, paths):
         if len(text) >= 4:
             forms |= {text, text.replace("\\", "/"), text.replace("/", "\\")}
     return {"public": mode == "public", "codes": {c.lower() for c in codes},
-            "in_use": {"sub": {x.lower() for x in labels}, "ses": {x.lower() for x in sessions}},
+            "sessions": {x.lower() for x in sessions},
             "dates": set(dates), "births": set(births), "paths": sorted(forms), "today": date.today().toordinal()}
 
 
 def _codes(text, f):
     if not f["codes"]:
         return 0
-    text = LABELLED.sub(lambda m: m[1] + "-" if m[2] in f["in_use"][m[1]] else m[0], text.lower())
+    text = SESSION.sub(lambda m: "ses-" if m[1] in f["sessions"] else m[0], text.lower())
     return sum(token in f["codes"] for token in TOKEN.findall(text))
 
 
@@ -142,13 +150,14 @@ def _nifti(path, hits):
             hits["gzip_header"] += 1
             if head[3]:
                 return  # a name, comment or extra field: the stream can't be read past it here, and it is a finding
-        stream, start, after = zlib.decompressobj(-zlib.MAX_WBITS), bytearray(), 0
+        stream, start, size_out, after = zlib.decompressobj(-zlib.MAX_WBITS), bytearray(), 0, 0
         try:
             for block in iter(lambda: raw.read(1024 * 1024), b""):
                 if stream.eof:
                     after += len(block)
                     continue
                 data = stream.decompress(block)
+                size_out += len(data)
                 if len(start) < 544:
                     start += data[:544 - len(start)]
                 if stream.eof:
@@ -174,6 +183,11 @@ def _nifti(path, hits):
     offset = struct.unpack_from(endian + ("f" if size == 348 else "q"), bytes(start), 108 if size == 348 else 168)[0]
     if start[size:size + 4].strip(b"\0") or offset != size + 4:
         hits["nifti_extension"] += 1
+    header = nifti.read_header(io.BytesIO(bytes(start)))  # ValueError: unreadable (check)
+    dims = header["dims"]
+    end = header["vox_offset"] + (math.prod(dims[1:dims[0] + 1]) * header["bitpix"] + 7) // 8
+    hits["trailing_bytes"] += size_out > end
+    hits["unreadable"] += size_out < end
 
 
 def _names(rel, f, hits):
@@ -185,7 +199,7 @@ def _names(rel, f, hits):
 
 def check(folder, planned, f):
     """The findings in folder: [(file, check, count)], file relative to folder (posix). planned: the relative paths
-    of the files the export wrote."""
+    of the files the export planned; each must be there, and nothing else."""
     folder = Path(folder)
     findings = []
     seen = set()
@@ -205,6 +219,7 @@ def check(folder, planned, f):
             if name in files:
                 seen.add(rel)
         dirs[:] = [d for d in dirs if not (top / d).is_symlink()]
+    findings += [(rel, "missing_file", 1) for rel in sorted(set(planned) - seen)]
     for rel in sorted(seen & set(planned)):
         hits = dict.fromkeys(WORDS, 0)
         _names(rel, f, hits)

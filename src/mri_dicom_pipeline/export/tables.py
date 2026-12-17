@@ -244,11 +244,10 @@ def sessions_json(mode, with_age):
         data["age"] = {"Description": "The subject's age at the session in years, rounded down to one decimal place"
                                       + ("; 90 means 90 or older, and a subject who is 90 or older at any session "
                                          "has every age written as 90" if mode == "public" else ""), "Units": "year"}
-    data.update({"scanner_manufacturer": {"Description": "The scanner's manufacturer, the most common among the "
-                                                         "session's scans"},
-                 "scanner_model": {"Description": "The scanner's model, the most common among the session's scans"},
-                 "field_strength": {"Description": "The scanner's field strength, the most common among the "
-                                                   "session's scans", "Units": "T"}})
+    mixed = "; mixed when the session's scans come from scanners that differ in it"
+    data.update({"scanner_manufacturer": {"Description": "The scanner's manufacturer" + mixed},
+                 "scanner_model": {"Description": "The scanner's model" + mixed},
+                 "field_strength": {"Description": "The scanner's field strength" + mixed, "Units": "T"}})
     return as_json(data)
 
 
@@ -362,7 +361,7 @@ def readme(mode, renumbered, people, measure_name, defaced=None, conventional=Tr
              if dua else "It is de-identified: it holds no date, and the subjects have new labels.", "",
              "## What was kept, removed or changed", ""]
     if renumbered:
-        lines.append("* **Subjects** have new labels (`sub-001`, ...), given in a random order. The key that maps "
+        lines.append("* **Subjects** have new labels (`sub-` and a number), given in a random order. The key that maps "
                      "them to the study's own codes stays with the sender.")
     else:
         lines.append("* **Subjects** keep the study's own codes (`sub-<code>`).")

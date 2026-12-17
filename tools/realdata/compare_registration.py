@@ -223,7 +223,7 @@ def main(argv=None):
         return refuse(lacking)
     try:
         source.check_marker(root)
-        found = source.read_root(SimpleNamespace(bids_root=root, subjects=None, subject_column=None),
+        found = source.read_root(SimpleNamespace(bids_root=root, subjects=None, subject_column=None, mode="dua"),
                                  lambda line: None)
     except ValueError as e:
         return refuse(str(e).replace(str(root), "the BIDS root"))

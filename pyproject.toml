@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mri-dicom-pipeline"
-version = "0.24.0"
+version = "0.25.0"
 description = "Study-agnostic, resumable MRI DICOM intake and NIfTI conversion"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -57,6 +57,7 @@ addopts = "-q"
 markers = [
   "real_converter: acceptance test that needs MRI_PIPELINE_DCM2NIIX (dcm2niix v1.0.20261029)",
   "bids_tools: acceptance test that needs the BIDS validator and PyBIDS",
+  "real_fsl: export's defacing with FSL's flirt and pydeface's files (Linux or macOS)",
   "calibration: oracle calibration on the public dcm_qa vendor datasets (D-13)",
   "slow: slow acceptance test (package build and install)",
 ]
