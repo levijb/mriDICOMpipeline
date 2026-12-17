@@ -336,9 +336,11 @@ def test_the_zips_by_category_and_folder_and_the_fixed_table(tmp_path):
                                                                   for f in ('HELD_FOR_REVIEW', 'CORRUPTED_FILE',
                                                                             'Uploads', 'elsewhere')]
     assert sum(r['count'] for r in plot.rows[:15]) == 18 - 1 - 1  # every session but the described and outside
+    # 0.24.1: a line per letter, then the duplicate copies, in neither panel, on their own line
+    assert [line.split(' (')[0].split(';')[0] for line in plot.subtitle.split('\n')] == [
+        HEAD[0], 'A: 1 of 18 uploads described', 'B: 5 ZIPs not prepared',
+        '3 duplicate copies of prepared uploads wait in DUPLICATES/ to be deleted: leftovers, not problems']
     assert 'A: 1 of 18 uploads described; the other 16 by cause' in plot.subtitle
-    assert 'B: 5 ZIPs not prepared' in plot.subtitle and '3 duplicate copies of prepared uploads wait in DUPLICATES/' \
-        in plot.subtitle
     needles = {'S9', '20200101', '20200102', str(tmp_path), *[i['reason'] for i in issues]}
     assert not [(v, n) for r in plot.rows for v in map(str, r.values()) for n in needles if n in v]
     # With dates, the subtitle counts the sessions outside them.
@@ -420,6 +422,9 @@ def test_date_gaps_counts_prepared_against_held_and_the_csv_gaps(tmp_path):
     assert [r['bin'] for r in plot.rows if r['panel'] == 'right'] == [*health.GAP_BINS, health.NOT_KNOWN,
                                                                      health.NO_DATES]
     assert 'A: 3 prepared uploads' in plot.subtitle and '2 ZIPs held for it' in plot.subtitle
+    # 0.24.1: a line per letter
+    assert [line[:3] for line in plot.subtitle.split('\n')[1:]] == ['A: ', 'B: ']
+    assert plot.subtitle.split('\n')[1].endswith('in whole days')
     empty = tables.date_gaps(health.gap_counts(state_of(issues=issues[-1:])), HEAD, health.GAP_BINS,
                              (health.NOT_KNOWN, health.NO_DATES), (health.PREPARED_PART, health.HELD_PART))
     assert empty.skip == 'no dates differ'
@@ -617,7 +622,8 @@ def test_select_outcomes_lists_every_outcome_and_draws_review_in_the_review_gray
     assert {(r['modality'], r['outcome']): r['sessions'] for r in plot.rows if r['sessions']} == {
         (m, o): n for m, c in AVAILABILITY['roles'] for o, n in c.items()}
     assert next(r['percent'] for r in plot.rows if (r['modality'], r['outcome']) == ('T1', 'review_required')) == 5.1
-    assert '980 evaluated sessions; 3 sessions not ready (source_not_ready) not in the bars' in plot.subtitle
+    # 0.24.1: no "980 evaluated sessions; " first: they are the Included line's sessions
+    assert plot.subtitle == f'{HEAD[0]}\n3 sessions not ready (source_not_ready) not in the bars'
     assert tables.select_outcomes(dict(AVAILABILITY, roles=[]), HEAD, summary.OUTCOME_ORDER).skip == \
         'select listed no modality'
     assert tables.select_outcomes(dict(AVAILABILITY, evaluated=0, roles=[('T1', Counter())]), HEAD,

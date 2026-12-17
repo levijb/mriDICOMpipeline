@@ -188,12 +188,22 @@ def test_scan_sets_count_the_visits_that_have_every_scan():
         ('3D T1 + FLAIR + SWI', 'subjects', '', 1), ('3D T1 + FLAIR + SWI', 'sessions each', '2', 1),
         ('3D T1 + FLAIR + SWI', 'first to last', '2-3 y', 1)]
     assert len(plot.rows) == 7 * (1 + 10 + 12)
-    assert plot.subtitle.startswith('4 subjects; a session has a set when it has a 3D T1 and an acquisition')
+    # 0.24.1: no count of the subjects first ('4 subjects; a session has a set ...'), and a line per lettered part
+    assert plot.subtitle.split('\n') == [
+        'A session has a set when it has a 3D T1 and an acquisition, 2D or 3D, of each other modality of the set (a '
+        'phase-only SWI is no SWI)', 'A: subjects with at least one such session',
+        'B to O: one row per set: on the left (B, D, ..., N) its subjects by their sessions with the set, on the right '
+        '(C, E, ..., O) from their first such session to the last · scope']
     assert plot.skip == '' and tables.scan_sets(visits[1:2], [], 'scope').skip == 'no session has a 3D T1'
     skipped = {'t1_flair_swi': 'select did not list SWI'}
     derived = tables.scan_sets(visits, [], 'scope', skipped=skipped)
     assert '3D T1 + FLAIR + SWI' not in {r['set'] for r in derived.rows}
-    assert '3D T1 + FLAIR + SWI not counted: select did not list SWI' in derived.subtitle
+    assert derived.subtitle.split('\n')[-1] == '3D T1 + FLAIR + SWI not counted: select did not list SWI · scope'
+    one = tables.scan_sets(visits, [], '', skipped={key: 'select did not list FLAIR' for key, *_ in tables.SCAN_SETS
+                                                    if key != 't1'})
+    assert one.subtitle.split('\n')[1:4] == ['A: subjects with at least one such session',
+                                             'B: its subjects by their sessions with it',
+                                             'C: from their first such session to the last']
     every = {key: 'select did not list T1' for key, *_ in tables.SCAN_SETS}
     assert tables.scan_sets(visits, [], 'scope', skipped=every).skip == 'select did not list T1'
 
@@ -1939,3 +1949,107 @@ def test_the_span_panel_title_fits_on_one_line():
             title = fig.axes[1].get_title(loc='left')
             assert title == f'Years apart, at {main} d' and '\n' not in title, (plot.name, title)
             assert_texts_clear(fig, plot.name)
+
+
+# ---- 0.24.1: the polish after the real-data check of 0.24.0 ---------------------------------------------------------
+
+def test_no_lead_repeats_a_count_of_the_included_line():
+    """0.24.1: a lead whose count is, by construction, the Included line's own (the study's sessions or subjects, on
+    the master data and on a select folder) no longer gives it: modality_combinations ("A session counts ..."),
+    scan_sets ("A session has a set ..."), select_outcomes (its evaluated sessions), and overview and funnel
+    ("Subjects in scope"); the chain copy of modality_combinations has its count in its scope only. The counts that
+    can differ stay: each modality's in scan_quality, the gaps', the chain plots' scope and the funnel's steps."""
+    from mri_dicom_pipeline.summarize import summary
+    visits = real_scale_study()
+    days = {}
+    for v in visits:
+        days.setdefault(v['subject'], []).append(v['day'])
+    subjects, sessions = len(days), len(visits)
+    several = sum(len(d) > 1 for d in days.values())
+    assert several < subjects
+    chained = visits[:300]
+    scope = f"the 300 chain sessions of the {len({v['subject'] for v in chained})} subjects who qualify now"
+    names = ['T1', 'FLAIR', 'DWI']
+    for head, chosen in (([summary.included_line('All data', subjects, sessions)], False),
+                         ([summary.included_line('cohort_a cohort', subjects, sessions), 'Select: x'], True)):
+        found = tables.study_plots(visits, names, head, '', chosen=chosen) + tables.chain_plots(
+            chained, names, head + ['Criteria: x'], scope, '', chosen=chosen)
+        leads = {}
+        for plot in found:
+            lines = plot.subtitle.split('\n')
+            assert lines[:len(head)] == head, plot.name
+            leads[plot.name] = '\n'.join(line for line in lines[len(head):] if line != 'Criteria: x')
+            assert f'{subjects} subject' not in leads[plot.name] and f'{sessions} session' not in leads[plot.name], \
+                (chosen, plot.name)
+        assert leads['modality_combinations'].startswith('A session counts in every bar whose modalities it has (')
+        assert leads['chain_modality_combinations'].startswith('A session counts in every bar ')
+        assert leads['chain_modality_combinations'].endswith(f'its scan set · {scope}')
+        assert leads['scan_sets'].startswith('A session has a set when it has a 3D T1 and an acquisition')
+        with_t1 = sum(bool(v['modalities'].get('T1')) for v in visits)
+        assert f'· {with_t1} T1, ' in leads['scan_quality']
+        assert leads['gaps'] == f'{sessions - subjects} gaps in {several} subjects with two or more sessions'
+    head = [summary.included_line('cohort_a cohort', 35, 140), 'Select: x']
+    outcomes = tables.select_outcomes({'evaluated': 140, 'not_ready': 3, 'outside': None,
+                                       'roles': [('T1', Counter(selected=130, missing=10))]}, head,
+                                      ['selected', 'missing'])
+    assert outcomes.subtitle.split('\n')[2:] == ['3 sessions not ready (source_not_ready) not in the bars']
+    criteria = head + ['Criteria: x']
+    overview = tables.overview(lanes(), criteria)  # 35 subjects in scope
+    assert overview.subtitle.split('\n')[3:] == [
+        "Subjects in scope, one thin row each, grouped by result, then by span; x is years since the subject's first "
+        "session"]
+    funnel = tables.funnel(35, Counter({'no_qualifying_visit': 5, 'too_few_visits': 10}), 12, 15, 2, '', '', criteria)
+    assert funnel.subtitle.split('\n')[3:] == [
+        'Subjects in scope, 30 with a qualifying session, 12 qualify now, up to 15 after review']
+    assert funnel.rows[0] == {'step': 'subjects in scope', 'subjects': 35}  # the table and the bar keep it
+
+
+def test_the_folded_gap_bin_stands_alone_on_the_years_axis():
+    """0.24.1: with the gaps past 10 years folded into one bin, the whole-year ticks stop at 9, so the bin's "10+"
+    stands alone (0.24.0 drew a "10" at the bin's left edge, 0.04 years from it: "1010+"). Drawn at the real study's
+    scale with one subject's two gaps past 10 years, for the study's gaps and the qualifying gaps with a window; no
+    text overlaps another. Without the fold every whole year keeps its tick."""
+    pytest.importorskip('matplotlib')
+    visits = real_scale_study() + [visit('S001', day, {'T1': ['x']}) for day in (0, 4000, 8200)]
+    days = [sorted({v['day'] for v in visits if v['subject'] == s}) for s in sorted({v['subject'] for v in visits})]
+    head = ['Included: All data; 131 subjects with 984 sessions']
+    for plot in (tables.visit_gaps(visits, head, ''), tables.qualifying_gaps(days, 273, 457, '9m to 15m', head)):
+        assert [r for r in plot.rows if r['kind'] == 'bin'][-1] == {'kind': 'bin', 'from_months': 120,
+                                                                     'to_months': '', 'gaps': 2}, plot.name
+        fig = drawn(plot)
+        ax = fig.axes[0]
+        assert [t.get_text() for t in ax.get_xticklabels()] == [str(y) for y in range(10)] + ['10+'], plot.name
+        ticks = [float(x) for x in ax.get_xticks()]
+        assert ticks[:-1] == list(range(10)) and ticks[-1] == pytest.approx(121 / 12 - 0.5 / 12), plot.name
+        assert_texts_clear(fig, plot.name)
+    plain = tables.visit_gaps(real_scale_study(), head, '')
+    end = ([r for r in plain.rows if r['kind'] == 'bin'][-1]['from_months'] + 1) / 12
+    assert end == 2 and [t.get_text() for t in drawn(plain).axes[0].get_xticklabels()] == ['0', '1', '2']
+
+
+def test_a_share_at_100_percent_stays_inside_the_protocols_figure():
+    """0.24.1: one modality whose units are all one family drew its "100%" past the figure's right edge (0.23.0 and
+    0.24.0; 100.5% of the width). Every panel's x axis now runs past 100, all alike, just far enough for each share to
+    end SHARE_EDGE_PX inside the figure; the bars keep the table's percents. The same with three modalities, the last,
+    at the figure's right, at 100%. A figure whose shares fit keeps its axes at 0 to 100, as before."""
+    pytest.importorskip('matplotlib')
+    from mri_dicom_pipeline.plots import draw
+    head = ['Included: All data; 130 subjects with 981 sessions']
+    one = tables.protocols(real_scale_study(), ['T1'], head, '')  # every acquisition's family is x
+    assert [(r['family'], r['percent']) for r in one.rows] == [('x', 100.0)]
+    three = tables.protocols([visit(f'S{k:03d}', 0, {'T1': ['A' if k % 3 else 'B'], 'FLAIR': ['A', 'B'], 'DWI': ['D']})
+                              for k in range(60)], ['T1', 'FLAIR', 'DWI'], head, '')
+    assert [(r['modality'], r['percent']) for r in three.rows] == [('T1', 66.7), ('T1', 33.3), ('FLAIR', 50.0),
+                                                                    ('FLAIR', 50.0), ('DWI', 100.0)]
+    for plot in (one, three):
+        fig = drawn(plot)
+        assert_texts_clear(fig, plot.name)
+        renderer = fig.canvas.get_renderer()
+        shares = [t for ax in fig.axes for t in ax.texts if t.get_text().endswith('%')]
+        assert len(shares) == len(plot.rows)
+        assert max(t.get_window_extent(renderer).x1 for t in shares) <= fig.bbox.x1 - draw.SHARE_EDGE_PX + 0.5
+        assert len({ax.get_xlim() for ax in fig.axes}) == 1
+        assert [round(b.get_width(), 6) for b in bars(fig)] == [r['percent'] for r in plot.rows]
+    assert drawn(one).axes[0].get_xlim()[1] > 100
+    fits = drawn(tables.protocols(study(), ['T1', 'FLAIR', 'DWI'], head, ''))
+    assert {ax.get_xlim() for ax in fits.axes} == {(0.0, 100.0)}
