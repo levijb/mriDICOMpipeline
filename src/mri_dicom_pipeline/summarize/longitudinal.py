@@ -18,7 +18,8 @@ set, each visit of theirs with the set (0.17.0; every visit of theirs until 0.16
 cells, and no chains or groups. Since 0.15.0 also the
 seven-modality timeline: every subject in scope, as timelines.pdf without criteria, each visit with the seven cells of
 plots.tables.MODALITY_CELLS, whatever --modalities lists; on a select folder only when select listed all seven.
-Since 0.16.0, on the master data only, the problem timeline (summarize.health.problem_lanes) right after it.
+Since 0.16.0, on the master data only, the problem timeline (summarize.health.problem_lanes) right after it, and
+since 0.26.0 the not-processed timeline (summarize.listed.lanes) after that.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from ..plots import tables
 from ..selection import rules
 from . import criteria as crit
 from . import health
+from . import listed as listed_sessions
 from .derivative import PRESENT
 
 MOST = 4  # timeline cells per visit, in timelines.pdf (the seven-modality timeline has its own seven)
@@ -111,7 +113,8 @@ def lanes(scope, plotted, kind, criteria_on):
     return found
 
 
-def build(cfg, kind, heads, scope, facts, listed, cells, has_family, skipped=None, present=None, problems=None):
+def build(cfg, kind, heads, scope, facts, listed, cells, has_family, skipped=None, present=None, problems=None,
+          reference=None):
     """The timelines, the seven-modality timeline (0.15.0), a timeline per scan set (0.13.0), and with criteria the
     overview, funnel, sensitivity, qualifying gaps and chain plots, in the order of the Plots line. heads: (the study
     plots' head lines, with the criteria line added when there are criteria); facts: criteria.result's counts, or None
@@ -120,7 +123,9 @@ def build(cfg, kind, heads, scope, facts, listed, cells, has_family, skipped=Non
     select folder's select listed (None on the master data), for the seven-modality timeline. The seven-modality and
     the sets' timelines have no criteria line: they show no chain. problems (the master data, 0.16.0):
     (summarize.health.problems, how many more subjects could qualify once they are fixed or None without criteria),
-    for the problem timeline, which takes the criteria line when there are criteria."""
+    for the problem timeline, which takes the criteria line when there are criteria. reference (the master data,
+    0.26.0): summarize.listed.statuses, for the not-processed timeline, right after the problem timeline, with the head
+    lines alone."""
     plotted = cells[:MOST]
     head, criteria_head = heads
     on = facts is not None
@@ -136,6 +141,9 @@ def build(cfg, kind, heads, scope, facts, listed, cells, has_family, skipped=Non
         placed, more = problems
         found.append(tables.problem_timeline(health.problem_lanes(scope, placed["placed"]),
                                              criteria_head if on else head, found[0], placed["unplaced"], more))
+    if reference is not None:
+        found.append(tables.not_processed_timeline(listed_sessions.lanes(reference), head, reference["unplaced"],
+                                                   reference["unlisted"], listed_sessions.skip(reference)))
     for key, _, others, _ in tables.SCAN_SETS:
         set_lanes_ = [] if key in skipped else set_lanes(scope, key, ["T1", *others], kind)
         found.append(tables.set_timeline(key, set_lanes_, head, kind, x_max,

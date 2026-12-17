@@ -35,8 +35,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 import math
 
-from ..describe import (FOLLOW_LABELS, QUALITY_BINS, SPAN_STEPS, VISIT_BINS, best_quality, follow_bin, join_words,
-                        number, plural, share_text, visits_bin)
+from ..describe import (FOLLOW_LABELS, LONG_FOLLOW_LABELS, LONG_VISIT_BINS, QUALITY_BINS, SPAN_STEPS, VISIT_BINS,
+                        best_quality, follow_bin, join_words, number, plural, share_text, visits_bin)
 from ..selection import identity, rules
 
 MONTH_DAYS = 30.4375
@@ -221,14 +221,15 @@ def modality_combinations(visits, head, scope, chosen=False, skipped=None, name=
                          "percent": percent(parts[part], len(visits))})
     unit = "chosen scan" if chosen else "acquisition"
     # 0.24.1: no count first ("N sessions; a session counts ..." until 0.24.0): the study's is the Included line's, and
-    # the chain copy's is in its scope, which ends the line.
-    lead = f"A session counts in every bar whose modalities it has (at least one " \
-           f"{unit} of each), so the bars nest only from T1 to T1 + FLAIR. All 3D: every modality of the bar that " \
-           "can be 3D has a 3D " + unit + "; DWI never is, so the T1 + FLAIR + DWI bar's all-3D part needs only T1 " \
-           "and FLAIR 3D and can be larger than T1 + FLAIR + T2's. An unknown acquisition type counts as 2D. The " \
-           "first two parts of a bar are the sessions with its scan set"
+    # the chain copy's is in its scope, which ends the line. 0.26.0: the owner's shorter lead, word for word (until
+    # 0.24.1 it also said that the bars nest only from T1 to T1 + FLAIR, and that the DWI bar's all-3D part can be
+    # larger than T1 + FLAIR + T2's); "acquisition type" stays on a select folder, as it did.
+    lead = f"A session counts in every bar whose modalities it has (at least one {unit} of each). All 3D: every " \
+           f"modality of the bar that can be 3D has a 3D {unit} (DWI never does, so its bar needs only T1 and FLAIR " \
+           "in 3D); an unknown acquisition type counts as 2D. The first two parts of a bar are the sessions with its " \
+           "scan set."
     if left_out:
-        lead += ". " + "; ".join(left_out)
+        lead += " " + "; ".join(left_out)
     reason = "no session" if not visits else "no session has a T1" if not any(r["sessions"] for r in rows) else ""
     return Plot(name, "stacked_bars", "modality combinations", title, subtitle(head, _lead(lead, scope)),
                 ["combination", "set", "part", "sessions", "percent"], rows, skipped.get("t1", "") or reason)
@@ -300,18 +301,32 @@ def _subject_days(visits):
 
 
 def visits_follow_up(visits, head, scope, name="sessions_follow_up", title="Sessions and follow-up per subject"):
-    """Subjects by sessions (1 to 9, then 10+) and by first-to-last span (one session, then one-year bins to 10+ y):
-    panels A and B (0.24.0; visits_follow_up until 0.23.0)."""
+    """Subjects by sessions and by first-to-last span: panels A and B (0.24.0; visits_follow_up until 0.23.0), stacked
+    since 0.26.0. Since 0.26.0 both run to 20+ (describe.LONG_VISIT_BINS: 1 to 19, then 20+; LONG_FOLLOW_LABELS: one
+    session, then one-year bins to 20+ y); until 0.24.1 to 10+, as the summary's blocks and the scan sets still do."""
     days = _subject_days(visits)
-    each = Counter(visits_bin(len(d)) for d in days.values())
-    span = Counter(follow_bin(len(d), d[-1] - d[0]) for d in days.values())
-    rows = [{"panel": "sessions each", "bin": b, "subjects": each[b]} for b in VISIT_BINS]
-    rows += [{"panel": "first to last", "bin": b, "subjects": span[b]} for b in FOLLOW_LABELS]
+    each = Counter(visits_bin(len(d), 20) for d in days.values())
+    span = Counter(follow_bin(len(d), d[-1] - d[0], LONG_FOLLOW_LABELS) for d in days.values())
+    rows = [{"panel": "sessions each", "bin": b, "subjects": each[b]} for b in LONG_VISIT_BINS]
+    rows += [{"panel": "first to last", "bin": b, "subjects": span[b]} for b in LONG_FOLLOW_LABELS]
     marks = letters(["sessions each", "first to last"])
     lead = f"{marks['sessions each']}: sessions per subject\n{marks['first to last']}: years from each subject's " \
            "first session to the last"  # 0.24.1: a line per letter
     return Plot(name, "two_panels", "sessions and follow-up", title, subtitle(head, _lead(lead, scope)),
                 ["panel", "bin", "subjects"], rows, "" if days else "no subject", {"letters": marks})
+
+
+AT_LEAST = tuple(range(1, 21))  # sessions_at_least's bars: 1+ to 20+ sessions (0.26.0)
+
+
+def sessions_at_least(visits, head, scope, name="sessions_at_least", title="Subjects with at least N sessions"):
+    """One bar per AT_LEAST step (0.26.0): the subjects with at least that many sessions, so the bars never rise; the
+    subjects of sessions_follow_up, counted "at least" (its 20+ bar is panel A's 20+)."""
+    days = _subject_days(visits)
+    rows = [{"bin": f"{n}+", "subjects": sum(len(d) >= n for d in days.values())} for n in AT_LEAST]
+    lead = "Each bar counts the subjects with at least that many sessions"
+    return Plot(name, "at_least", "sessions at least", title, subtitle(head, _lead(lead, scope)), ["bin", "subjects"],
+                rows, "" if days else "no subject")
 
 
 def scan_sets(visits, head, scope, name="scan_sets", title="Subjects with each scan set at one session",
@@ -396,13 +411,39 @@ def span_title(s):
     return f"Years apart, at {s['main']} d"
 
 
+ACRONYM_AN = frozenset("AEFHILMNORSX")  # capitals whose names start with a vowel sound: an SDMT, an MMSE, a UPDRS
+
+
+def article(name):
+    """'a' or 'an' before a measure's name (0.26.0): 'an' before a vowel, or before a name in capitals (an acronym,
+    read letter by letter) whose first letter's name starts with a vowel sound (an SDMT); else 'a' (a MoCA)."""
+    if name[:1].lower() in "aeio" or (name[:1].lower() == "u" and not name.isupper()):
+        return "an"
+    return "an" if name.isupper() and name[:1] in ACRONYM_AN else "a"
+
+
+def measure_pairs_lead(s, marks):
+    """measure_pairs' subtitle after the head lines (0.26.0, the owner's words): a lead line, then a line per panel,
+    by its letter. B has the side's words only with --measure-side before or after. Until 0.24.1 it was
+    measure_rule's, which the summary's measure block keeps."""
+    side = "" if s["side"] == "either" else f", {MEASURE_SIDE_WORDS[s['side']]}"
+    name, main = s["name"], s["main"]
+    return "\n".join([
+        "Two MRI sessions with the scan set: the later session requires a test within the time window",
+        f"{marks['funnel']}: every subject, then those with 1+ to 5+ sessions with the scans; no test is needed",
+        f"{marks['span']}: subjects whose later session has {article(name)} {name} test within {main} days{side}, by "
+        "the years between the two sessions",
+        f"{marks['windows']}: the same pairs at each test window, at any time span; {main} days, the main window, is "
+        f"shaded and equals {marks['span']}'s \"any\""])
+
+
 def measure_pairs(m, head, scope, skip=""):
     """One figure per scan set (0.12.0), its three panels: the funnel (every subject, then those with 1+ to 5+ visits
     with the set; 0.13.0: visits only, the windows panel has the tests), the span from the earlier visit to the later
     at the main window, and the subjects who qualify at each window, the main window marked (0.13.1: only it;
     the funnel no longer shows the other given windows). Since 0.17.0 the span panel counts "at least", as the funnel
     does (describe.SPAN_STEPS: any, 1+ y, 2+ y, 5+ y), so a set inside another never has a higher bar; its title is
-    one line."""
+    one line. Since 0.26.0 the subtitle has a line per panel (measure_pairs_lead)."""
     s = m["settings"]
     found = []
     for c in m["sets"]:
@@ -411,13 +452,14 @@ def measure_pairs(m, head, scope, skip=""):
         rows += [{"set": c["name"], "panel": "span", "bin": b, "subjects": c["spans"][b]} for b in SPAN_STEPS]
         rows += [{"set": c["name"], "panel": "windows", "bin": f"{w} d", "subjects": c["windows"][w]}
                  for w in s["sensitivity"]]
+        marks = letters(["funnel", "span", "windows"])
         data = {"panel": "panel", "bin": "bin", "share_y": False,
                 "titles": {"funnel": "Subjects by sessions with the scans", "span": span_title(s),
                            "windows": f"At other windows, {MEASURE_SIDE_SHORT[s['side']]}"},
-                "marked": {"windows": [f"{s['main']} d"]}, "letters": letters(["funnel", "span", "windows"])}
+                "marked": {"windows": [f"{s['main']} d"]}, "letters": marks}
         found.append(Plot(f"measure_pairs_{c['key']}", "grouped_steps", f"{s['name']} pairs",
                           f"{s['name']} and {c['name']}: two MRI sessions and a test near the later",
-                          subtitle(head, _lead(measure_rule(s), scope)),
+                          subtitle(head, _lead(measure_pairs_lead(s, marks), scope)),
                           ["set", "panel", "bin", "subjects"], rows, skip, data))
     return found
 
@@ -480,21 +522,23 @@ def visit_gaps(visits, head, scope, name="gaps", title="Gaps between a subject's
 
 
 def study_plots(visits, listed, head, scope, every=False, chosen=False, has_family=True, skipped=None):
-    """summarize's seven plots (0.12.0). chosen: a select folder's sessions, whose units are its chosen scans; then a
+    """summarize's study plots (0.12.0; eight since 0.26.0, sessions_at_least after sessions_follow_up). chosen: a
+    select folder's sessions, whose units are its chosen scans; then a
     selection.csv with no family column (before 0.8.0) skips the protocols, and skipped names the scan sets with a
     modality select did not list. every: --modalities all (no plot reads it since 0.12.0). scope: the words after each
     lead; summarize gives "" since 0.24.0, the Included line says it."""
     if not chosen:
         return [modality_combinations(visits, head, scope), quality(visits, listed, head, scope),
                 protocols(visits, listed, head, scope), scanners_by_year(visits, head, scope),
-                visits_follow_up(visits, head, scope), scan_sets(visits, head, scope), visit_gaps(visits, head, scope)]
+                visits_follow_up(visits, head, scope), sessions_at_least(visits, head, scope),
+                scan_sets(visits, head, scope), visit_gaps(visits, head, scope)]
     found = [modality_combinations(visits, head, scope, chosen=True, skipped=skipped),
              quality(visits, listed, head, scope, lead="the chosen scan of each session"),
              protocols(visits, listed, head, scope, True),
              scanners_by_year(visits, head, scope,
                               lead="scanner: manufacturer and field strength, the most common among the session's "
                                    "chosen scans"),
-             visits_follow_up(visits, head, scope),
+             visits_follow_up(visits, head, scope), sessions_at_least(visits, head, scope),
              scan_sets(visits, head, scope, skipped=skipped), visit_gaps(visits, head, scope)]
     if not has_family:
         found[2].skip = found[2].skip or "selection.csv has no family column"
@@ -715,6 +759,36 @@ def qualifying_gaps(day_lists, lo, hi, window_words, head):
                 "" if gaps else "no subject has two qualifying sessions")
 
 
+# 0.26.0: every timeline's subtitle says what the plot holds across its pages, on the line directly after the Included
+# line (data["holds"]; plots.timelines and plots.measure_timeline put it there).
+
+def holds_line(subjects, sessions, what=""):
+    """'In this plot: 120 subjects with 980 sessions', or with what (a scan set's timeline) '... 980 sessions with 3D
+    T1 + FLAIR' (0.26.0)."""
+    return f"In this plot: {plural(subjects, 'subject')} with {plural(sessions, 'session')}" + \
+        (f" with {what}" if what else "")
+
+
+def with_holds(head, holds):
+    """The head lines with holds directly after the Included line, the first (0.26.0); head as it is without holds."""
+    head = list(head)
+    return head[:1] + [holds] + head[1:] if holds else head
+
+
+def drawn_sessions(lanes):
+    """The sessions a timeline draws across its lanes (0.26.0): each with a mark, a box of one of its cells or the
+    circle of a session not converted yet; on the problem timeline each with its box or a mark, and on the
+    not-processed timeline every listed session. A session with none of the cells' modalities has no mark: it is not
+    counted, as the measure timeline does not draw a session with neither T1 nor FLAIR."""
+    def marked(visit):
+        if "status" in visit:  # a listed session
+            return True
+        if "described" in visit:  # the problem timeline's
+            return visit["described"] or bool(visit["problems"])
+        return visit["not_ready"] or any(state != "none" for state in visit["cells"])
+    return sum(marked(visit) for lane in lanes for visit in lane["visits"])
+
+
 def timelines(lanes, plotted, head, window_words, kind="derivative", criteria=True):
     """The subject timelines of every subject in scope (0.12.0): in subjects.csv order without criteria; with them
     grouped as the overview groups them (GROUPS), each group in subjects.csv order. kind (master or derivative) picks
@@ -728,7 +802,8 @@ def timelines(lanes, plotted, head, window_words, kind="derivative", criteria=Tr
     x_max = max(1, math.ceil(longest - 1e-9))
     data = {"lanes": drawn, "plotted": list(plotted), "x_max": x_max, "now": groups["qualifies"],
             "after": groups["after review"], "rest": len(drawn) - groups["qualifies"] - groups["after review"],
-            "head": list(head), "window": window_words, "kind": kind, "criteria": criteria}
+            "head": list(head), "window": window_words, "kind": kind, "criteria": criteria,
+            "holds": holds_line(len(drawn), drawn_sessions(drawn))}
     return Plot("timelines", "timelines", "timelines", "Subject timelines", "", None, [],
                 "" if drawn else "no subject in scope", data)
 
@@ -749,7 +824,8 @@ def set_timeline(key, lanes, head, kind, x_max, skip=""):
     _, name, others, scans = next(s for s in SCAN_SETS if s[0] == key)
     drawn = sorted(lanes, key=lambda lane: lane["row"])
     data = {"lanes": drawn, "plotted": ["T1", *others], "x_max": x_max, "now": 0, "after": 0, "rest": 0,
-            "head": list(head), "window": "", "kind": kind, "criteria": False, "set": name, "scans": scans}
+            "head": list(head), "window": "", "kind": kind, "criteria": False, "set": name, "scans": scans,
+            "holds": holds_line(len(drawn), drawn_sessions(drawn), name)}
     return Plot(f"timelines_{key}", "timelines", f"{name} timeline", f"Subject timelines, {name}", "", None, [],
                 skip or ("" if drawn else SET_TIMELINE_SKIP), data)
 
@@ -774,7 +850,8 @@ def modality_timeline(lanes, head, kind, x_max, like, skip=""):
     drawn = sorted(lanes, key=lambda lane: lane["row"])
     data = {"lanes": drawn, "plotted": list(MODALITY_CELLS), "x_max": x_max, "now": 0, "after": 0,
             "rest": len(drawn), "head": list(head), "window": "", "kind": kind, "criteria": False,
-            "lanes_per_page": MODALITY_LANES, "boxes_like": like}
+            "lanes_per_page": MODALITY_LANES, "boxes_like": like,
+            "holds": holds_line(len(drawn), drawn_sessions(drawn))}
     return Plot("timelines_modalities", "timelines", "seven-modality timeline", "Subject timelines, seven modalities",
                 "", None, [], skip or ("" if drawn else "no subject in scope"), data)
 
@@ -797,6 +874,62 @@ def problem_timeline(lanes, head, like, unplaced, more=None):
     data = {"lanes": list(lanes), "plotted": ["described"], "x_max": max(1, math.ceil(longest - 1e-9)), "now": 0,
             "after": 0, "rest": len(lanes), "head": list(head), "window": "", "kind": "problems", "criteria": False,
             "boxes_like": like, "problems": {"listed": listed, "others": len(lanes) - listed, "unplaced": unplaced,
-                                             "more": more}}
+                                             "more": more},
+            "holds": holds_line(len(lanes), drawn_sessions(lanes))}
     return Plot("timelines_problems", "timelines", "problem timeline", "Subject timelines, sessions with problems",
                 "", None, [], "" if lanes else NO_PROBLEM, data)
+
+
+def measure_holds(lanes, name):
+    """The measure timeline's In this plot line (0.26.0): its subjects, its MRI sessions drawn (a session with neither
+    T1 nor FLAIR is not) and its tests: 'In this plot: 120 subjects with 980 MRI sessions and 1400 SDMT tests'."""
+    sessions = sum(icon is not None for lane in lanes for _, icon in lane["visits"])
+    tests = sum(len(lane["tests"]) for lane in lanes)
+    return f"In this plot: {plural(len(lanes), 'subject')} with {plural(sessions, 'MRI session')} and " \
+           f"{plural(tests, f'{name} test')}"
+
+
+# The not-processed timeline (0.26.0), timelines_not_processed.pdf, master data only: the sessions of the reference CSV
+# (prepare's list of the study's sessions, summarize.listed) that have not come through the pipeline yet. A lane per
+# subject with a listed session not processed, by subject ID; each listed session of the subject's is a mark by its
+# status (LISTED_STATUSES; style.LISTED_MARKS), the processed ones included. Its lanes carry "counts" (per status) for
+# their right labels.
+LISTED_STATUSES = ("processed", "uploaded_not_processed", "not_uploaded")  # data/listed_sessions.csv's status words
+LISTED_WORDS = {"processed": "processed", "uploaded_not_processed": "uploaded but not processed",
+                "not_uploaded": "not uploaded"}
+ALL_PROCESSED = "every listed session is processed"
+NO_LISTED = "no listed session inside the dates"
+
+
+def listed_counts_text(counts):
+    """'940 processed, 20 uploaded but not processed, 40 not uploaded' (0.26.0)."""
+    return ", ".join(f"{counts.get(s, 0)} {LISTED_WORDS[s]}" for s in LISTED_STATUSES)
+
+
+def listed_note(unplaced, unlisted):
+    """The not-processed timeline's note on what it can't place (0.26.0), or '': unplaced, the uploads not processed
+    with no subject or date (summarize.health.problems); unlisted, {status: n} of the sessions, processed or uploaded
+    but not processed, whose subject and date the reference CSV does not list."""
+    parts = [f"{plural(unplaced, 'upload')} not processed with no subject or date"] if unplaced else []
+    n = sum(unlisted.values())
+    if n:
+        parts.append(f"{plural(n, 'session')} whose subject and date the reference CSV does not list: " +
+                     ", ".join(f"{unlisted.get(s, 0)} {LISTED_WORDS[s]}" for s in LISTED_STATUSES[:2]))
+    return f"Not drawn: {'; '.join(parts)}" if parts else ""
+
+
+def not_processed_timeline(lanes, head, unplaced=0, unlisted=None, skip=""):
+    """timelines_not_processed.pdf (0.26.0): lanes from summarize.listed.lanes, by subject ID ("row N" is a lane's
+    number in the copy to share); its own x_max across them, 30 lanes a page. Its In this plot line counts the plot's
+    subjects and their listed sessions by status; a note names the uploads it can't place (listed_note). skip: why
+    there is no plot (no reference CSV); else it is skipped when every listed session is processed."""
+    longest = max((lane["follow"] for lane in lanes), default=0)
+    counts = Counter(visit["status"] for lane in lanes for visit in lane["visits"])
+    holds = f"In this plot: {plural(len(lanes), 'subject')} with {plural(sum(counts.values()), 'listed session')}: " \
+            f"{listed_counts_text(counts)}"
+    data = {"lanes": list(lanes), "plotted": ["listed"], "x_max": max(1, math.ceil(longest - 1e-9)), "now": 0,
+            "after": 0, "rest": len(lanes), "head": list(head), "window": "", "kind": "listed", "criteria": False,
+            "holds": holds, "note": listed_note(unplaced, unlisted or {}), "listed": True}
+    return Plot("timelines_not_processed", "timelines", "not-processed timeline",
+                "Subject timelines, listed sessions not processed yet", "", None, [],
+                skip or ("" if lanes else ALL_PROCESSED), data)

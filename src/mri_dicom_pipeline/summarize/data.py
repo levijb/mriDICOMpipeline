@@ -19,6 +19,9 @@ The comments by the column lists below name each column's old name.
   counts it and its quality bin. No series description, and no token of one.
 - subjects.csv: every subject with a described session: its row number (the "row N" of plots/timelines.pdf, 0.12.0),
   its sessions, the first and the last, their span; per scan set, its sessions with the set and their span.
+- listed_sessions.csv (0.26.0, summarize.listed): every session of the reference CSV inside the dates, with its
+  status (processed, uploaded_not_processed or not_uploaded) and the cause of a stuck upload; its header only when the
+  reference CSV is missing or unreadable.
 
 A select folder (0.12.0, summarize --output-root) writes the same files where they mean something:
 - sessions.csv: every session of selection.csv, whether it is counted (inside the dates and not waiting for
@@ -62,9 +65,11 @@ QUALIFYING = "qualifying_subjects.csv"
 # The master data's pairs of uploads under different subjects with one sitting key (0.21.0, health.shared_sittings).
 SHARED = "shared_sittings.csv"
 SHARED_FIELDS = ["sitting", "subject_id", "upload", "other_subject_id", "other_upload"]
+LISTED_FIELDS = ["subject_id", "date", "status", "cause"]  # 0.26.0 (summarize.listed.FIELDS)
 # The files of 0.24.0 (pipeline_sessions.csv and visits.csv until 0.23.0).
 UPLOADS = "pipeline_uploads.csv"
 SESSIONS = "sessions.csv"
+LISTED = "listed_sessions.csv"  # 0.26.0: the reference CSV's sessions by status (summarize.listed.FILE)
 
 
 def set_column(name):
@@ -122,9 +127,10 @@ def subject_fields(kind, criteria):
 
 
 def files(kind, criteria):
-    """The data/ files a run writes, in order. The master data's shared_sittings.csv (0.21.0) follows its others."""
+    """The data/ files a run writes, in order. The master data's shared_sittings.csv (0.21.0) and
+    listed_sessions.csv (0.26.0) follow its others."""
     names = ([UPLOADS] if kind == "master" else []) + [SESSIONS, "scans.csv", "subjects.csv"]
-    return names + ([SHARED] if kind == "master" else []) + ([QUALIFYING] if criteria else [])
+    return names + ([SHARED, LISTED] if kind == "master" else []) + ([QUALIFYING] if criteria else [])
 
 
 def _text(row, fields):
@@ -252,10 +258,10 @@ def qualifying_rows(scope, column):
 
 
 def write(folder, state, seen, visits, kind="master", scope=None, criteria=False, column="subject_id",
-          skipped=None, shared=None):
+          skipped=None, shared=None, listed=None):
     """data/ in the summary folder being built. visits: every visit record of the data set; scope: the subjects in
-    scope ({subject_id, visits}), by subject; shared: health.shared_sittings (the master data). Returns the names
-    written."""
+    scope ({subject_id, visits}), by subject; shared: health.shared_sittings and listed: summarize.listed.statuses
+    (the master data). Returns the names written."""
     out = folder / FOLDER
     out.mkdir()
     if scope is None:
@@ -267,6 +273,7 @@ def write(folder, state, seen, visits, kind="master", scope=None, criteria=False
     if kind == "master":
         built[UPLOADS] = (session_rows(state, seen), SESSION_FIELDS)
         built[SHARED] = ([_text(r, SHARED_FIELDS) for r in (shared or {}).get("rows", [])], SHARED_FIELDS)
+        built[LISTED] = ([_text(r, LISTED_FIELDS) for r in (listed or {}).get("rows", [])], LISTED_FIELDS)
     if criteria:
         built[QUALIFYING] = (qualifying_rows(scope, column), [column])
     names = files(kind, criteria)

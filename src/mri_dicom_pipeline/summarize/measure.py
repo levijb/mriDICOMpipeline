@@ -42,7 +42,7 @@ import re
 
 from .. import fsutil, reports
 from ..describe import MODALITY_ORDER, SPAN_STEPS, join_words, number, span_steps
-from ..plots.tables import MEASURE_SET_NAMES, MEASURE_SETS, YEAR_DAYS, Plot, measure_visit_sets
+from ..plots.tables import MEASURE_SET_NAMES, MEASURE_SETS, YEAR_DAYS, Plot, measure_holds, measure_visit_sets
 from ..review.apply import cell_number, decode, delimiter
 from ..selection.command import fmt
 
@@ -667,8 +667,10 @@ def timeline_plot(result, m, head=()):
     plots/deidentified/; --no-data leaves it out with them. Its data are timeline's lanes and (0.24.0) head,
     summarize's head lines, which start its subtitle; no table. Skipped with timeline_skip's reason. Until 0.16.1
     write_data drew it into data/."""
+    lanes = timeline(result)
+    holds = measure_holds(lanes["lanes"], result["settings"]["name"])  # 0.26.0: after the Included line
     return Plot("measure_timeline", "measure_timeline", "measure timeline", f"{result['settings']['name']}: MRI "
-                "sessions and tests", "", None, [], timeline_skip(m), dict(timeline(result), head=list(head)))
+                "sessions and tests", "", None, [], timeline_skip(m), dict(lanes, head=list(head), holds=holds))
 
 
 def write_data(folder, result):

@@ -41,6 +41,10 @@ sessions not in the summary by cause, the ZIPs not prepared by category and fold
 DICOM, ZIP-name and reference dates are) and timelines_problems.pdf (the subjects with a problem visit); the Pipeline
 status block gains a "held, why" line and, with criteria, the Result block a "once fixed" line. A select folder's
 summary draws select_outcomes instead (its Availability block as bars). Neither kind builds the other's plots.
+
+Since 0.26.0 the master data's summary also reads the reference CSV (summarize.listed; --reference-csv,
+--reference-subject-column, --reference-date-column): the Pipeline status block's listed line, data/listed_sessions.csv
+and timelines_not_processed.pdf, the listed sessions not processed yet. A missing or unreadable CSV only skips them.
 """
 
 from __future__ import annotations
@@ -58,6 +62,7 @@ from ..plots import tables
 from ..selection import command, rules
 from ..state import State, refuse_moved_project
 from . import criteria, data, derivative, health, longitudinal, measure, study, summary
+from . import listed as reference  # 0.26.0; listed is the modalities' name in _finish
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.summarize")
 # The default modalities (0.12.0): the scan sets' (plots.tables.SCAN_SETS; T1_POST joins with its set in 0.15.0), in
@@ -294,6 +299,9 @@ def _run(cfg, stopper, row):
     sessions = data.session_rows(state, found["seen"])
     held = {"counts": health.pipeline_counts(state, sessions, cfg, status), "gaps": health.gap_counts(state),
             "problems": health.problems(state, sessions, cfg), "shared": health.shared_sittings(found["sittings"])}
+    # 0.26.0: the reference CSV's sessions, each processed, uploaded but not processed, or not uploaded
+    held["listed"] = reference.statuses(reference.read(cfg), {(v["subject"], v["day"]) for v in described},
+                                       held["problems"])
     ds = {"kind": "master", "records": described, "state": state, "seen": found["seen"],
           "required": list(cfg.required or []), "require_from": "option" if cfg.required else "master",
           "has_family": True, "present": None, "column": "subject_id", "record": None, "health": held}
@@ -301,7 +309,8 @@ def _run(cfg, stopper, row):
              "held_why": health.held_why(held["counts"]),
              "shared": {"count": held["shared"]["count"], "data": not cfg.no_data},
              "not_described": found["not_described"],
-             "outside": found["outside"] if cfg.date_from or cfg.date_to else None}
+             "outside": found["outside"] if cfg.date_from or cfg.date_to else None,
+             "listed": reference.summary_text(held["listed"])}
     keys = {"identity": {"profile": profile["name"], "profile_version": profile["version"],
                          "min_tensor_directions": profile["roles"]["DWI"].get("min_tensor_directions", 6),
                          "contrast_unknown": profile["contrast_unknown"]}}
@@ -397,7 +406,8 @@ def _finish(cfg, stopper, ds, extra, keys, row):
     if not cfg.dry_run:
         found_plots += longitudinal.build(cfg, kind, (head, criteria_head), scope, result, listed, cells,
                                           ds["has_family"], skipped, ds["present"],
-                                          (held["problems"], more) if master else None)
+                                          (held["problems"], more) if master else None,
+                                          held["listed"] if master else None)
     facts = {"version": __version__, "kind": kind, "counts": counts, "n_visits": visits, "included": included,
              "modalities": summary.modalities_line(listed, source, localizer, left_out), "criteria_line": criteria_line,
              "has_family": ds["has_family"], "skipped_sets": skipped, "result": result, **extra}
@@ -445,7 +455,7 @@ def _finish(cfg, stopper, ds, extra, keys, row):
             plots.write(building, found_plots, how, ids=not cfg.no_data)
             if not cfg.no_data:
                 data.write(building, ds["state"], ds["seen"], records, kind, scope, on, ds["column"], skipped,
-                           (ds.get("health") or {}).get("shared"))
+                           (ds.get("health") or {}).get("shared"), (ds.get("health") or {}).get("listed"))
                 if match:
                     measure.write_data(building / data.FOLDER, match)
             if stopper.event.is_set():

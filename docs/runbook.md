@@ -969,10 +969,33 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.26.0
+
+Only `summarize` changes, and no count changes (see `CHANGELOG.md`). Nothing
+needs running: the next `summarize` draws the new plots.
+
+* **The reference CSV.** On the master data, `summarize` now reads
+  `sessions.csv` for a `listed` line in the Pipeline status block,
+  `data/listed_sessions.csv` and `timelines_not_processed.pdf`, the listed
+  sessions not processed yet (guide, ["Summarizing the
+  study"](guide.md#summarizing-the-study)). If `prepare` runs with
+  `--reference-csv`, `--subject-column` or `--date-column`, give the same to
+  `summarize` as `--reference-csv`, `--reference-subject-column` and
+  `--reference-date-column`: `prepare` records none of them. Without the
+  file, `summarize` still runs and says `none: no reference CSV ...`.
+  Don't add these options to a `select` folder's `summarize` job: they are
+  refused with `--output-root`.
+* **Scripts that read a summary folder:** `tables/sessions_follow_up.csv`
+  has the bins `1` to `19` and `20+`, and `1 session`, `<1 y`, `1-2 y` ...
+  `19-20 y` and `20+ y` (until 0.24.1 to `10+` and `10+ y`); the subjects
+  are the same. `tables/sessions_at_least.csv` and
+  `data/listed_sessions.csv` are new, and the `Data:` and `Plots:` lines
+  count them. Every other file of `tables/` and `data/` is as before.
+
 ## Upgrading to 0.25.0
 
 `export` is ready for a first release. `prepare`, `convert`, `select`, `review`
-and `summarize` write what 0.24.0 wrote, and nothing is republished. One thing
+and `summarize` write what 0.24.1 wrote, and nothing is republished. One thing
 changes in `review --apply` and `summarize --measure`: subject IDs that are
 numbers are compared exactly, so two IDs of 16 digits or more that differ only
 in their last digits are no longer taken for one. Shorter IDs match as before.

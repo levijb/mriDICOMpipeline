@@ -27,6 +27,9 @@ page, every place is 0.16.0's: the default sets' "3D T1 + FLAIR, 130 subjects" e
 
 0.24.0: its words say session for visit (one subject's scans on one date), and its subtitle starts with summarize's
 head lines (data["head"]: the Included line, then on a select folder its Select line), as every plot's does.
+
+0.26.0: directly after the Included line, what the whole timeline holds (data["holds"], plots.tables.measure_holds):
+its subjects, its MRI sessions drawn and its tests.
 """
 
 from __future__ import annotations
@@ -38,7 +41,7 @@ import math
 from . import style
 from .style import INK, INK2, SURFACE
 from ..describe import join_words
-from .tables import MEASURE_SET_NAMES, MEASURE_SIDE_WORDS
+from .tables import MEASURE_SET_NAMES, MEASURE_SIDE_WORDS, with_holds
 
 ROWS = 150
 LANE_IN = 0.15  # a row's height
@@ -198,7 +201,8 @@ def page(data, k, left=None, right=None, shift=None):
             f"{MEASURE_SIDE_WORDS[data['side']]}). Rows by group, then first MRI session. {hidden} "
             f"session{'' if hidden == 1 else 's'} with neither T1 nor FLAIR {'is' if hidden == 1 else 'are'} not "
             "drawn." + (_rows_words(k * ROWS + 1, k * ROWS + n, total) if pages > 1 else ""))
-    subtitle = "\n".join([*data.get("head", ()), text])  # 0.24.0: the Included line first
+    # 0.24.0: the Included line first; 0.26.0: then what the whole timeline holds (data["holds"])
+    subtitle = "\n".join([*with_holds(data.get("head", ()), data.get("holds", "")), text])
     title = f"{name}: MRI sessions and tests, one row per subject" + (f": page {k + 1} of {pages}" if pages > 1
                                                                       else "")
     top_in = style.header_height(subtitle)

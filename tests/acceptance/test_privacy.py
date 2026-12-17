@@ -310,13 +310,15 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     listed = sorted(os.listdir(data))
     with open(os.path.join(summary, "criteria.json"), encoding="utf-8") as f:
         assert listed == sorted(name.split("/", 1)[1] for name in json.load(f)["data"]["files"])
-    # shared_sittings.csv (0.21.0): the pairs of sessions under two subjects with one sitting key.
-    assert listed == ["pipeline_uploads.csv", "scans.csv", "sessions.csv", "shared_sittings.csv", "subjects.csv"]
+    # shared_sittings.csv (0.21.0): the pairs of sessions under two subjects with one sitting key; listed_sessions.csv
+    # (0.26.0): the reference CSV's sessions and their status, with subject IDs and dates.
+    assert listed == ["listed_sessions.csv", "pipeline_uploads.csv", "scans.csv", "sessions.csv", "shared_sittings.csv",
+                      "subjects.csv"]
     figures = [n for n in os.listdir(os.path.join(summary, "plots")) if n.startswith("timelines")]
     assert {"timelines.pdf", "timelines_p1.png", "timelines_modalities.pdf", "timelines_modalities_p1.png"} <= \
         set(figures)
-    assert all(re.fullmatch(r"timelines(_modalities|_problems|_t1(_flair(_t2|_swi|_dwi|_qsm|_t1post)?)?)?"
-                            r"(\.pdf|_p1\.png)", n) for n in figures)
+    assert all(re.fullmatch(r"timelines(_modalities|_problems|_not_processed|"
+                            r"_t1(_flair(_t2|_swi|_dwi|_qsm|_t1post)?)?)?(\.pdf|_p1\.png)", n) for n in figures)
     assert set(figures) <= set(os.listdir(shared[0]))
     held = ""
     for name in sorted(os.listdir(data)):

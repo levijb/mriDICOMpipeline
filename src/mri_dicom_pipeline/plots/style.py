@@ -96,6 +96,16 @@ OUTCOME_TEXT = {"selected": SURFACE, "selected_fallback": INK, "kept_all": SURFA
 DESCRIBED = TWO_D
 PROBLEM_MARKS = {"held": (ORANGE, "^", 7.0), "damaged": (VIOLET, "X", 7.0), "not converted": (INK2, "o", 7.0),
                  "other": (AQUA, "D", 5.5)}
+# The not-processed timeline (0.26.0): a listed session's mark by its status, (colour, marker, size, filled), the shape
+# telling them apart without colour: processed a hollow dark-green ring, uploaded but not processed a filled deep-amber
+# diamond, not uploaded a filled deep-red circle. The brief's starting colours (green #1F6E3A, amber #B86E00, red
+# #9B1B1B) failed the dataviz validator as all pairs (red and green: deutan dE 4.2); the red is kept and the green and
+# amber moved to the nearest set that passes, in light mode on white: lightness band, chroma floor, worst CVD dE 8.1
+# (amber and green, protan), worst normal-vision dE 21.4 (red and amber), contrast 5.1, 3.5 and 8.2 to 1.
+LISTED_GREEN, LISTED_AMBER, LISTED_RED = "#147e55", "#c27717", "#9b1b1b"
+LISTED_MARKS = {"processed": (LISTED_GREEN, "o", 7.0, False), "uploaded_not_processed": (LISTED_AMBER, "D", 6.0, True),
+                "not_uploaded": (LISTED_RED, "o", 7.0, True)}
+LISTED_EDGE_PT = 1.6  # the processed ring's line
 FONT = "DejaVu Sans"  # ships with matplotlib, so every machine draws the same glyphs
 WIDTH_IN, DPI = 10.0, 150  # PNG files are 1,500 px wide
 BAR_PX = 24  # the thickest bar, in pixels

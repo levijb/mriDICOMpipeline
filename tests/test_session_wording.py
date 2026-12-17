@@ -253,9 +253,9 @@ def columns(path):
 def test_the_renamed_files_and_columns(written):
     """data/'s and tables/' 0.24.0 names, and the columns that said visit, or session for an upload."""
     master, derived = written['master'].folder, written['derivative'].folder
-    assert sorted(p.name for p in (master / 'data').iterdir()) == [
-        'measure_subjects.csv', 'measure_tests.csv', 'pipeline_uploads.csv', 'qualifying_subjects.csv', 'scans.csv',
-        'sessions.csv', 'shared_sittings.csv', 'subjects.csv']
+    assert sorted(p.name for p in (master / 'data').iterdir()) == [  # 0.26.0: listed_sessions.csv joins
+        'listed_sessions.csv', 'measure_subjects.csv', 'measure_tests.csv', 'pipeline_uploads.csv',
+        'qualifying_subjects.csv', 'scans.csv', 'sessions.csv', 'shared_sittings.csv', 'subjects.csv']
     assert sorted(p.name for p in (derived / 'data').iterdir()) == [
         'measure_subjects.csv', 'measure_tests.csv', 'qualifying_subjects.csv', 'scans.csv', 'sessions.csv',
         'subjects.csv']
@@ -391,7 +391,9 @@ def test_each_panel_has_its_letter_in_reading_order():
             if expected:
                 assert_texts_clear(fig, plot.name)
             titles = [t for t in fig.findobj(Text) if t.get_gid() != 'letter' and t.get_text()]
-            for box, letter in boxes:  # just before a title on its line, in the title's size
-                after = [t for t in titles if 0 <= t.get_window_extent(renderer).x0 - box.x1 <= 10
+            # just before a title on its line, in the title's size: 0.26.0, 4 pt and up to four spaces before it
+            most = (draw.LETTER_GAP_PT / 72 + draw.spaces_inches(fig, 9.5)) * fig.dpi + 3
+            for box, letter in boxes:
+                after = [t for t in titles if 0 <= t.get_window_extent(renderer).x0 - box.x1 <= most
                          and abs(t.get_window_extent(renderer).y1 - box.y1) < 3]
                 assert len(after) == 1 and after[0].get_fontsize() == letter.get_fontsize(), (plot.name, letter)

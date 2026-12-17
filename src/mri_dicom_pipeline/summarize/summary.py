@@ -6,7 +6,8 @@ Since 0.12.0 it describes either data set. The master data's blocks are 0.10.1's
 command's Availability block and drop the pipeline status; with criteria, both end with the Result block. Since 0.16.0
 the Pipeline status block says why the ZIPs not prepared are held ("held, why", summarize.health's categories, as the
 pipeline_status plot words them), and the master data's Result block how many more subjects could qualify once every
-problem session did ("once fixed", only when there are any).
+problem session did ("once fixed", only when there are any). Since 0.26.0 the Pipeline status block ends with the
+reference CSV's sessions by status ("listed", summarize.listed), or why there are none.
 
 0.24.0, the owner's words: a session is one subject's scans on one date (a "visit" until 0.23.0), and one prepared
 upload of the pipeline (a "session" until 0.23.0) is an upload. The header's second line is the Included line
@@ -100,6 +101,8 @@ def _status(f):
            *_wrapped("held, why", f["held_why"] or ["none"]), *_shared(f.get("shared")), line("described", described)]
     if f["outside"] is not None:
         out.append(line("outside dates", plural(f["outside"], "session")))
+    if f.get("listed"):  # 0.26.0: the reference CSV's sessions (summarize.listed), counts only
+        out += _prose("listed", f["listed"])
     return out
 
 

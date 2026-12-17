@@ -1718,6 +1718,8 @@ file is outside the project.
 | `--modalities LIST` | The modalities of the per-modality text and plots, and (the first 4) of the cells of `timelines.pdf`, by folder name in any letter case, for example `T1,FLAIR,DWI`; `all` is every modality present apart from `LOCALIZER` (`all,LOCALIZER` includes it). Default: `T1,FLAIR,T2,DWI,SWI,QSM,T1_POST`, the scan sets' modalities, listed in the summary's order (`T1_POST` after `T1`), with the required modalities when the criteria name some; the timeline cells are then the required modalities, else `T1,FLAIR`. It doesn't change the scan sets, or the seven cells of `timelines_modalities.pdf`. On a `select` folder, a modality `select` did not list is left out, and the `modalities:` line says so |
 | `--sessions-from DATE`, `--sessions-to DATE` | Describe only the sessions in this range, inclusive (`YYYYMMDD` or `YYYY-MM-DD`); the others are counted as outside the dates, and on the master data their headers are not read |
 | `--data-name NAME` | The data set's name in the Included line (0.24.0): 1 to 60 printable ASCII characters; default `All data`, or a `select` folder's name followed by `cohort` |
+| `--reference-csv CSV` | The study's list of MRI sessions, read as `prepare` reads it, for the `listed` line, `data/listed_sessions.csv` and the not-processed timeline (0.26.0, below); default `PROJECT_ROOT/sessions.csv`. The master data only (refused with `--output-root`). A missing or unreadable file never stops the run: the plot is skipped and the `listed` line says why |
+| `--reference-subject-column COL`, `--reference-date-column COL` | Its subject ID and date columns, as `prepare`'s `--subject-column` and `--date-column` (default `subject_id` and `scan_date`). `prepare` records neither the file nor the columns it used, so give the same ones as to `prepare` |
 | `--require`, `--min-sessions`, `--min-interval`, `--max-interval`, `--min-span` | The criteria across sessions (below) |
 | `--no-plots` | Write the text and the tables; draw nothing |
 | `--no-data` | Leave out everything with subject IDs or dates: `data/`, the CSV files with subject IDs and session dates (below), the subject list included, and from `plots/` the timelines labelled with subject IDs and the measure timeline. `plots/` then holds the other plots, and `plots/deidentified/` is complete as always; the folder holds counts only |
@@ -1743,6 +1745,12 @@ criteria). Then:
   or `none`; on the `shared sittings` line (0.21.0), how many sitting keys
   (one StudyDate and StudyTime) were found under two or more subjects, a
   count only (below); the sessions described, and why the others are not;
+  and on the `listed` line (0.26.0), the sessions of the reference CSV inside
+  the dates by how far each has come, for example
+  `listed          1000 sessions in the reference CSV: 940 processed, 20 uploaded not processed, 40 not uploaded`,
+  or why there is none, for example
+  `listed          none: no reference CSV (PROJECT_ROOT/sessions.csv; give --reference-csv)`
+  (see "The listed sessions not processed yet" below);
 * on a `select` folder, the availability: every listed modality's outcomes
   over the evaluated sessions, the sessions not ready and, with dates, the
   sessions outside them; and, when the folder has a `not_current.csv`
@@ -1840,7 +1848,11 @@ or more), `sessions_follow_up`, `scan_sets`, each `measure_pairs_<key>`,
 `pipeline_status` and `date_gaps`. A figure of one panel has none, and the
 timelines, whose pages hold lanes, have none. A panel that is not drawn (a
 scan set a `select` folder leaves out) takes no letter, so the letters stay
-consecutive. The tables are as before.
+consecutive. The tables are as before. Since 0.26.0 the title starts four
+spaces further right, the letter where it was: the gap is 4 points and the
+width of four spaces in the title's font and size, or less where the title
+would then end past the figure's right edge (never less than 4 points), and
+on `measure_pairs`, whose titles wrap to their panel, past its panel.
 
 The plots:
 
@@ -1854,7 +1866,13 @@ The plots:
   FLAIR 3D and can be larger than T1 + FLAIR + T2's); 3D T1, with another
   modality of the bar 2D only; and no 3D T1 (a 2D T1, or an unknown
   acquisition type, which counts as 2D). The T1 bar has two parts. A bar's
-  first two parts are the sessions with its scan set.
+  first two parts are the sessions with its scan set. Since 0.26.0 the
+  subtitle says this in short: `A session counts in every bar whose
+  modalities it has (at least one acquisition of each). All 3D: every
+  modality of the bar that can be 3D has a 3D acquisition (DWI never does, so
+  its bar needs only T1 and FLAIR in 3D); an unknown acquisition type counts
+  as 2D. The first two parts of a bar are the sessions with its scan set.`
+  (`chosen scan` for `acquisition` on a `select` folder).
 * `scan_quality`: per listed modality, its sessions split by quality bin,
   the four 3D bins from dark to light blue.
 * `protocols`: per listed modality, a panel with each sequence family's
@@ -1864,14 +1882,22 @@ The plots:
 * `scanners_by_year`: sessions per year, stacked by scanner; past 4 scanners,
   the rest are "other".
 * `sessions_follow_up` (`visits_follow_up` until 0.23.0): A, subjects by
-  number of sessions (1 to 9, then 10+), and B, "years from first to last
+  number of sessions (1 to 19, then 20+), and B, "years from first to last
   session", by first-to-last span (`1 session`, then one-year bins to
-  `10+ y`); the subtitle reads `A: sessions per subject`, then on a line of
+  `20+ y`), A above B, each the full width (0.26.0; until 0.24.1 to 10+, side
+  by side). The subtitle reads `A: sessions per subject`, then on a line of
   its own `B: years from each subject's first session to the last`
-  (0.24.1; one line until 0.24.0). Labels sit on every second bin
-  and on the last; a one-year bin is labelled by its upper year (the `1-2 y`
-  bar reads `2 y`), so the labels read `1 session`, `2 y`, `4 y`, `6 y`, `8 y`
-  and `10+ y`. The table keeps the bin names.
+  (0.24.1; one line until 0.24.0). A one-year bin is labelled by its upper
+  year (the `1-2 y` bar reads `2 y`). Panel A labels every bin; panel B, whose
+  `1 session` is wider than a bin, every second bin and the last, so its
+  labels read `1 session`, `2 y`, `4 y` ... `18 y` and `20+ y`. The table
+  keeps the bin names (`1` to `19` and `20+`; `1 session`, `<1 y`, `1-2 y` ...
+  `19-20 y` and `20+ y`). The summary's blocks and `scan_sets` keep 10+.
+* `sessions_at_least` (0.26.0): one bar per `1+` to `20+`, each the number
+  of subjects with at least that many sessions, so the bars never rise: `1+`
+  is every subject, and `20+` is `sessions_follow_up`'s 20+ bar. Its table
+  has a row per bar, `bin` and `subjects`. Drawn for the master data and a
+  `select` folder; skipped as `no subject` when there is none.
 * `scan_sets`: across the top (A), one bar per scan set, the subjects with
   at least one session with it; below it, one row per set, in its colour:
   on the left (B, D, ..., N) its subjects by number of sessions with the set
@@ -1978,6 +2004,28 @@ The plots:
   timeline shares with the others. The subtitle counts the problems that
   have no subject or date and are not drawn, and with criteria how many more
   subjects could qualify (below). Skipped as `no session has a problem`.
+* `timelines_not_processed.pdf` (the master data only, since 0.26.0), with
+  page 1 also as `timelines_not_processed_p1.png`: the sessions of the
+  reference CSV that have not come through the pipeline yet (see "The listed
+  sessions not processed yet" below). A lane per subject with at least one
+  listed session not processed, by subject ID, 30 lanes a page; a subject
+  whose listed sessions are all processed is left out. Each listed session of
+  the subject's is a mark by its status: a hollow dark-green ring processed,
+  a filled deep-amber diamond uploaded but not processed, a filled deep-red
+  circle not uploaded; the shapes differ, so the plot reads without colour.
+  Each lane ends with its counts, for example
+  `3 processed · 1 uploaded · 2 not uploaded` (`uploaded` is uploaded but not
+  processed). In `plots/deidentified/` a lane is `row N`, the plot's Nth
+  subject by subject ID, and x is years since the subject's first listed
+  session; in `plots/` the lanes are labelled by subject ID on the calendar
+  axis. Its subtitle has the Included line, the `In this plot:` line, for
+  example `In this plot: 51 subjects with 300 listed sessions: 180 processed,
+  57 uploaded but not processed, 63 not uploaded`, the lanes line, and a
+  `Not drawn:` note on the uploads it can't place: stuck uploads with no
+  subject or date, and sessions whose subject and date the reference CSV
+  does not list. Skipped with the reason when the reference CSV is missing or
+  unreadable, as `no listed session inside the dates`, or as
+  `every listed session is processed`.
 * `timelines_<key>.pdf`, with page 1 also as `timelines_<key>_p1.png`, one
   per scan set (`t1`, `t1_flair`, `t1_flair_t2`, `t1_flair_swi`,
   `t1_flair_dwi`, `t1_flair_qsm` and `t1_flair_t1post`): the timelines of
@@ -2014,11 +2062,25 @@ right labels (`7 sessions · 6.0 y`, `3 sessions with the set · 1.7 y`, the
 problem counts), the lane order, the boxes and their size, the colours, the
 legends and the page breaks.
 
+**What a timeline holds** (0.26.0). On every page of every timeline, the
+line right after the Included line says what the whole timeline holds,
+across its pages: `In this plot: 120 subjects with 980 sessions`, or for a
+scan set's `In this plot: 120 subjects with 980 sessions with 3D T1 + FLAIR`
+(its sessions with the set, as `scan_sets` counts them). A session counts when
+the timeline draws it a mark: a box of one of its cells, or the circle of a
+session not converted yet; a session with none of the cells' modalities has
+none, and is not counted. The problem timeline counts the sessions it draws,
+the measure timeline its MRI sessions drawn and its tests
+(`In this plot: 120 subjects with 980 MRI sessions and 1400 SDMT tests`), and
+the not-processed timeline its listed sessions by status. The `Select:` and
+`Criteria:` lines follow it.
+
 With criteria, eight more (below); with `--measure`, one per scan set and
 one per minimum span (see "Matching an outside measure" below).
 
 A plot of one kind of data is not built on the other: no `pipeline_status`,
-`date_gaps` or `timelines_problems.pdf` on a `select` folder, and no
+`date_gaps`, `timelines_problems.pdf` or `timelines_not_processed.pdf` on a
+`select` folder, and no
 `select_outcomes` on the master data (no table, no file, no word of the
 `Plots:` line), as the Pipeline status block is the master data's only.
 
@@ -2097,6 +2159,27 @@ partial or failed; `held` or `damaged` for a ZIP; `other` for every other
 cause. An undated upload or a held ZIP with no subject or date can't be
 placed: the subtitle counts them.
 
+**The listed sessions not processed yet** (0.26.0). The reference CSV
+(`sessions.csv`, `prepare`'s list of the study's MRI sessions) is read as
+`prepare` reads it, with `--reference-csv`, `--reference-subject-column` and
+`--reference-date-column`. Each listed session (a subject and a date, inside
+`--sessions-from`/`--sessions-to`) has one status:
+
+| Status | When |
+|---|---|
+| processed | the summary describes a session of the subject on the date |
+| uploaded, not processed | none is described, but an upload of the subject and date is stuck: one the problem timeline places (held, damaged, not converted: failed, partial or waiting, a ZIP still waiting in `Uploads`, or another cause) |
+| not uploaded | neither |
+
+A described session wins over a stuck second copy of it. A ZIP that
+`prepare` has not seen yet is not in the pipeline state, so its session
+counts as not uploaded until `prepare` runs. The counts are the Pipeline
+status block's `listed` line; `data/listed_sessions.csv` has a row per
+listed session, and the not-processed timeline draws the subjects with one
+not processed. A missing or unreadable reference CSV never stops
+`summarize`: the plot is skipped, `data/listed_sessions.csv` has its header
+only, and the `listed` line says why, in words that name no path.
+
 **Up to N more.** With criteria, suppose every placed problem session turned
 out to qualify: the same chain search, with the same bounds, runs on each
 subject's qualifying sessions together with its problem sessions. "Up to N more"
@@ -2123,7 +2206,7 @@ In `summary/<date_time>/`:
 | `criteria.json` | The data set; the options as given (path options only as given or not) and as resolved; on the master data the identity settings; on a `select` folder the SHA-256 of `selection.csv`, whether `selection_volumes.csv` was read and matched, the run record's scope and profile hash, and the warnings; the criteria; whether plots were drawn and with which matplotlib, and which `data/` files were written |
 | `tables/*.csv` | One table per plot, with exactly the numbers the plot draws; written also with `--no-plots` or without matplotlib (below) |
 | `plots/*.png` | The plots but the timelines, for the team; each copied into `plots/deidentified/` |
-| `plots/timelines.pdf`, `plots/timelines_p1.png`, `plots/timelines_modalities.pdf`, `plots/timelines_modalities_p1.png`, `plots/timelines_problems.pdf`, `plots/timelines_problems_p1.png`, `plots/timelines_<key>.pdf`, `plots/timelines_<key>_p1.png` | The subject timelines, the seven-modality timeline, the problem timeline and each scan set's, each lane labelled with its subject ID, on calendar years (since 0.17.0; in `data/` from 0.12.1 to 0.16.1); left out with `--no-data` |
+| `plots/timelines.pdf`, `plots/timelines_p1.png`, `plots/timelines_modalities.pdf`, `plots/timelines_modalities_p1.png`, `plots/timelines_problems.pdf`, `plots/timelines_problems_p1.png`, `plots/timelines_not_processed.pdf`, `plots/timelines_not_processed_p1.png`, `plots/timelines_<key>.pdf`, `plots/timelines_<key>_p1.png` | The subject timelines, the seven-modality timeline, the problem timeline, the not-processed timeline (0.26.0) and each scan set's, each lane labelled with its subject ID, on calendar years (since 0.17.0; in `data/` from 0.12.1 to 0.16.1); left out with `--no-data` |
 | `plots/measure_timeline.pdf`, `plots/measure_timeline_p<k>.png` | With `--measure`: the measure timeline, at calendar dates, its rows labelled with the subject IDs (below; since 0.17.0, in `data/` until 0.16.1); left out with `--no-data` |
 | `plots/deidentified/` | The copy to share (since 0.17.0): every plot of `plots/` but the measure timeline, the timelines labelled `row N` with x in years since the subject's first session, the other plots byte for byte; complete whatever the options |
 | `data/*.csv` | The rows behind the counts, with subject IDs and session dates (below), and with `--measure` the matched tests and every subject's pairs; nothing but CSV files since 0.17.0; left out with `--no-data` |
@@ -2167,6 +2250,7 @@ they hold subject IDs, upload labels, session dates and NIfTI paths, as
 | `scans.csv` | NIfTI volume of a described session (master data), or modality `select` chose or kept, per counted session | `subject_id`, `session`, `date`; `volume_id`, `series_number`, `role`, `family`, `kind`, `part`, `acquisition_id`; `counted` (whether the summary counts it: the first-echo magnitude volume of an acquisition, or a volume of a derived map or kept role; always true in a `select` folder) and `quality` (its bin); `source` (the NIfTI file, relative to `Niftis/`); `select`'s header facts: `image_type`, `mr_acq`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `orientation`, `grid_mm`, `native_mm`, `gap_mm`, `n_slices`, `n_volumes`, `b_max`, `n_dirs`, `pe_dir`, `contrast_phase`, `contrast_evidence`, `manufacturer`, `model`, `field_t`, `software`; on a `select` folder `outcome`, `decided_by`, `reasons` and `candidate_id`. In a `select` folder the volume columns (`volume_id` to `acquisition_id`, `image_type`, `tr_ms`, `te_ms`, `ti_ms`, `flip_deg`, `grid_mm`, `gap_mm`, `n_slices`, `n_volumes`, `pe_dir`) come from `selection_volumes.csv`, and are empty without it, or for a `kept_all` modality, whose volumes are in `selection_volumes.csv` with fate `kept`. No series description |
 | `subjects.csv` | Subject in scope | `row` (each lane's `row N` in `plots/deidentified/timelines.pdf`, the seven-modality timeline and the scan sets' timelines), `subject_id`, `sessions` (counted), `first_session`, `last_session`, `span_days`, `span_years`; per scan set (seven) `<set>_sessions` and `<set>_span_days` (from its first session with the set to its last; empty without one, or for a set a `select` folder can't see); on a `select` folder `sessions_not_ready` and `sessions_excluded`; with criteria the subject's result (below) |
 | `shared_sittings.csv` | Pair of uploads under different subjects with one sitting key (master data only, 0.21.0; the header alone when there is none) | `sitting` (a number for each shared key, from 1; the key itself is not written), `subject_id`, `upload`, `other_subject_id`, `other_upload` |
+| `listed_sessions.csv` | Session of the reference CSV inside the dates (master data only, 0.26.0; the header alone when the reference CSV is missing or unreadable), by subject and date | `subject_id`, `date` (`YYYY-MM-DD`), `status` (`processed`, `uploaded_not_processed` or `not_uploaded`), `cause` (for `uploaded_not_processed`, the cause of each stuck upload of the date, as `pipeline_status` words it, such as `conversion failed` or `damaged or cut short`, joined by `; `; else empty) |
 | `qualifying_subjects.csv` | Subject who qualifies now (with criteria only) | One column, the one `select --publish --subjects` reads: the run record's `--subject-column` in a `select` folder, else `subject_id` |
 
 `subjects.csv`'s `row` is the label of each lane in
@@ -2448,7 +2532,19 @@ gave the bins, `<1 y`, `1-2 y`, `2-5 y` and `5+ y`.
 **More plots**, in `plots/` with one table each in `tables/`:
 
 * `measure_pairs_<key>`, one per set, in the set's colour, three panels,
-  lettered A, B and C:
+  lettered A, B and C. Since 0.26.0 the subtitle has a lead line and a line
+  per panel; with `--measure-name SDMT` and a main window of 90 days:
+
+  ```
+  Two MRI sessions with the scan set: the later session requires a test within the time window
+  A: every subject, then those with 1+ to 5+ sessions with the scans; no test is needed
+  B: subjects whose later session has an SDMT test within 90 days, by the years between the two sessions
+  C: the same pairs at each test window, at any time span; 90 days, the main window, is shaded and equals B's "any"
+  ```
+
+  With `--measure-side before` or `after`, B reads `... within 90 days, on or
+  before it, by ...` (or `on or after it`). The summary's rule keeps its
+  words, and `measure_spans_<N>y` keeps its subtitle. The panels:
   * the funnel, "Subjects by sessions with the scans": all subjects, then
     those with `1+ sessions w/ scan set` up to `5+ sessions w/ scan set`; no
     test (0.13.0: the windows panel has every window);
@@ -2620,7 +2716,9 @@ away is for your IRB or privacy office to decide.
   hold subject IDs, upload labels, session dates and NIfTI paths relative to
   `Niftis/` by design, as `select`'s reports do; with criteria,
   `qualifying_subjects.csv` lists subject IDs, and on the master data
-  `shared_sittings.csv` (0.21.0) pairs subject IDs and upload labels. The `cohort/<date_time>/`
+  `shared_sittings.csv` (0.21.0) pairs subject IDs and upload labels, and
+  `listed_sessions.csv` (0.26.0) lists the reference CSV's subject IDs and
+  dates, with each session's status. The `cohort/<date_time>/`
   folders that 0.9.0 to 0.11.0 wrote hold subject IDs and visit dates in
   their CSVs; delete the ones you no longer need. With
   `summarize --measure`, it also holds the measure's tests (subject IDs,
@@ -2630,7 +2728,9 @@ away is for your IRB or privacy office to decide.
   it out.
 * the `plots/` folder of a summary folder (since 0.17.0), apart from its
   `deidentified/`: its timelines label each lane with the subject ID and
-  place each session at its date, and with `summarize --measure` its measure
+  place each session at its date, the not-processed timeline (0.26.0) among
+  them, whose lanes are the subjects of the reference CSV with a session not
+  processed, at its listed dates; and with `summarize --measure` its measure
   timeline shows each subject's sessions and tests at calendar dates, its rows
   labelled with the IDs (no measure value). Keep it private, like `data/`;
   `plots/deidentified/` is the copy to share. `summarize --no-data` leaves
@@ -2645,7 +2745,9 @@ away is for your IRB or privacy office to decide.
   year, time across sessions is years since a subject's first session or a
   gap in months, and a timeline lane in
   `plots/deidentified/` is a row number, which `subjects.csv` maps to a
-  subject ID. Summary folders written before 0.17.0 keep their layout: their
+  subject ID; the not-processed timeline's `row N` (0.26.0) is the plot's Nth
+  subject by subject ID, among the subjects of `data/listed_sessions.csv`
+  with a session not processed. Summary folders written before 0.17.0 keep their layout: their
   `plots/` is the copy to share, and their `data/` holds the timelines with
   the IDs.
   `selection_run.json` holds `select`'s options and the names of the files it
