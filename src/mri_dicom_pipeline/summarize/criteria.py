@@ -18,8 +18,8 @@ from ..selection import rules
 from . import chain, derivative
 
 OPTIONS = ("require", "min_visits", "min_interval", "max_interval", "min_span")
-NONE_LINE = ("criteria: none (--require, --min-visits, --min-interval, --max-interval or --min-span add the chains, "
-             "the result and the subject list)")
+NONE_LINE = ("criteria: none (--require, --min-sessions, --min-interval, --max-interval or --min-span add the "
+             "chains, the result and the subject list)")
 
 
 def master_status(v, required):
@@ -93,7 +93,8 @@ def window_words(cfg):
 
 
 def given(cfg):
-    """The criteria options as given (--min-visits as given, before it resolves to 1)."""
+    """The criteria options as given (--min-sessions as given, before it resolves to 1). criteria.json keeps the
+    key min_visits (0.24.0)."""
     return {k: getattr(cfg, "given_min_visits" if k == "min_visits" else k) for k in OPTIONS}
 
 
@@ -144,7 +145,7 @@ def select_line(record):
     if profile.get("manufacturer"):
         parts.append(join_words(profile["manufacturer"], "or") + " scanners")
     if profile.get("complete_only"):
-        parts.append("complete visits only")
+        parts.append("complete sessions only")
     if profile.get("extras"):
         parts.append("with extras")
     head = "; ".join(parts[:1] + ([", ".join(parts[1:])] if len(parts) > 1 else []))
@@ -171,7 +172,7 @@ def criteria_words(cfg, required, source):
         parts = ["no modality required (" + ("select listed every modality" if source == "all" else "no run record")
                  + ")"]
     n = cfg.min_visits
-    parts.append(f"at least {n} qualifying visit{'' if n == 1 else 's'}")
+    parts.append(f"at least {n} qualifying session{'' if n == 1 else 's'}")
     lo, hi = cfg.bounds["min_interval"], cfg.bounds["max_interval"]
     if lo is not None and hi is not None:
         parts.append(f"each gap {cfg.min_interval} to {cfg.max_interval} ({lo} to {hi} days)")

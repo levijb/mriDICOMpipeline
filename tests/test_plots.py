@@ -63,7 +63,7 @@ def test_scanner_and_field_labels():
     visits = [visit('a', 0, {}, scanner=describe.scanner_label(None, 'PHILIPS')),
               visit('b', 0, {}, scanner=describe.scanner_label(1.5, 'CANON'))]
     plot = tables.scanners_by_year(visits, [], 'scope')
-    assert [(r['scanner'], r['visits']) for r in plot.rows] == [('CANON 1.5 T', 1), ('PHILIPS (field unknown)', 1)]
+    assert [(r['scanner'], r['sessions']) for r in plot.rows] == [('CANON 1.5 T', 1), ('PHILIPS (field unknown)', 1)]
     pytest.importorskip('matplotlib')
     from mri_dicom_pipeline.plots import style
     with style.context():
@@ -88,9 +88,9 @@ def test_visit_and_span_bins_at_their_edges():
     assert describe.FOLLOW_LIMITS[:3] == (365, 730, 1095) and describe.FOLLOW_LIMITS[-1] == 3652
     assert [describe.follow_bin(n, d) for n, d in ((1, 0), (2, 0), (2, 364), (2, 365), (3, 1095), (2, 3651),
                                                    (2, 3652), (9, 9000))] == [
-        '1 visit', '<1 y', '<1 y', '1-2 y', '3-4 y', '9-10 y', '10+ y', '10+ y']
-    assert describe.FOLLOW_LABELS == ('1 visit', '<1 y', '1-2 y', '2-3 y', '3-4 y', '4-5 y', '5-6 y', '6-7 y', '7-8 y',
-                                      '8-9 y', '9-10 y', '10+ y')
+        '1 session', '<1 y', '<1 y', '1-2 y', '3-4 y', '9-10 y', '10+ y', '10+ y']
+    assert describe.FOLLOW_LABELS == ('1 session', '<1 y', '1-2 y', '2-3 y', '3-4 y', '4-5 y', '5-6 y', '6-7 y',
+                                      '7-8 y', '8-9 y', '9-10 y', '10+ y')
     assert describe.MODALITY_ORDER[0] == 'T1' and describe.MODALITY_ORDER[-1] == 'LOCALIZER'
 
 
@@ -118,7 +118,7 @@ def test_modality_combinations_has_seven_fixed_bars_in_three_parts():
               record('e', 0, T1_POST=['3D'], FLAIR=['3D']),                 # no T1 at all
               record('f', 0, T1=['3D'], FLAIR=['3D'], QSM=['2D'], SWI=['2D'], T1_POST=['2D'])]
     plot = tables.modality_combinations(visits, [], 'scope')
-    found = {(r['combination'], r['part']): r['visits'] for r in plot.rows}
+    found = {(r['combination'], r['part']): r['sessions'] for r in plot.rows}
     assert found == {
         ('T1', 'all 3D'): 4, ('T1', 'no 3D T1'): 2,
         ('T1 + FLAIR', 'all 3D'): 3, ('T1 + FLAIR', '3D T1, another only 2D'): 1, ('T1 + FLAIR', 'no 3D T1'): 2,
@@ -138,7 +138,7 @@ def test_modality_combinations_has_seven_fixed_bars_in_three_parts():
     assert plot.rows[0]['percent'] == round(100 * 4 / 7, 1)
     with_set = {key: sum(key in tables.visit_sets(v) for v in visits) for key, *_ in tables.SCAN_SETS}
     for key, *_ in tables.SCAN_SETS:
-        assert sum(r['visits'] for r in plot.rows if r['set'] == key and r['part'] != 'no 3D T1') == with_set[key]
+        assert sum(r['sessions'] for r in plot.rows if r['set'] == key and r['part'] != 'no 3D T1') == with_set[key]
     assert 'An unknown acquisition type counts as 2D' in plot.subtitle
     assert "T1 + FLAIR + DWI bar's all-3D part needs only T1 and FLAIR 3D" in plot.subtitle
     # On a select folder, the bar of a set select can't count is not drawn, and the subtitle says why.
@@ -147,8 +147,8 @@ def test_modality_combinations_has_seven_fixed_bars_in_three_parts():
     assert 'T1 + FLAIR + QSM' not in {r['combination'] for r in derived.rows}
     assert 'T1 + FLAIR + QSM not counted: select did not list QSM' in derived.subtitle
     assert 'at least one chosen scan of each' in derived.subtitle
-    assert tables.modality_combinations([], [], 'scope').skip == 'no visit'
-    assert tables.modality_combinations(visits[5:6], [], 'scope').skip == 'no visit has a T1'
+    assert tables.modality_combinations([], [], 'scope').skip == 'no session'
+    assert tables.modality_combinations(visits[5:6], [], 'scope').skip == 'no session has a T1'
 
 
 def test_protocols_and_scanners_fold_into_other_with_ties_by_name():
@@ -158,7 +158,7 @@ def test_protocols_and_scanners_fold_into_other_with_ties_by_name():
         ('A', 3, 30.0), ('B', 2, 20.0), ('C', 1, 10.0), ('D', 1, 10.0), ('E', 1, 10.0), ('other', 2, 20.0)]
     scanners = ['GE 3 T'] * 3 + ['SIEMENS 3 T'] * 2 + ['A 1.5 T', 'B 1.5 T', 'C 1.5 T', 'D 1.5 T']
     plot = tables.scanners_by_year([visit(str(i), 0, {}, scanner=s) for i, s in enumerate(scanners)], [], 'scope')
-    assert [(r['scanner'], r['visits']) for r in plot.rows] == [
+    assert [(r['scanner'], r['sessions']) for r in plot.rows] == [
         ('GE 3 T', 3), ('SIEMENS 3 T', 2), ('A 1.5 T', 1), ('B 1.5 T', 1), ('other', 2)]
     assert 'past 4 scanners, the rest are other' in plot.subtitle
 
@@ -180,16 +180,16 @@ def test_scan_sets_count_the_visits_that_have_every_scan():
         't1_flair_t1post': {}}
     plot = tables.scan_sets(visits, [], 'scope')
     assert [(r['set'], r['panel'], r['bin'], r['subjects']) for r in plot.rows if r['subjects']] == [
-        ('3D T1', 'subjects', '', 2), ('3D T1', 'visits each', '2', 2), ('3D T1', 'first to last', '2-3 y', 1),
+        ('3D T1', 'subjects', '', 2), ('3D T1', 'sessions each', '2', 2), ('3D T1', 'first to last', '2-3 y', 1),
         ('3D T1', 'first to last', '5-6 y', 1),
-        ('3D T1 + FLAIR', 'subjects', '', 2), ('3D T1 + FLAIR', 'visits each', '1', 1),
-        ('3D T1 + FLAIR', 'visits each', '2', 1), ('3D T1 + FLAIR', 'first to last', '1 visit', 1),
+        ('3D T1 + FLAIR', 'subjects', '', 2), ('3D T1 + FLAIR', 'sessions each', '1', 1),
+        ('3D T1 + FLAIR', 'sessions each', '2', 1), ('3D T1 + FLAIR', 'first to last', '1 session', 1),
         ('3D T1 + FLAIR', 'first to last', '2-3 y', 1),
-        ('3D T1 + FLAIR + SWI', 'subjects', '', 1), ('3D T1 + FLAIR + SWI', 'visits each', '2', 1),
+        ('3D T1 + FLAIR + SWI', 'subjects', '', 1), ('3D T1 + FLAIR + SWI', 'sessions each', '2', 1),
         ('3D T1 + FLAIR + SWI', 'first to last', '2-3 y', 1)]
     assert len(plot.rows) == 7 * (1 + 10 + 12)
-    assert plot.subtitle.startswith('4 subjects; a visit has a set when it has a 3D T1 and an acquisition')
-    assert plot.skip == '' and tables.scan_sets(visits[1:2], [], 'scope').skip == 'no visit has a 3D T1'
+    assert plot.subtitle.startswith('4 subjects; a session has a set when it has a 3D T1 and an acquisition')
+    assert plot.skip == '' and tables.scan_sets(visits[1:2], [], 'scope').skip == 'no session has a 3D T1'
     skipped = {'t1_flair_swi': 'select did not list SWI'}
     derived = tables.scan_sets(visits, [], 'scope', skipped=skipped)
     assert '3D T1 + FLAIR + SWI' not in {r['set'] for r in derived.rows}
@@ -213,11 +213,11 @@ def test_the_funnel_has_a_step_per_criterion_set_and_ends_with_qualify_now():
     fail = Counter({'no_qualifying_visit': 10, 'too_few_visits': 20, 'intervals': 30, 'span': 5})
     plot = tables.funnel(100, fail, 35, 40, 2, '9m to 15m', '2y', [])
     assert [(r['step'], r['subjects']) for r in plot.rows] == [
-        ('subjects in scope', 100), ('with a qualifying visit', 90), ('with 2+ qualifying visits', 70),
+        ('subjects in scope', 100), ('with a qualifying session', 90), ('with 2+ qualifying sessions', 70),
         ('with each gap 9m to 15m', 40), ('spanning at least 2y', 35), ('qualify now', 35),
         ('up to, after review', 40)]
     plot = tables.funnel(100, Counter({'no_qualifying_visit': 10}), 90, 92, 1, '', '', [])
-    assert [r['step'] for r in plot.rows] == ['subjects in scope', 'with a qualifying visit', 'qualify now',
+    assert [r['step'] for r in plot.rows] == ['subjects in scope', 'with a qualifying session', 'qualify now',
                                               'up to, after review']
     assert plot.rows[1]['subjects'] == plot.rows[2]['subjects'] == 90
     assert tables.funnel(0, Counter(), 0, 0, 1, '', '', []).skip == 'no subject in scope'
@@ -235,22 +235,22 @@ def test_sensitivity_counts_match_a_brute_force_search():
     plot = tables.sensitivity(day_lists, n_min, lo, hi, None, None, now, [], '5m to 20m')
     lines = [r for r in plot.rows if r['kind'] == 'line']
     assert lines[0]['min_span_years'] == 0 and lines[1]['min_span_years'] == 0.25
-    keys = [k for k in ('visits_2', 'visits_3', 'visits_4') if k in lines[0]]
+    keys = [k for k in ('sessions_2', 'sessions_3', 'sessions_4') if k in lines[0]]
     zero = next(k for k, r in enumerate(lines) if not any(r[key] for key in keys))
     assert len(lines) == zero + 2  # one step past the first where every line is 0 (0.10.1)
     assert lines[-1]['min_span_years'] * 365.25 < max(d[-1] - d[0] for d in day_lists if d)
     for r in lines:
         assert r['min_span_days'] == chain.bound_days(r['min_span_years'] * 365.25, True)
         for n in (2, 3, 4):
-            if f'visits_{n}' in r:
-                assert r[f'visits_{n}'] == sum(brute_force(d, n, lo, hi, r['min_span_days'])[0] is not None
+            if f'sessions_{n}' in r:
+                assert r[f'sessions_{n}'] == sum(brute_force(d, n, lo, hi, r['min_span_days'])[0] is not None
                                                for d in day_lists), (r, n)
     marker = plot.rows[-1]
-    assert marker == {'kind': 'marker', 'min_span_years': 0.0, 'min_span_days': 0, 'visits_2': now}
-    assert lines[0]['visits_2'] == now
+    assert marker == {'kind': 'marker', 'min_span_years': 0.0, 'min_span_days': 0, 'sessions_2': now}
+    assert lines[0]['sessions_2'] == now
     assert 'marker: no --min-span' in plot.subtitle
     assert tables.sensitivity([[1], []], 1, 0, None, None, None, 1, [], '').skip == \
-        'no subject has two qualifying visits'
+        'no subject has two qualifying sessions'
 
 
 def test_the_sensitivity_axis_ends_a_step_after_every_line_is_0():
@@ -262,8 +262,8 @@ def test_the_sensitivity_axis_ends_a_step_after_every_line_is_0():
     def ends(given, n_min=2, day_lists=days):
         plot = tables.sensitivity(day_lists, n_min, 0, 400, given, None, 0, [], 'at most 400 days')
         lines = [r for r in plot.rows if r['kind'] == 'line']
-        assert all(r.get(f'visits_{n_min + 1}', '') == '' for r in lines)  # one line: nobody has 3 visits
-        return [r[f'visits_{n_min}'] for r in lines], lines[-1]['min_span_years'], plot.rows[-1]['min_span_years']
+        assert all(r.get(f'sessions_{n_min + 1}', '') == '' for r in lines)  # one line: nobody has 3 sessions
+        return [r[f'sessions_{n_min}'] for r in lines], lines[-1]['min_span_years'], plot.rows[-1]['min_span_years']
 
     assert ends(None) == ([1, 1, 1, 1, 1, 0, 0], 1.5, 0.0)
     three_years = chain.bound_days(3 * 365.25, True)
@@ -304,7 +304,7 @@ def test_small_and_near_total_shares_read_under_1_and_over_99_percent():
     assert [(r['family'], r['units'], r['percent']) for r in protocols.rows] == [('MAIN', 1231, 99.9),
                                                                                 ('RARE', 1, 0.1)]
     quality = tables.quality(visits, ['T1'], [], 'scope')
-    assert [(r['bin'], r['visits'], r['percent']) for r in quality.rows if r['visits']] == [
+    assert [(r['bin'], r['sessions'], r['percent']) for r in quality.rows if r['sessions']] == [
         ('3D <=1.0 mm', 1231, 99.9), ('2D', 1, 0.1)]
     days = [[0, 300]] + [[0, 30]] * 250  # 251 gaps, 1 inside 9m to 15m
     gaps = tables.qualifying_gaps(days, 273, 457, '9m to 15m', [])
@@ -407,13 +407,13 @@ def test_the_table_is_what_is_drawn():
         fig = drawn(plot)
         rows = plot.rows
         if plot.kind == 'stacked_bars':  # each part, all 3D first, then each bar in it
-            assert [b.get_height() for b in bars(fig)] == [r['visits'] for part in tables.COMBINATION_PARTS
+            assert [b.get_height() for b in bars(fig)] == [r['sessions'] for part in tables.COMBINATION_PARTS
                                                            for r in rows if r['part'] == part]
-            assert sum(r['visits'] for r in rows) > 0
+            assert sum(r['sessions'] for r in rows) > 0
         elif plot.kind == 'set_rows':  # the top bars, then each set's two panels
             sets = list(dict.fromkeys(r['set'] for r in rows))
             assert [b.get_height() for b in bars(fig)] == [r['subjects'] for r in rows if r['panel'] == 'subjects'] + [
-                r['subjects'] for s in sets for panel in ('visits each', 'first to last') for r in rows
+                r['subjects'] for s in sets for panel in ('sessions each', 'first to last') for r in rows
                 if r['set'] == s and r['panel'] == panel]
             assert len(fig.axes) == 1 + 2 * len(sets)
         elif plot.kind == 'quality':
@@ -422,7 +422,7 @@ def test_the_table_is_what_is_drawn():
             assert [round(b.get_width(), 6) for b in bars(fig)] == [r['percent'] for r in rows]
         elif plot.kind == 'stacked_years':
             names = list(dict.fromkeys(r['scanner'] for r in rows))
-            assert [b.get_height() for b in bars(fig)] == [r['visits'] for n in names for r in rows
+            assert [b.get_height() for b in bars(fig)] == [r['sessions'] for n in names for r in rows
                                                            if r['scanner'] == n]
         elif plot.kind == 'two_panels':
             assert [b.get_height() for b in bars(fig)] == [r['subjects'] for r in rows]
@@ -443,7 +443,7 @@ def test_the_table_is_what_is_drawn():
         elif plot.kind == 'sensitivity':
             lines = [r for r in rows if r['kind'] == 'line']
             drawn_lines = [line for line in fig.axes[0].get_lines() if len(line.get_xdata()) > 1]
-            keys = [c for c in plot.columns if c.startswith('visits_') and lines[0].get(c, '') != '']
+            keys = [c for c in plot.columns if c.startswith('sessions_') and lines[0].get(c, '') != '']
             assert [list(line.get_ydata()) for line in drawn_lines] == [[r[k] for r in lines] for k in keys]
             assert list(drawn_lines[0].get_xdata()) == [r['min_span_years'] for r in lines]
         elif plot.kind == 'overview':
@@ -542,7 +542,7 @@ def page_words(fig):
 def test_the_data_copy_of_the_timelines_is_labelled_with_subject_ids(tmp_path):
     """0.12.1: the copy with IDs labels each lane with its subject ID. 0.17.0: it is plots/'s copy, on calendar years,
     and its note names plots/deidentified/timelines.pdf as the copy to share. With short IDs its pages are
-    plots/deidentified/'s but for the labels, the note, the subtitle's words for x ("x is the visit's date") and the x
+    plots/deidentified/'s but for the labels, the note, the subtitle's words for x ("x is the session's date") and the x
     axis, labelled "year": the same size, the axes in the same place, every other text the same. A 30-character ID is
     drawn whole and inside the page: the left margin grows to fit it, the same on the full page of 30 lanes and on the
     short last page of 5, so the lanes line up; no label overlaps a cell, and no text another."""
@@ -553,7 +553,7 @@ def test_the_data_copy_of_the_timelines_is_labelled_with_subject_ids(tmp_path):
     rows = [f"row {lane['row']}" for lane in lanes_]
     notes = ('"row N" is the subject\'s row in subjects.csv',
              'Lanes are labelled by subject ID; plots/deidentified/timelines.pdf is the copy to share')
-    x_words = ("x is years since the subject's first visit", "x is the visit's date")
+    x_words = ("x is years since the subject's first session", "x is the session's date")
     with style.context():
         for k, (first, last) in enumerate(((0, 30), (30, 35))):
             plain, copy = timelines.page(plot, k), timelines.page(plot, k, ids=True)
@@ -565,7 +565,7 @@ def test_the_data_copy_of_the_timelines_is_labelled_with_subject_ids(tmp_path):
                 t.replace(*x_words) for t in plain_texts if t not in rows and t != notes[0]]
             assert x_words[1] in ' '.join(copy_texts) and x_words[0] in ' '.join(plain_texts)
             assert (plain.axes[0].get_xlabel(), copy.axes[0].get_xlabel()) == (
-                "years since the subject's first visit", 'year')
+                "years since the subject's first session", 'year')
             assert tuple(copy.get_size_inches()) == tuple(plain.get_size_inches())
             assert copy.axes[0].get_position().bounds == plain.axes[0].get_position().bounds
             assert copy.axes[0].get_position().x0 == timelines.LEFT
@@ -663,8 +663,8 @@ def test_two_runs_write_the_same_bytes_and_the_pdf_has_no_creation_date(tmp_path
 
 SEVEN_SETS = ['3D T1', '3D T1 + FLAIR', '3D T1 + FLAIR + T2', '3D T1 + FLAIR + SWI', '3D T1 + FLAIR + DWI',
               '3D T1 + FLAIR + QSM', '3D T1 + FLAIR + T1_POST']
-FUNNEL_BINS = ['all subjects', '1+ visits w/ scan set', '2+ visits w/ scan set', '3+ visits w/ scan set',
-               '4+ visits w/ scan set', '5+ visits w/ scan set']
+FUNNEL_BINS = ['all subjects', '1+ sessions w/ scan set', '2+ sessions w/ scan set', '3+ sessions w/ scan set',
+               '4+ sessions w/ scan set', '5+ sessions w/ scan set']
 
 
 def test_measure_plots_draw_exactly_their_tables():
@@ -693,7 +693,8 @@ def test_measure_plots_draw_exactly_their_tables():
             assert [t.get_text().replace('\n', ' ') for t in ax.get_xticklabels()] == bins
             drawn_bars = [b for b in bars(fig) if b.axes is ax]
             assert [str(int(b.get_height())) for b in drawn_bars] == [t.get_text() for t in ax.texts
-                                                                       if t.get_text() != 'main']
+                                                                       if t.get_text() != 'main'
+                                                                       and t.get_gid() != 'letter']
             assert [to_hex(b.get_facecolor()) for b in drawn_bars] == [style.SET_COLORS[s] for s in sets
                                                                        for _ in bins]
             marked = d['marked'].get(panel, [])
@@ -702,9 +703,9 @@ def test_measure_plots_draw_exactly_their_tables():
     assert pairs.data['marked'] == {'windows': ['90 d']}
     assert not [t for t in style.figure_text(drawn(pairs)) if t == 'given']
     texts = style.figure_text(drawn(pairs))
-    assert pairs.title in texts and 'Scans at both visits:' in texts
-    assert found[-1].title == 'score: two MRI visits at least 5 years apart and a test near the later'
-    assert found[0].title == 'score and 3D T1: two MRI visits and a test near the later'
+    assert pairs.title in texts and 'Scans at both sessions:' in texts
+    assert found[-1].title == 'score: two MRI sessions at least 5 years apart and a test near the later'
+    assert found[0].title == 'score and 3D T1: two MRI sessions and a test near the later'
 
 
 def made_up_counts(seed, low, high, **given):
@@ -771,7 +772,7 @@ def test_measure_plot_texts_never_overlap():
         for plot in found:
             fig = drawn(plot)
             assert_texts_clear(fig, (case, plot.name))
-            counts = [t for ax in fig.axes for t in ax.texts if isinstance(t, Annotation)]
+            counts = [t for ax in fig.axes for t in ax.texts if isinstance(t, Annotation) and t.get_gid() != 'letter']
             assert len(counts) == len(plot.rows)
             upright = {t.get_rotation() for t in counts}
             if case == 'small':
@@ -782,7 +783,8 @@ def test_measure_plot_texts_never_overlap():
                 assert len(upright) == 1, (case, plot.name)
             for ax in fig.axes:  # every count label inside its axes
                 box = ax.get_window_extent()
-                assert all(t.get_window_extent().y1 <= box.y1 + 0.5 for t in ax.texts if isinstance(t, Annotation))
+                assert all(t.get_window_extent().y1 <= box.y1 + 0.5 for t in ax.texts if isinstance(t, Annotation)
+                           and t.get_gid() != 'letter')
 
 
 def real_scale_study(seed=12, subjects=130):
@@ -845,7 +847,7 @@ def test_the_scan_quality_plot_shows_the_six_bins_at_the_real_scale():
     assert 800 < len(visits) < 1300
     plot = tables.quality(visits, ['T1', 'T2', 'FLAIR', 'DWI', 'SWI', 'QSM'], ['included: All data'], 'scope')
     assert [r['bin'] for r in plot.rows] == list(describe.QUALITY_BINS) * 6
-    assert all(r['visits'] >= 10 for r in plot.rows if r['modality'] == 'T1')  # every bin of T1 filled
+    assert all(r['sessions'] >= 10 for r in plot.rows if r['modality'] == 'T1')  # every bin of T1 filled
     fig = drawn(plot)
     shown = [r for r in plot.rows if r['percent']]
     segments = bars(fig)
@@ -877,12 +879,12 @@ def test_changed_plot_texts_never_overlap():
         visits, names, ['included: All data', 'criteria: x'], 'scope', '')
     changed = [p for p in found if p.kind in ('stacked_bars', 'set_rows', 'two_panels', 'gaps')]
     assert sorted(p.name for p in changed) == ['chain_modality_combinations', 'gaps', 'modality_combinations',
-                                               'scan_sets', 'visits_follow_up']
+                                               'scan_sets', 'sessions_follow_up']
     days = [sorted({v['day'] for v in visits if v['subject'] == s}) for s in sorted({v['subject'] for v in visits})]
     changed.append(tables.qualifying_gaps(days, 273, 457, '9m to 15m', []))
     for plot in changed:
         assert not plot.skip, plot.name
-        assert max(r.get('subjects', r.get('visits', r.get('gaps', 0))) or 0 for r in plot.rows) >= 10, plot.name
+        assert max(r.get('subjects', r.get('sessions', r.get('gaps', 0))) or 0 for r in plot.rows) >= 10, plot.name
         assert_texts_clear(drawn(plot), plot.name)
     study, rows = random_study(15, subjects=150)
     data = measure.timeline(matched(study, rows))
@@ -957,7 +959,7 @@ def test_the_summary_line_names_skipped_plots_once_per_reason():
     # plots/deidentified/, the copy to share; 0.16.1 said 'Plots: 2 written in plots/ (timelines: 1 PDF, 2 pages), with
     # their tables in tables/'.
     timeline = tables.timelines(lanes(), ['T1'], [], '')
-    held = 'subject IDs and visit dates; timelines:'
+    held = 'subject IDs and session dates; timelines:'
     assert plots.summary_line([timeline], 'draw') == \
         f'Plots: 2 written in plots/ ({held} 1 PDF, 2 pages), 2 in plots/deidentified/ to share, with their tables ' \
         'in tables/'
@@ -968,7 +970,7 @@ def test_the_summary_line_names_skipped_plots_once_per_reason():
             for key, *_ in tables.SCAN_SETS]
     assert plots.summary_line([timeline] + sets, 'draw') == \
         f'Plots: 4 written in plots/ ({held} 2 PDFs, 3 pages), 4 in plots/deidentified/ to share, with their tables ' \
-        'in tables/; skipped: 3D T1 + FLAIR timeline (no subject has a visit with the set); 3D T1 + FLAIR + T2, ' \
+        'in tables/; skipped: 3D T1 + FLAIR timeline (no subject has a session with the set); 3D T1 + FLAIR + T2, ' \
         '3D T1 + FLAIR + SWI, 3D T1 + FLAIR + DWI, 3D T1 + FLAIR + QSM and 3D T1 + FLAIR + T1_POST timelines (select ' \
         'did not list every modality of the set)'
     for plot in sets:
@@ -1001,7 +1003,7 @@ def test_the_summary_line_names_skipped_plots_once_per_reason():
         'Plots: 9 written in plots/ (no subject IDs or dates: --no-data), 11 in plots/deidentified/ to share ' \
         '(timelines: 1 PDF, 2 pages), with their tables in tables/'
     assert plots.summary_line(pairs + [measured], 'draw') == \
-        'Plots: 12 written in plots/ (subject IDs and visit dates; measure timeline: 2 pages), 9 in ' \
+        'Plots: 12 written in plots/ (subject IDs and session dates; measure timeline: 2 pages), 9 in ' \
         'plots/deidentified/ to share, with their tables in tables/'
     measured.skip = 'no subject has a test'
     assert plots.summary_line(pairs + [measured], 'draw') == plots.summary_line(pairs + [measured], 'draw', ids=False) \
@@ -1050,12 +1052,12 @@ def test_the_measure_funnel_shows_visits_only():
         assert [(r['bin'], r['subjects']) for r in funnel] == list(zip(FUNNEL_BINS, steps))
         assert [(r['bin'], r['subjects']) for r in plot.rows if r['panel'] == 'windows'] == [
             (f'{w} d', c['windows'][w]) for w in m['settings']['sensitivity']]
-        assert plot.data['titles']['funnel'] == 'Subjects by visits with the scans'
+        assert plot.data['titles']['funnel'] == 'Subjects by sessions with the scans'
         fig = drawn(plot)
         first = fig.axes[0]
         assert [t.get_text().replace('\n', ' ') for t in first.get_xticklabels()] == FUNNEL_BINS
         assert [b.get_height() for b in bars(fig) if b.axes is first] == steps
-        assert first.get_title(loc='left').replace('\n', ' ') == 'Subjects by visits with the scans'
+        assert first.get_title(loc='left').replace('\n', ' ') == 'Subjects by sessions with the scans'
         assert not [t for t in first.get_xticklabels() if 'test' in t.get_text()]
         assert [t.get_text() for t in fig.axes[2].get_xticklabels()] == [f'{w} d' for w in m['settings']['sensitivity']]
         assert_texts_clear(fig, plot.name)
@@ -1068,26 +1070,26 @@ def test_the_first_to_last_panels_are_labelled_by_their_upper_year():
     tables keep the bin names. The visits panels are unchanged."""
     from mri_dicom_pipeline.plots import draw
     assert [draw.upper_year(b) for b in describe.FOLLOW_LABELS] == [
-        '1 visit', '1 y', '2 y', '3 y', '4 y', '5 y', '6 y', '7 y', '8 y', '9 y', '10 y', '10+ y']
+        '1 session', '1 y', '2 y', '3 y', '4 y', '5 y', '6 y', '7 y', '8 y', '9 y', '10 y', '10+ y']
     pytest.importorskip('matplotlib')
     visits = real_scale_study()
     follow = tables.visits_follow_up(visits, [], 'scope')
     sets = tables.scan_sets(visits, [], 'scope')
     assert [r['bin'] for r in follow.rows if r['panel'] == 'first to last'] == list(describe.FOLLOW_LABELS)
     assert [r['bin'] for r in sets.rows if r['panel'] == 'first to last'][:12] == list(describe.FOLLOW_LABELS)
-    shown = ['1 visit', '', '2 y', '', '4 y', '', '6 y', '', '8 y', '', '', '10+ y']
+    shown = ['1 session', '', '2 y', '', '4 y', '', '6 y', '', '8 y', '', '', '10+ y']
     visits_shown = ['1', '', '3', '', '5', '', '7', '', '', '10+']
     fig = drawn(follow)
-    assert fig.axes[1].get_title(loc='left') == 'years between first and last visit'
+    assert fig.axes[1].get_title(loc='left') == 'years from first to last session'
     assert [t.get_text() for t in fig.axes[1].get_xticklabels()] == shown and len(fig.axes[1].get_xticks()) == 12
-    assert fig.axes[0].get_title(loc='left') == 'visits per subject'
+    assert fig.axes[0].get_title(loc='left') == 'sessions per subject'
     assert [t.get_text() for t in fig.axes[0].get_xticklabels()] == visits_shown
     fig = drawn(sets)
     for i, name in enumerate(SEVEN_SETS):
         each, span = fig.axes[1 + 2 * i], fig.axes[2 + 2 * i]
-        assert span.get_title(loc='left') == f'{name}: years between first and last visit with the set'
+        assert span.get_title(loc='left') == f'{name}: years from first to last session with the set'
         assert [t.get_text() for t in span.get_xticklabels()] == shown
-        assert each.get_title(loc='left') == f'{name}: visits with the set, per subject'
+        assert each.get_title(loc='left') == f'{name}: sessions with the set, per subject'
         assert [t.get_text() for t in each.get_xticklabels()] == visits_shown
     assert_texts_clear(fig, 'scan_sets')
 
@@ -1245,7 +1247,7 @@ def test_a_scan_sets_timeline_shows_its_subjects_with_its_modalities():
         'timelines_t1_flair_qsm', 'timelines', '3D T1 + FLAIR + QSM timeline', '', None)
     assert (plot.data['plotted'], plot.data['x_max'], plot.data['criteria'], plot.data['set']) == (
         ['T1', 'FLAIR', 'QSM'], 5, False, '3D T1 + FLAIR + QSM')
-    assert tables.set_timeline('t1_flair_t2', [], [], 'master', 5).skip == 'no subject has a visit with the set'
+    assert tables.set_timeline('t1_flair_t2', [], [], 'master', 5).skip == 'no subject has a session with the set'
     assert tables.set_timeline('t1_flair_t2', [], [], 'derivative', 5, tables.SET_TIMELINE_UNLISTED).skip == \
         'select did not list every modality of the set'
     pytest.importorskip('matplotlib')
@@ -1258,7 +1260,7 @@ def test_a_scan_sets_timeline_shows_its_subjects_with_its_modalities():
         assert_texts_clear(fig, 'set timeline')
     assert 'Subject timelines, 3D T1 + FLAIR + QSM: page 1 of 1' in texts
     assert [t for t in texts if t.startswith('row ')] == ['row 3']
-    assert '2 visits with the set · 4.0 y' in texts or '2 visits with the set · 4.1 y' in texts
+    assert '2 sessions with the set · 4.0 y' in texts or '2 sessions with the set · 4.1 y' in texts
     assert not {'Lines:', 'qualifying chain'} & set(texts)
     assert [t for t in texts if t in ('T1', 'FLAIR', 'QSM')] == ['T1', 'FLAIR', 'QSM']
     assert sum(len(found) for found in boxes.values()) == 6
@@ -1302,15 +1304,15 @@ def test_the_t1_post_set_needs_a_3d_t1_a_flair_and_a_t1_post():
     plot = tables.scan_sets(visits, [], 'scope')
     assert [(r['panel'], r['bin'], r['subjects']) for r in plot.rows
             if r['set'] == '3D T1 + FLAIR + T1_POST' and r['subjects']] == [
-        ('subjects', '', 1), ('visits each', '2', 1), ('first to last', '1-2 y', 1)]
+        ('subjects', '', 1), ('sessions each', '2', 1), ('first to last', '1-2 y', 1)]
     counts = dict(tables.scan_set_counts(visits))
     assert summary._scan_set('t1_flair_t1post', counts['t1_flair_t1post'], 3)[:3] == [
-        '', '3D T1 + FLAIR + T1_POST at one visit, 1 of 3 subjects (33%), 2 visits',
+        '', '3D T1 + FLAIR + T1_POST at one session, 1 of 3 subjects (33%), 2 sessions',
         '  scans           T1 3D; FLAIR and T1_POST 2D or 3D']
     assert summary._scan_set('t1_flair_t1post', None, 3, 'select did not list T1_POST') == [
-        '', '3D T1 + FLAIR + T1_POST at one visit: skipped (select did not list T1_POST)']
+        '', '3D T1 + FLAIR + T1_POST at one session: skipped (select did not list T1_POST)']
     assert data.SET_COLUMNS[-1] == 'set_3d_t1_flair_t1_post' and data.VISIT_FIELDS[-1] == 'set_3d_t1_flair_t1_post'
-    assert data.SUBJECT_FIELDS[-2:] == ['set_3d_t1_flair_t1_post_visits', 'set_3d_t1_flair_t1_post_span_days']
+    assert data.SUBJECT_FIELDS[-2:] == ['set_3d_t1_flair_t1_post_sessions', 'set_3d_t1_flair_t1_post_span_days']
     found = longitudinal.set_lanes(data.scope_of(visits), 't1_flair_t1post', ['T1', 'FLAIR', 'T1_POST'], 'master')
     assert [(lane['row'], lane['set_visits'], lane['set_span']) for lane in found] == [(1, 2, 1.37)]
     assert [v['cells'] for v in found[0]['visits']] == [['filled', 'hollow', 'hollow'], ['filled', 'filled', 'filled']]
@@ -1392,7 +1394,7 @@ def test_the_seven_modality_timeline_on_the_master_data():
         assert_texts_clear(fig, 'seven-modality timeline')
     assert 'Subject timelines, seven modalities: page 1 of 1' in texts
     assert [t for t in texts if t.startswith('row ')] == ['row 1', 'row 2', 'row 3']
-    assert [t for t in texts if ' · ' in t] == ['2 visits · 1.1 y', '1 visit · 0.0 y', '2 visits · 5.5 y']
+    assert [t for t in texts if ' · ' in t] == ['2 sessions · 1.1 y', '1 session · 0.0 y', '2 sessions · 5.5 y']
     assert [t for t in texts if t in tables.MODALITY_CELLS] == list(tables.MODALITY_CELLS)
     assert not {'Lines:', 'qualifying chain'} & set(texts)
     assert fig.axes[0].get_xlim() == (timelines.X_FROM * 6, 6 * timelines.X_TO)
@@ -1832,7 +1834,7 @@ def test_plots_copy_of_the_timelines_is_on_calendar_years():
     assert len(widths) == 1
     # The copy to share: x in years since each subject's first visit, 0 to x_max (18), every second year.
     assert plain.axes[0].get_xlim() == (timelines.X_FROM * 18, 18 * timelines.X_TO)
-    assert plain.axes[0].get_xlabel() == "years since the subject's first visit"
+    assert plain.axes[0].get_xlabel() == "years since the subject's first session"
     assert [t.get_text() for t in plain.axes[0].get_xticklabels()] == [str(k) for k in range(0, 19, 2)]
     # 19 years: every second year, from the first.
     wider = tables.timelines(longitudinal.lanes(calendar_scope('2004-12-31'), ['T1'], 'master', True), ['T1'], [], '',

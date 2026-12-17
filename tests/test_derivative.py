@@ -146,64 +146,65 @@ def six_study(project, *select_args):
 # block the Visits block.
 SIX_SUMMARY = """\
 mri-dicom-pipeline summarize {version}
-included: select's choices: the scans select chose or kept, one per modality and visit; pending reviews apart
-scope: every visit in selection.csv
-selection.csv: written <time> by select {version}; 6 subjects, 16 visits
+Included: Selected cohort; 6 subjects with 15 sessions
+counted: the scans select chose or kept, one per modality and session; pending reviews apart
+scope: every session in selection.csv
+selection.csv: written <time> by select {version}; 6 subjects, 16 sessions
 since select: not checked (no Reports folder in the project root: run summarize from the project folder, or give \
 --project-root)
 select: T1 only; 3D only, native voxels <= 1.2 mm; profile multimodal v1; all subjects; reports only
 modalities: T1 (default; --modalities all for every modality; T1_POST, T2, FLAIR, DWI, SWI and QSM left out: select \
 did not list them)
-criteria: T1 required (select's modalities); at least 2 qualifying visits; each gap 9m to 15m (273 to 457 days)
+criteria: T1 required (select's modalities); at least 2 qualifying sessions; each gap 9m to 15m (273 to 457 days)
 
-Availability, 15 evaluated visits
+Availability, 15 evaluated sessions
   T1              12 selected, 1 selected_fallback, 1 review_required, 1 no_eligible_candidate
-  not ready       1 visit (source_not_ready)
+  not ready       1 session (source_not_ready)
 
-Visits, 15 of 6 subjects
-  visits each     1: 0, 2: 3, 3: 3, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10+: 0
-  first to last   1 visit: 0, <1 y: 1, 1-2 y: 3, 2-3 y: 1, 3-4 y: 0, 4-5 y: 0, 5-6 y: 0, 6-7 y: 1, 7-8 y: 0, 8-9 y: 0,
-                  9-10 y: 0, 10+ y: 0
+Sessions, 15 of 6 subjects
+  sessions each   1: 0, 2: 3, 3: 3, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10+: 0
+  first to last   1 session: 0, <1 y: 1, 1-2 y: 3, 2-3 y: 1, 3-4 y: 0, 4-5 y: 0, 5-6 y: 0, 6-7 y: 1, 7-8 y: 0,
+                  8-9 y: 0, 9-10 y: 0, 10+ y: 0
   by year         2015 7, 2016 5, 2017 1, 2018 1, 2021 1
   modalities      T1 13
 
-T1, 13 visits (87%)
+T1, 13 sessions (87%)
   quality         3D <=1.0 mm: 11, 3D <=1.3 mm: 2, 3D <=1.5 mm: 0, 3D coarser: 0, 2D: 0, unknown: 0
   field strength  3 T 11, 1.5 T 2
   manufacturer    SIEMENS 8, GE 5
   protocols       13 chosen scans: unknown 100%
 
-3D T1 at one visit, 6 of 6 subjects (100%), 13 visits
+3D T1 at one session, 6 of 6 subjects (100%), 13 sessions
   scans           T1 3D
-  visits each     1: 2, 2: 1, 3: 3, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10+: 0
-  first to last   1 visit: 2, <1 y: 1, 1-2 y: 1, 2-3 y: 1, 3-4 y: 0, 4-5 y: 0, 5-6 y: 0, 6-7 y: 1, 7-8 y: 0, 8-9 y: 0,
-                  9-10 y: 0, 10+ y: 0
+  sessions each   1: 2, 2: 1, 3: 3, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10+: 0
+  first to last   1 session: 2, <1 y: 1, 1-2 y: 1, 2-3 y: 1, 3-4 y: 0, 4-5 y: 0, 5-6 y: 0, 6-7 y: 1, 7-8 y: 0,
+                  8-9 y: 0, 9-10 y: 0, 10+ y: 0
 
-3D T1 + FLAIR at one visit: skipped (select did not list FLAIR)
+3D T1 + FLAIR at one session: skipped (select did not list FLAIR)
 
-3D T1 + FLAIR + T2 at one visit: skipped (select did not list FLAIR and T2)
+3D T1 + FLAIR + T2 at one session: skipped (select did not list FLAIR and T2)
 
-3D T1 + FLAIR + SWI at one visit: skipped (select did not list FLAIR and SWI)
+3D T1 + FLAIR + SWI at one session: skipped (select did not list FLAIR and SWI)
 
-3D T1 + FLAIR + DWI at one visit: skipped (select did not list FLAIR and DWI)
+3D T1 + FLAIR + DWI at one session: skipped (select did not list FLAIR and DWI)
 
-3D T1 + FLAIR + QSM at one visit: skipped (select did not list FLAIR and QSM)
+3D T1 + FLAIR + QSM at one session: skipped (select did not list FLAIR and QSM)
 
-3D T1 + FLAIR + T1_POST at one visit: skipped (select did not list FLAIR and T1_POST)
+3D T1 + FLAIR + T1_POST at one session: skipped (select did not list FLAIR and T1_POST)
 
 Scanners
-  visits          SIEMENS 3 T 6, GE 3 T 5, SIEMENS 1.5 T 2, unknown 2
+  sessions        SIEMENS 3 T 6, GE 3 T 5, SIEMENS 1.5 T 2, unknown 2
 
 Result
-  visits          13 qualifying, 1 pending review, 1 not qualifying, 1 not ready, 0 excluded
-  subjects        6 with a qualifying visit; 2 qualify now; up to 3 could qualify after review (1 more)
-  not now         4: too few visits 2, intervals 2, span 0, no qualifying visit 0
-  chain span      1 visit: 0, <1 y: 1, 1-2 y: 0, 2-3 y: 1, 3-4 y: 0, 4-5 y: 0, 5-6 y: 0, 6-7 y: 0, 7-8 y: 0, 8-9 y: 0,
-                  9-10 y: 0, 10+ y: 0
+  sessions        13 qualifying, 1 pending review, 1 not qualifying, 1 not ready, 0 excluded
+  subjects        6 with a qualifying session; 2 qualify now; up to 3 could qualify after review (1 more)
+  not now         4: too few sessions 2, intervals 2, span 0, no qualifying session 0
+  chain span      1 session: 0, <1 y: 1, 1-2 y: 0, 2-3 y: 1, 3-4 y: 0, 4-5 y: 0, 5-6 y: 0, 6-7 y: 0, 7-8 y: 0,
+                  8-9 y: 0, 9-10 y: 0, 10+ y: 0
 
 {plots}
-Data: 4 CSV files in data/ (subject IDs and visit dates; share summary.txt, tables/ and plots/deidentified/ only); \
-pipeline_sessions.csv is written for the master data only; scans.csv lacks the volume facts (no \
+Data: 4 CSV files in data/ (subject IDs and session dates; share summary.txt, tables/ and plots/deidentified/ only); \
+pipeline_uploads.csv is written for the master data only; scans.csv lacks the volume facts (no \
 selection_volumes.csv)
 Wrote summary/<name>/ in the output root.
 To publish: mri-dicom-pipeline select --publish --output-root NEW_ROOT --modalities T1 --3d-only --max-voxel-mm 1.2 \
@@ -216,9 +217,9 @@ def masked(text):
     return re.sub(r'summary/\d{8}_\d{6}(_\d+)?/', 'summary/<name>/', text)
 
 
-SIX_ARGS = ('--min-visits', 2, '--min-interval', '9m', '--max-interval', '15m')
+SIX_ARGS = ('--min-sessions', 2, '--min-interval', '9m', '--max-interval', '15m')
 # The 7 study plots' tables, and since 0.16.0 select_outcomes', the select folder's plot after them.
-STUDY_TABLES = ('modality_combinations', 'scan_quality', 'protocols', 'scanners_by_year', 'visits_follow_up',
+STUDY_TABLES = ('modality_combinations', 'scan_quality', 'protocols', 'scanners_by_year', 'sessions_follow_up',
                 'scan_sets', 'gaps', 'select_outcomes')
 CRITERIA_TABLES = ('overview', 'funnel', 'sensitivity', 'qualifying_gaps', 'chain_modality_combinations',
                    'chain_quality', 'chain_protocols', 'chain_scanners_by_year')
@@ -230,7 +231,7 @@ SIX_SET_SKIPS = '; skipped: seven-modality timeline (select did not list all sev
     'T1 + FLAIR + T2, 3D T1 + FLAIR + SWI, 3D T1 + FLAIR + DWI, 3D T1 + FLAIR + QSM and 3D T1 + FLAIR + T1_POST ' \
     'timelines (select did not list every modality of the set)'
 # 0.17.0: the files in plots/, with the timelines labelled by subject ID, and in plots/deidentified/, the copy to share.
-SIX_PLOTS = 'Plots: 20 written in plots/ (subject IDs and visit dates; timelines: 2 PDFs, 2 pages), 20 in ' \
+SIX_PLOTS = 'Plots: 20 written in plots/ (subject IDs and session dates; timelines: 2 PDFs, 2 pages), 20 in ' \
     f'plots/deidentified/ to share, with their tables in tables/{SIX_SET_SKIPS}' if plots.available() else plots.SKIPPED
 # 0.17.0: the Data line counts data/'s CSV files only, drawn or not; from 0.12.1 to 0.16.1 it named the copy of the
 # timelines in data/, or said why it was not drawn.
@@ -241,7 +242,7 @@ TIMELINE_FILES = ['timelines.pdf', 'timelines_p1.png', 'timelines_t1.pdf', 'time
 
 def test_cohort_exits_2_naming_its_replacement(project, capsys):
     six_study(project)
-    for args in ((), ('--min-visits', '2')):
+    for args in ((), ('--min-sessions', '2')):
         assert runner.main('cohort', ['--project-root', str(project), *args]) == 2
         err = capsys.readouterr().err
         assert err.splitlines() == [runner.COHORT_GONE] and 'summarize --output-root DIR' in err
@@ -249,7 +250,7 @@ def test_cohort_exits_2_naming_its_replacement(project, capsys):
         assert capsys.readouterr().err.splitlines() == [runner.COHORT_GONE]
     assert not (project / 'Selected/cohort').exists() and not folders(project)
     assert 'cohort' not in cli.COMMANDS
-    result = subprocess.run([sys.executable, '-m', 'mri_dicom_pipeline', 'cohort', '--min-visits', '2'],
+    result = subprocess.run([sys.executable, '-m', 'mri_dicom_pipeline', 'cohort', '--min-sessions', '2'],
                             capture_output=True, text=True, env=child_env(), cwd=project)
     assert result.returncode == 2 and result.stderr.splitlines() == [runner.COHORT_GONE] and not result.stdout
     result = subprocess.run([sys.executable, '-m', 'mri_dicom_pipeline', '--help'], capture_output=True, text=True,
@@ -265,7 +266,7 @@ def test_week_bounds_through_the_command(project, capsys):
             row('S2', label(start), 'selected'), row('S2', label(start + timedelta(days=41)), 'selected')]
     write_selection(project, rows)
     write_record(project, '--modalities', 'T1')
-    assert summarize(project, '--min-visits', 2, '--min-interval', '6w', '--no-plots') == 0
+    assert summarize(project, '--min-sessions', 2, '--min-interval', '6w', '--no-plots') == 0
     found = {r['subject_id']: r for r in table(only_folder(project) / 'data/subjects.csv')}
     assert found['S1']['qualifies'] == 'true' and found['S1']['chain_span_days'] == '42'
     assert found['S2']['qualifies'] == 'false' and found['S2']['reason'] == 'intervals'
@@ -279,11 +280,11 @@ def test_years_across_leap_years(project):
     write_selection(project, rows)
     write_record(project, '--modalities', 'T1')
     assert (day('20240301') - day('20230301')).days == 366 and (day('20250301') - day('20200301')).days == 1826
-    assert summarize(project, '--min-visits', 2, '--min-interval', '1y', '--max-interval', '1y', '--no-plots') == 0
+    assert summarize(project, '--min-sessions', 2, '--min-interval', '1y', '--max-interval', '1y', '--no-plots') == 0
     first = only_folder(project)
     found = {r['subject_id']: r['qualifies'] for r in table(first / 'data/subjects.csv')}
     assert found == {'L1': 'true', 'N1': 'true', 'F1': 'true', 'Y5': 'false', 'Z5': 'false'}
-    assert summarize(project, '--min-visits', 2, '--min-span', '5y', '--no-plots') == 0
+    assert summarize(project, '--min-sessions', 2, '--min-span', '5y', '--no-plots') == 0
     second = next(p for p in folders(project) if p != first)
     found = {r['subject_id']: r['qualifies'] for r in table(second / 'data/subjects.csv')}
     assert found == {'L1': 'false', 'N1': 'false', 'F1': 'false', 'Y5': 'true', 'Z5': 'true'}
@@ -296,7 +297,7 @@ def test_month_bounds(project):
     rows = [row(s, label(start + timedelta(days=d)), 'selected') for s, g in gaps.items() for d in (0, g)]
     write_selection(project, rows)
     write_record(project, '--modalities', 'T1')
-    assert summarize(project, '--min-visits', 2, '--min-interval', '9m', '--max-interval', '15m', '--no-plots') == 0
+    assert summarize(project, '--min-sessions', 2, '--min-interval', '9m', '--max-interval', '15m', '--no-plots') == 0
     found = {r['subject_id']: r['qualifies'] for r in table(only_folder(project) / 'data/subjects.csv')}
     assert found == {'A': 'true', 'B': 'false', 'C': 'true', 'D': 'false'}
 
@@ -305,11 +306,12 @@ def test_month_bounds(project):
 
 SET_COLUMNS = ['set_3d_t1', 'set_3d_t1_flair', 'set_3d_t1_flair_t2', 'set_3d_t1_flair_swi', 'set_3d_t1_flair_dwi',
                'set_3d_t1_flair_qsm', 'set_3d_t1_flair_t1_post']
-SUBJECT_COLUMNS = ['row', 'subject_id', 'visits', 'first_visit', 'last_visit', 'span_days', 'span_years',
-                   *[f'{c}_{part}' for c in SET_COLUMNS for part in ('visits', 'span_days')], 'visits_not_ready',
-                   'visits_excluded']
-CRITERIA_SUBJECT_COLUMNS = ['visits_qualifying', 'visits_pending', 'qualifies', 'qualifies_after_review', 'chain',
-                            'chain_visits', 'chain_span_days', 'chain_span_years', 'chain_after_review', 'reason']
+SUBJECT_COLUMNS = ['row', 'subject_id', 'sessions', 'first_session', 'last_session', 'span_days', 'span_years',
+                   *[f'{c}_{part}' for c in SET_COLUMNS for part in ('sessions', 'span_days')],
+                   'sessions_not_ready', 'sessions_excluded']
+CRITERIA_SUBJECT_COLUMNS = ['sessions_qualifying', 'sessions_pending', 'qualifies', 'qualifies_after_review',
+                            'chain', 'chain_sessions', 'chain_span_days', 'chain_span_years', 'chain_after_review',
+                            'reason']
 
 
 def test_the_six_subject_study(project, capsys):
@@ -320,24 +322,24 @@ def test_the_six_subject_study(project, capsys):
     folder = only_folder(project)
     assert masked((folder / 'summary.txt').read_text(encoding='utf-8')) == masked(out)
     assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(
-        ['qualifying_subjects.csv', 'scans.csv', 'subjects.csv', 'visits.csv'])  # 0.17.0: CSV files only
+        ['qualifying_subjects.csv', 'scans.csv', 'subjects.csv', 'sessions.csv'])  # 0.17.0: CSV files only
     assert json.loads((folder / 'criteria.json').read_text())['data']['files'] == [
-        'data/visits.csv', 'data/scans.csv', 'data/subjects.csv', 'data/qualifying_subjects.csv']
+        'data/sessions.csv', 'data/scans.csv', 'data/subjects.csv', 'data/qualifying_subjects.csv']
     subjects = {r['subject_id']: r for r in table(folder / 'data/subjects.csv')}
     assert list(table(folder / 'data/subjects.csv')[0]) == SUBJECT_COLUMNS + CRITERIA_SUBJECT_COLUMNS
     assert [r['row'] for r in subjects.values()] == ['1', '2', '3', '4', '5', '6']
     assert {s: (r['qualifies'], r['qualifies_after_review'], r['reason']) for s, r in subjects.items()} == {
         'S100': ('true', 'true', ''), 'S101': ('false', 'false', 'intervals'),
-        'S102': ('false', 'true', 'too_few_visits'), 'S103': ('false', 'false', 'too_few_visits'),
+        'S102': ('false', 'true', 'too_few_sessions'), 'S103': ('false', 'false', 'too_few_sessions'),
         'S104': ('true', 'true', ''), 'S105': ('false', 'false', 'intervals')}
     e = subjects['S104']
     start = date(2015, 3, 1) + timedelta(days=37 * 4)
     assert e['chain'] == f"{label(start + timedelta(days=200))};{label(start + timedelta(days=520))}"
-    assert (e['chain_visits'], e['chain_span_days'], e['chain_span_years']) == ('2', '320', '0.88')
-    assert (e['visits'], e['visits_qualifying'], e['visits_not_ready']) == ('3', '3', '1')
+    assert (e['chain_sessions'], e['chain_span_days'], e['chain_span_years']) == ('2', '320', '0.88')
+    assert (e['sessions'], e['sessions_qualifying'], e['sessions_not_ready']) == ('3', '3', '1')
     assert subjects['S102']['chain'] == '' and subjects['S102']['chain_after_review'].count(';') == 1
-    visits = table(folder / 'data/visits.csv')
-    assert list(visits[0])[:5] == ['subject_id', 'session', 'visit', 'sessions', 'counted']
+    visits = table(folder / 'data/sessions.csv')
+    assert list(visits[0])[:5] == ['subject_id', 'session', 'date', 'uploads', 'counted']
     assert list(visits[0])[-5:] == ['status', 'missing', 'review', 'in_chain', 'in_chain_after_review']
     pending = [v for v in visits if v['status'] == 'pending']
     assert len(pending) == 1 and pending[0]['review'] == 'T1' and pending[0]['outcome_T1'] == 'review_required'
@@ -347,7 +349,7 @@ def test_the_six_subject_study(project, capsys):
     assert len(failing) == 1 and failing[0]['missing'] == 'T1'
     not_ready = [v for v in visits if v['status'] == 'not_ready']
     assert [v['subject_id'] for v in not_ready] == ['S104'] and not_ready[0]['counted'] == 'false'
-    assert not_ready[0]['visit_number'] == '4' and not_ready[0]['n_T1'] == '' and not_ready[0]['scanner'] == ''
+    assert not_ready[0]['session_number'] == '4' and not_ready[0]['n_T1'] == '' and not_ready[0]['scanner'] == ''
     qualifying = folder / 'data/qualifying_subjects.csv'
     assert [r['subject_id'] for r in table(qualifying)] == ['S100', 'S104']
     assert selection.load_subjects(qualifying, 'subject_id') == {'S100', 'S104'}
@@ -360,22 +362,23 @@ def test_without_criteria_the_result_and_the_subject_list_are_left_out(project, 
     six_study(project)
     assert summarize(project, '--no-plots') == 0
     out = capsys.readouterr().out
-    assert '\ncriteria: none (--require, --min-visits, --min-interval, --max-interval or --min-span add the chains, ' \
-           'the result and the subject list)\n' in out
+    assert '\ncriteria: none (--require, --min-sessions, --min-interval, --max-interval or --min-span add the ' \
+           'chains, the result and the subject list)\n' in out
     assert '\nResult\n' not in out and 'To publish' not in out and 'Nothing to publish' not in out
     assert 'modalities: T1 (default; --modalities all for every modality; T1_POST, T2, FLAIR, DWI, SWI and QSM left ' \
         'out: select did not list them)' in out
     assert 'Data: 3 CSV files in data/' in out
     folder = only_folder(project)
-    assert sorted(p.name for p in (folder / 'data').iterdir()) == ['scans.csv', 'subjects.csv', 'visits.csv']
+    assert sorted(p.name for p in (folder / 'data').iterdir()) == ['scans.csv', 'sessions.csv', 'subjects.csv']
     assert list(table(folder / 'data/subjects.csv')[0]) == SUBJECT_COLUMNS
-    assert 'status' not in table(folder / 'data/visits.csv')[0]
+    assert 'status' not in table(folder / 'data/sessions.csv')[0]
     assert sorted(p.stem for p in (folder / 'tables').iterdir()) == sorted(STUDY_TABLES)
     assert json.loads((folder / 'criteria.json').read_text())['criteria'] is None
     # --min-visits alone turns the criteria on.
-    assert summarize(project, '--min-visits', 1, '--no-plots') == 0
+    assert summarize(project, '--min-sessions', 1, '--no-plots') == 0
     out = capsys.readouterr().out
-    assert 'criteria: T1 required (select\'s modalities); at least 1 qualifying visit\n' in out and '\nResult\n' in out
+    assert 'criteria: T1 required (select\'s modalities); at least 1 qualifying session\n' in out
+    assert '\nResult\n' in out
 
 
 def test_pending_not_ready_excluded_and_outside_dates(project, capsys):
@@ -394,10 +397,10 @@ def test_pending_not_ready_excluded_and_outside_dates(project, capsys):
     rows += visit_rows('D', '20120101', {'T1': 'selected', 'FLAIR': 'selected'})             # outside the dates
     write_selection(project, rows)
     write_record(project, '--modalities', 'T1,FLAIR')
-    assert summarize(project, '--min-visits', 2, '--visits-from', '2015-01-01', '--no-plots') == 0
+    assert summarize(project, '--min-sessions', 2, '--sessions-from', '2015-01-01', '--no-plots') == 0
     out = capsys.readouterr().out
     folder = only_folder(project)
-    status = {(v['subject_id'], v['session']): v for v in table(folder / 'data/visits.csv')}
+    status = {(v['subject_id'], v['session']): v for v in table(folder / 'data/sessions.csv')}
     assert {k: v['status'] for k, v in status.items()} == {
         ('A', '20160105'): 'qualifying', ('A', '20170110'): 'pending', ('A', '20180112'): 'not_qualifying',
         ('B', '20160301'): 'qualifying', ('B', '20170302'): 'not_ready', ('B', '20180303'): 'excluded',
@@ -405,25 +408,25 @@ def test_pending_not_ready_excluded_and_outside_dates(project, capsys):
     assert {k: v['counted'] for k, v in status.items() if v['counted'] == 'false'} == {
         ('B', '20170302'): 'false', ('D', '20120101'): 'false'}
     assert status[('A', '20180112')]['missing'] == 'T1' and status[('A', '20180112')]['review'] == 'FLAIR'
-    assert status[('D', '20120101')]['visit_number'] == '' and status[('B', '20180303')]['n_T1'] == '0'
+    assert status[('D', '20120101')]['session_number'] == '' and status[('B', '20180303')]['n_T1'] == '0'
     subjects = {r['subject_id']: r for r in table(folder / 'data/subjects.csv')}
     assert set(subjects) == {'A', 'B', 'C'}  # D has no visit inside the dates
     assert (subjects['A']['qualifies'], subjects['A']['qualifies_after_review']) == ('false', 'true')
     assert subjects['A']['chain_after_review'] == '20160105;20170110'
-    assert (subjects['B']['visits'], subjects['B']['visits_not_ready'], subjects['B']['visits_excluded']) == \
+    assert (subjects['B']['sessions'], subjects['B']['sessions_not_ready'], subjects['B']['sessions_excluded']) == \
         ('2', '1', '1')
-    assert subjects['B']['reason'] == 'too_few_visits' and subjects['C']['reason'] == 'no_qualifying_visit'
+    assert subjects['B']['reason'] == 'too_few_sessions' and subjects['C']['reason'] == 'no_qualifying_session'
     assert '2 qualifying, 2 pending review, 1 not qualifying, 1 not ready, 1 excluded' in out
-    assert '  outside dates   1 visit; 1 subject with no visit inside the dates\n' in out
-    assert '  not ready       1 visit (source_not_ready)\n' in out
-    assert 'scope: every visit in selection.csv; visits dated 2015-01-01 or later only\n' in out
+    assert '  outside dates   1 session; 1 subject with no session inside the dates\n' in out
+    assert '  not ready       1 session (source_not_ready)\n' in out
+    assert 'scope: every session in selection.csv; sessions dated 2015-01-01 or later only\n' in out
     # The kept T1 is a unit of unknown quality: selection.csv names no scan for it.
     assert status[('B', '20160301')]['quality_T1'] == 'unknown' and status[('B', '20160301')]['n_T1'] == '1'
     # With nothing required (select listed every modality), the scanner review is still pending.
     write_record(project)
-    assert summarize(project, '--min-visits', 1, '--no-plots') == 0
+    assert summarize(project, '--min-sessions', 1, '--no-plots') == 0
     latest = max(folders(project))
-    status = {(v['subject_id'], v['session']): v['status'] for v in table(latest / 'data/visits.csv')}
+    status = {(v['subject_id'], v['session']): v['status'] for v in table(latest / 'data/sessions.csv')}
     assert status[('C', '20160501')] == 'pending' and status[('A', '20180112')] == 'qualifying'
 
 
@@ -443,7 +446,7 @@ def test_a_modality_select_did_not_list_is_refused(project, capsys):
 def test_selection_csv_without_a_run_record(project, capsys):
     """A selection.csv from 0.8.0: warned, nothing required by default, the file's time."""
     write_selection(project, [row('S1', '20160101', 'no_eligible_candidate'), row('S1', '20170101', 'missing')])
-    assert summarize(project, '--min-visits', 2, '--no-plots') == 0
+    assert summarize(project, '--min-sessions', 2, '--no-plots') == 0
     out = capsys.readouterr().out
     assert out.startswith('WARNING: no run record (selection_run.json)')
     assert 'selection.csv: file time ' in out and 'select: options unknown (no run record)' in out
@@ -492,7 +495,7 @@ BAD_FILES = {
     'outcome': ('outcome', 'row 2: unknown outcome'),
     'role': ('role', 'row 2: unknown role'),
     'subject': ('subject', 'row 2: invalid subject_id'),
-    'twice': ('twice', 'row 3: a second row for this visit and modality'),
+    'twice': ('twice', 'row 3: a second row for this session and modality'),
 }
 
 
@@ -514,13 +517,13 @@ def test_bad_selection_csv_is_refused(project, capsys, case):
 
 
 @pytest.mark.parametrize('args,message', [
-    (('--min-visits', 0), '--min-visits must be 1 or more'),
+    (('--min-sessions', 0), '--min-sessions must be 1 or more'),
     (('--min-interval', '9'), '--min-interval must be a number and a unit'),
     (('--max-interval=-1y',), '--max-interval must be a number and a unit'),
     (('--min-span', '1yr'), '--min-span must be a number and a unit'),
     (('--min-interval', '2y', '--max-interval', '1y'), '--min-interval is longer than --max-interval'),
-    (('--visits-from', '2020-02-30'), '--visits-from must be a date'),
-    (('--visits-from', '20210101', '--visits-to', '20200101'), '--visits-from is after --visits-to'),
+    (('--sessions-from', '2020-02-30'), '--sessions-from must be a date'),
+    (('--sessions-from', '20210101', '--sessions-to', '20200101'), '--sessions-from is after --sessions-to'),
     (('--require', ' , '), '--require needs at least one modality'),
     (('--require', 'T1,T3'), '--require: unknown modality T3'),
     (('--modalities', 'T1,T9'), '--modalities: unknown modality T9'),
@@ -553,7 +556,8 @@ def test_a_summary_root_outside_the_select_folder(project, tmp_path, capsys):
 def test_session_scope_and_a_stopped_select_are_warned(project, capsys):
     six_study(project, '--session', 'S100/20150301', '--session', 'S101/20150407')
     assert summarize(project, *SIX_ARGS, '--no-plots') == 0
-    assert 'WARNING: select was limited to 2 sessions (--session)' in capsys.readouterr().out
+    assert 'WARNING: select was limited to 2 uploads (--session): selection.csv holds only their sessions' in \
+        capsys.readouterr().out
     rows = six_rows()
     write_selection(project, rows)
     write_record(project, '--modalities', 'T1', complete=False)
@@ -691,7 +695,7 @@ def test_the_subject_list_takes_selects_subject_column(project, capsys):
 
 def test_nobody_qualifying_has_nothing_to_publish(project, capsys):
     six_study(project)
-    assert summarize(project, '--min-visits', 4, '--no-plots') == 0
+    assert summarize(project, '--min-sessions', 4, '--no-plots') == 0
     out = capsys.readouterr().out
     assert out.rstrip().endswith('Nothing to publish: no subject qualifies now.') and 'To publish' not in out
     path = only_folder(project) / 'data/qualifying_subjects.csv'
@@ -751,7 +755,8 @@ def test_criteria_json_holds_no_path(project, tmp_path, capsys):
                               'selection_csv', 'selection_volumes_csv', 'run_record', 'warnings', 'criteria']
     assert criteria['data_set'] == 'derivative'
     assert criteria['given'] == {'modalities': None, 'visits_from': None, 'visits_to': None, 'no_plots': False,
-                                 'no_data': False, 'roots_given': ['output_root', 'project_root', 'report_root']}
+                                 'no_data': False, 'roots_given': ['output_root', 'project_root', 'report_root'],
+                                 'data_name': None}
     assert criteria['criteria'] == {
         'given': {'require': None, 'min_visits': 2, 'min_interval': '9m', 'max_interval': '15m', 'min_span': None},
         'resolved': {'require': ['T1'], 'require_from': 'select', 'min_visits': 2, 'min_interval_days': 273,
@@ -760,7 +765,7 @@ def test_criteria_json_holds_no_path(project, tmp_path, capsys):
         (project / 'Selected/selection.csv').read_bytes()).hexdigest()
     assert criteria['selection_volumes_csv'] == {'read': False, 'rows': 0, 'matches': None}
     assert criteria['run_record']['matches'] and criteria['run_record']['scope']['modalities'] == ['T1']
-    assert criteria['data'] == {'written': True, 'files': ['data/visits.csv', 'data/scans.csv', 'data/subjects.csv',
+    assert criteria['data'] == {'written': True, 'files': ['data/sessions.csv', 'data/scans.csv', 'data/subjects.csv',
                                                           'data/qualifying_subjects.csv']}  # 0.17.0: CSV files only
     for path in (p for p in folder.rglob('*') if p.is_file()):  # the plots, their tables and data/ too
         data = path.read_bytes()
@@ -791,7 +796,7 @@ def test_three_thousand_visits_take_seconds(project, capsys):
     room for that, and still fails a run that takes minutes."""
     three_thousand_visits(project)
     started = time.monotonic()
-    assert summarize(project, '--require', 'T1', '--min-visits', 2, '--min-interval', '9m', '--max-interval', '15m',
+    assert summarize(project, '--require', 'T1', '--min-sessions', 2, '--min-interval', '9m', '--max-interval', '15m',
                      '--no-plots') == 0
     assert time.monotonic() - started < 30
     assert '1000 qualify now' in capsys.readouterr().out
@@ -819,18 +824,18 @@ def test_the_plots_of_three_thousand_visits_take_less_than_two_minutes(project, 
     pytest.importorskip('matplotlib')
     three_thousand_visits(project, left_out=('QSM',))
     started = time.monotonic()
-    assert summarize(project, '--require', 'T1', '--min-visits', 2, '--min-interval', '9m', '--max-interval',
+    assert summarize(project, '--require', 'T1', '--min-sessions', 2, '--min-interval', '9m', '--max-interval',
                      '15m') == 0
     assert time.monotonic() - started < 120
     out = capsys.readouterr().out
-    assert 'Plots: 20 written in plots/ (subject IDs and visit dates; timelines: 2 PDFs, 38 pages), 20 in ' \
+    assert 'Plots: 20 written in plots/ (subject IDs and session dates; timelines: 2 PDFs, 38 pages), 20 in ' \
            'plots/deidentified/ to share' in out
     assert 'seven-modality timeline (select did not list all seven modalities)' in out
     folder = only_folder(project)
     assert (folder / 'plots/select_outcomes.png').read_bytes() == (
         folder / 'plots/deidentified/select_outcomes.png').read_bytes()
     assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(
-        ['qualifying_subjects.csv', 'scans.csv', 'subjects.csv', 'visits.csv'])
+        ['qualifying_subjects.csv', 'scans.csv', 'subjects.csv', 'sessions.csv'])
     assert len(table(folder / 'tables/select_outcomes.csv')) == 14 * len(summary.OUTCOME_ORDER)
 
 
@@ -889,7 +894,7 @@ def test_the_six_subject_study_plots(project, monkeypatch, capsys):
     assert png_size(folder / 'plots/timelines_p1.png') == png_size(folder / 'plots/deidentified/timelines_p1.png')
     page = '\n'.join(t for name, texts in found if name == 'deidentified/timelines.pdf page 1' for t, _ in texts)
     assert 'lanes 1-6 of 6: 2 subjects who qualify now, then 1 who could after review, then 3 who do not' in page
-    assert 'intervals' in page.split('\n') and 'too few visits' in page.split('\n')
+    assert 'intervals' in page.split('\n') and 'too few sessions' in page.split('\n')
     # 0.10.1: one page of 6 lanes is shorter than a full page (11 inches, 1,650 px), in the PDF and the PNG alike.
     (width, height), = pdf_page_sizes(folder / 'plots/deidentified/timelines.pdf')
     png_width, png_height = png_size(folder / 'plots/deidentified/timelines_p1.png')
@@ -897,25 +902,25 @@ def test_the_six_subject_study_plots(project, monkeypatch, capsys):
     # 0.10.1: S100's chain spans 730 days and S104's 320, and S105 follows up 2,200 days with no chain: the steps
     # end at 2.5 years, one past 2.25 (821 days), where both lines are 0, no longer at 6.25.
     sensitivity = table(folder / 'tables/sensitivity.csv')
-    assert [(r['kind'], r['min_span_years'], r['visits_2'], r['visits_3']) for r in sensitivity[-4:]] == [
+    assert [(r['kind'], r['min_span_years'], r['sessions_2'], r['sessions_3']) for r in sensitivity[-4:]] == [
         ('line', '2.0', '1', '1'), ('line', '2.25', '0', '0'), ('line', '2.5', '0', '0'), ('marker', '0.0', '2', '')]
     assert len(sensitivity) == 12
     overview = table(folder / 'tables/overview.csv')
     # By group, then by span: S100's chain spans 2.0 years and S104's 0.9; S105 follows up 6.0 years, S101 0.5.
     assert [(r['row'], r['group']) for r in overview] == [
         ('1', 'qualifies'), ('5', 'qualifies'), ('3', 'after review'), ('6', 'intervals'), ('2', 'intervals'),
-        ('4', 'too few visits')]
+        ('4', 'too few sessions')]
     assert [(r['step'], r['subjects']) for r in table(folder / 'tables/funnel.csv')] == [
-        ('subjects in scope', '6'), ('with a qualifying visit', '6'), ('with 2+ qualifying visits', '4'),
+        ('subjects in scope', '6'), ('with a qualifying session', '6'), ('with 2+ qualifying sessions', '4'),
         ('with each gap 9m to 15m', '2'), ('qualify now', '2'), ('up to, after review', '3')]
-    assert [tuple(r.values()) for r in table(folder / 'tables/chain_quality.csv') if r['visits'] != '0'] == [
+    assert [tuple(r.values()) for r in table(folder / 'tables/chain_quality.csv') if r['sessions'] != '0'] == [
         ('T1', '3D <=1.0 mm', '5', '100.0')]  # S100's chain is its three visits, S104's its last two
     texts = [t for name, figure in found if not name.startswith('timelines') for t, _ in figure]
     joined = '\n'.join(texts)
-    assert 'select: T1 only; 3D only, native voxels <= 1.2 mm; profile multimodal v1; all subjects; reports only' in \
+    assert 'Select: T1 only; 3D only, native voxels <= 1.2 mm; profile multimodal v1; all subjects; reports only' in \
         joined
-    assert "included: select's choices: the scans select chose or kept, one per modality and visit; pending " \
-           'reviews apart' in joined and 'counted: a select folder' not in joined
+    assert 'Included: Selected cohort; 6 subjects with 15 sessions' in joined
+    assert 'counted: the scans select chose or kept' not in joined  # summary.txt's line only (0.24.0)
     assert '"row N" is the subject\'s row in subjects.csv' in texts
     copy = [t for name, figure in found if name == 'timelines.pdf page 1' for t, _ in figure]
     assert 'Lanes are labelled by subject ID; plots/deidentified/timelines.pdf is the copy to share' in copy
@@ -1003,12 +1008,12 @@ def test_a_select_folders_timeline_per_scan_set(project, monkeypatch, capsys):
     assert 'Subject timelines, 3D T1: page 1 of 1' in page
     assert [t for t in page if t.startswith('row ')] == [f'row {k}' for k in range(1, 7)]
     assert [t for t in page if 'with the set ·' in t] == [
-        '3 visits with the set · 2.0 y', '2 visits with the set · 0.5 y', '1 visit with the set · 0.0 y',
-        '1 visit with the set · 0.0 y', '3 visits with the set · 1.4 y', '3 visits with the set · 6.0 y']
+        '3 sessions with the set · 2.0 y', '2 sessions with the set · 0.5 y', '1 session with the set · 0.0 y',
+        '1 session with the set · 0.0 y', '3 sessions with the set · 1.4 y', '3 sessions with the set · 6.0 y']
     legend = ['T1', 'selected', 'selected, 2D', 'waiting for review', 'not converted yet']
     assert [t for t in page if t in legend] == legend
     assert not {'Lines:', 'qualifying chain', 'chain once reviews are done (up to)'} & set(page)
-    assert "select: T1 only; 3D only, native voxels <= 1.2 mm; profile multimodal v1; all subjects; reports only" in \
+    assert "Select: T1 only; 3D only, native voxels <= 1.2 mm; profile multimodal v1; all subjects; reports only" in \
         '\n'.join(page)
     for sub in ('deidentified', 'plots'):
         (fig,) = saved[f'{sub}/timelines_t1.pdf']
@@ -1021,7 +1026,7 @@ def test_a_select_folders_timeline_per_scan_set(project, monkeypatch, capsys):
     assert 'Lanes are labelled by subject ID; plots/deidentified/timelines_t1.pdf is the copy to share' in copy
     assert [t for t in copy if 'with the set ·' in t] == [t for t in page if 'with the set ·' in t]
     assert json.loads((folder / 'criteria.json').read_text())['data']['files'] == [
-        'data/visits.csv', 'data/scans.csv', 'data/subjects.csv', 'data/qualifying_subjects.csv']
+        'data/sessions.csv', 'data/scans.csv', 'data/subjects.csv', 'data/qualifying_subjects.csv']
 
 
 SEVEN = ('T1', 'T1_POST', 'T2', 'FLAIR', 'DWI', 'SWI', 'QSM')
@@ -1066,14 +1071,15 @@ def test_a_select_folder_that_listed_all_seven_draws_the_seven_modality_timeline
     assert summarize(project) == 0
     out = capsys.readouterr().out
     # timelines.pdf, the seven-modality timeline, and five sets' (S1's first visit has all but SWI's and QSM's)
-    assert 'seven-modality timeline (' not in out and '(subject IDs and visit dates; timelines: 7 PDFs, 7 pages)' in out
+    assert 'seven-modality timeline (' not in out
+    assert '(subject IDs and session dates; timelines: 7 PDFs, 7 pages)' in out
     folder = only_folder(project)
     for sub in ('plots', 'plots/deidentified'):
         assert {'timelines_modalities.pdf', 'timelines_modalities_p1.png'} <= {p.name for p in (folder / sub).iterdir()}
     page = [t for name, texts in found if name == 'deidentified/timelines_modalities.pdf page 1' for t, _ in texts]
     assert 'Subject timelines, seven modalities: page 1 of 1' in page
     assert [t for t in page if t.startswith('row ')] == ['row 1', 'row 2']
-    assert [t for t in page if ' · ' in t] == ['2 visits · 2.0 y', '1 visit · 0.0 y']
+    assert [t for t in page if ' · ' in t] == ['2 sessions · 2.0 y', '1 session · 0.0 y']
     legend = ['T1', 'FLAIR', 'T2', 'DWI', 'SWI', 'QSM', 'T1_POST', 'waiting for review', 'not converted yet']
     assert [t for t in page if t in legend] == legend
     (fig,) = saved['deidentified/timelines_modalities.pdf']
@@ -1101,7 +1107,7 @@ def test_a_select_folder_that_listed_all_seven_draws_the_seven_modality_timeline
     assert drawn_cells(saved['deidentified/timelines.pdf'][0]) == cells
     copy = [t for name, texts in found if name == 'timelines_modalities.pdf page 1' for t, _ in texts]
     assert [t for t in copy if t in ('S1', 'S2')] == ['S1', 'S2']
-    assert '\n3D T1 + FLAIR + T1_POST at one visit, 1 of 2 subjects (50%), 1 visit\n' in out
+    assert '\n3D T1 + FLAIR + T1_POST at one session, 1 of 2 subjects (50%), 1 session\n' in out
     assert 'timelines_t1_flair_t1post.pdf' in {p.name for p in (folder / 'plots').iterdir()}
 
 
@@ -1121,7 +1127,7 @@ def test_select_outcomes_draws_the_availability_block_and_the_master_plots_are_n
     assert '\n  T1              12 selected, 1 selected_fallback, 1 review_required, 1 no_eligible_candidate\n' in out
     folder = only_folder(project)
     rows = table(folder / 'tables/select_outcomes.csv')
-    assert [(r['modality'], r['outcome'], r['visits'], r['percent']) for r in rows] == [
+    assert [(r['modality'], r['outcome'], r['sessions'], r['percent']) for r in rows] == [
         ('T1', 'selected', '12', '80.0'), ('T1', 'selected_fallback', '1', '6.7'), ('T1', 'kept_all', '0', '0.0'),
         ('T1', 'review_required', '1', '6.7'), ('T1', 'no_eligible_candidate', '1', '6.7'),
         ('T1', 'missing', '0', '0.0'), ('T1', 'session_excluded', '0', '0.0')]
@@ -1134,7 +1140,7 @@ def test_select_outcomes_draws_the_availability_block_and_the_master_plots_are_n
     if found:
         texts = dict(found)['select_outcomes.png']
         assert 'What select did for each modality' in [t for t, _ in texts]
-        assert '15 evaluated visits; 1 visit not ready (source_not_ready) not in the bars' in ' '.join(
+        assert '15 evaluated sessions; 1 session not ready (source_not_ready) not in the bars' in ' '.join(
             ' '.join(t for t, _ in texts).split())
 
 
@@ -1142,9 +1148,9 @@ def test_nobody_qualifying_skips_the_chain_plots(project, capsys):
     """The timelines still show every subject; the plots of the chain visits are skipped."""
     pytest.importorskip('matplotlib')
     six_study(project)
-    assert summarize(project, '--min-visits', 2, '--min-interval', '7y') == 0  # S105's longest gap is 6.0 years
+    assert summarize(project, '--min-sessions', 2, '--min-interval', '7y') == 0  # S105's longest gap is 6.0 years
     out = capsys.readouterr().out
-    assert "Plots: 16 written in plots/ (subject IDs and visit dates; timelines: 2 PDFs, 2 pages), 16 in " \
+    assert "Plots: 16 written in plots/ (subject IDs and session dates; timelines: 2 PDFs, 2 pages), 16 in " \
            f"plots/deidentified/ to share, with their tables in tables/{SIX_SET_SKIPS}; the chains' scans (no " \
            "subject qualifies now)\n" in out
     folder = only_folder(project)
@@ -1161,7 +1167,7 @@ def test_modalities(project, capsys):
                                   'T2': 'missing'})
     write_selection(project, rows)
     write_record(project, '--modalities', 'T1,T2,DWI,SWI', n_rows=len(rows))
-    assert summarize(project, '--min-visits', 2, '--require', 'T1,DWI,SWI', '--no-plots') == 0
+    assert summarize(project, '--min-sessions', 2, '--require', 'T1,DWI,SWI', '--no-plots') == 0
     out = capsys.readouterr().out
     # 0.12.0: the default modalities with the required ones; select listed neither FLAIR nor QSM, nor (0.15.0) T1_POST.
     assert 'modalities: T1, T2, DWI and SWI (default; --modalities all for every modality; T1_POST, FLAIR and QSM ' \
@@ -1169,7 +1175,7 @@ def test_modalities(project, capsys):
     assert 'Plots: not drawn (--no-plots); their tables are in tables/\n' in out
     quality = table(folders(project)[-1] / 'tables/chain_quality.csv')
     assert list(dict.fromkeys(r['modality'] for r in quality)) == ['T1', 'DWI', 'SWI']  # the required ones
-    assert summarize(project, '--min-visits', 2, '--require', 't1', '--modalities', 'dwi,Flair', '--no-plots') == 0
+    assert summarize(project, '--min-sessions', 2, '--require', 't1', '--modalities', 'dwi,Flair', '--no-plots') == 0
     assert 'modalities: DWI (--modalities; FLAIR left out: select did not list it)\n' in capsys.readouterr().out
     assert sorted({r['modality'] for r in table(folders(project)[-1] / 'tables/chain_quality.csv')}) == ['DWI']
     assert summarize(project, '--modalities', 'T1,T2,DWI,ADC,SWI', '--no-plots') == 0
@@ -1179,7 +1185,7 @@ def test_modalities(project, capsys):
     assert 'modalities: every modality present: T1, T2, DWI, ADC and SWI (--modalities all; LOCALIZER left out ' \
            'unless named)\n' in capsys.readouterr().out
     (project / 'Selected' / selection.RUN_RECORD).unlink()
-    assert summarize(project, '--min-visits', 2, '--no-plots') == 0
+    assert summarize(project, '--min-sessions', 2, '--no-plots') == 0
     assert 'modalities: T1, T2, DWI and SWI (default; --modalities all for every modality; T1_POST, FLAIR and QSM ' \
            'left out: select did not list them)\n' in capsys.readouterr().out
 
@@ -1191,11 +1197,11 @@ def test_a_scanner_without_its_field_strength_is_one_item(project, capsys):
             row('S1', '20170104', 'selected', field='', maker='GE')]
     write_selection(project, rows)
     write_record(project, '--modalities', 'T1', n_rows=len(rows))
-    assert summarize(project, '--min-visits', 2, '--no-plots') == 0
+    assert summarize(project, '--min-sessions', 2, '--no-plots') == 0
     for name in ('scanners_by_year', 'chain_scanners_by_year'):
         scanners = table(only_folder(project) / f'tables/{name}.csv')
-        assert [(r['year'], r['scanner'], r['visits']) for r in scanners] == [('2016', 'GE (field unknown)', '1'),
-                                                                              ('2017', 'GE (field unknown)', '1')]
+        assert [(r['year'], r['scanner'], r['sessions']) for r in scanners] == [
+            ('2016', 'GE (field unknown)', '1'), ('2017', 'GE (field unknown)', '1')]
 
 
 def test_without_matplotlib_the_tables_are_written(project, monkeypatch, capsys):
@@ -1204,7 +1210,7 @@ def test_without_matplotlib_the_tables_are_written(project, monkeypatch, capsys)
     assert summarize(project, *SIX_ARGS) == 0
     out = capsys.readouterr().out
     assert 'plots skipped: install mri-dicom-pipeline[plots]\nData: 4 CSV files in data/' in out
-    assert 'plots/deidentified/ only); pipeline_sessions.csv' in out  # 0.17.0: no word of the timelines
+    assert 'plots/deidentified/ only); pipeline_uploads.csv' in out  # 0.17.0: no word of the timelines
     folder = only_folder(project)
     assert not (folder / 'plots').exists() and sorted(p.stem for p in (folder / 'tables').iterdir()) == \
         sorted(STUDY_TABLES + CRITERIA_TABLES)
@@ -1212,7 +1218,7 @@ def test_without_matplotlib_the_tables_are_written(project, monkeypatch, capsys)
     assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     out = capsys.readouterr().out
     assert 'Plots: not drawn (--no-plots); their tables are in tables/\nData: 4 CSV files in data/' in out
-    assert 'plots/deidentified/ only); pipeline_sessions.csv' in out
+    assert 'plots/deidentified/ only); pipeline_uploads.csv' in out
     assert not [p for p in (folders(project)[-1] / 'data').iterdir() if not p.name.endswith('.csv')]
     assert summarize(project, *SIX_ARGS, '--dry-run') == 0
     assert 'Plots: not drawn (dry run)\nData: not written (dry run)\nDry run: nothing was written' in \
@@ -1239,7 +1245,7 @@ def test_a_selection_csv_from_before_the_family_column(project, monkeypatch, cap
     folder = only_folder(project)
     assert not (folder / 'plots/chain_protocols.png').exists() and (folder / 'plots/chain_quality.png').exists()
     texts = '\n'.join(t for _, figure in found for t, _ in figure)
-    assert 'select: options unknown (no run record)' in texts
+    assert 'Select: options unknown (no run record)' in texts
 
 
 # ---- the scan sets and the data files of a select folder ---------------------------------------------------------
@@ -1257,12 +1263,12 @@ def test_the_scan_sets_of_a_select_folder_with_and_without_swi(project, capsys):
     write_record(project, '--modalities', 'T1,FLAIR,SWI', n_rows=len(rows))
     assert summarize(project, '--no-plots') == 0
     out = capsys.readouterr().out
-    assert '\n3D T1 + FLAIR at one visit, 1 of 2 subjects (50%), 2 visits\n' in out
-    assert '\n3D T1 + FLAIR + SWI at one visit, 1 of 2 subjects (50%), 2 visits\n' in out
+    assert '\n3D T1 + FLAIR at one session, 1 of 2 subjects (50%), 2 sessions\n' in out
+    assert '\n3D T1 + FLAIR + SWI at one session, 1 of 2 subjects (50%), 2 sessions\n' in out
     folder = folders(project)[-1]
     assert {r['set'] for r in table(folder / 'tables/scan_sets.csv')} == {'3D T1', '3D T1 + FLAIR',
                                                                            '3D T1 + FLAIR + SWI'}
-    visits = table(folder / 'data/visits.csv')
+    visits = table(folder / 'data/sessions.csv')
     assert [(v['subject_id'], v['set_3d_t1_flair'], v['set_3d_t1_flair_swi']) for v in visits] == [
         ('A', 'true', 'true'), ('A', 'true', 'true'), ('B', 'false', 'false'), ('B', 'false', 'false')]
     # select did not list SWI.
@@ -1271,23 +1277,24 @@ def test_the_scan_sets_of_a_select_folder_with_and_without_swi(project, capsys):
     write_record(project, '--modalities', 'T1,FLAIR', n_rows=len(without))
     assert summarize(project, '--no-plots') == 0
     out = capsys.readouterr().out
-    assert '\n3D T1 + FLAIR at one visit, 1 of 2 subjects (50%), 2 visits\n' in out
-    assert '\n3D T1 + FLAIR + SWI at one visit: skipped (select did not list SWI)\n' in out
+    assert '\n3D T1 + FLAIR at one session, 1 of 2 subjects (50%), 2 sessions\n' in out
+    assert '\n3D T1 + FLAIR + SWI at one session: skipped (select did not list SWI)\n' in out
     folder = folders(project)[-1]
     assert {r['set'] for r in table(folder / 'tables/scan_sets.csv')} == {'3D T1', '3D T1 + FLAIR'}
-    assert {(v['set_3d_t1_flair'], v['set_3d_t1_flair_swi']) for v in table(folder / 'data/visits.csv')} == {
+    assert {(v['set_3d_t1_flair'], v['set_3d_t1_flair_swi']) for v in table(folder / 'data/sessions.csv')} == {
         ('true', ''), ('false', '')}
     subjects = table(folder / 'data/subjects.csv')
-    assert [(r['set_3d_t1_flair_visits'], r['set_3d_t1_flair_swi_visits']) for r in subjects] == [('2', ''), ('0', '')]
+    assert [(r['set_3d_t1_flair_sessions'], r['set_3d_t1_flair_swi_sessions']) for r in subjects] == [('2', ''),
+                                                                                                      ('0', '')]
     # select listed T1 only: 3D T1 is the one set counted (0.12.0); the plot draws it alone.
     alone = [r for r in rows if r['role'] == 'T1']
     write_selection(project, alone)
     write_record(project, '--modalities', 'T1', n_rows=len(alone))
     assert summarize(project, '--no-plots') == 0
     out = capsys.readouterr().out
-    assert '\n3D T1 at one visit, 1 of 2 subjects (50%), 2 visits\n' in out
-    assert '\n3D T1 + FLAIR at one visit: skipped (select did not list FLAIR)\n' in out
-    assert '\n3D T1 + FLAIR + SWI at one visit: skipped (select did not list FLAIR and SWI)\n' in out
+    assert '\n3D T1 at one session, 1 of 2 subjects (50%), 2 sessions\n' in out
+    assert '\n3D T1 + FLAIR at one session: skipped (select did not list FLAIR)\n' in out
+    assert '\n3D T1 + FLAIR + SWI at one session: skipped (select did not list FLAIR and SWI)\n' in out
     assert {r['set'] for r in table(folders(project)[-1] / 'tables/scan_sets.csv')} == {'3D T1'}
     # select listed no T1: no set, and the plot is skipped with its reason.
     flair = [r for r in rows if r['role'] == 'FLAIR']
@@ -1295,7 +1302,7 @@ def test_the_scan_sets_of_a_select_folder_with_and_without_swi(project, capsys):
     write_record(project, '--modalities', 'FLAIR', n_rows=len(flair))
     assert summarize(project) == 0
     out = capsys.readouterr().out
-    assert '\n3D T1 at one visit: skipped (select did not list T1)\n' in out
+    assert '\n3D T1 at one session: skipped (select did not list T1)\n' in out
     if plots.available():
         assert 'scan sets (select did not list T1)' in out and 'modality combinations (select did not list T1)' in out
     assert (folders(project)[-1] / 'tables/scan_sets.csv').read_text(encoding='utf-8').count('\n') == 1
@@ -1311,7 +1318,7 @@ def test_the_scan_sets_plot_draws_one_set_when_select_did_not_list_swi(project, 
     write_record(project, '--modalities', 'T1,FLAIR', n_rows=len(rows))
     assert summarize(project) == 0
     texts = [t for name, figure in found if name == 'scan_sets.png' for t, _ in figure]
-    assert '3D T1 + FLAIR' in texts and '3D T1 + FLAIR: visits with the set, per subject' in texts
+    assert '3D T1 + FLAIR' in texts and '3D T1 + FLAIR: sessions with the set, per subject' in texts
     assert not [t for t in texts if t.startswith('3D T1 + FLAIR + SWI:')] and '3D T1 + FLAIR + SWI' not in texts
     assert '3D T1 + FLAIR + SWI not counted: select did not list SWI' in ' '.join(' '.join(texts).split())
 
@@ -1347,7 +1354,7 @@ def test_the_data_files_of_a_select_folder_join_selects_reports(project, tmp_pat
     out = project / 'Selected'
     assert summarize(project, '--no-plots') == 0
     folder = only_folder(project)
-    scans, visits = table(folder / 'data/scans.csv'), table(folder / 'data/visits.csv')
+    scans, visits = table(folder / 'data/scans.csv'), table(folder / 'data/sessions.csv')
     assert list(scans[0]) == data.DERIVATIVE_SCAN_FIELDS
     selection_rows = read_rows(out / 'selection.csv')
     chosen = [r for r in selection_rows if r['outcome'] in derivative.PRESENT]
@@ -1405,29 +1412,29 @@ def test_every_count_follows_from_the_data_files_of_a_select_folder(project, cap
     assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     out = capsys.readouterr().out
     folder = only_folder(project)
-    visits, subjects = table(folder / 'data/visits.csv'), table(folder / 'data/subjects.csv')
+    visits, subjects = table(folder / 'data/sessions.csv'), table(folder / 'data/subjects.csv')
     counted = [v for v in visits if v['counted'] == 'true']
     outcomes = Counter(v['outcome_T1'] for v in counted)
     assert f"  T1              {', '.join(f'{n} {o}' for o, n in outcomes.most_common())}\n" in out
-    assert f"Availability, {len(counted)} evaluated visits\n" in out
-    assert f"  not ready       {sum(v['status'] == 'not_ready' for v in visits)} visit (source_not_ready)\n" in out
-    each = Counter(visits_bin(int(r['visits'])) for r in subjects)
-    assert f"Visits, {len(counted)} of {len(subjects)} subjects\n" in out
+    assert f"Availability, {len(counted)} evaluated sessions\n" in out
+    assert f"  not ready       {sum(v['status'] == 'not_ready' for v in visits)} session (source_not_ready)\n" in out
+    each = Counter(visits_bin(int(r['sessions'])) for r in subjects)
+    assert f"Sessions, {len(counted)} of {len(subjects)} subjects\n" in out
     lines = out.splitlines()
-    assert block_line(lines, 'visits each') == ', '.join(f'{b}: {each[b]}' for b in VISIT_BINS)
-    spans = Counter(follow_bin(int(r['visits']), int(r['span_days'])) for r in subjects if r['visits'] != '0')
+    assert block_line(lines, 'sessions each') == ', '.join(f'{b}: {each[b]}' for b in VISIT_BINS)
+    spans = Counter(follow_bin(int(r['sessions']), int(r['span_days'])) for r in subjects if r['sessions'] != '0')
     assert block_line(lines, 'first to last') == ', '.join(f'{b}: {spans[b]}' for b in FOLLOW_LABELS)
     assert block_line(lines, 'modalities') == f"T1 {sum(v['n_T1'] == '1' for v in counted)}"
     quality = Counter(v['quality_T1'] for v in counted if v['n_T1'] == '1')
     assert f"  quality         {', '.join(f'{b}: {quality[b]}' for b in QUALITY_BINS)}\n" in out
-    assert {(r['bin'], r['visits']) for r in table(folder / 'tables/scan_quality.csv')} == {
+    assert {(r['bin'], r['sessions']) for r in table(folder / 'tables/scan_quality.csv')} == {
         (b, str(quality[b])) for b in QUALITY_BINS}
     scanners = Counter(v['scanner'] for v in counted)
-    assert {(r['scanner'], int(r['visits'])) for r in table(folder / 'tables/scanners_by_year.csv')
-            if r['visits'] != '0'} <= {(s, n) for s, n in scanners.items()} | {
+    assert {(r['scanner'], int(r['sessions'])) for r in table(folder / 'tables/scanners_by_year.csv')
+            if r['sessions'] != '0'} <= {(s, n) for s, n in scanners.items()} | {
         (s, n) for s in scanners for n in range(1, scanners[s] + 1)}
     status = Counter(v['status'] for v in visits if v['status'] != 'outside_dates')
-    assert f"  visits          {status['qualifying']} qualifying, {status['pending']} pending review, " \
+    assert f"  sessions        {status['qualifying']} qualifying, {status['pending']} pending review, " \
            f"{status['not_qualifying']} not qualifying, {status['not_ready']} not ready, {status['excluded']} " \
            f"excluded\n" in out
     now = [r for r in subjects if r['qualifies'] == 'true']
@@ -1437,13 +1444,13 @@ def test_every_count_follows_from_the_data_files_of_a_select_folder(project, cap
     funnel = [(r['step'], int(r['subjects'])) for r in table(folder / 'tables/funnel.csv')]
     assert funnel[0] == ('subjects in scope', len(subjects)) and funnel[-2:] == [('qualify now', len(now)),
                                                                                  ('up to, after review', len(after))]
-    assert funnel[1][1] == len(subjects) - fail['no_qualifying_visit']
-    chain_span = Counter(follow_bin(int(r['chain_visits']), int(r['chain_span_days'])) for r in now)
+    assert funnel[1][1] == len(subjects) - fail['no_qualifying_session']
+    chain_span = Counter(follow_bin(int(r['chain_sessions']), int(r['chain_span_days'])) for r in now)
     assert block_line(lines, 'chain span') == ', '.join(f'{b}: {chain_span[b]}' for b in FOLLOW_LABELS)
     days = {}
     for v in visits:
         if v['status'] == 'qualifying':
-            days.setdefault(v['subject_id'], []).append(date.fromisoformat(v['visit']).toordinal())
+            days.setdefault(v['subject_id'], []).append(date.fromisoformat(v['date']).toordinal())
     day_lists = [sorted(days.get(r['subject_id'], [])) for r in subjects]
     gaps = [b - a for d in day_lists for a, b in zip(d, d[1:])]
     gap_table = [r for r in table(folder / 'tables/qualifying_gaps.csv') if r['kind'] == 'bin']
@@ -1451,7 +1458,7 @@ def test_every_count_follows_from_the_data_files_of_a_select_folder(project, cap
                                                                   for r in gap_rows(gaps)]
     for r in table(folder / 'tables/sensitivity.csv'):
         if r['kind'] == 'line':
-            assert int(r['visits_2']) == sum(chain.best_chain(d, 2, 273, 457, int(r['min_span_days']))[0] is not None
+            assert int(r['sessions_2']) == sum(chain.best_chain(d, 2, 273, 457, int(r['min_span_days']))[0] is not None
                                              for d in day_lists), r
     overview = table(folder / 'tables/overview.csv')
     assert sorted(r['row'] for r in overview) == sorted(r['row'] for r in subjects)
@@ -1522,14 +1529,14 @@ def test_select_then_summarize_then_publish_the_qualifying_subjects(project, tmp
     assert str(tmp_path) not in text and tmp_path.as_posix() not in text
     before = tree_digest(project)
     history_before = (project / 'Reports/run_history.csv').read_bytes()
-    assert summarize(project, '--min-visits', 2, output=explore) == 0
+    assert summarize(project, '--min-sessions', 2, output=explore) == 0
     assert tree_digest(project, skip=('summary',)) == before  # read-only apart from its own folder
     assert (project / 'Reports/run_history.csv').read_bytes() == history_before
     folder = only_folder(project, 'Explore')
     subjects = folder / 'data/qualifying_subjects.csv'
     assert [r['subject_id'] for r in table(subjects)] == ['S001']
     assert {r['subject_id']: r['reason'] for r in table(folder / 'data/subjects.csv')} == {
-        'S001': '', 'S002': 'too_few_visits'}
+        'S001': '', 'S002': 'too_few_sessions'}
     out = capsys.readouterr().out
     assert '--profile PROFILE_FILE --modalities T1 --complete-only' in out
     final = tmp_path / 'final'
@@ -1544,12 +1551,12 @@ def test_select_then_summarize_then_publish_the_qualifying_subjects(project, tmp
     assert sorted(p.name for p in (explore / 'Subjects').iterdir()) == ['S001']
     assert tree_digest(explore / 'summary') == summary_files
     # Nobody qualifying.
-    assert summarize(project, '--min-visits', 2, '--min-interval', '1y', '--no-plots', output=explore) == 0
+    assert summarize(project, '--min-sessions', 2, '--min-interval', '1y', '--no-plots', output=explore) == 0
     assert 'Nothing to publish: no subject qualifies now.' in capsys.readouterr().out
     # A BIDS root made by a reports-only select --bids, then published into with the subject list.
     bids_root = tmp_path / 'BIDS'
     assert select(project, tmp_path, '--bids', '--output-root', bids_root, '--modalities', 'T1') == 0
-    assert summarize(project, '--min-visits', 2, output=bids_root) == 0
+    assert summarize(project, '--min-sessions', 2, output=bids_root) == 0
     folder = only_folder(project, bids_root)
     assert '--bids' in capsys.readouterr().out
     summary_files = tree_digest(bids_root / 'summary')
@@ -1590,7 +1597,7 @@ def test_a_scan_has_the_same_size_bin_in_the_master_data_and_a_select_folder(tmp
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
     assert runner.main('summarize', ['--project-root', str(project), '--no-plots']) == 0
     master = next((project / 'Reports/summary').iterdir())
-    summarized = {r['bin']: r['visits'] for r in table(master / 'tables/scan_quality.csv') if r['modality'] == 'T1'}
+    summarized = {r['bin']: r['sessions'] for r in table(master / 'tables/scan_quality.csv') if r['modality'] == 'T1'}
     assert select(project, tmp_path) == 0
     chosen = sorted((r['native_mm'], r['tier'], r['outcome']) for r in table(project / 'Selected/selection.csv')
                     if r['role'] == 'T1')
@@ -1600,12 +1607,12 @@ def test_a_scan_has_the_same_size_bin_in_the_master_data_and_a_select_folder(tmp
     assert summarize(project, '--modalities', 'T1', '--no-plots') == 0
     assert '  quality         3D <=1.0 mm: 1, 3D <=1.3 mm: 1, 3D <=1.5 mm: 1, 3D coarser: 1, 2D: 0, unknown: 0\n' in \
         capsys.readouterr().out
-    derived = {r['bin']: r['visits'] for r in table(only_folder(project) / 'tables/scan_quality.csv')
+    derived = {r['bin']: r['sessions'] for r in table(only_folder(project) / 'tables/scan_quality.csv')
                if r['modality'] == 'T1'}
     assert summarized == derived
     assert {b: n for b, n in summarized.items() if n != '0'} == {'3D <=1.0 mm': '1', '3D <=1.3 mm': '1',
                                                                  '3D <=1.5 mm': '1', '3D coarser': '1'}
-    visits = {r['subject_id']: r['quality_T1'] for r in table(only_folder(project) / 'data/visits.csv')}
+    visits = {r['subject_id']: r['quality_T1'] for r in table(only_folder(project) / 'data/sessions.csv')}
     assert visits == {'S001': '3D <=1.0 mm', 'S002': '3D <=1.3 mm', 'S003': '3D <=1.5 mm', 'S004': '3D coarser'}
 
 
@@ -1644,13 +1651,13 @@ def test_measure_on_a_select_folder(project, tmp_path, capsys):
     out = capsys.readouterr().out
     # 7 study plots, select_outcomes, 2 measure_pairs and 2 measure_spans; timelines.pdf and 3D T1's and 3D T1 +
     # FLAIR's timelines, a PDF and a page each; the measure timeline's PDF and page in plots/ only.
-    assert 'Plots: 20 written in plots/ (subject IDs and visit dates; timelines: 3 PDFs, 3 pages; measure timeline: ' \
-           '1 page), 18 in plots/deidentified/ to share, with their tables in tables/' in out
+    assert 'Plots: 20 written in plots/ (subject IDs and session dates; timelines: 3 PDFs, 3 pages; measure ' \
+           'timeline: 1 page), 18 in plots/deidentified/ to share, with their tables in tables/' in out
     folder = folders(project)[-1]
     names, copies = plot_folders(folder)
     assert sorted(set(names) - set(copies)) == ['measure_timeline.pdf', 'measure_timeline_p1.png']
     assert sorted(p.name for p in (folder / 'data').iterdir()) == [
-        'measure_subjects.csv', 'measure_tests.csv', 'scans.csv', 'subjects.csv', 'visits.csv']
+        'measure_subjects.csv', 'measure_tests.csv', 'scans.csv', 'sessions.csv', 'subjects.csv']
     assert summarize(project, *columns, '--no-data') == 0
     assert 'Plots: 12 written in plots/ (no subject IDs or dates: --no-data), 18 in plots/deidentified/ to share ' \
            '(timelines: 3 PDFs, 3 pages), with their tables in tables/' in capsys.readouterr().out

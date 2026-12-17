@@ -224,7 +224,7 @@ def test_upgrade_recovers_after_publish_crash(project, tmp_path, converter, monk
         assert select(project, tmp_path) == 2
         assert {line["reasons"] for line in roles(project).values()} == {"recovery_open"}
         assert summarize(project, tmp_path) == 0
-        [sessions] = (tmp_path / "summaries").glob("*/data/pipeline_sessions.csv")
+        [sessions] = (tmp_path / "summaries").glob("*/data/pipeline_uploads.csv")
         assert {line["reason"] for line in rows(sessions)} == {"recovery_open"}
     assert convert_project(project, "missing-converter") == 0
     assert receipts.fast_valid(state(project)["sessions"][KEY]["conversion"], "convert", True)

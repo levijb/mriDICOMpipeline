@@ -152,7 +152,7 @@ def build(cfg, kind, heads, scope, facts, listed, cells, has_family, skipped=Non
               tables.qualifying_gaps(days, cfg.bounds["min_interval"], hi, crit.window_words(cfg), criteria_head)]
     chained = [v for s in scope if s["qualifies"] for v in s["visits"] if v["criteria"]["in_chain"]]
     subjects = len({v["subject"] for v in chained})
-    scope_words = f"the {len(chained)} chain visit{'' if len(chained) == 1 else 's'} of the {subjects} " \
+    scope_words = f"the {len(chained)} chain session{'' if len(chained) == 1 else 's'} of the {subjects} " \
                   f"subject{'' if subjects == 1 else 's'} who qualify now"
     found += tables.chain_plots(chained, listed, criteria_head, scope_words,
                                 "" if facts["now"] else "no subject qualifies now", has_family, kind == "derivative",

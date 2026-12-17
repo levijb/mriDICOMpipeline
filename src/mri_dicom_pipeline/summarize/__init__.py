@@ -30,6 +30,12 @@ With --measure (0.11.0), an outside test is matched to the counted visits (summa
 plots of counts, in data/ the matched rows and every subject's pairs, and in plots/ (0.17.0; data/ until 0.16.1) a
 timeline at calendar dates.
 
+0.24.0, the owner's words: a visit is a session (one subject's scans on one date) and the pipeline's own session an
+upload, in everything summarize writes or prints: the text, the plots, the files and columns of data/ and tables/,
+and the options (--sessions-from, --sessions-to, --min-sessions; the old names still work). The code keeps its own
+names. The summary's second line and every plot's first subtitle line is the Included line (summary.included_line):
+the data set's name (data_set_name), its subjects and sessions, and the date window.
+
 Since 0.16.0 the master data's summary also draws what holds data back (summarize.health): pipeline_status (the
 sessions not in the summary by cause, the ZIPs not prepared by category and folder), date_gaps (how far apart the
 DICOM, ZIP-name and reference dates are) and timelines_problems.pdf (the subjects with a problem visit); the Pipeline
@@ -46,7 +52,7 @@ import signal
 import sys
 import time
 
-from .. import __version__, fsutil, plots, recovery, reports
+from .. import __version__, config, fsutil, plots, recovery, reports
 from ..describe import MODALITY_ORDER, join_words, plural
 from ..plots import tables
 from ..selection import command, rules
@@ -59,6 +65,7 @@ LOGGER = logging.getLogger("mri_dicom_pipeline.summarize")
 DEFAULT_MODALITIES = ("T1", "FLAIR", "T2", "DWI", "SWI", "QSM", "T1_POST")
 DEFAULT_CELLS = ("T1", "FLAIR")
 PROGRESS_SECONDS = 30
+DEFAULT_COHORT = "Selected cohort"  # a select folder's name when its folder's name can't be one (0.24.0)
 
 
 def require_state(cfg):
@@ -134,8 +141,8 @@ def elapsed_text(seconds):
 
 
 def read_visits(cfg, state, stop):
-    """Every visit's description, as select reads it: (described records, counts), and in found["seen"] each session's
-    outcome for data/pipeline_sessions.csv: (key, entry, visit date, described, reason, outside the dates)."""
+    """Every visit's description, as select reads it: (described records, counts), and in found["seen"] each upload's
+    outcome for data/pipeline_uploads.csv: (key, entry, visit date, described, reason, outside the dates)."""
     profile = rules.load_profile(None, {})  # identity's two settings: min_tensor_directions, contrast_unknown
     blocked, intent_keys = recovery.blocked_keys(state), command._open_intent_keys(cfg)
     holds = command.open_holds(state)  # as select (0.21.0): a session prepare or convert holds is not ready
@@ -149,7 +156,7 @@ def read_visits(cfg, state, stop):
             break
         now = time.monotonic()
         if now - last >= PROGRESS_SECONDS:
-            print(f"Reading headers: {i} of {len(visits)} visits; {elapsed_text(now - started)} elapsed",
+            print(f"Reading headers: {i} of {len(visits)} sessions; {elapsed_text(now - started)} elapsed",
                   file=sys.stderr, flush=True)
             last = now
         day = study.visit_day(date)
@@ -194,24 +201,38 @@ def read_visits(cfg, state, stop):
 
 
 def _scope(cfg, found):
-    cache = f"header facts from the cache for {found['cached']} visit{'' if found['cached'] == 1 else 's'}, " \
+    cache = f"header facts from the cache for {found['cached']} session{'' if found['cached'] == 1 else 's'}, " \
             f"read for {found['read']}"
-    return f"every converted visit{_window(cfg)}; {cache}"
+    return f"every converted session{_window(cfg)}; {cache}"
 
 
 def _window(cfg):
     start = cfg.date_from.isoformat() if cfg.date_from else None
     end = cfg.date_to.isoformat() if cfg.date_to else None
     if start and end:
-        return f"; visits dated {start} to {end} only"
+        return f"; sessions dated {start} to {end} only"
     if start:
-        return f"; visits dated {start} or later only"
-    return f"; visits dated {end} or earlier only" if end else ""
+        return f"; sessions dated {start} or later only"
+    return f"; sessions dated {end} or earlier only" if end else ""
+
+
+def data_set_name(cfg, master):
+    """The data set's name in the Included line (0.24.0): --data-name when given; else All data on the master data,
+    and on a select folder its folder's name followed by " cohort" (just the folder's name when it ends with "cohort",
+    in any letter case), or DEFAULT_COHORT when that name is not 1 to config.DATA_NAME_MOST printable ASCII
+    characters."""
+    if cfg.data_name is not None:
+        return cfg.data_name
+    if master:
+        return summary.MASTER_NAME
+    folder = cfg.output.resolve().name
+    name = folder if folder.lower().endswith("cohort") else f"{folder} cohort"
+    return name if config.plain_name(name) else DEFAULT_COHORT
 
 
 def _data_line(cfg, measured=False, kind="master", on=False, note=""):
     """The summary's Data line (0.10.1): the CSV files in data/, what they hold (with --measure, 0.11.0, measure values
-    too) and what to share. A select folder (0.12.0) writes no pipeline_sessions.csv, and its line says so, and why
+    too) and what to share. A select folder (0.12.0) writes no pipeline_uploads.csv, and its line says so, and why
     scans.csv lacks the volume facts. Since 0.17.0 data/ holds the CSV files only, and the line ends 'share
     summary.txt, tables/ and plots/deidentified/ only'; from 0.12.1 to 0.16.1 it also named the timelines drawn into
     data/ with their pages, or why they were not drawn."""
@@ -220,9 +241,9 @@ def _data_line(cfg, measured=False, kind="master", on=False, note=""):
     if cfg.no_data:
         return "Data: not written (--no-data)"
     n = len(data.files(kind, on)) + (len(measure.FILES) if measured else 0)
-    tail = "; pipeline_sessions.csv is written for the master data only" if kind == "derivative" else ""
+    tail = f"; {data.UPLOADS} is written for the master data only" if kind == "derivative" else ""
     tail += f"; {note}" if note else ""
-    held = "subject IDs, dates and measure values" if measured else "subject IDs and visit dates"
+    held = "subject IDs, dates and measure values" if measured else "subject IDs and session dates"
     return f"Data: {n} CSV files in data/ ({held}; share summary.txt, tables/ and plots/{plots.SHARED}/ only){tail}"
 
 
@@ -268,7 +289,7 @@ def _run(cfg, stopper, row):
     row.update(completed=len(described), cached=found["cached"], held=sum(found["not_described"].values()))
     if stopper.event.is_set():
         row["outcome"] = "terminated" if stopper.signum == signal.SIGTERM else "interrupted"
-        print("Stopped; no summary was written. The header cache keeps the sessions read so far.", flush=True)
+        print("Stopped; no summary was written. The header cache keeps the uploads read so far.", flush=True)
         return _stopped(stopper)
     sessions = data.session_rows(state, found["seen"])
     held = {"counts": health.pipeline_counts(state, sessions, cfg, status), "gaps": health.gap_counts(state),
@@ -308,7 +329,7 @@ def _run_derivative(cfg, stopper):
     counted = [v for v in records if v["counted"]]
     extra = {"warnings": sel["warnings"], "written": written, "n_subjects_file": len(sel["subjects"]),
              "n_visits_file": sel["n_visits_file"], "since": sel["since"], "select": select,
-             "scope": f"every visit in selection.csv{_window(cfg)}",
+             "scope": f"every session in selection.csv{_window(cfg)}",
              "availability": {"evaluated": len(counted), "outside": outside,
                               "not_ready": sum(v["status"] == "not_ready" for v in records),
                               "roles": [(role, Counter(r["outcome"] for v in counted for r in v["rows"]
@@ -338,12 +359,12 @@ def _finish(cfg, stopper, ds, extra, keys, row):
     skipped = {} if master else skipped_sets(ds["present"])
     counts = study.count(counted, listed, None if master else [s["subject_id"] for s in scope])
     visits, subjects = counts["visits"], counts["subjects"]
-    if master:
-        scope_words = f"{plural(visits, 'visit')} of {plural(subjects, 'subject')}, every converted visit{_window(cfg)}"
-    else:
-        scope_words = f"{plural(visits, 'evaluated visit')} of {plural(subjects, 'subject')} in selection.csv" \
-                      f"{_window(cfg)}"
-    head = [summary.MASTER_COUNTED] if master else [summary.DERIVATIVE_COUNTED, f"select: {ds['select']}"]
+    # 0.24.0: the Included line, with the scope's numbers as 0.23.0 counted them (the master data's described sessions
+    # and their subjects; a select folder's evaluated sessions and every subject in scope), is the first head line of
+    # every plot; the study and measure plots' leads no longer end with the scope.
+    set_name = data_set_name(cfg, master)
+    included = summary.included_line(set_name, subjects, visits, _window(cfg))
+    head = [included] if master else [included, f"Select: {ds['select']}"]
     result = None
     held = ds.get("health")
     more = None
@@ -351,14 +372,15 @@ def _finish(cfg, stopper, ds, extra, keys, row):
         criteria.evaluate(cfg, scope, kind, required)
         result = criteria.result(scope)
         criteria_line = f"criteria: {criteria.criteria_words(cfg, required, ds['require_from'])}"
+        criteria_head = head + ["Criteria: " + criteria_line.split(": ", 1)[1]]  # a capital in the plots (0.24.0)
         if master:  # 0.16.0: the Result block's once fixed line
             more = result["once_fixed"] = health.more_once_fixed(scope, held["problems"]["placed"], cfg)
     else:
         criteria_line = criteria.NONE_LINE
-    criteria_head = head + [criteria_line] if on else head
+        criteria_head = head
     how = plots.mode(cfg.dry_run, cfg.no_plots)
     found_plots = [] if cfg.dry_run else tables.study_plots(
-        counted, listed, head, scope_words, source == "all", chosen=not master, has_family=ds["has_family"],
+        counted, listed, head, "", source == "all", chosen=not master, has_family=ds["has_family"],
         skipped=skipped, n_subjects=subjects)
     if not cfg.dry_run:  # 0.16.0: after the seven study plots, each on its own kind of data only
         found_plots += [tables.pipeline_status(held["counts"], head),
@@ -370,13 +392,13 @@ def _finish(cfg, stopper, ds, extra, keys, row):
         match = measure.match(cfg.measure_settings, cfg.measure_file, counted)
         m = measure.counts(match)
         if not cfg.dry_run:  # 0.17.0: the measure timeline is one of the plots, drawn into plots/ only
-            found_plots += tables.measure_plots(m, head, scope_words, measure.skip(m)) + [
-                measure.timeline_plot(match, m)]
+            found_plots += tables.measure_plots(m, head, "", measure.skip(m)) + [
+                measure.timeline_plot(match, m, head)]
     if not cfg.dry_run:
         found_plots += longitudinal.build(cfg, kind, (head, criteria_head), scope, result, listed, cells,
                                           ds["has_family"], skipped, ds["present"],
                                           (held["problems"], more) if master else None)
-    facts = {"version": __version__, "kind": kind, "counts": counts, "n_visits": visits,
+    facts = {"version": __version__, "kind": kind, "counts": counts, "n_visits": visits, "included": included,
              "modalities": summary.modalities_line(listed, source, localizer, left_out), "criteria_line": criteria_line,
              "has_family": ds["has_family"], "skipped_sets": skipped, "result": result, **extra}
     if match:
@@ -393,10 +415,11 @@ def _finish(cfg, stopper, ds, extra, keys, row):
     files = [f"{data.FOLDER}/{name}" for name in data.files(kind, on)]  # 0.17.0: CSV files only
     record = {"package_version": __version__, "run_id": cfg.run_id, "data_set": kind,
               "given": {"modalities": cfg.modalities, "visits_from": cfg.visits_from, "visits_to": cfg.visits_to,
-                        "no_plots": cfg.no_plots, "no_data": cfg.no_data, "roots_given": cfg.given_roots},
+                        "no_plots": cfg.no_plots, "no_data": cfg.no_data, "roots_given": cfg.given_roots,
+                        "data_name": cfg.data_name},
               "resolved": {"modalities": listed, "modalities_from": source,
                            "visits_from": cfg.date_from.isoformat() if cfg.date_from else None,
-                           "visits_to": cfg.date_to.isoformat() if cfg.date_to else None}}
+                           "visits_to": cfg.date_to.isoformat() if cfg.date_to else None, "data_name": set_name}}
     if master:
         record.update(keys)
     record.update(plots={"how": how, "matplotlib": plots.matplotlib_version() if how == "draw" else None},

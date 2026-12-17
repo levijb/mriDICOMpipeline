@@ -1,0 +1,109 @@
+# Changelog
+
+This file starts with 0.24.0. Earlier releases are described in `docs/runbook.md`, one "Upgrading to" section each.
+
+## 0.24.0
+
+`summarize` uses the words **session** and **upload** in everything it writes or prints. A session is one subject's
+scans on one date. Until 0.23.0 `summarize` called this a visit. An upload is one prepared ZIP of the pipeline.
+Until 0.23.0 `summarize` called this a session. No count changes: every number, row and bin is what 0.23.0 gives on
+the same project. Summary folders already written keep their names. `prepare`, `convert`, `select`, `review` and
+`export` are unchanged. `selection.csv` keeps its `session` and `sessions` columns, and the keys of `criteria.json`
+keep their names.
+
+### Added
+
+- **The Included line**: the second line of `summary.txt` and the first subtitle line of every plot, the timelines'
+  pages and the measure timeline included, for example `Included: All data; 127 subjects with 1043 sessions`. It
+  gives the data set's name, its subjects and sessions, and the date window when there is one. The words that held
+  this line until 0.23.0 (`included: All data: every converted visit ...`) are now the third line of `summary.txt`,
+  as `counted: ...`.
+- **`--data-name NAME`**: the data set's name in the Included line, 1 to 60 printable ASCII characters. The default is
+  `All data` on the master data. On a `select` folder the default is the folder's name followed by `cohort`.
+  `criteria.json` records the name under `given.data_name` and `resolved.data_name`.
+- **Lettered panels**: a figure with two or more panels labels each one A, B, C, ..., and a subtitle names a panel by
+  its letter.
+
+### Changed
+
+- The plots' head lines after the Included line start with a capital: `Select: ...` and `Criteria: ...`.
+- The study plots' and the measure plots' subtitles no longer end with the scope (`· N visits of S subjects, every
+  converted visit`). The Included line now gives the scope.
+- The first-to-last panels are titled "years from first to last session" (until 0.23.0 "years between first and last
+  visit").
+
+### Renamed
+
+Every name below is a file, column, value or option that scripts may read. The old names are from 0.23.0.
+
+**Files** in a summary folder:
+
+| 0.23.0 | 0.24.0 |
+|---|---|
+| `data/visits.csv` | `data/sessions.csv` |
+| `data/pipeline_sessions.csv` | `data/pipeline_uploads.csv` |
+| `tables/visits_follow_up.csv` | `tables/sessions_follow_up.csv` |
+| `plots/visits_follow_up.png`, `plots/deidentified/visits_follow_up.png` | `plots/sessions_follow_up.png`, `plots/deidentified/sessions_follow_up.png` |
+
+**Columns**. `<set>` is a scan set's key, such as `t1_flair`, and `<W>` is a window in days:
+
+| File | 0.23.0 | 0.24.0 |
+|---|---|---|
+| `data/sessions.csv` | `visit` (the date) | `date` |
+| `data/sessions.csv` | `sessions` (the uploads' labels) | `uploads` |
+| `data/sessions.csv` | `visit_number` | `session_number` |
+| `data/scans.csv` | `visit` | `date` |
+| `data/subjects.csv` | `visits` | `sessions` |
+| `data/subjects.csv` | `first_visit`, `last_visit` | `first_session`, `last_session` |
+| `data/subjects.csv` | `set_3d_t1_visits` and the other six `set_*_visits` | `set_3d_t1_sessions` and the other six `set_*_sessions` |
+| `data/subjects.csv` | `visits_not_ready`, `visits_excluded` | `sessions_not_ready`, `sessions_excluded` |
+| `data/subjects.csv` | `visits_qualifying`, `visits_pending`, `chain_visits` | `sessions_qualifying`, `sessions_pending`, `chain_sessions` |
+| `data/pipeline_uploads.csv` | `session` (the upload's label) | `upload` |
+| `data/pipeline_uploads.csv` | `visit` | `date` |
+| `data/shared_sittings.csv` | `session`, `other_session` | `upload`, `other_upload` |
+| `data/measure_tests.csv` | `<set>_w<W>_visit` | `<set>_w<W>_session` |
+| `data/measure_subjects.csv` | `visits` | `sessions` |
+| `data/measure_subjects.csv` | `<set>_visits`, `<set>_first_visit`, `<set>_last_visit` | `<set>_sessions`, `<set>_first_session`, `<set>_last_session` |
+| `data/measure_subjects.csv` | `<set>_w<W>_later_visit` | `<set>_w<W>_later_session` |
+| `data/measure_subjects.csv` | `<set>_visits_1plus` to `<set>_visits_5plus` | `<set>_sessions_1plus` to `<set>_sessions_5plus` |
+| `tables/modality_combinations.csv`, `tables/chain_modality_combinations.csv` | `visits` | `sessions` |
+| `tables/scan_quality.csv`, `tables/chain_quality.csv` | `visits` | `sessions` |
+| `tables/scanners_by_year.csv`, `tables/chain_scanners_by_year.csv` | `visits` | `sessions` |
+| `tables/select_outcomes.csv` | `visits` | `sessions` |
+| `tables/sensitivity.csv` | `visits_<N>`, `visits_<N+1>`, `visits_<N+2>` | `sessions_<N>`, `sessions_<N+1>`, `sessions_<N+2>` |
+
+`data/sessions.csv` keeps `session`, `select`'s name for a session (its date). `data/sessions.csv`'s `uploads` is the
+only column that does not have the name `select` gives the same fact: `selection.csv` calls it `sessions`.
+`data/qualifying_subjects.csv` is unchanged, so `select --subjects` reads it as before.
+
+**Values**:
+
+| File and column | 0.23.0 | 0.24.0 |
+|---|---|---|
+| `data/subjects.csv` `reason` | `too_few_visits`, `no_qualifying_visit` | `too_few_sessions`, `no_qualifying_session` |
+| `data/pipeline_uploads.csv` `reason` | `other_session_not_ready` | `other_upload_not_ready` |
+| `tables/sessions_follow_up.csv` and `tables/scan_sets.csv` `panel` | `visits each` | `sessions each` |
+| `tables/sessions_follow_up.csv` and `tables/scan_sets.csv` `bin` | `1 visit` | `1 session` |
+| `tables/funnel.csv` `step` | `with a qualifying visit`, `with N+ qualifying visits` | `with a qualifying session`, `with N+ qualifying sessions` |
+| `tables/overview.csv` `group` | `too few visits`, `no qualifying visit` | `too few sessions`, `no qualifying session` |
+| `tables/measure_pairs_<set>.csv` `bin` | `1+ visits w/ scan set` to `5+ visits w/ scan set` | `1+ sessions w/ scan set` to `5+ sessions w/ scan set` |
+| `tables/measure_spans_<N>y.csv` `step` | `2 visits, any span`, `2 visits N+ y apart` | `2 sessions, any span`, `2 sessions N+ y apart` |
+| `tables/pipeline_status.csv` `panel` | `sessions` | `uploads` |
+| `tables/pipeline_status.csv` `cause` | `no visit date` | `no session date` |
+| `tables/pipeline_status.csv` `cause` | `another session of its visit is not ready` | `another upload of its session is not ready` |
+| `tables/pipeline_status.csv` `cause` | `conflicts with a prepared session` | `conflicts with a prepared upload` |
+
+**Options** of `summarize`:
+
+| 0.23.0 | 0.24.0 |
+|---|---|
+| `--visits-from DATE` | `--sessions-from DATE` |
+| `--visits-to DATE` | `--sessions-to DATE` |
+| `--min-visits N` | `--min-sessions N` |
+
+The old option names still work, with the same meaning, so existing job files run unchanged. `--help` does not list
+them. `--min-s` is now ambiguous (`--min-sessions` or `--min-span`): write the options in full.
+
+### Fixed
+
+- The `--measure-sets` help said "all six". There are seven sets, and the help now lists `t1_flair_t1post`.

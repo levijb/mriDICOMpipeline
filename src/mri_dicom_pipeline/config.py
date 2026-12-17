@@ -138,16 +138,24 @@ def review_parser():
     return p
 
 
+# summarize's options named for visits until 0.23.0 (0.24.0: a session is one subject's scans on one date): the old
+# names keep working, with the same meaning and destination, and are left out of --help.
+OLD_SUMMARIZE_OPTIONS = {"--visits-from": "--sessions-from", "--visits-to": "--sessions-to",
+                         "--min-visits": "--min-sessions"}
+DATA_NAME_MOST = 60
+
+
 def summarize_parser():
     p = argparse.ArgumentParser(
-        description="Describe a data set with plots: by default every converted session of the study, after convert "
-                    "(the modalities, scan quality, protocols, years and scanners; needs no select and chooses "
-                    "nothing; writes select's header cache), or with --output-root the scans a select run chose. With "
-                    "criteria (--require, --min-visits, --min-interval, --max-interval, --min-span), also count the "
-                    "subjects and visits that meet them across time, for example two 3D T1 visits about a year apart, "
-                    "and write the subject list that select --publish --subjects takes. Writes one new folder, "
-                    "REPORT_ROOT/summary/<date_time>/ or OUTPUT_ROOT/summary/<date_time>/: counts, plots and their "
-                    "tables, and in data/ the rows behind them as CSV files, with subject IDs and visit dates")
+        description="Describe a data set with plots: by default every converted session of the study (one subject's "
+                    "scans on one date), after convert (the modalities, scan quality, protocols, years and scanners; "
+                    "needs no select and chooses nothing; writes select's header cache), or with --output-root the "
+                    "scans a select run chose. With criteria (--require, --min-sessions, --min-interval, "
+                    "--max-interval, --min-span), also count the subjects and sessions that meet them across time, "
+                    "for example two 3D T1 sessions about a year apart, and write the subject list that select "
+                    "--publish --subjects takes. Writes one new folder, REPORT_ROOT/summary/<date_time>/ or "
+                    "OUTPUT_ROOT/summary/<date_time>/: counts, plots and their tables, and in data/ the rows behind "
+                    "them as CSV files, with subject IDs and session dates")
     p.add_argument("--project-root", type=Path, help="Study data directory; default: current working directory")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--output-root", type=Path,
@@ -166,33 +174,42 @@ def summarize_parser():
                         "example T1,FLAIR,DWI, or all (every modality present but LOCALIZER, unless named); default: "
                         "T1,FLAIR,T2,DWI,SWI,QSM and the required modalities, with timeline cells for the required "
                         "modalities, else T1,FLAIR")
-    p.add_argument("--visits-from", metavar="DATE", help="Describe only visits on or after this date (YYYYMMDD)")
-    p.add_argument("--visits-to", metavar="DATE", help="Describe only visits on or before this date (YYYYMMDD)")
+    p.add_argument("--sessions-from", dest="visits_from", metavar="DATE",
+                   help="Describe only sessions on or after this date (YYYYMMDD)")
+    p.add_argument("--sessions-to", dest="visits_to", metavar="DATE",
+                   help="Describe only sessions on or before this date (YYYYMMDD)")
+    p.add_argument("--visits-from", dest="visits_from", help=argparse.SUPPRESS)  # the old names (OLD_SUMMARIZE_OPTIONS)
+    p.add_argument("--visits-to", dest="visits_to", help=argparse.SUPPRESS)
+    p.add_argument("--data-name", metavar="NAME",
+                   help=f"The data set's name in the Included line of the summary and of every plot, 1 to "
+                        f"{DATA_NAME_MOST} printable ASCII characters; default: All data, or with --output-root the "
+                        "folder's name followed by cohort")
     p.add_argument("--no-plots", action="store_true", help="Write the text and the plots' tables, but draw no plot")
     p.add_argument("--no-data", action="store_true",
-                   help="Leave out data/, the CSV files with subject IDs and visit dates; the folder then holds "
+                   help="Leave out data/, the CSV files with subject IDs and session dates; the folder then holds "
                         "counts only")
     p.add_argument("--dry-run", action="store_true",
                    help="Print the summary; write nothing (no cache entry, no folder, no history row) and take no lock")
     c = p.add_argument_group(
-        "criteria across visits",
+        "criteria across sessions",
         "Any of these adds each subject's qualifying chain, the result, its plots and data/qualifying_subjects.csv")
     c.add_argument("--require", metavar="LIST",
-                   help="Modalities a qualifying visit needs, for example T1,FLAIR; default: none on the master data, "
-                        "the modalities select listed with --output-root")
-    c.add_argument("--min-visits", type=int, metavar="N",
-                   help="Qualifying visits a subject needs in one chain (1 when only other criteria are given)")
+                   help="Modalities a qualifying session needs, for example T1,FLAIR; default: none on the master "
+                        "data, the modalities select listed with --output-root")
+    c.add_argument("--min-sessions", dest="min_visits", type=int, metavar="N",
+                   help="Qualifying sessions a subject needs in one chain (1 when only other criteria are given)")
+    c.add_argument("--min-visits", dest="min_visits", type=int, help=argparse.SUPPRESS)  # the old name
     c.add_argument("--min-interval", metavar="DURATION",
-                   help="Shortest gap between consecutive visits of the chain, for example 9m (d, w, m or y)")
+                   help="Shortest gap between consecutive sessions of the chain, for example 9m (d, w, m or y)")
     c.add_argument("--max-interval", metavar="DURATION",
-                   help="Longest gap between consecutive visits of the chain, for example 15m")
-    c.add_argument("--min-span", metavar="DURATION", help="Shortest time from the chain's first to last visit, "
+                   help="Longest gap between consecutive sessions of the chain, for example 15m")
+    c.add_argument("--min-span", metavar="DURATION", help="Shortest time from the chain's first to last session, "
                                                           "for example 5y")
     m = p.add_argument_group(
         "an outside measure (--measure)",
         "Match the tests of a CSV (a subject, a date and a value per row, for example a cognitive score) to the MRI "
-        "visits: a summary block, a plot per scan set and per minimum span, and in data/ the matched rows and a "
-        "timeline. The file and these options are checked before any header is read")
+        "sessions: a summary block, a plot per scan set and per minimum span, and in data/ the matched rows and in "
+        "plots/ a timeline. The file and these options are checked before any header is read")
     m.add_argument("--measure", type=Path, metavar="CSV", help="The CSV of tests; turns the matching on")
     m.add_argument("--measure-column", metavar="COL", help="The column that holds the test's value (required)")
     m.add_argument("--measure-subject-column", metavar="COL", help="The subject ID column (default: subject_id)")
@@ -203,15 +220,16 @@ def summarize_parser():
     m.add_argument("--measure-name", metavar="NAME",
                    help="The test's name in the summary and the plots (default: the value column's name)")
     m.add_argument("--measure-windows", metavar="DAYS",
-                   help="How close a test must be to an MRI visit, in whole days; the first is the main window "
+                   help="How close a test must be to an MRI session, in whole days; the first is the main window "
                         "(default: 90,180)")
     m.add_argument("--measure-side", choices=("either", "before", "after"),
                    help="either (default); before: the test on or before the MRI; after: on or after it")
     m.add_argument("--measure-min-years", metavar="YEARS",
-                   help="Minimum spans between the two MRI visits, in years (default: 3,5)")
+                   help="Minimum spans between the two MRI sessions, in years (default: 3,5)")
     m.add_argument("--measure-sets", metavar="LIST",
-                   help="The scan sets: t1 (3D T1), t1_flair (3D T1 + FLAIR), t1_flair_t2, t1_flair_swi, t1_flair_dwi "
-                        "and t1_flair_qsm (3D T1 + FLAIR + T2, SWI, DWI or QSM) (default: all six)")
+                   help="The scan sets: t1 (3D T1), t1_flair (3D T1 + FLAIR), t1_flair_t2, t1_flair_swi, t1_flair_dwi, "
+                        "t1_flair_qsm and t1_flair_t1post (3D T1 + FLAIR + T2, SWI, DWI, QSM or T1_POST) (default: all "
+                        "seven)")
     return p
 
 
@@ -419,10 +437,12 @@ def modality_names(text, option):
 
 
 def _dates(args):
-    args.date_from = _date_option(args.visits_from, "visits-from") if args.visits_from else None
-    args.date_to = _date_option(args.visits_to, "visits-to") if args.visits_to else None
+    """--sessions-from and --sessions-to (--visits-from and --visits-to until 0.23.0, still read): cfg.visits_from
+    and cfg.visits_to as given, date_from and date_to as dates."""
+    args.date_from = _date_option(args.visits_from, "sessions-from") if args.visits_from else None
+    args.date_to = _date_option(args.visits_to, "sessions-to") if args.visits_to else None
     if args.date_from and args.date_to and args.date_from > args.date_to:
-        raise ValueError("--visits-from is after --visits-to")
+        raise ValueError("--sessions-from is after --sessions-to")
 
 
 def _criteria(args):
@@ -432,7 +452,7 @@ def _criteria(args):
     args.criteria = any(getattr(args, name) is not None for name in ("require", "min_visits", "min_interval",
                                                                     "max_interval", "min_span"))
     if args.min_visits is not None and args.min_visits < 1:
-        raise ValueError("--min-visits must be 1 or more")
+        raise ValueError("--min-sessions must be 1 or more")
     bounds = {}
     for name, lower in (("min_interval", True), ("max_interval", False), ("min_span", True)):
         text = getattr(args, name)
@@ -502,11 +522,27 @@ def configure_summarize(args):
     args.modality_names = sorted({n for n in names if n != "ALL"}, key=MODALITY_ORDER.index)
     _dates(args)
     _criteria(args)
+    args.data_name = data_name(args.data_name, "--data-name") if args.data_name is not None else None
     from .summarize import measure
     args.measure_settings = measure.settings(args)  # the file itself is read by summarize.read_measure
     args.measure_file = None
     args.lock_roots = [] if args.output is not None else [args.dicoms, args.niftis, args.reports]
     return args
+
+
+def plain_name(name):
+    """Whether a data set's name can be one (0.24.0): 1 to DATA_NAME_MOST printable ASCII characters, as summary.txt is
+    ASCII only."""
+    return 0 < len(name) <= DATA_NAME_MOST and all(32 <= ord(c) <= 126 for c in name)
+
+
+def data_name(text, option):
+    """--data-name (0.24.0): its name with the spaces around it dropped, when plain_name; ValueError otherwise."""
+    name = text.strip()
+    if not plain_name(name):
+        raise ValueError(f"{option}: 1 to {DATA_NAME_MOST} printable ASCII characters (letters, digits, spaces and "
+                         "punctuation)")
+    return name
 
 
 def _names(text, option, pattern):

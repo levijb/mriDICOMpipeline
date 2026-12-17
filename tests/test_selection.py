@@ -1151,8 +1151,9 @@ def test_selector_version_does_not_follow_the_package_version():
     with a CSV each), which select never reads, and keeps it. 0.21.0 brings rules revision 8 (a session's clock across
     midnight, one sitting needs one scanner, a none that goes stale when a new eligible candidate appears), so it is
     0.21.0+rules8, and every visit is republished once. 0.22.0 adds exam dates to prepare's damaged ZIP report
-    and keeps the selector version. 0.23.0 changes the receipts that trigger republishing."""
-    assert __version__ == '0.23.0'
+    and keeps the selector version. 0.23.0 changes the receipts that trigger republishing. 0.24.0 changes only
+    summarize's words, files, columns and options (a session for a visit) and keeps it."""
+    assert __version__ == '0.24.0'
     assert selection.SELECTION_RELEASE == '0.21.0'
     assert selection.SELECTOR_VERSION == '0.21.0+rules8'
 
@@ -1402,7 +1403,7 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
     monkeypatch.setattr(pydicom, 'dcmread', lambda *args, **kwargs: pytest.fail('0.10.0 read a DICOM header'))
     capsys.readouterr()
     assert runner.main('summarize', ['--project-root', str(project), '--no-plots']) == 0
-    assert 'header facts from the cache for 2 visits, read for 0' in capsys.readouterr().out
+    assert 'header facts from the cache for 2 sessions, read for 0' in capsys.readouterr().out
     updated = {p: json.loads(data) for p, data in cache_files(project).items()}
     assert {p: c['series'] for p, c in updated.items()} == {p: c['series'] for p, c in cache.items()}
     assert all(updated[p]['conversion_receipt_id'] != old['conversion_receipt_id'] for p, old in cache.items())

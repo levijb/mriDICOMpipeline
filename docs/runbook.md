@@ -308,14 +308,15 @@ they are too.
 
 ## Summarizing the study
 
-`summarize` describes every converted visit, with plots: which modalities
-the visits have, 3D or 2D, against six scan sets (3D T1, and 3D T1 + FLAIR
-with T2, SWI, DWI or QSM), scan quality, protocols, years, scanners, and
-each subject's visits and follow-up (guide,
+`summarize` describes every converted session (one subject's scans on one
+date; a visit until 0.23.0), with plots: which modalities
+the sessions have, 3D or 2D, against seven scan sets (3D T1, and 3D T1 + FLAIR
+with T2, SWI, DWI, QSM or T1_POST), scan quality, protocols, years, scanners, and
+each subject's sessions and follow-up (guide,
 ["Summarizing the study"](guide.md#summarizing-the-study)). It needs no
 `select`, so run it after each `convert`. With `--output-root` it describes a
 `select` output folder instead, and with criteria it counts the subjects
-with enough qualifying visits across time (below).
+with enough qualifying sessions across time (below).
 
 The plots need matplotlib, the `plots` extra. Install it once in the
 environment, from the clone, while no job runs:
@@ -345,41 +346,41 @@ lock, so it is refused while a `prepare`, `convert` or `select` runs: start
 it after them. The summary is in `summarize_<job id>.out` and in
 `/path/to/study/Reports/summary/<date_time>/`, with `summary.txt`, the plots
 in `plots/`, their numbers in `tables/`, and in `data/` the rows behind them
-as CSV files (every session, visit, scan and subject), for analyses of your
+as CSV files (every upload, session, scan and subject), for analyses of your
 own. Since 0.17.0 the timelines in `plots/` are labelled with subject IDs on
 calendar years, and `plots/deidentified/` holds the copy to share.
 `summary.txt`, `tables/` and `plots/deidentified/` hold counts only, so they
-can be shared. `data/` and `plots/` hold subject IDs and visit dates: keep
+can be shared. `data/` and `plots/` hold subject IDs and session dates: keep
 them with the project, and don't share them. `--no-data` leaves out `data/`
 and every figure of `plots/` with IDs or dates. `--modalities all` describes
 every modality present; the default is the scan sets' seven (T1, FLAIR, T2,
 DWI, SWI, QSM and T1_POST), with T1 and FLAIR as the timeline cells.
 
-The first run reads every converted session's DICOM headers, about as long
-as a first `select` (about 2 hours for 700 sessions). It fills `select`'s
+The first run reads every converted upload's DICOM headers, about as long
+as a first `select` (about 2 hours for 700 uploads). It fills `select`'s
 header cache as it goes, so later runs, and the next `select`, take minutes.
 
-To match an outside test to the visits, such as a cognitive score kept in a
+To match an outside test to the sessions, such as a cognitive score kept in a
 spreadsheet, save it as CSV and add `--measure` (guide,
 ["Matching an outside measure"](guide.md#matching-an-outside-measure)):
 
 ```bash
 sbatch --job-name=summarize --constraint=cpu2mem8a --cpus-per-task=1 --output=%x_%j.out \
-    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" summarize --project-root /path/to/study --measure /path/to/tests.csv --measure-subject-column "Subject ID" --measure-date-column "Visit Date" --measure-column Score --measure-name Score'
+    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" summarize --project-root /path/to/study --measure /path/to/tests.csv --measure-subject-column "Subject ID" --measure-date-column "Test Date" --measure-column Score --measure-name Score'
 ```
 
 The file and the options are checked before any header is read, so a typo in
 a column name fails the job at once. The summary gains the measure's counts,
-`plots/` two more plots, and `data/` the matched tests and a timeline at
-calendar dates, which stay with the project like the other `data/` files.
+`plots/` the measure's plots and a timeline at calendar dates, and `data/` the
+matched tests; the timeline and `data/` stay with the project.
 
-### A select folder, with criteria across visits
+### A select folder, with criteria across sessions
 
 To find out how many subjects meet criteria across time before publishing or
-moving data (for example two 3D T1 visits 9 to 15 months apart), run `select`
+moving data (for example two 3D T1 sessions 9 to 15 months apart), run `select`
 without `--publish` into a folder of its own, then `summarize --output-root`
 on it with the criteria (guide,
-["Criteria across visits"](guide.md#criteria-across-visits)). Both are light
+["Criteria across sessions"](guide.md#criteria-across-sessions)). Both are light
 one-CPU jobs. `select` exits 2 while choices wait for review, so `summarize`
 waits with `afterany`:
 
@@ -389,7 +390,7 @@ jid=$(sbatch --parsable --job-name=explore_select --constraint=cpu2mem8a --cpus-
     --wrap '"/path/to/venv/bin/mri-dicom-pipeline" select --project-root /path/to/study --output-root /path/to/explore_t1_3d --modalities T1 --3d-only --max-voxel-mm 1.2')
 sbatch --job-name=explore_summarize --constraint=cpu2mem8a --cpus-per-task=1 --output=%x_%j.out \
     --dependency=afterany:${jid%%;*} \
-    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" summarize --project-root /path/to/study --output-root /path/to/explore_t1_3d --require T1 --min-visits 2 --min-interval 9m --max-interval 15m'
+    --wrap '"/path/to/venv/bin/mri-dicom-pipeline" summarize --project-root /path/to/study --output-root /path/to/explore_t1_3d --require T1 --min-sessions 2 --min-interval 9m --max-interval 15m'
 ```
 
 The same works on a `select` folder you keep, such as the study's
@@ -398,10 +399,13 @@ reports, takes no lock and writes no history row, so it never waits for or
 blocks a `select` run.
 
 The summary is in `explore_summarize_<job id>.out`, and in
-`/path/to/explore_t1_3d/summary/<date_time>/`. Its first lines say what was
-counted: the scans `select` chose, with pending reviews apart. Its
+`/path/to/explore_t1_3d/summary/<date_time>/`. Its second line, the Included
+line, names the data set (the folder's name followed by `cohort`, or
+`--data-name`) with its subjects and sessions, as every plot's subtitle does;
+the next says what was counted: the scans `select` chose, with pending
+reviews apart. Its
 `summary.txt`, `plots/` and `tables/` hold counts only, so they can be
-shared; its `data/` holds subject IDs and visit dates, and with criteria
+shared; its `data/` holds subject IDs and session dates, and with criteria
 `qualifying_subjects.csv`, the subject list. Change the criteria and run it
 again as often as needed (it takes seconds); change the `select` options in
 a new output folder. To publish the subjects who qualify, run the command on
@@ -415,18 +419,18 @@ sbatch --job-name=publish_selected --constraint=cpu2mem8a --cpus-per-task=1 --ou
 The plots (the `plots` extra, above) gain the criteria's: the subject
 timelines show each subject's qualifying chain, and the overview, the funnel
 of the criteria, how many subjects qualify as the minimum span grows, the
-gaps between qualifying visits and the plots of the chain visits are added.
+gaps between qualifying sessions and the plots of the chain sessions are added.
 `--modalities` picks the timeline cells (the first 4), and `--no-plots` draws
 nothing.
 
-This publishes every qualifying visit of the listed subjects, not only the
-visits of each subject's chain. If the summary warns that `selection.csv` may
+This publishes every qualifying session of the listed subjects, not only the
+sessions of each subject's chain. If the summary warns that `selection.csv` may
 be out of date (after `prepare`, `convert` or `review --apply`), run the
 `select` job again first. The `summary/` folders hold subject IDs and dates
 in their `data/`; delete the ones you no longer need.
 
 On the master data, the same criteria count acquisitions, not chosen scans
-(`summarize --require T1,FLAIR --min-visits 2`, in the job above): a quick
+(`summarize --require T1,FLAIR --min-sessions 2`, in the job above): a quick
 first look before any `select`. Its subject list can be published the same
 way, but `select` still chooses each scan, so check the counts on the
 `select` folder first.
@@ -939,6 +943,36 @@ record and the state are as they were. Choose one:
 
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
+
+## Upgrading to 0.24.0
+
+`summarize` says **session** for one subject's scans on one date (a visit
+until 0.23.0) and **upload** for one prepared ZIP (a session until 0.23.0),
+in everything it writes or prints (guide,
+["Summarizing the study"](guide.md#summarizing-the-study)). No count changes.
+Nothing needs running: the next `summarize` writes the new names, and the
+summary folders already written keep theirs.
+
+* **Scripts that read a summary folder** need the new names:
+  `data/sessions.csv` (was `visits.csv`), `data/pipeline_uploads.csv` (was
+  `pipeline_sessions.csv`), `sessions_follow_up` (was `visits_follow_up`) in
+  `tables/` and `plots/`, and the renamed columns and values. `CHANGELOG.md`
+  lists every one. `data/qualifying_subjects.csv` is unchanged, so
+  `select --subjects` reads it as before.
+* **Job files** can keep `--visits-from`, `--visits-to` and `--min-visits`:
+  they still work, with the same meaning. The new names are
+  `--sessions-from`, `--sessions-to` and `--min-sessions`.
+* **The second line of `summary.txt`** is the Included line, for example
+  `Included: All data; 127 subjects with 1043 sessions`, and the words it
+  replaced follow as the `counted:` line. The `scope:` and `shared sittings`
+  lines keep their leading words. On a `select` folder the data set is named
+  after the folder (`Selected cohort`); `--data-name` gives another name.
+* **Plots** with two or more panels letter them A, B, C, and their subtitles
+  name a panel by its letter.
+
+`select`, `prepare`, `convert`, `review` and `export` are unchanged:
+`selection.csv` keeps its `session` and `sessions` columns, and nothing is
+republished.
 
 ## Upgrading to 0.23.0
 

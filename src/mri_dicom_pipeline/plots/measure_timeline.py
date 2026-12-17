@@ -24,6 +24,9 @@ names move left until it ends at 1 - LABEL_PAD (group_overflow), and the axes' r
 other sets keep their rule against the moved brackets. Every page shares these places. With no group name past the
 page, every place is 0.16.0's: the default sets' "3D T1 + FLAIR, 130 subjects" ends inside the page, a little past
 1 - LABEL_PAD, and keeps its place.
+
+0.24.0: its words say session for visit (one subject's scans on one date), and its subtitle starts with summarize's
+head lines (data["head"]: the Included line, then on a select folder its Select line), as every plot's does.
 """
 
 from __future__ import annotations
@@ -185,17 +188,19 @@ def page(data, k, left=None, right=None, shift=None):
     who = ", ".join(f"{sizes[g]} with {MEASURE_SET_NAMES[g] if g else 'no set'}" for g in groups)
     order = ", then ".join(MEASURE_SET_NAMES[key] for key in leads)
     extras = [key for key in sets if key not in leads]
-    subtitle = (f"{total} subjects, grouped by the first scan set they qualify with at {data['main']} days, in the "
-                f"order {order}: {who}."
-                + (f" A row's label names the other sets it also qualifies with "
-                   f"({join_words(['+' + MEASURE_SET_NAMES[key].rsplit(' + ', 1)[-1] for key in extras])})."
-                   if extras else "")
-                + f" For a qualifying subject, a line joins its earlier and later visit with its group's scans, and "
-                f"the filled diamond is the test paired with the later visit (within {data['main']} days, "
-                f"{MEASURE_SIDE_WORDS[data['side']]}). Rows by group, then first MRI visit. {hidden} "
-                f"visit{'' if hidden == 1 else 's'} with neither T1 nor FLAIR {'is' if hidden == 1 else 'are'} not "
-                "drawn." + (_rows_words(k * ROWS + 1, k * ROWS + n, total) if pages > 1 else ""))
-    title = f"{name}: MRI visits and tests, one row per subject" + (f": page {k + 1} of {pages}" if pages > 1 else "")
+    text = (f"{total} subjects, grouped by the first scan set they qualify with at {data['main']} days, in the "
+            f"order {order}: {who}."
+            + (f" A row's label names the other sets it also qualifies with "
+               f"({join_words(['+' + MEASURE_SET_NAMES[key].rsplit(' + ', 1)[-1] for key in extras])})."
+               if extras else "")
+            + f" For a qualifying subject, a line joins its earlier and later session with its group's scans, and "
+            f"the filled diamond is the test paired with the later session (within {data['main']} days, "
+            f"{MEASURE_SIDE_WORDS[data['side']]}). Rows by group, then first MRI session. {hidden} "
+            f"session{'' if hidden == 1 else 's'} with neither T1 nor FLAIR {'is' if hidden == 1 else 'are'} not "
+            "drawn." + (_rows_words(k * ROWS + 1, k * ROWS + n, total) if pages > 1 else ""))
+    subtitle = "\n".join([*data.get("head", ()), text])  # 0.24.0: the Included line first
+    title = f"{name}: MRI sessions and tests, one row per subject" + (f": page {k + 1} of {pages}" if pages > 1
+                                                                      else "")
     top_in = style.header_height(subtitle)
     axes_top = top_in + LEGEND_IN + YEARS_IN
     fig = style.figure(axes_top + LANE_IN * (n + 0.4) + BOTTOM_IN)
@@ -203,8 +208,8 @@ def page(data, k, left=None, right=None, shift=None):
     style.header(fig, title, subtitle)
     mark = marks(sets)
     band = style.marker_band(fig, top_in, [(MEASURE_SET_NAMES[key], "marker", mark[key]) for key in leads]
-                             + [("T1 or FLAIR, no set", "marker", mark["other"])], "MRI visits:")
-    style.marker_band(fig, band, [("test", "marker", mark["test"]), ("paired with the later visit", "marker",
+                             + [("T1 or FLAIR, no set", "marker", mark["other"])], "MRI sessions:")
+    style.marker_band(fig, band, [("test", "marker", mark["test"]), ("paired with the later session", "marker",
                                                                      mark["paired"])]
                       + [(f"pair, {MEASURE_SET_NAMES[key]}", "line",
                           dict(color=style.SET_COLORS[MEASURE_SET_NAMES[key]], lw=1.2)) for key in leads],

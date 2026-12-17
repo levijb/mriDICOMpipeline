@@ -272,7 +272,8 @@ def test_brute_force_agrees_on_every_combination():
         for a in added:
             for b in added:
                 if a != b:  # no two of them nest: a subject has the one and not the other, both ways
-                    assert any(f[f'{a}_visits_1plus'] and not f[f'{b}_visits_1plus'] for f in flags.values()), (a, b)
+                    assert any(f[f'{a}_sessions_1plus'] and not f[f'{b}_sessions_1plus'] for f in flags.values()), \
+                        (a, b)
     assert compared == 3 * 7 * 7 * 5
 
 
@@ -456,59 +457,59 @@ S002,2017-13-01,5
 COLUMNS = ('--measure-subject-column', 'Subject ID', '--measure-date-column', 'Visit Date', '--measure-column', 'Score')
 
 MEASURE_BLOCK = """\
-Score, an outside measure matched to the MRI visits
+Score, an outside measure matched to the MRI sessions
   rows            8 read: 5 tests, 1 blank value, 0 without a subject ID, 1 unreadable date,
                   1 duplicate (1 with a different value)
   subjects        4 in the file: 2 matched to a described subject, 2 unmatched
   tests           3 tests of 2 described subjects, 0 of 2 described subjects with no test
-  rule            a test within the window of the later visit, before or after it; both visits have the scans; the
-                  earlier visit is the subject's first with them and needs no test
+  rule            a test within the window of the later session, before or after it; both sessions have the scans; the
+                  earlier session is the subject's first with them and needs no test
   windows         90 d (main), 180 d; minimum spans 3 y (1095 d), 5 y (1826 d)
 
 Score and 3D T1, 1 of 2 subjects qualifies at 90 d
-  funnel          2 subjects, 2 with 1+ visits with the scans, 1 with 2+, 1 with a test within 180 d, 1 within 90 d
+  funnel          2 subjects, 2 with 1+ sessions with the scans, 1 with 2+, 1 with a test within 180 d, 1 within 90 d
   span at 90 d    any: 1, 1+ y: 1, 2+ y: 0, 5+ y: 0
   windows         30 d: 1, 60 d: 1, 90 d: 1, 180 d: 1, 365 d: 1
   3 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
   5 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
 
 Score and 3D T1 + FLAIR, 1 of 2 subjects qualifies at 90 d
-  funnel          2 subjects, 1 with 1+ visits with the scans, 1 with 2+, 1 with a test within 180 d, 1 within 90 d
+  funnel          2 subjects, 1 with 1+ sessions with the scans, 1 with 2+, 1 with a test within 180 d, 1 within 90 d
   span at 90 d    any: 1, 1+ y: 1, 2+ y: 0, 5+ y: 0
   windows         30 d: 1, 60 d: 1, 90 d: 1, 180 d: 1, 365 d: 1
   3 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
   5 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
 
 Score and 3D T1 + FLAIR + T2, 0 of 2 subjects qualify at 90 d
-  funnel          2 subjects, 0 with 1+ visits with the scans, 0 with 2+, 0 with a test within 180 d, 0 within 90 d
+  funnel          2 subjects, 0 with 1+ sessions with the scans, 0 with 2+, 0 with a test within 180 d, 0 within 90 d
   span at 90 d    any: 0, 1+ y: 0, 2+ y: 0, 5+ y: 0
   windows         30 d: 0, 60 d: 0, 90 d: 0, 180 d: 0, 365 d: 0
   3 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
   5 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
 
 Score and 3D T1 + FLAIR + SWI, 0 of 2 subjects qualify at 90 d
-  funnel          2 subjects, 0 with 1+ visits with the scans, 0 with 2+, 0 with a test within 180 d, 0 within 90 d
+  funnel          2 subjects, 0 with 1+ sessions with the scans, 0 with 2+, 0 with a test within 180 d, 0 within 90 d
   span at 90 d    any: 0, 1+ y: 0, 2+ y: 0, 5+ y: 0
   windows         30 d: 0, 60 d: 0, 90 d: 0, 180 d: 0, 365 d: 0
   3 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
   5 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
 
 Score and 3D T1 + FLAIR + DWI, 0 of 2 subjects qualify at 90 d
-  funnel          2 subjects, 0 with 1+ visits with the scans, 0 with 2+, 0 with a test within 180 d, 0 within 90 d
+  funnel          2 subjects, 0 with 1+ sessions with the scans, 0 with 2+, 0 with a test within 180 d, 0 within 90 d
   span at 90 d    any: 0, 1+ y: 0, 2+ y: 0, 5+ y: 0
   windows         30 d: 0, 60 d: 0, 90 d: 0, 180 d: 0, 365 d: 0
   3 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
   5 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
 
 Score and 3D T1 + FLAIR + QSM, 0 of 2 subjects qualify at 90 d
-  funnel          2 subjects, 0 with 1+ visits with the scans, 0 with 2+, 0 with a test within 180 d, 0 within 90 d
+  funnel          2 subjects, 0 with 1+ sessions with the scans, 0 with 2+, 0 with a test within 180 d, 0 within 90 d
   span at 90 d    any: 0, 1+ y: 0, 2+ y: 0, 5+ y: 0
   windows         30 d: 0, 60 d: 0, 90 d: 0, 180 d: 0, 365 d: 0
   3 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
   5 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
 
 Score and 3D T1 + FLAIR + T1_POST, 0 of 2 subjects qualify at 90 d
-  funnel          2 subjects, 1 with 1+ visits with the scans, 0 with 2+, 0 with a test within 180 d, 0 within 90 d
+  funnel          2 subjects, 1 with 1+ sessions with the scans, 0 with 2+, 0 with a test within 180 d, 0 within 90 d
   span at 90 d    any: 0, 1+ y: 0, 2+ y: 0, 5+ y: 0
   windows         30 d: 0, 60 d: 0, 90 d: 0, 180 d: 0, 365 d: 0
   3 y apart       0 subjects; with a test within 180 d 0, within 90 d 0
@@ -568,7 +569,8 @@ def test_without_measure_every_file_is_unchanged(measured):
     criteria = json.loads((plain / 'criteria.json').read_text())
     assert list(criteria) == ['package_version', 'run_id', 'data_set', 'given', 'resolved', 'identity', 'plots',
                               'data', 'criteria']
-    assert list(criteria['given']) == ['modalities', 'visits_from', 'visits_to', 'no_plots', 'no_data', 'roots_given']
+    assert list(criteria['given']) == ['modalities', 'visits_from', 'visits_to', 'no_plots', 'no_data', 'roots_given',
+                                       'data_name']
     before, after = digest(plain), digest(folder)
     kept = [name for name in before if name not in ('summary.txt', 'criteria.json')]
     # 0.13.0: with the timelines of 3D T1 and 3D T1 + FLAIR, in plots/ and data/; 0.15.0: and the seven-modality
@@ -586,7 +588,7 @@ def test_summarize_with_a_measure(measured):
     counts the CSV files only, with or without matplotlib, and criteria.json lists them alone."""
     out, folder = measured['out'], measured['folder']
     assert '\n\n' + MEASURE_BLOCK in out
-    assert plots_line('Plots: 31 written in plots/ (subject IDs and visit dates; timelines: 6 PDFs, 6 pages; measure '
+    assert plots_line('Plots: 31 written in plots/ (subject IDs and session dates; timelines: 6 PDFs, 6 pages; measure '
                       'timeline: 1 page), 29 in plots/deidentified/ to share, with their tables in tables/'
                       f'{SKIPS}\n') in out
     assert f'\nData: 7 CSV files in data/ (subject IDs, dates and measure values; {SHARE})\n' in out
@@ -595,26 +597,26 @@ def test_summarize_with_a_measure(measured):
     # 0.13.0: the funnel is all subjects and 1+ to 5+ visits with the set, no test window: 6 + 4 + 5 rows.
     assert all(list(rows[0]) == ['set', 'panel', 'bin', 'subjects'] and len(rows) == 15 for rows in pairs.values())
     assert [r['bin'] for r in pairs['t1'] if r['panel'] == 'funnel'] == ['all subjects'] + [
-        f'{n}+ visits w/ scan set' for n in range(1, 6)]
+        f'{n}+ sessions w/ scan set' for n in range(1, 6)]
     assert [(r['set'], r['panel'], r['bin'], r['subjects']) for key in SET_KEYS for r in pairs[key]
             if r['subjects'] != '0'] == [  # 0.17.0: the span steps, "at least" (1-2 y: 1 until 0.16.1)
-        ('3D T1', 'funnel', 'all subjects', '2'), ('3D T1', 'funnel', '1+ visits w/ scan set', '2'),
-        ('3D T1', 'funnel', '2+ visits w/ scan set', '1'), ('3D T1', 'span', 'any', '1'),
+        ('3D T1', 'funnel', 'all subjects', '2'), ('3D T1', 'funnel', '1+ sessions w/ scan set', '2'),
+        ('3D T1', 'funnel', '2+ sessions w/ scan set', '1'), ('3D T1', 'span', 'any', '1'),
         ('3D T1', 'span', '1+ y', '1'),
         *[('3D T1', 'windows', f'{w} d', '1') for w in (30, 60, 90, 180, 365)],
-        ('3D T1 + FLAIR', 'funnel', 'all subjects', '2'), ('3D T1 + FLAIR', 'funnel', '1+ visits w/ scan set', '1'),
-        ('3D T1 + FLAIR', 'funnel', '2+ visits w/ scan set', '1'), ('3D T1 + FLAIR', 'span', 'any', '1'),
+        ('3D T1 + FLAIR', 'funnel', 'all subjects', '2'), ('3D T1 + FLAIR', 'funnel', '1+ sessions w/ scan set', '1'),
+        ('3D T1 + FLAIR', 'funnel', '2+ sessions w/ scan set', '1'), ('3D T1 + FLAIR', 'span', 'any', '1'),
         ('3D T1 + FLAIR', 'span', '1+ y', '1'),
         *[('3D T1 + FLAIR', 'windows', f'{w} d', '1') for w in (30, 60, 90, 180, 365)],
         *[(name, 'funnel', 'all subjects', '2') for name in ('3D T1 + FLAIR + T2', '3D T1 + FLAIR + SWI',
                                                               '3D T1 + FLAIR + DWI', '3D T1 + FLAIR + QSM')],
         ('3D T1 + FLAIR + T1_POST', 'funnel', 'all subjects', '2'),
-        ('3D T1 + FLAIR + T1_POST', 'funnel', '1+ visits w/ scan set', '1')]
+        ('3D T1 + FLAIR + T1_POST', 'funnel', '1+ sessions w/ scan set', '1')]
     for years, days in (('3', '1095'), ('5', '1826')):
         spans = table(folder, f'measure_spans_{years}y')
         assert list(spans[0]) == ['set', 'min_years', 'min_days', 'step', 'subjects']
         assert [(r['min_years'], r['min_days'], r['step']) for r in spans[:3]] == [
-            (years, days, f'2 visits {years}+ y apart'), (years, days, 'and a test within 180 d'),
+            (years, days, f'2 sessions {years}+ y apart'), (years, days, 'and a test within 180 d'),
             (years, days, 'and a test within 90 d')]
         assert len(spans) == 7 * 3 and {r['subjects'] for r in spans} == {'0'}  # 0.15.0: seven sets a step
     text = (folder / 'criteria.json').read_text()
@@ -656,17 +658,19 @@ def test_every_bar_is_rebuilt_from_measure_subjects_csv(measured):
     """Every bar of both tables is a column sum of measure_subjects.csv's flags, the funnel's first its rows."""
     folder = measured['folder']
     subjects = data_csv(folder, 'measure_subjects.csv')
-    assert [(r['row'], r['subject_id'], r['group'], r['visits'], r['tests']) for r in subjects] == [
+    assert [(r['row'], r['subject_id'], r['group'], r['sessions'], r['tests']) for r in subjects] == [
         ('1', 'S001', 't1_flair', '3', '2'), ('2', 'S002', 'none', '1', '1')]
     s001 = subjects[0]
-    assert {k: s001[k] for k in ('t1_visits', 't1_first_visit', 't1_last_visit', 't1_first_to_last_days',
-                                 't1_w90_later_visit', 't1_w90_span_days', 't1_w90_test_date', 't1_w90_gap_days',
-                                 't1_w90_value', 't1_w90_test_near_earlier', 't1_flair_swi_visits',
-                                 't1_flair_swi_first_visit')} == {
-        't1_visits': '2', 't1_first_visit': '2015-03-10', 't1_last_visit': '2016-04-15', 't1_first_to_last_days': '402',
-        't1_w90_later_visit': '2016-04-15', 't1_w90_span_days': '402', 't1_w90_test_date': '2016-05-01',
-        't1_w90_gap_days': '16', 't1_w90_value': '11', 't1_w90_test_near_earlier': 'true', 't1_flair_swi_visits': '0',
-        't1_flair_swi_first_visit': ''}
+    assert {k: s001[k] for k in ('t1_sessions', 't1_first_session', 't1_last_session', 't1_first_to_last_days',
+                                 't1_w90_later_session', 't1_w90_span_days', 't1_w90_test_date', 't1_w90_gap_days',
+                                 't1_w90_value', 't1_w90_test_near_earlier', 't1_flair_swi_sessions',
+                                 't1_flair_swi_first_session')} == {
+        't1_sessions': '2', 't1_first_session': '2015-03-10', 't1_last_session': '2016-04-15',
+        't1_first_to_last_days': '402',
+        't1_w90_later_session': '2016-04-15', 't1_w90_span_days': '402', 't1_w90_test_date': '2016-05-01',
+        't1_w90_gap_days': '16', 't1_w90_value': '11', 't1_w90_test_near_earlier': 'true',
+        't1_flair_swi_sessions': '0',
+        't1_flair_swi_first_session': ''}
 
     def total(column):
         return str(sum(r[column] == 'true' for r in subjects))
@@ -679,26 +683,27 @@ def test_every_bar_is_rebuilt_from_measure_subjects_csv(measured):
         if r['bin'] == 'all subjects':
             assert r['subjects'] == str(len(subjects))
         elif r['panel'] == 'funnel' and r['bin'].endswith('w/ scan set'):
-            assert r['subjects'] == total(f"{key}_visits_{r['bin'][0]}plus"), r
+            assert r['subjects'] == total(f"{key}_sessions_{r['bin'][0]}plus"), r
         elif r['panel'] == 'span':
             assert r['subjects'] == total(f"{key}_{flags['span'][r['bin']]}"), r
         else:
             assert r['subjects'] == total(f"{key}_w{r['bin'].split()[-2]}"), r
     for r in table(folder, 'measure_spans_3y') + table(folder, 'measure_spans_5y'):
         key, years = names[r['set']], r['min_years']
-        column = f'{key}_ge{years}y' if r['step'].startswith('2 visits') else \
+        column = f'{key}_ge{years}y' if r['step'].startswith('2 sessions') else \
             f"{key}_ge{years}y_w{r['step'].split()[-2]}"
         assert r['subjects'] == total(column), r
     # 5 columns, then per set 4, per set and window 6, and per set 20 flags (0.13.0: 3+, 4+ and 5+ visits joined the
     # 17): 5 + 7 x (4 + 2 x 6 + 20), seven sets since 0.15.0.
     assert list(subjects[0])[-1] == 't1_flair_t1post_ge5y_w90' and len(subjects[0]) == 257
-    assert {k: s001[k] for k in ('t1_flair_t1post_visits', 't1_flair_t1post_first_visit',
-                                 't1_flair_t1post_visits_1plus', 't1_flair_t1post_visits_2plus')} == {
-        't1_flair_t1post_visits': '1', 't1_flair_t1post_first_visit': '2016-04-15',
-        't1_flair_t1post_visits_1plus': 'true', 't1_flair_t1post_visits_2plus': 'false'}
-    assert [c for c in subjects[0] if c.startswith('t1_visits_')] == [f't1_visits_{n}plus' for n in range(1, 6)]
-    assert {k: s001[k] for k in ('t1_visits_2plus', 't1_visits_3plus', 't1_flair_visits_2plus')} == {
-        't1_visits_2plus': 'true', 't1_visits_3plus': 'false', 't1_flair_visits_2plus': 'true'}
+    assert {k: s001[k] for k in ('t1_flair_t1post_sessions', 't1_flair_t1post_first_session',
+                                 't1_flair_t1post_sessions_1plus', 't1_flair_t1post_sessions_2plus')} == {
+        't1_flair_t1post_sessions': '1', 't1_flair_t1post_first_session': '2016-04-15',
+        't1_flair_t1post_sessions_1plus': 'true', 't1_flair_t1post_sessions_2plus': 'false'}
+    assert [c for c in subjects[0] if c.startswith('t1_sessions_')] == [f't1_sessions_{n}plus'
+                                                                        for n in range(1, 6)]
+    assert {k: s001[k] for k in ('t1_sessions_2plus', 't1_sessions_3plus', 't1_flair_sessions_2plus')} == {
+        't1_sessions_2plus': 'true', 't1_sessions_3plus': 'false', 't1_flair_sessions_2plus': 'true'}
 
 
 def test_measure_tests_csv_says_why_each_row_counts(measured):
@@ -713,10 +718,10 @@ def test_measure_tests_csv_says_why_each_row_counts(measured):
         ('6', 'true', '', 'false', '', '', ''), ('7', 'false', 'blank_value', 'true', 'S001', '2018-05-20', ''),
         ('8', 'false', 'duplicate', 'true', 'S001', '2016-05-01', '12'),
         ('9', 'false', 'unreadable_date', 'true', 'S002', '', '5')]
-    assert (rows[0]['t1_w180_visit'], rows[0]['t1_w90_gap_days'], rows[0]['t1_flair_w90_visit']) == (
+    assert (rows[0]['t1_w180_session'], rows[0]['t1_w90_gap_days'], rows[0]['t1_flair_w90_session']) == (
         '2016-04-15', '16', '2016-04-15')
-    assert (rows[1]['t1_w90_visit'], rows[1]['t1_w90_gap_days']) == ('2015-03-10', '-68')
-    assert (rows[2]['t1_w90_gap_days'], rows[2]['t1_flair_w90_visit']) == ('59', '')
+    assert (rows[1]['t1_w90_session'], rows[1]['t1_w90_gap_days']) == ('2015-03-10', '-68')
+    assert (rows[2]['t1_w90_gap_days'], rows[2]['t1_flair_w90_session']) == ('59', '')
     assert all(rows[3][k] == '' for k in rows[3] if k not in ('file_row', 'counted', 'reason', 'matched'))
 
 
@@ -724,10 +729,10 @@ def test_the_date_window_limits_the_visits_not_the_tests(measured):
     """--visits-to 2016-04-30 keeps S001's first two visits, and its test of 2016-05-01, past the window, still pairs
     with the second. --visits-from 2016-01-01 leaves S001 one visit with 3D T1: the 2015 visit is never used."""
     project = measured['project']
-    code, out, _ = quiet(project, '--dry-run', '--visits-to', '2016-04-30', '--measure', measured['path'], *COLUMNS)
+    code, out, _ = quiet(project, '--dry-run', '--sessions-to', '2016-04-30', '--measure', measured['path'], *COLUMNS)
     assert code == 0 and 'Score and 3D T1, 1 of 1 subject qualifies at 90 d' in out
     assert '  span at 90 d    any: 1, 1+ y: 1, 2+ y: 0, 5+ y: 0\n' in out
-    code, out, _ = quiet(project, '--dry-run', '--visits-from', '2016-01-01', '--measure', measured['path'], *COLUMNS)
+    code, out, _ = quiet(project, '--dry-run', '--sessions-from', '2016-01-01', '--measure', measured['path'], *COLUMNS)
     assert code == 0 and 'Score and 3D T1, 0 of 2 subjects qualify at 90 d' in out
 
 
@@ -771,8 +776,8 @@ def test_no_data_dry_run_and_no_plots_with_a_measure(measured, monkeypatch):
         assert {f'measure_pairs_{key}.csv' for key in SET_KEYS} | {'measure_spans_3y.csv', 'measure_spans_5y.csv'} <= \
             {p.name for p in (folder / 'tables').iterdir()}
         assert sorted(p.name for p in (folder / 'data').iterdir()) == [
-            'measure_subjects.csv', 'measure_tests.csv', 'pipeline_sessions.csv', 'scans.csv', 'shared_sittings.csv',
-            'subjects.csv', 'visits.csv']
+            'measure_subjects.csv', 'measure_tests.csv', 'pipeline_uploads.csv', 'scans.csv', 'sessions.csv',
+            'shared_sittings.csv', 'subjects.csv']
 
 
 def test_measure_plots_are_skipped_when_no_subject_has_a_test(measured, tmp_path):
@@ -781,7 +786,7 @@ def test_measure_plots_are_skipped_when_no_subject_has_a_test(measured, tmp_path
     code, out, _ = quiet(measured['project'], '--measure', path, *COLUMNS)
     assert code == 0
     # 0.17.0: the measure timeline's skip is named in the Plots line (the Data line said it until 0.16.1).
-    assert plots_line('Plots: 20 written in plots/ (subject IDs and visit dates; timelines: 6 PDFs, 6 pages), 20 in '
+    assert plots_line('Plots: 20 written in plots/ (subject IDs and session dates; timelines: 6 PDFs, 6 pages), 20 in '
                       'plots/deidentified/ to share, with their tables in tables/; skipped: date gaps (no dates '
                       'differ); Score pairs (no subject has a test); Score spans (no subject has a test); measure '
                       f'timeline (no subject has a test); {SET_SKIPS[len("; skipped: "):]}\n') in out
@@ -823,7 +828,7 @@ def test_measure_values_and_dates_stay_in_data(measured, monkeypatch):
     assert code == 0, err
     folder = folders(measured['project'])[-1]
     assert {parent for parent, *_ in saved} == {'plots', 'deidentified'}
-    assert any('Score and 3D T1: two MRI visits and a test near the later' in t for parent, _, texts in saved
+    assert any('Score and 3D T1: two MRI sessions and a test near the later' in t for parent, _, texts in saved
                if parent == 'plots' for t in texts)
     private = {name for parent, name, _ in saved if parent == 'plots' and name.startswith(('timelines', 'measure'))}
     assert {'measure_timeline.pdf', 'measure_timeline_p1.png', 'timelines.pdf'} <= private

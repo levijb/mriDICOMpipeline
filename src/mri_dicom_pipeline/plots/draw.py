@@ -1,5 +1,9 @@
 """One draw function per plot kind (0.10.0). Each reads only its plot's table rows (tables.py), so the table in
 tables/ is what is drawn. Called inside style.context(); matplotlib is imported through style only.
+
+Since 0.24.0 a figure with two or more data panels draws each panel's letter (plot.data["letters"], tables.letters)
+in bold before the panel's title, in the title's size and colour (panel_title, and status_bars' own titles), so the
+subtitle can name a panel by its letter. Every letter is a text artist with gid "letter".
 """
 
 from __future__ import annotations
@@ -54,7 +58,7 @@ def sparse_ticks(ax, labels, fontsize=8.5):
 
 
 def upper_year(label):
-    """A first-to-last bin's drawn label (0.13.0): its upper year, so '1-2 y' reads '2 y' and '<1 y' '1 y'; '1 visit'
+    """A first-to-last bin's drawn label (0.13.0): its upper year, so '1-2 y' reads '2 y' and '<1 y' '1 y'; '1 session'
     and '10+ y' stay. The tables keep the bin names."""
     if label.startswith("<"):
         return label[1:]
@@ -62,7 +66,26 @@ def upper_year(label):
     return high if dash else label
 
 
-FOLLOW_TITLE = "years between first and last visit"  # the first-to-last panels' title (0.13.0)
+FOLLOW_TITLE = "years from first to last session"  # the first-to-last panels' title (0.13.0; 0.24.0: "years between
+# first and last visit" until 0.23.0, shorter for the letters, in the subtitles' words)
+LETTER_GAP_PT = 4.0  # between a panel's letter and its title (0.24.0)
+
+
+def letter_inches(fig, letter, fontsize):
+    """The room a panel's letter takes before its title, in inches: the bold letter and LETTER_GAP_PT."""
+    return _text_inches(fig, letter, fontsize, "bold")[0] + LETTER_GAP_PT / 72
+
+
+def panel_title(ax, title, letter="", fontsize=9.5):
+    """A panel's title at its top left, in ink (ax.set_title, loc left). With a letter (0.24.0) the title moves right
+    by letter_inches, and the bold letter, in the title's size and colour, ends LETTER_GAP_PT before it, its top on the
+    title's top: on the title's first line, at the panel's left edge, wherever matplotlib puts the title."""
+    t = ax.set_title(title, fontsize=fontsize, color=INK, loc="left")
+    if letter:
+        t.set_x(letter_inches(ax.figure, letter, fontsize) / (ax.get_position().width * style.WIDTH_IN))
+        ax.annotate(letter, xy=(0, 1), xycoords=t, xytext=(-LETTER_GAP_PT, 0), textcoords="offset points",
+                    ha="right", va="top", fontsize=fontsize, color=INK, weight="bold", gid="letter")
+    return t
 
 
 COMBINATION_COLORS = dict(zip(COMBINATION_PARTS, (RAMP_650, RAMP_250, TWO_D)))
@@ -80,7 +103,7 @@ def stacked_bars(plot):
     fig.subplots_adjust(left=LEFT, right=RIGHT, top=style.y_at(fig, band + 0.3), bottom=0.62 / height)
     ax = fig.add_subplot()
     ax.set_xlim(-0.6, len(bars) - 0.4)
-    totals = {b: sum(r["visits"] for r in rows if r["combination"] == b) for b in bars}
+    totals = {b: sum(r["sessions"] for r in rows if r["combination"] == b) for b in bars}
     most = max(totals.values()) or 1
     ax.set_ylim(0, most * 1.15)
     width = style.bar_size(ax, fig, len(bars) + 0.2, px=56)  # wide enough for a 4-digit count inside a part
@@ -89,32 +112,33 @@ def stacked_bars(plot):
     for part in COMBINATION_PARTS:
         here = [r for r in rows if r["part"] == part]
         xs = [bars.index(r["combination"]) for r in here]
-        ax.bar(xs, _numbers(here, "visits"), bottom=[bottom[r["combination"]] for r in here], width=width,
+        ax.bar(xs, _numbers(here, "sessions"), bottom=[bottom[r["combination"]] for r in here], width=width,
                color=COMBINATION_COLORS[part], edgecolor=SURFACE, linewidth=1)
         for x, r in zip(xs, here):
-            if r["visits"] and r["visits"] * px_per_visit >= 15:
-                ax.text(x, bottom[r["combination"]] + r["visits"] / 2, str(r["visits"]), ha="center", va="center",
-                        fontsize=7.5, color=COMBINATION_TEXT[part])
-            bottom[r["combination"]] += r["visits"]
+            if r["sessions"] and r["sessions"] * px_per_visit >= 15:
+                ax.text(x, bottom[r["combination"]] + r["sessions"] / 2, str(r["sessions"]), ha="center",
+                        va="center", fontsize=7.5, color=COMBINATION_TEXT[part])
+            bottom[r["combination"]] += r["sessions"]
     for x, b in enumerate(bars):
         ax.annotate(str(totals[b]), (x, totals[b]), xytext=(0, 3), textcoords="offset points", ha="center",
                     va="bottom", fontsize=8.5, color=INK)
     ax.set_xticks(range(len(bars)), [b.replace(" + FLAIR + ", " + FLAIR\n+ ") for b in bars], fontsize=8.5,
                   color=INK)
     ax.tick_params(axis="x", length=0)
-    ax.set_ylabel("visits")
+    ax.set_ylabel("sessions")
     style.hgrid(ax)
     style.counts(ax)
     return fig
 
 
 def quality(plot):
-    """A 100% bar per modality, split by quality bin, with the number of visits at the right."""
+    """A 100% bar per modality, split by quality bin, with the number of sessions at the right."""
     modalities = _in_order(r["modality"] for r in plot.rows)
     fig, top = _start(plot, 0.5 * len(modalities) + 0.3, legend=True, bottom_in=0.45)
     band = style.legend_band(fig, top, [(style.QUALITY_COLORS[b], b, "box") for b in QUALITY_BINS])
     height = fig.get_figheight()
-    fig.subplots_adjust(left=LEFT, right=RIGHT - 0.03, top=style.y_at(fig, band + 0.05), bottom=0.45 / height)
+    # 0.24.0: room at the right for the totals' heading, "sessions" (it was "visits"): right was RIGHT - 0.03
+    fig.subplots_adjust(left=LEFT, right=RIGHT - 0.045, top=style.y_at(fig, band + 0.05), bottom=0.45 / height)
     ax = fig.add_subplot()
     ax.set_xlim(0, 100)
     ax.set_ylim(-0.6, len(modalities) - 0.4)
@@ -122,17 +146,17 @@ def quality(plot):
     for i, m in enumerate(modalities):
         y = len(modalities) - 1 - i
         rows = [r for r in plot.rows if r["modality"] == m]
-        left, total = 0.0, sum(_numbers(rows, "visits"))
+        left, total = 0.0, sum(_numbers(rows, "sessions"))
         for r in rows:
             if r["percent"]:
                 ax.barh(y, r["percent"], left=left, height=size, color=style.QUALITY_COLORS[r["bin"]],
                         edgecolor=SURFACE, linewidth=1)
                 if r["percent"] >= 7:
-                    ax.text(left + 1, y, share_text(r["visits"], total, r["percent"]), va="center", fontsize=8,
+                    ax.text(left + 1, y, share_text(r["sessions"], total, r["percent"]), va="center", fontsize=8,
                             color=style.QUALITY_TEXT[r["bin"]])
             left += r["percent"]
         ax.text(101.5, y, str(total), va="center", fontsize=8, color=INK2, clip_on=False)
-    ax.text(101.5, len(modalities) - 0.45, "visits", va="bottom", fontsize=8, color=INK2, clip_on=False)
+    ax.text(101.5, len(modalities) - 0.45, "sessions", va="bottom", fontsize=8, color=INK2, clip_on=False)
     ax.set_yticks(range(len(modalities)), modalities[::-1], fontsize=9, color=INK)
     ax.tick_params(axis="y", length=0)
     ax.set_xticks([0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%"])
@@ -141,7 +165,8 @@ def quality(plot):
 
 
 def protocols(plot):
-    """One panel per modality: a horizontal bar per family, its share at the tip."""
+    """One panel per modality: a horizontal bar per family, its share at the tip; with two or more, each panel's
+    letter before its title (0.24.0)."""
     modalities = _in_order(r["modality"] for r in plot.rows)
     columns = min(len(modalities), 3)
     lines = math.ceil(len(modalities) / columns)
@@ -168,7 +193,7 @@ def protocols(plot):
         ax.set_xticks([])
         ax.spines["bottom"].set_visible(False)
         ax.spines["left"].set_color(AXIS)
-        ax.set_title(f"{m}, {sum(_numbers(rows, 'units'))}", fontsize=9.5, color=INK, loc="left")
+        panel_title(ax, f"{m}, {sum(_numbers(rows, 'units'))}", plot.data.get("letters", {}).get(m, ""))
     return fig
 
 
@@ -187,25 +212,25 @@ def stacked_years(plot):
     bottom = {y: 0 for y in all_years}
     for name in names:
         rows = [r for r in plot.rows if r["scanner"] == name]
-        ax.bar(_numbers(rows, "year"), _numbers(rows, "visits"), bottom=[bottom[r["year"]] for r in rows],
+        ax.bar(_numbers(rows, "year"), _numbers(rows, "sessions"), bottom=[bottom[r["year"]] for r in rows],
                width=width, color=colors[name], edgecolor=SURFACE, linewidth=1)
         for r in rows:
-            bottom[r["year"]] += r["visits"]
+            bottom[r["year"]] += r["sessions"]
     _year_ticks(ax, all_years, every=1 if len(all_years) <= 16 else 2)
-    ax.set_ylabel("visits")
+    ax.set_ylabel("sessions")
     style.hgrid(ax)
     style.counts(ax)
     return fig
 
 
 def two_panels(plot):
-    """Two column charts side by side, the count on each column."""
+    """Two column charts side by side, the count on each column; each panel's letter before its title (0.24.0)."""
     panels = _in_order(r["panel"] for r in plot.rows)
     fig, top = _start(plot, 2.6, bottom_in=0.5)
     height = fig.get_figheight()
     grid = fig.add_gridspec(1, len(panels), left=LEFT, right=RIGHT, top=style.y_at(fig, top + 0.45),
                             bottom=0.5 / height, wspace=0.25)
-    titles = {"visits each": "visits per subject", "first to last": FOLLOW_TITLE}
+    titles = {"sessions each": "sessions per subject", "first to last": FOLLOW_TITLE}
     for i, name in enumerate(panels):
         ax = fig.add_subplot(grid[0, i])
         rows = [r for r in plot.rows if r["panel"] == name]
@@ -219,7 +244,7 @@ def two_panels(plot):
         bins = _numbers(rows, "bin")
         sparse_ticks(ax, [upper_year(b) for b in bins] if name == "first to last" else bins)
         ax.set_ylim(0, max(counts) * 1.18 if max(counts) else 1)
-        ax.set_title(titles.get(name, name), fontsize=9.5, color=INK, loc="left")
+        panel_title(ax, titles.get(name, name), plot.data.get("letters", {}).get(name, ""))
         if i == 0:
             ax.set_ylabel("subjects")
         style.hgrid(ax)
@@ -232,12 +257,14 @@ SET_ROW_IN = 1.45  # a scan set's row in set_rows
 
 def set_rows(plot):
     """scan_sets (0.12.0): across the top, one column per scan set, its subjects; then a row per set, in its colour:
-    its subjects by visits with the set, and by first to last visit with it. No panel has more than one column a
-    bin, and each column has its count. Since 0.15.0 the top's set names break after "+ FLAIR", so seven fit."""
+    its subjects by sessions with the set, and by first to last session with it. No panel has more than one column a
+    bin, and each column has its count. Since 0.15.0 the top's set names break after "+ FLAIR", so seven fit. Since
+    0.24.0 each panel's letter before its title: A the top, then each row left and right."""
     from matplotlib.ticker import MaxNLocator
     rows = plot.rows
     sets = _in_order(r["set"] for r in rows)
-    each_bins = _in_order(r["bin"] for r in rows if r["panel"] == "visits each")
+    each_bins = _in_order(r["bin"] for r in rows if r["panel"] == "sessions each")
+    letters = plot.data.get("letters", {})
     span_bins = _in_order(r["bin"] for r in rows if r["panel"] == "first to last")
     fig, top = _start(plot, 1.9 + SET_ROW_IN * len(sets), bottom_in=0.5)
     height = fig.get_figheight()
@@ -258,12 +285,12 @@ def set_rows(plot):
                   color=INK)
     ax.tick_params(axis="x", length=0)
     ax.set_ylim(0, max(totals) * 1.2 if max(totals) else 1)
-    ax.set_title("Subjects with at least one visit with the set", fontsize=9.5, color=INK, loc="left")
+    panel_title(ax, "Subjects with at least one session with the set", letters.get("subjects", ""))
     ax.set_ylabel("subjects")
     style.hgrid(ax)
     style.counts(ax)
     for i, name in enumerate(sets):
-        for j, (panel, bins, words) in enumerate((("visits each", each_bins, "visits with the set, per subject"),
+        for j, (panel, bins, words) in enumerate((("sessions each", each_bins, "sessions with the set, per subject"),
                                                    ("first to last", span_bins, f"{FOLLOW_TITLE} with the set"))):
             ax = fig.add_subplot(grid[1 + i, j])
             here = [r for r in rows if r["set"] == name and r["panel"] == panel]
@@ -276,7 +303,7 @@ def set_rows(plot):
                             fontsize=7, color=INK)
             sparse_ticks(ax, [upper_year(b) for b in bins] if panel == "first to last" else bins, fontsize=8)
             ax.set_ylim(0, max(counts) * 1.3 if max(counts) else 1)
-            ax.set_title(f"{name}: {words}", fontsize=9, color=INK, loc="left")
+            panel_title(ax, f"{name}: {words}", letters.get((name, panel), ""), fontsize=9)
             if j == 0:
                 ax.set_ylabel("subjects")
             style.hgrid(ax)
@@ -286,21 +313,21 @@ def set_rows(plot):
 
 def step_text(label, width):
     """A bar label in lines of about width characters, broken between words only: before 'within' and after
-    '2 visits' first, and never inside a word. Joining the lines with a space gives the label back."""
+    '2 sessions' first, and never inside a word. Joining the lines with a space gives the label back."""
     if len(label) <= width:
         return label
     if " within " in label:
         head, tail = label.split(" within ", 1)
         rest = f"within {tail}" if len(tail) + 7 <= width else f"within\n{tail}"
         return f"{step_text(head, width)}\n{rest}"
-    if label.startswith("2 visits "):
-        return "2 visits\n" + step_text(label[len("2 visits "):], width)
+    if label.startswith("2 sessions "):
+        return "2 sessions\n" + step_text(label[len("2 sessions "):], width)
     return "\n".join(textwrap.wrap(label, width, break_long_words=False, break_on_hyphens=False)) or label
 
 
-def _text_inches(fig, text, fontsize):
+def _text_inches(fig, text, fontsize, weight="normal"):
     """A text's width and height in inches, measured on the figure's renderer (the text is removed again)."""
-    t = fig.text(0, 0, text, fontsize=fontsize)
+    t = fig.text(0, 0, text, fontsize=fontsize, weight=weight)
     box = t.get_window_extent(fig.canvas.get_renderer())
     t.remove()
     return box.width / fig.dpi, box.height / fig.dpi
@@ -324,6 +351,23 @@ def _panel_widths(ratios, left, right, wspace):
 
 
 COUNT_PT, LABEL_ROOM_PX = 7.5, 4  # count labels; the least space between two of them
+WORD_ROOM_IN = 0.05  # the least space between two bin labels' longest words, grouped_steps (0.24.0)
+
+
+def _word_ratios(fig, ratios, bins, right, wspace, rounds=4):
+    """grouped_steps' width ratios (0.24.0): ratios as given, but a panel whose bins are narrower than the longest word
+    of their labels at 8 pt, and WORD_ROOM_IN, gets a larger ratio, a few rounds, as the others then shrink. A bin's
+    width is its panel's over its bins and 0.2 (the axis's range). ratios are returned unchanged when every word
+    fits."""
+    longest = [max(_text_inches(fig, word, 8)[0] for b in found for word in str(b).split()) + WORD_ROOM_IN
+               for found in bins]
+    for _ in range(rounds):
+        widths = _panel_widths(ratios, LEFT, right, wspace)
+        need = [max(1.0, word * (len(found) + 0.2) / width) for word, found, width in zip(longest, bins, widths)]
+        if all(n == 1.0 for n in need):
+            break
+        ratios = [r * n for r, n in zip(ratios, need)]
+    return ratios
 
 
 def grouped_steps(plot):
@@ -334,27 +378,33 @@ def grouped_steps(plot):
 
     No text overlaps another: the tick labels and panel titles wrap between words to their room, and the counts stand
     on end, all of them, when the widest is wider than the space between two neighbouring columns, with the y axis
-    raised so they stay inside it."""
+    raised so they stay inside it. Since 0.24.0 a figure of two or more panels (measure_pairs) has each panel's letter
+    before its title, whose room is less by the letter's; and a panel whose bins are narrower than the longest word of
+    their labels ("sessions", in the funnel's "1+ sessions w/ scan set") is widened until each bin holds it
+    (_word_ratios); with every word fitting, the panels are as wide as before."""
     d = plot.data
     groups = _in_order(r["set"] for r in plot.rows)
     panels = _in_order(r[d["panel"]] for r in plot.rows)
     bins_of = {p: _in_order(r[d["bin"]] for r in plot.rows if r[d["panel"]] == p) for p in panels}
     share = d["share_y"]
     right, wspace = 0.985, 0.06 if share else 0.18
-    ratios = [len(bins_of[p]) + 0.4 for p in panels]
-    widths = dict(zip(panels, _panel_widths(ratios, LEFT, right, wspace)))
     sizes = style.figure(1.0)  # measures texts before the figure's height is known
+    ratios = _word_ratios(sizes, [len(bins_of[p]) + 0.4 for p in panels], [bins_of[p] for p in panels], right, wspace)
+    widths = dict(zip(panels, _panel_widths(ratios, LEFT, right, wspace)))
     ticks = {p: [step_text(b, max(6, int(widths[p] / (len(bins_of[p]) + 0.2) / 0.068))) for b in bins_of[p]]
              for p in panels}
     lines = max(text.count("\n") + 1 for p in panels for text in ticks[p])
     bottom_in = max(0.62, 0.24 + 0.135 * lines)
-    titles = {p: _fit_words(sizes, d["titles"].get(p, str(p)), widths[p], 9.5) for p in panels}
+    letters = d.get("letters", {})
+    room = {p: widths[p] - (letter_inches(sizes, letters[p], 9.5) if letters.get(p) else 0) for p in panels}
+    titles = {p: _fit_words(sizes, d["titles"].get(p, str(p)), room[p], 9.5) for p in panels}
     extra = 0.17 * max(text.count("\n") for text in titles.values())  # a second title line
     label_w = max(_text_inches(sizes, str(n), COUNT_PT)[0] for n in set(_numbers(plot.rows, "subjects"))) * style.DPI
     label_h = _text_inches(sizes, "0", COUNT_PT)[1] * style.DPI
     given_h = _text_inches(sizes, "given", COUNT_PT)[1] * style.DPI
     fig, top = _start(plot, 2.8 + extra, legend=True, bottom_in=bottom_in)
-    band = style.legend_band(fig, top, [(style.SET_COLORS[g], g, "box") for g in groups], lead="Scans at both visits:")
+    band = style.legend_band(fig, top, [(style.SET_COLORS[g], g, "box") for g in groups],
+                             lead="Scans at both sessions:")
     height = fig.get_figheight()
     grid = fig.add_gridspec(1, len(panels), width_ratios=ratios, left=LEFT, right=right,
                             top=style.y_at(fig, band + 0.4 + extra), bottom=bottom_in / height, wspace=wspace)
@@ -404,7 +454,7 @@ def grouped_steps(plot):
         for b in d["marked"].get(name, ()):
             ax.get_xticklabels()[bins.index(b)].set_fontweight("bold")
         ax.tick_params(axis="x", length=0)
-        ax.set_title(titles[name], fontsize=9.5, color=INK, loc="left")
+        panel_title(ax, titles[name], letters.get(name, ""))
         if i == 0:
             ax.set_ylabel("subjects")
         elif share:
@@ -453,11 +503,11 @@ def gaps(plot):
 
 # ---- what holds data back, and what select did (0.16.0) ------------------------------------------------------------
 
-STATUS_PANELS = ("sessions", "zips")
-STATUS_TITLES = {"sessions": "Sessions not in the summary", "zips": "ZIPs not prepared"}
-STATUS_EMPTY = {"sessions": "every session is in the summary", "zips": "no ZIP is held"}
-STATUS_LEADS = {"sessions": "Who acts next:", "zips": "Where each waits:"}
-STATUS_UNITS = {"sessions": "sessions", "zips": "ZIPs"}
+STATUS_PANELS = ("uploads", "zips")  # 0.24.0: the uploads were "sessions"
+STATUS_TITLES = {"uploads": "Uploads not in the summary", "zips": "ZIPs not prepared"}
+STATUS_EMPTY = {"uploads": "every upload is in the summary", "zips": "no ZIP is held"}
+STATUS_LEADS = {"uploads": "Who acts next:", "zips": "Where each waits:"}
+STATUS_UNITS = {"uploads": "uploads", "zips": "ZIPs"}
 LABEL_CHARS = 36  # a bar label's line, in characters, before it wraps between words
 PANEL_GAP = 0.03  # between a panel's labels and the figure's middle or edge, figure fraction
 
@@ -478,28 +528,28 @@ def _ordered_bars(totals, order, other):
 
 
 def status_bars(plot):
-    """pipeline_status (0.16.0): two panels of horizontal bars. Left, the sessions not in the summary by cause, each
-    bar in the colour of who acts next; right, the ZIPs not prepared by category, each bar split by the folder it
-    waits in. Only the bars with a count, largest first (other last), a count at each bar's end; an empty panel says
-    so in words. Each panel has its legend above it, and is as tall as its bars, at the same pitch, from the same
-    top."""
+    """pipeline_status (0.16.0): two panels of horizontal bars. Left (A since 0.24.0), the uploads not in the summary
+    by cause, each bar in the colour of who acts next; right (B), the ZIPs not prepared by category, each bar split by
+    the folder it waits in. Only the bars with a count, largest first (other last), a count at each bar's end; an empty
+    panel says so in words. Each panel has its legend above it, and is as tall as its bars, at the same pitch, from the
+    same top. The panels' titles are figure texts, each after its bold letter."""
     d = plot.data
     folders = [name for name, _ in d["folders"]]
     folder_words = dict(d["folders"])
-    sessions = [r for r in plot.rows if r["panel"] == "sessions"]
+    uploads = [r for r in plot.rows if r["panel"] == "uploads"]
     zips = [r for r in plot.rows if r["panel"] == "zips"]
-    causes = _in_order(r["cause"] for r in sessions)
+    causes = _in_order(r["cause"] for r in uploads)
     categories = _in_order(r["cause"] for r in zips)
-    totals = {"sessions": {r["cause"]: r["count"] for r in sessions},
+    totals = {"uploads": {r["cause"]: r["count"] for r in uploads},
               "zips": {c: sum(r["count"] for r in zips if r["cause"] == c) for c in categories}}
-    bars = {"sessions": _ordered_bars(totals["sessions"], causes, None),
+    bars = {"uploads": _ordered_bars(totals["uploads"], causes, None),
             "zips": _ordered_bars(totals["zips"], categories, d["other"])}
     lines = {p: [_wrapped(b) for b in bars[p]] for p in STATUS_PANELS}
     rows = {p: max(len(bars[p]), 1) for p in STATUS_PANELS}
     rows_in = max(0.3, 0.13 * max((text.count("\n") + 1 for p in lines for text in lines[p]), default=1) + 0.1)
-    starts = {"sessions": 0.012, "zips": 0.5 + PANEL_GAP / 2}
-    acts = {r["cause"]: r["acts"] for r in sessions}
-    keys = {"sessions": [(color, who, "box") for who, color in style.WHO_COLORS.items()],
+    starts = {"uploads": 0.012, "zips": 0.5 + PANEL_GAP / 2}
+    acts = {r["cause"]: r["acts"] for r in uploads}
+    keys = {"uploads": [(color, who, "box") for who, color in style.WHO_COLORS.items()],
             "zips": [(style.FOLDER_COLORS[f], folder_words[f], "box") for f in folders]}
     probe = style.figure(1.0)  # the legends' lines depend on the width only
     extra = max(style.legend_band(probe, 0, keys[p], start=starts[p], lead=STATUS_LEADS[p]) for p in STATUS_PANELS) \
@@ -507,9 +557,14 @@ def status_bars(plot):
     fig, top = _start(plot, rows_in * (max(rows.values()) + 0.2) + 0.42 + extra, legend=True, bottom_in=0.55)
     height = fig.get_figheight()
     band = max(style.legend_band(fig, top, keys[p], start=starts[p], lead=STATUS_LEADS[p]) for p in STATUS_PANELS)
+    letters = d.get("letters", {})
     for p in STATUS_PANELS:
-        fig.text(starts[p], style.y_at(fig, band + 0.08), STATUS_TITLES[p], fontsize=9.5, color=INK, va="top")
-    ends = {"sessions": 0.5 - PANEL_GAP / 2, "zips": 0.975}
+        x, y = starts[p], style.y_at(fig, band + 0.08)
+        if letters.get(p):
+            fig.text(x, y, letters[p], fontsize=9.5, color=INK, va="top", weight="bold", gid="letter")
+            x += letter_inches(fig, letters[p], 9.5) / style.WIDTH_IN
+        fig.text(x, y, STATUS_TITLES[p], fontsize=9.5, color=INK, va="top")
+    ends = {"uploads": 0.5 - PANEL_GAP / 2, "zips": 0.975}
     for p in STATUS_PANELS:
         left = starts[p] + _widest_label(fig, lines[p]) + 0.012
         n = rows[p]
@@ -528,7 +583,7 @@ def status_bars(plot):
         size = style.bar_size(ax, fig, n + 0.2, horizontal=True)
         most = max(totals[p][b] for b in bars[p])
         ax.set_xlim(0, most * 1.15)
-        if p == "sessions":
+        if p == "uploads":
             ax.barh(ys, [totals[p][b] for b in bars[p]], height=size,
                     color=[style.WHO_COLORS[acts[b]] for b in bars[p]])
         else:
@@ -555,10 +610,10 @@ BIN_CHARS = (7, 8)  # a label's line, in characters: a gap bin's, and a bar's pa
 
 
 def gap_bins(plot):
-    """date_gaps (0.16.0): two panels of columns over the same gap bins. Left: each bin's column split into the
-    prepared sessions (the ZIP-name date kept) at the bottom and the held ZIPs above; right: the unlisted holds, then
-    two columns for a subject not in the reference CSV and one with no dates listed. Each column's count on top, each
-    part's inside it when it fits; a legend above each panel."""
+    """date_gaps (0.16.0): two panels of columns over the same gap bins. Left (A since 0.24.0): each bin's column split
+    into the prepared uploads (the ZIP-name date kept) at the bottom and the held ZIPs above; right (B): the unlisted
+    holds, then two columns for a subject not in the reference CSV and one with no dates listed. Each column's count on
+    top, each part's inside it when it fits; a legend above each panel; each panel's letter before its title."""
     d = plot.data
     prepared, held = d["parts"]
     left = [r for r in plot.rows if r["panel"] == "left"]
@@ -606,8 +661,8 @@ def gap_bins(plot):
         ax.tick_params(axis="x", length=0)
         if panel == "right" and extra:
             ax.axvline(len(bins) - 1 + (1 + GAP_EXTRA_STEP) / 2, color=AXIS, lw=0.8, ls=(0, (2, 2)))
-        ax.set_title(d["titles"][panel], fontsize=9.5, color=INK, loc="left")
-        ax.set_ylabel("sessions and ZIPs" if panel == "left" else "ZIPs")
+        panel_title(ax, d["titles"][panel], d.get("letters", {}).get(panel, ""))
+        ax.set_ylabel("uploads and ZIPs" if panel == "left" else "ZIPs")
         style.hgrid(ax)
         style.counts(ax)
     return fig
@@ -619,16 +674,16 @@ OUTCOME_COUNT_PX = 6  # a segment's count needs its text's width and this much m
 def outcome_bars(plot):
     """select_outcomes (0.16.0): one horizontal bar per modality, its segments select's outcomes in their order,
     each in its colour (review_required in the review gray); a segment's count inside it when it fits, the evaluated
-    visits at the right; the legend names the outcomes drawn."""
+    sessions at the right; the legend names the outcomes drawn."""
     modalities = _in_order(r["modality"] for r in plot.rows)
     outcomes = _in_order(r["outcome"] for r in plot.rows)
-    shown = [o for o in outcomes if any(r["visits"] for r in plot.rows if r["outcome"] == o)]
+    shown = [o for o in outcomes if any(r["sessions"] for r in plot.rows if r["outcome"] == o)]
     fig, top = _start(plot, 0.42 * len(modalities) + 0.3, legend=True, bottom_in=0.5)
     band = style.legend_band(fig, top, [(style.OUTCOME_COLORS[o], o, "box") for o in shown])
     height = fig.get_figheight()
     fig.subplots_adjust(left=LEFT + 0.03, right=RIGHT - 0.05, top=style.y_at(fig, band + 0.05), bottom=0.5 / height)
     ax = fig.add_subplot()
-    totals = {m: sum(r["visits"] for r in plot.rows if r["modality"] == m) for m in modalities}
+    totals = {m: sum(r["sessions"] for r in plot.rows if r["modality"] == m) for m in modalities}
     most = max(totals.values()) or 1
     ax.set_xlim(0, most)
     ax.set_ylim(-0.6, len(modalities) - 0.4)
@@ -638,28 +693,28 @@ def outcome_bars(plot):
         y = len(modalities) - 1 - i
         left = 0
         for r in (r for r in plot.rows if r["modality"] == m):
-            if r["visits"]:
-                ax.barh(y, r["visits"], left=left, height=size, color=style.OUTCOME_COLORS[r["outcome"]],
+            if r["sessions"]:
+                ax.barh(y, r["sessions"], left=left, height=size, color=style.OUTCOME_COLORS[r["outcome"]],
                         edgecolor=SURFACE, linewidth=1)
-                text = str(r["visits"])
-                if r["visits"] * px_per >= _text_inches(fig, text, 8)[0] * style.DPI + OUTCOME_COUNT_PX:
-                    ax.text(left + r["visits"] / 2, y, text, ha="center", va="center", fontsize=8,
+                text = str(r["sessions"])
+                if r["sessions"] * px_per >= _text_inches(fig, text, 8)[0] * style.DPI + OUTCOME_COUNT_PX:
+                    ax.text(left + r["sessions"] / 2, y, text, ha="center", va="center", fontsize=8,
                             color=style.OUTCOME_TEXT[r["outcome"]])
-            left += r["visits"]
+            left += r["sessions"]
         ax.annotate(str(totals[m]), (most, y), xytext=(6, 0), textcoords="offset points", va="center", fontsize=8,
                     color=INK2, annotation_clip=False)
-    ax.annotate("visits", (most, len(modalities) - 0.45), xytext=(6, 0), textcoords="offset points", va="bottom",
-                fontsize=8, color=INK2, annotation_clip=False)
+    ax.annotate("sessions", (most, len(modalities) - 0.45), xytext=(6, 0), textcoords="offset points",
+                va="bottom", fontsize=8, color=INK2, annotation_clip=False)
     ax.set_yticks(range(len(modalities)), modalities[::-1], fontsize=9, color=INK)
     ax.tick_params(axis="y", length=0)
-    ax.set_xlabel("evaluated visits")
+    ax.set_xlabel("evaluated sessions")
     ax.spines["left"].set_visible(False)
     style.hgrid(ax, "x")
     style.counts(ax, "x")
     return fig
 
 
-GROUP_ORDER = ("qualifies", "after review", "span", "intervals", "too few visits", "no qualifying visit")
+GROUP_ORDER = ("qualifies", "after review", "span", "intervals", "too few sessions", "no qualifying session")
 
 
 def overview(plot):
@@ -705,7 +760,7 @@ def overview(plot):
     ax.set_yticks([])
     ax.spines["left"].set_visible(False)
     ax.set_xticks(range(0, x_max + 1, 1 if x_max <= 12 else 2))
-    ax.set_xlabel("years since the subject's first visit")
+    ax.set_xlabel("years since the subject's first session")
     style.hgrid(ax, "x")
     return fig
 
@@ -748,13 +803,13 @@ def funnel(plot):
 
 
 def sensitivity(plot):
-    """Subjects qualifying against the minimum span, a line per minimum number of visits, and a marker at the given
+    """Subjects qualifying against the minimum span, a line per minimum number of sessions, and a marker at the given
     --min-span."""
     lines = [r for r in plot.rows if r["kind"] == "line"]
     marker = next(r for r in plot.rows if r["kind"] == "marker")
-    keys = [c for c in plot.columns if c.startswith("visits_") and lines[0].get(c, "") != ""]
+    keys = [c for c in plot.columns if c.startswith("sessions_") and lines[0].get(c, "") != ""]
     fig, top = _start(plot, 3.0, legend=True, bottom_in=0.5)
-    band = style.legend_band(fig, top, [(color, f"{k.split('_')[1]}+ qualifying visits ({lines[0][k]} at 0 y)",
+    band = style.legend_band(fig, top, [(color, f"{k.split('_')[1]}+ qualifying sessions ({lines[0][k]} at 0 y)",
                                          "line") for k, color in zip(keys, style.SLOTS)])
     height = fig.get_figheight()
     fig.subplots_adjust(left=LEFT, right=RIGHT, top=style.y_at(fig, band + 0.1), bottom=0.5 / height)
@@ -781,7 +836,7 @@ def sensitivity(plot):
             # A marker near the axis's end: its label to the left, inside the figure.
             label.xyann = (-8, dy)
             label.set_ha("right")
-    ax.set_xlabel("minimum span, first to last visit of the chain (years)")
+    ax.set_xlabel("minimum span, first to last session of the chain (years)")
     ax.set_ylabel("subjects")
     style.hgrid(ax)
     style.counts(ax)
