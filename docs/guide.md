@@ -1142,10 +1142,12 @@ BIDS/
 ### Exporting a copy to share
 
 `export` writes a copy of a BIDS root that `select --bids --publish` made, to
-give to someone outside the project. It only reads the root. The copy is a
-new folder, valid BIDS, of NIfTI files and tables written new; a DICOM file
-is never exported. This is the one way the pipeline writes a copy meant to
-leave the project.
+give to someone outside the project. It only reads the root, and only the
+visits of the root's current selection (below). The copy is a new folder, valid BIDS, of NIfTI files and tables written new; a DICOM
+file is never exported. This is the one way the pipeline writes a copy meant
+to leave the project. A defaced copy is not released by the run that builds
+it: it waits until someone has looked at its QC pages and approved it ([The QC
+approval](#the-qc-approval), below).
 
 ```bash
 mri-dicom-pipeline export --mode dua --bids-root BIDS --output export_lab_b --name "MRI study, collaborator copy" \
@@ -1169,6 +1171,20 @@ deface every scan, which needs FSL and runs on Linux or macOS only
 | Tests (`--measure`) | Each test's value, date, and days since the first visit | Value and days only |
 | Defacing | With `--deface` | Always |
 
+**Only the current selection (0.25.0).** `select` never moves or deletes a
+visit folder, so a root can hold visits that the last run no longer selected:
+the subject left `--subjects`, a ZIP is now held, or a new download replaced
+one. `export` leaves them out, counts them on the console (`Not exported: 2
+visit folders not in the current selection`), and lists each with its reason
+in the private report's `not_current.csv`. What is current comes from three
+files the last `select` run wrote in the root: `selection_run.json`,
+`selection.csv` and `not_current.csv`. `export` refuses, before it writes
+anything, when one is missing, can't be read or isn't the one that run wrote;
+when that run was stopped, did not publish or was limited by `--session`; or
+when the root doesn't hold as many visits as that run published. Then run
+`select --bids --publish` again, without `--session`. Don't open and save
+those files in a spreadsheet: saving changes them.
+
 The software doesn't decide what a data use agreement or a repository
 allows: your IRB or privacy office does. A limited data set must still leave
 out "full face photographic images and any comparable images"; IRBs differ on
@@ -1186,20 +1202,26 @@ someone, which only the sender can judge.
   and every other voxel is copied unchanged, and each copy is checked for
   exactly that. The NIfTI header's text fields (where dcm2niix writes the time
   of day) are cleared and its extensions dropped; the geometry, the data type
-  and the scaling are unchanged.
-  Each `.nii.gz` has no file name in its gzip header and a time of 0. Each
+  and the scaling are unchanged. Any bytes after the voxel data the header
+  declares are dropped. Each `.nii.gz` has no file name in its gzip header and a time of 0. Each
   source file is checked against its visit's inventory as it is read: a file
   that changed since `select` published it stops the run.
 * **Sidecars:** the technical fields `select` keeps, and its three additions
   (`Units`, `IntendedFor` and `ContrastBolusIngredient`); `IntendedFor` names
-  the new files.
+  the new files. In public mode each value must also fit its field (0.25.0): a
+  number within wide bounds, one of a list of known values (the manufacturer,
+  the words of a scanner model, the sequence codes), or a short pattern (the
+  image type, the converter's version). A value that doesn't is dropped, never
+  copied, and the console counts the dropped values by field. A scanner model
+  with a word the list doesn't know is dropped this way.
 * **`participants.tsv`:** `participant_id`, and with `--demographics`, `sex`.
   No age: the BIDS validator refuses an age of 89 or more there.
 * **`sub-<label>_sessions.tsv`:** `session_id`, `days_since_first_visit`
   (whole days from the subject's first exported visit), `visit_date`
   (collaborator mode), `age` (with `--demographics`), and
-  `scanner_manufacturer`, `scanner_model` and `field_strength`, the most
-  common values among the visit's sidecars. A `.json` describes each column.
+  `scanner_manufacturer`, `scanner_model` and `field_strength`: the scanner
+  the visit's sidecars name. When they name more than one, each column in which
+  those scanners differ says `mixed`. A `.json` describes each column.
 * **`sub-<label>_ses-<nn>_scans.tsv`:** `filename` only, one row per standard
   data file.
 * **With `--measure`:** the same tests twice. `measures/<name>.tsv` has one
@@ -1220,15 +1242,17 @@ someone, which only the sender can judge.
   the root reaches the copy.
 
 A visit with no data file in the root (every modality in review, or none
-listed) is not exported. `--subjects CSV` exports only the subjects it lists,
-as it limits `select`.
+listed) is not exported. `--subjects CSV` exports only the subjects it lists.
 
 **Demographics and the measure** are read as `summarize --measure` reads its
 file: UTF-8 or Windows-1252, commas or semicolons, and dates written
 `YYYY-MM-DD`, `YYYYMMDD`, or with `--demographics-date-order` (or
 `--measure-date-order`) `mdy` or `dmy` as `M/D/YYYY` or `D/M/YYYY`. A subject
-matches as text, or as an equal number (a spreadsheet drops leading zeros).
-Only the rows of exported subjects are used.
+matches as text, or as an equal number (a spreadsheet drops leading zeros, so
+`0123` is `123`, and `7701.0` is `7701`). Numbers are compared exactly, digit
+by digit, however long they are (0.25.0). `--subjects` and the key match the
+same way. An ID that matches two subjects refuses the run. Only the rows of
+exported subjects are used.
 
 * `--demographics` takes a row per subject: `--sex-column`, and either
   `--birth-date-column`, or `--age-column` with `--age-date-column` (the date
@@ -1257,13 +1281,24 @@ private file that maps them, with two columns, `study_code` and
 
 * When the file exists, its labels are reused: a later export keeps each
   subject's label, and a new subject gets the next free number.
+* **A label is never a study code** (0.25.0). A number that is the code of any
+  subject in the BIDS root or the key, as text or as a number, is passed over,
+  and the key gets a row for it with `(not used)` in place of the study code:
+  leave those rows in. A key made before 0.25.0 whose label is a study code is
+  refused; start a new key file, which gives every subject a new label.
 * A subject in the key but not in an export keeps its number, so the key has
   no gaps but one export can skip numbers. **Use one key per recipient**, and
   a new key file for a release that should number its subjects 1 to N. Two
   releases made with one key can be linked subject by subject.
-* The key is written only after the leak check passes, and the run refuses a
-  key inside the copy or the BIDS root. Keep it with the study's private
-  files.
+* The key is written last, once the copy is in place (with defacing, once it
+  is approved), and replaced in one step: whatever fails before that, the old
+  key stays as it was. If the key itself can't be written, the copy is taken
+  back.
+* One export at a time can use a key, and a key has at most one copy waiting
+  for approval. Small hidden files beside the key keep track of that:
+  `.<key>.lock` and `.<key>.awaiting_qc`.
+* The run refuses a key inside the copy or the BIDS root. Keep it with the
+  study's private files.
 
 **The leak check.** Before the copy is put in place, every file written is
 read again. File and folder names, every TSV, JSON, `README` and
@@ -1275,9 +1310,11 @@ are checked for:
 * a study code, with `--renumber` and in public mode;
 * a date of an exported subject, or any calendar date since 1900, in public
   mode; a birth date, in both modes;
-* header text, a header extension, a gzip file name or time, a second gzip
-  member, a gradient file holding more than numbers, a hidden file, a link,
-  or a file the export didn't plan.
+* header text, a header extension, bytes after an image's voxel data, a gzip
+  file name or time, a second gzip member, a gradient file holding more than
+  numbers, a hidden file or a link;
+* a file the export didn't plan, a planned file that is missing, or one that
+  changed after it was written.
 
 It is a safety net: the writing code should never trip it. If it finds
 anything, the unfinished copy is removed, the key is left as it was, the
@@ -1294,11 +1331,22 @@ outcome: `export.log` (with each `flirt` call's output), `options.json` (the
 options, the versions, with defacing the tools' versions, the SHA-256 of
 pydeface's two files and the check numbers, the seconds of each phase, and
 the outcome), `files.csv` (each file's source in the root, its path in the
-copy and its SHA-256), `omitted.csv` (each scan left out, with its reason),
-with defacing `defacing.csv` and `qc/` (above), and after a failed leak
-check `leaks.csv`. It holds study codes and dates, like the rest of
-`Reports/`; the copy never names it. The defacing's working images, which
-show faces, are removed after each visit and at the end of the run.
+copy and its SHA-256), `manifest.csv` (every file released, or waiting for
+approval, with its size and SHA-256; no row when nothing was released),
+`not_current.csv` and `omitted.csv` (each visit folder and each scan left
+out, with its reason), with defacing `defacing.csv`, `qc/`, `release.json`
+and, once approved, `approval.json` (below), and after a failed leak check
+`leaks.csv`. It holds study codes and dates, like the rest of `Reports/`; the
+copy never names it. The defacing's working images, which show faces, are
+removed after each visit and at the end of the run.
+
+**Owner-only folders (0.25.0).** On Linux and macOS, `Reports/export/` and
+everything in it, the key, and a copy that is unfinished or waits for approval
+can be read by their owner only (folders `0700`, files `0600`), whatever the
+umask. A key or a `Reports/export/` folder that others can read is refused,
+with the `chmod` command that fixes it. The released copy gets the ordinary
+permissions of new files. Windows has no such modes: there, keep the reports
+and the key in a folder only you can open.
 
 **The rules for the run:**
 
@@ -1306,15 +1354,30 @@ show faces, are removed after each visit and at the end of the run.
   BIDS root, the reports or the project's data folders. The copy is built as
   `.building_<name>` beside it and renamed only when complete: a stop, an
   error or a failed leak check leaves nothing, and the key unchanged. A
-  `.building_<name>` folder left by a killed run is refused: delete it.
+  `.building_<name>` folder left by a killed run is refused: delete it. A
+  defaced copy is renamed to `.awaiting_qc_<name>` instead.
+* A run that would release no scan, because every one was left out, releases
+  nothing (`Nothing was released: every scan was left out`).
 * `export` takes `select`'s lock on the BIDS root, so no `select --publish`
   changes it during the copy. `--workers N` copies (and defaces) N visits at
   once (default: `min(4, SLURM_CPUS_PER_TASK)`, or 1 outside Slurm).
 * `--dry-run` checks every input, prints the counts, and writes nothing: no
   folder, no key, no report and no lock.
-* The console prints counts only, and the two folders. A refusal exits 2 with
-  one `ERROR:` line that never shows a cell of an input file or a path inside
-  the BIDS root; a stop exits 130 or 143; a failed leak check exits 1.
+* The console prints counts only, and the folders. A refusal prints one
+  `ERROR:` line that never shows a cell of an input file or a path inside the
+  BIDS root.
+
+| Exit code | Outcome in `options.json` | Meaning |
+|---|---|---|
+| 0 | `ok` | The copy is in place |
+| 0 | `awaiting_qc` | A defaced copy passed every check and waits for its approval; not an error |
+| 1 | `leak_found` | The leak check found something; nothing was released |
+| 1 | `nothing_released` | Every scan was left out; nothing was released |
+| 2 | `error`, or no report | Refused before it wrote anything, or failed; nothing was released |
+| 130, 143 | `interrupted`, `terminated` | Stopped; nothing was released |
+
+`--approve` and `--discard` exit 0 when they did it, and 2 when they refused.
+
 * Two runs with the same inputs write the same bytes, with two exceptions.
   New labels are drawn at random, so with `--renumber` this holds only when
   the key already holds every exported subject. And a defaced copy is the
@@ -1372,6 +1435,29 @@ visit:
   masked in every volume. The voxels under the mask are set to a stored 0;
   every other voxel is unchanged.
 
+**Each scan's own evidence (0.25.0).** A shared grid doesn't mean the head
+stayed where it was: a patient can move between two scans on one grid, or
+during a 4D series. So each scan is measured on its own data, a 4D one on
+every volume: where the head starts and ends along each axis and slice by
+slice, and how much of it the mask removes.
+
+* **A scan whose head isn't where its grid's registered image has it** (more
+  than 8 mm, or a nod of about 5 degrees) is registered alone, rigidly and
+  then with the template as above. The new registration must account for the
+  move that was measured; else the scan is left out
+  (`registration_not_confirmed`).
+* **A 4D scan with one volume that fails** is left out whole
+  (`volume_check_failed`), never partly defaced.
+* **A DWI's volumes with a high b-value** show little of the face, and the
+  noise around the head is strong, so they are compared with the other volumes
+  of their shell (5 mm) and must lie within the b0's head. A volume with too
+  little signal to measure fails. On synthetic series, a single volume moved
+  by 6 to 10 mm was found. When a whole shell had moved against its only b0, the move
+  was found from about 14 to 20 mm, depending on its direction.
+* **A phase image** shows no anatomy. It takes the mask and the verdict of its
+  magnitude image, and is left out when that isn't on its grid
+  (`no_magnitude_partner`).
+
 **Fail-closed:** a scan whose defacing fails a check is left out of the
 copy, never copied undefaced, and counted on the console by reason. The run
 still exits 0. "Head" is the voxels at or above 10% of an image's 99th
@@ -1388,7 +1474,8 @@ percentile. A scan is left out when:
 * the mask's grid doesn't match the scan's, or the scan can't be read or
   holds a data type other than integers or floats;
 * it is a phase image in a grid with nothing else to register (a phase image
-  shows no anatomy), or a TOF projection (`rec-mip`), which can't be masked.
+  shows no anatomy), or a TOF projection (`rec-mip`), which can't be masked;
+* its own evidence fails (above).
 
 A rigid registration that fails (its `flirt` fails or runs out of time, it
 moves more than 20 mm, or its mask removes more than 35%) leaves its grid out
@@ -1405,18 +1492,58 @@ values, to be checked on the pilot.
 **The QC sheet:** one page per visit in the private report,
 `qc/<study code>_<date>.png`. Each defaced scan gets a row: its mid-sagittal
 slice with the removed region in red, and a side view (the maximum-intensity
-projection from left to right) as exported. Look at it before giving the copy
-away: no nose, lips or chin should remain, and no brain should be cut.
+projection from left to right) as exported. Look at every page before you
+approve the copy: no nose, lips or chin should remain, and no brain should be
+cut.
 pydeface's mask crosses the eye sockets, so the top of each eyeball can
 remain. It shows as a bright spot in front on T2-weighted, SWI and diffusion
 side views. `defacing.csv` in the same folder lists each scan's method, % of
 the head removed and displacement, and in `first_try` the first registration
 that failed, if any (`rigid: registration_implausible (41.3 mm)`, or
 `template: mask_not_at_face` for a structural scan that lost the reference to
-a later one): sort it to open the oddest pages first. The console counts the
-scans defaced by their own template registration after a rigid one failed.
-Without matplotlib (the `plots` extra) the sheet is skipped with a line and
-the defacing goes on.
+a later one, or `shared: head_moved (15.2 mm)` for a scan that left its grid's
+mask): sort it to open the oddest pages first. Its last columns give each
+scan's own evidence: the number of volumes, the volume farthest from what it
+was compared with (`worst_volume`, counted from 0), the share of the head the
+mask removes there (`worst_removed_percent`), how far in front of the head's
+centre (`worst_front_mm`), and how far the head is from where it should be
+(`worst_shift_mm`). The QC page shows the registered volume only, so for a 4D
+scan look at these columns too. The console counts the scans defaced by their
+own template registration after a rigid one failed, and those registered
+alone. Without matplotlib (the `plots` extra) the sheet is skipped with a line
+and the defacing goes on.
+
+#### The QC approval
+
+A defaced export (public mode, and `--deface`) ends with the checked copy in
+`.awaiting_qc_<name>` beside `--output`, and the key not yet written. The
+console gives the run's ID and the two commands that settle it:
+
+```bash
+mri-dicom-pipeline export --approve 20270105_101500_1a2b3c4d --approved-by "A. Name" --report-root /path/to/study/Reports
+mri-dicom-pipeline export --discard 20270105_101500_1a2b3c4d --report-root /path/to/study/Reports
+```
+
+* **`--approve`** compares the waiting copy with the manifest the leak check
+  passed: every file's size and SHA-256, and no file or folder added or
+  removed. Then it renames the copy to the output folder, writes the key, and
+  records in the report's `approval.json` who approved it, when, the
+  manifest's SHA-256, and whether QC pages were drawn. When anything differs
+  it refuses, and nothing changes. An approval that was interrupted is
+  finished by running it again.
+* **`--discard`** removes the waiting copy. Its labels are never written to the
+  key.
+* **One waiting copy per key:** an export whose key has a copy waiting is
+  refused, naming the run to settle first. Two waiting copies could give one
+  new label to two subjects.
+* Approval is all or nothing. **To leave out a scan you rejected,** list it in a
+  CSV with a column `export_name`, its name in that run's `files.csv` (the
+  `export` column, with its folders), discard the run, and build again with
+  `--withhold rejected.csv --withhold-run <that run's ID>`. The scan is left
+  out as `withheld_at_qc`, with the rest of its set. The run's ID is needed
+  because a discarded run writes no key: the next build draws new labels, and
+  `sub-003` may then be another subject. `export` finds each scan through that
+  run's private report, so keep the report until the release is approved.
 
 **Time:** grows with a grid's size: the registrations work on copies of
 about 1 mm, but the masking and the checks read every voxel of the scan's own
@@ -2341,7 +2468,7 @@ subject IDs of `selection.csv`.
   CSV.
 * **Columns** are found by their exact name, letter case included.
 * **Subjects:** a cell matches a described subject when the two IDs are
-  equal as text, or both are numbers and equal, so an ID that Excel stripped
+  equal as text, or both are numbers and exactly equal (0.25.0: however long), so an ID that Excel stripped
   of its leading zeros still matches. A cell that matches two subjects of
   the pipeline is refused.
 * **Dates:** `YYYY-MM-DD`, `YYYYMMDD`, or the year first with `/` or `.`
@@ -2569,12 +2696,16 @@ away is for your IRB or privacy office to decide.
   name identifies anyone; later runs keep the edited file. An `export` copy
   takes its `Name` from `--name` instead;
 * `export`'s private report folders (`Reports/export/<date_time>/`, or under
-  `--report-root`), whose `export.log`, `files.csv`, `omitted.csv`,
-  `defacing.csv`, `options.json` and `leaks.csv` hold study codes, visit dates
-  and paths by design, and whose QC sheet (`qc/`) shows each visit's faces and
-  names it by study code and date; and the `--key` file, which maps each new
-  label to its study code. Keep both with the study's private files; the copy
-  never names them;
+  `--report-root`), whose `export.log`, `files.csv`, `not_current.csv`,
+  `omitted.csv`, `defacing.csv`, `options.json` and `leaks.csv` hold study
+  codes, visit dates and paths by design, whose `key_pending.csv` holds the
+  key of a copy that waits for approval, whose `approval.json` names who
+  approved it, and whose QC sheet (`qc/`) shows each visit's faces and names it
+  by study code and date; and the `--key` file, which maps each new label to
+  its study code, and its marker `.<key>.awaiting_qc`, which holds a run ID and
+  a path. Since 0.25.0 all of them can be read by their owner only, on Linux
+  and macOS. Keep them with the study's private files; the copy never names
+  them;
 * review sheets (`Reports/review/`, or the `--review-root` folder), whose
   pages show subject IDs, dates, series descriptions from the conversion
   sidecars and images to the reviewer. Their `decisions.csv` and `sheet.json`

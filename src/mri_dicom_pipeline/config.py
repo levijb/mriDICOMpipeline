@@ -247,17 +247,21 @@ def export_parser():
                     "--mode dua is for a collaborator under a data use agreement (a limited data set: exact dates, "
                     "the study codes or with --renumber new labels); --mode public is de-identified (no date, new "
                     "labels, ages of 90 or more written as 90) and defaced. A leak check reads every file written "
-                    "before the folder is put in place. A private report folder, REPORT_ROOT/export/<date_time>/, "
-                    "maps each file to its source")
+                    "before the folder is put in place. A defaced export then waits until --approve records that "
+                    "someone looked at its QC pages. A private report folder, REPORT_ROOT/export/<date_time>/, maps "
+                    "each file to its source",
+        epilog="Exit codes: 0 released, or waiting for its QC approval, approved or discarded; 1 nothing released: "
+               "the leak check found something, or every scan was left out; 2 refused or failed; 130 and 143 stopped")
     p.add_argument("--version", action="version", version=__version__)
-    p.add_argument("--mode", required=True, choices=("dua", "public"),
+    p.add_argument("--mode", choices=("dua", "public"),
                    help="dua: a collaborator under a data use agreement; public: de-identified (Safe Harbor) and "
-                        "defaced")
-    p.add_argument("--bids-root", type=Path, required=True, metavar="DIR",
-                   help="The BIDS root select --bids --publish made (read only)")
-    p.add_argument("--output", type=Path, required=True, metavar="DIR",
-                   help="The folder to write: it must not exist, or be empty")
-    p.add_argument("--name", required=True, help="The dataset's Name in dataset_description.json")
+                        "defaced (required)")
+    p.add_argument("--bids-root", type=Path, metavar="DIR",
+                   help="The BIDS root select --bids --publish made (read only; required); only the visits of its "
+                        "current selection are exported")
+    p.add_argument("--output", type=Path, metavar="DIR",
+                   help="The folder to write: it must not exist, or be empty (required)")
+    p.add_argument("--name", help="The dataset's Name in dataset_description.json (required)")
     p.add_argument("--project-root", type=Path, help="Study data directory; default: current working directory")
     p.add_argument("--report-root", type=Path,
                    help="Reports folder; the private report goes in REPORT_ROOT/export/; default: PROJECT_ROOT/Reports")
@@ -277,6 +281,21 @@ def export_parser():
     p.add_argument("--subjects", type=Path, metavar="CSV",
                    help="Only export the subjects listed in this CSV (column --subject-column), as select does")
     p.add_argument("--subject-column", metavar="COL", help="The subject ID column of --subjects (default: subject_id)")
+    q = p.add_argument_group("QC approval (defaced exports)",
+                             "A defaced export waits in .awaiting_qc_<name> beside --output. With --approve or "
+                             "--discard, give --report-root or --project-root as the export had it, and no other "
+                             "option")
+    q.add_argument("--approve", metavar="RUN_ID",
+                   help="Release a waiting export: check it against its manifest, put it in place, write the key and "
+                        "record the approval; needs --approved-by")
+    q.add_argument("--approved-by", metavar="NAME", help="Who looked at the QC pages (kept in the private report)")
+    q.add_argument("--discard", metavar="RUN_ID", help="Remove a waiting export; the key stays as it is")
+    q.add_argument("--withhold", type=Path, metavar="CSV",
+                   help="Leave out the scans listed in this CSV's column export_name, by their names in "
+                        "--withhold-run's files.csv (its export column)")
+    q.add_argument("--withhold-run", metavar="RUN_ID",
+                   help="The run whose names --withhold lists: a discarded run's labels are drawn again, so its names "
+                        "mean nothing without it")
     d = p.add_argument_group("demographics (--demographics)",
                              "Sex for participants.tsv and each session's age; only the rows of exported subjects are "
                              "used")
@@ -311,6 +330,7 @@ DEMOGRAPHICS_OPTIONS = ("demographics_subject_column", "sex_column", "birth_date
 MEASURE_OPTIONS = ("measure_column", "measure_name", "measure_subject_column", "measure_date_column",
                    "measure_date_order")
 NAME_MOST = 100
+SETTLE_OPTIONS = ("approve", "approved_by", "discard", "project_root", "report_root")
 
 
 def _flag(name):
@@ -342,11 +362,37 @@ def _overlap(a, b):
     return a == b or a.is_relative_to(b) or b.is_relative_to(a)
 
 
+def _configure_settle(args):
+    """export --approve or --discard (0.25.0): nothing but the run and where its report is."""
+    if (args.approve is None) == (args.discard is None):
+        raise ValueError("give either --approve or --discard, with one run ID" if args.approve is not None
+                         else "--approved-by needs --approve")
+    if (args.approve is None) != (args.approved_by is None):
+        raise ValueError("--approve and --approved-by go together")
+    if args.approve is not None:
+        args.approved_by = args.approved_by.strip()
+        if not args.approved_by or len(args.approved_by) > NAME_MOST or not args.approved_by.isprintable():
+            raise ValueError(f"--approved-by: 1 to {NAME_MOST} printable characters")
+    extra = [_flag(k) for k, v in vars(args).items() if k not in SETTLE_OPTIONS and v not in (None, False)]
+    if extra:
+        raise ValueError(f"{_flag('approve' if args.approve is not None else 'discard')} takes no {', '.join(extra)}")
+    args.project_root = (args.project_root or Path.cwd()).resolve()
+    args.export_reports = (args.report_root or args.project_root / "Reports").resolve() / "export"
+    return args
+
+
 def configure_export(args):
     """Options and paths of export (0.18.0), checked before anything is read: the refusals of the options and the
     paths. The BIDS root, the key and the CSV files are checked by export.run. The command takes select's lock on the
     BIDS root (runner.main), except in a dry run."""
     from .summarize.measure import NAME_MOST as MEASURE_NAME_MOST
+    if args.approve is not None or args.discard is not None or args.approved_by is not None:
+        return _configure_settle(args)
+    missing = [_flag(name) for name in ("mode", "bids_root", "output", "name") if getattr(args, name) is None]
+    if missing:
+        raise ValueError(f"export needs {', '.join(missing)}")
+    if (args.withhold is None) != (args.withhold_run is None):
+        raise ValueError("--withhold and --withhold-run go together: the names belong to one run's files.csv")
     args.run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
     public = args.mode == "public"
     # The options.
@@ -404,6 +450,9 @@ def configure_export(args):
         raise ValueError(f"--output {args.output} exists and is not an empty folder")
     if fsutil.building_name(args.output).exists():
         raise ValueError(f"{fsutil.building_name(args.output)} is an unfinished export of a stopped run: delete it")
+    if fsutil.waiting_name(args.output).exists():
+        raise ValueError(f"{fsutil.waiting_name(args.output)} waits for its QC approval: run export --approve or "
+                         "--discard with its run ID first")
     for root in (args.bids_root, args.reports, *(args.project_root / name for name in (
             "DicomUploads", "DicomExtracted", "Niftis", ".work"))):
         if _overlap(args.output, root.resolve()):

@@ -7,6 +7,16 @@ import pytest
 from support import fake_converter_script
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """With MRI_PIPELINE_NO_SKIPS=1 a skipped test fails: for CI jobs that install every tool their tests need, where a
+    skip would hide a missing tool behind a green run (0.25.0, finding F32)."""
+    report = (yield).get_result()
+    if report.skipped and not hasattr(report, 'wasxfail') and os.environ.get('MRI_PIPELINE_NO_SKIPS') == '1':
+        reason = report.longrepr[2] if isinstance(report.longrepr, tuple) else str(report.longrepr)
+        report.outcome, report.longrepr = 'failed', f'MRI_PIPELINE_NO_SKIPS: {reason}'
+
+
 @pytest.fixture
 def real_dcm2niix():
     """Path of a real dcm2niix executable; the test is skipped unless one is configured."""

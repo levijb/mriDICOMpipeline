@@ -64,6 +64,52 @@ bins, and the two new files below. `summary.txt` keeps its blocks and bins; it g
   the full width. Its table has the new bins: the same subjects, regrouped. The summary's blocks and `scan_sets`
   keep their 10+ bins.
 
+## 0.25.0
+
+`export` is hardened before its first shared release, after two external audits. A copy now holds the current selection
+only, a defaced copy is released only after a recorded approval, and every defaced scan is checked on its own data.
+`prepare`, `convert`, `select`, `review` and `summarize` write what 0.24.1 wrote, and `SELECTION_RELEASE` stays 0.21.0.
+
+### Added
+
+- **QC approval**: an export with defacing (public mode, and `--deface`) ends with the checked copy in
+  `.awaiting_qc_<name>`, outcome `awaiting_qc`, exit code 0. `export --approve RUN_ID --approved-by NAME` checks it
+  against its manifest, puts it in place, writes the key and records the approval in `approval.json`.
+  `export --discard RUN_ID` removes it. A key can have one copy waiting at a time.
+- **`--withhold CSV` with `--withhold-run RUN_ID`**: leaves out scans rejected at QC, by the names that run gave them.
+- **Evidence per scan and per volume**: each defaced scan's head position and removed share are measured on its own
+  data, for a 4D scan on every volume. A scan whose head moved on a shared grid is registered alone or left out
+  (`registration_not_confirmed`), a 4D scan with a moved volume is left out whole (`volume_check_failed`), and a phase
+  image takes its magnitude image's mask and verdict (`no_magnitude_partner` without one). `defacing.csv` gains
+  `volumes`, `worst_volume`, `worst_removed_percent`, `worst_front_mm` and `worst_shift_mm`.
+- **In the private report**: `manifest.csv` (every released file with its size and SHA-256) and `not_current.csv`.
+- **CI**: a job that runs the nine joint cases of dcm2niix, the BIDS validator and PyBIDS, and one that defaces with
+  FSL's real `flirt`. In both, a skipped test is a failure.
+
+### Changed
+
+- **Only the current selection is exported.** Visit folders that the last `select` run did not keep are left out and
+  counted. `export` refuses a root whose `selection_run.json`, `selection.csv` and `not_current.csv` don't prove what
+  is current, for example after a `--session` run.
+- **New labels are never a study code** of the root or the key. The numbers passed over are rows of the key with
+  `(not used)` as their study code. A key whose label is a study code is refused.
+- **Subject IDs that are numbers are compared exactly**, in `export`, `review --apply` and `summarize --measure`, so
+  long IDs no longer match through rounding. `export --subjects` now matches IDs as the other inputs do: `0123` is
+  `123`.
+- **The key is written last**, after the copy is in place, and is locked for the whole run.
+- **Owner-only files** on Linux and macOS: the report folder, the key and an unfinished or waiting copy. An existing
+  key or `Reports/export/` folder that others can read is refused.
+- **The scanner columns** of the sessions files give the visit's one scanner, or `mixed` in each column that differs.
+  Until 0.24.0 each column gave its own most common value, which could pair values no scan had.
+- **Public mode checks each sidecar value**, not only its field, and drops one that doesn't fit.
+- **An export with every scan left out** releases nothing and exits 1 (`nothing_released`). Until 0.24.0 it wrote
+  tables and a key, and exited 0.
+
+### Fixed
+
+- The final check reports a planned file that is missing, and bytes after an image's voxel data. Such bytes are no
+  longer copied.
+
 ## 0.24.1
 
 Plot polish after 0.24.0 was checked on real data. Only `summarize`'s plots change: four subtitles get new line

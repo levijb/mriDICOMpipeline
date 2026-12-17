@@ -42,8 +42,12 @@ checks run by hand on Windows.
 |---|---|
 | `real_converter` | `MRI_PIPELINE_DCM2NIIX` set to dcm2niix v1.0.20261029 |
 | `bids_tools` | `bids-validator-deno` and PyBIDS |
+| `real_fsl` | FSL's `flirt` and `FSLDIR`, and pydeface 2.1.0 (Linux or macOS) |
 | `calibration` | the dcm_qa vendor datasets (`R4_VENDOR_DIR`) |
 | `slow` | builds and installs the package; network access |
+
+With `MRI_PIPELINE_NO_SKIPS=1` a skipped test is a failure. The CI jobs `joint` and `fsl` set it, so a missing tool
+can't hide behind a green run.
 
 Environment variables named `R4_*` keep their round 4 names.
 

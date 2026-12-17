@@ -93,12 +93,16 @@ def main(phase, argv=None):
             # No roster and no shared log: a private report folder of its own (export/__init__.py). select's lock on
             # the BIDS root, so no select --publish changes it mid-export; a dry run takes none. The root's marker is
             # checked first, so the lock never creates a folder or lock file in a folder that is no BIDS root.
+            # The key has a lock of its own (0.25.0), as two roots' exports could share it. --approve and --discard
+            # work on a checked copy and its private report, not on the BIDS root.
             from . import export
+            if cfg.approve or cfg.discard:
+                return export.release.settle(cfg)
             export.check_defacing(cfg)  # FSL and pydeface, with --deface and in public mode
             if cfg.dry_run:
                 return export.run(cfg, stopper)
             export.check_marker(cfg)
-            with locks.RootLocks(cfg.lock_roots, phase, cfg.run_id):
+            with locks.RootLocks(cfg.lock_roots, phase, cfg.run_id), export.key_lock(cfg.key):
                 return export.run(cfg, stopper)
         if phase == "summarize":
             # No roster. On the master data, select's lock, as it reads what select reads and fills select's header

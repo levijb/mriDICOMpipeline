@@ -800,6 +800,18 @@ example with `module load FSL`, and check it with `which flirt` and
 `echo "$FSLDIR"`. The module's name depends on the cluster: `module avail`
 lists it.
 
+**The order for a release:** publish the BIDS root, export it as a job, look at
+the QC pages when it was defaced, approve it, then give the copy away.
+
+```bash
+sbatch --job-name=select_bids --constraint=cpu4mem16a --cpus-per-task=4 --output=%x_%j.out --signal=B:TERM@120 \
+    --wrap 'exec "/path/to/venv/bin/mri-dicom-pipeline" select --project-root /path/to/study --bids --publish --modalities T1,FLAIR --subjects /path/to/cohort.csv --output-root /path/to/study/BIDS'
+```
+
+`export` copies only what this run left current, so run it without `--session`
+and let it finish. Give a root one subject list and one set of modalities: a
+`select` run with others changes what is current there.
+
 Check the inputs first; a dry run writes nothing and takes no lock. Without
 defacing it runs on any node. With defacing, run it where FSL is loaded: it
 refuses, naming what is missing, as the job would.
@@ -847,11 +859,23 @@ exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode public --project-root 
   copies of about 1 mm; its time grows with the scans' size, and `--workers`
   defaces that many visits at once. The console counts the scans defaced, by
   type (and those defaced by their own template registration after a rigid
-  one failed), and those left out, by reason; the run still exits 0. **Look
-  at the QC sheet** (`Reports/export/<date_time>/qc/`, one page per visit)
-  before giving the copy away; `defacing.csv` beside it, sorted by
-  `removed_percent`, `displacement_mm` or `first_try`, shows which pages to
-  open first. A second export repeats every registration.
+  one failed, or registered alone), and those left out, by reason; the run
+  still exits 0. A second export repeats every registration.
+* **A defaced copy waits for your approval** (0.25.0) in `.awaiting_qc_<name>`
+  beside `--output`; the job's log ends with the two commands. **Look at every
+  page of the QC sheet** (`Reports/export/<date_time>/qc/`, one page per
+  visit). `defacing.csv` beside it, sorted by `removed_percent`,
+  `displacement_mm`, `worst_shift_mm` or `first_try`, shows which pages to open
+  first. Then, on any node:
+
+  ```bash
+  mri-dicom-pipeline export --approve <run ID> --approved-by "A. Name" --project-root /path/to/study
+  ```
+
+  Approval reads every file of the copy again, so run it as a job for a large
+  one. To leave scans out, list them in a CSV (`export_name`, their names in
+  that run's `files.csv`), run `export --discard <run ID>`, and export again
+  with `--withhold rejected.csv --withhold-run <run ID>`.
 * **It takes `select`'s lock on the BIDS root:** a `select` run on that root
   is refused while it runs, and it is refused while one runs.
 * **The console prints counts only** and the two folders: the copy, and the
@@ -861,9 +885,10 @@ exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode public --project-root 
 * **Use one key file per recipient,** and a new one for a release that
   should number its subjects 1 to N. Reusing a key keeps each subject's
   label, so two exports made with it can be linked.
-* **Exit 1 means the leak check found something:** nothing was written and
-  the key is unchanged. The console says which check fired, and the
-  report's `leaks.csv` names the files.
+* **Exit 1 means nothing was released,** and the key is unchanged: either the
+  leak check found something (the console says which check fired, and the
+  report's `leaks.csv` names the files), or every scan was left out
+  (`omitted.csv` gives the reasons).
 * **Rerunning:** the output folder must not exist, or be empty. A stopped or
   failed run leaves nothing to delete, unless the job was killed outright:
   then delete the `.building_<name>` folder beside `--output`.
@@ -966,6 +991,42 @@ needs running: the next `summarize` draws the new plots.
   are the same. `tables/sessions_at_least.csv` and
   `data/listed_sessions.csv` are new, and the `Data:` and `Plots:` lines
   count them. Every other file of `tables/` and `data/` is as before.
+
+## Upgrading to 0.25.0
+
+`export` is ready for a first release. `prepare`, `convert`, `select`, `review`
+and `summarize` write what 0.24.1 wrote, and nothing is republished. One thing
+changes in `review --apply` and `summarize --measure`: subject IDs that are
+numbers are compared exactly, so two IDs of 16 digits or more that differ only
+in their last digits are no longer taken for one. Shorter IDs match as before.
+
+**Before the next export:**
+
+* **Publish the BIDS root again** with `select --bids --publish`, without
+  `--session`, if its last `select` run was older than 0.21.0, was stopped, did
+  not publish or had `--session`. `export` refuses such a root, as it can't
+  tell which visits are current.
+* **Close the older reports and keys to others** (Linux and macOS): `export`
+  refuses a key or a `Reports/export/` folder that others can read.
+
+  ```bash
+  chmod 700 /path/to/study/Reports/export
+  chmod 600 /path/to/private/public_key.csv
+  ```
+
+* **Job files** for public mode or `--deface` work as they are, but the copy
+  now waits for `export --approve` ([Exporting for a collaborator or a
+  repository](#exporting-for-a-collaborator-or-a-repository)). A script that
+  expects the output folder right after the job must approve first.
+* **Delete the copies made by 0.18.0 to 0.24.0** that you meant to share, and
+  export again. Those versions could export a visit that was no longer
+  selected, and could keep the face of a head that moved between two scans on
+  one grid, or within a 4D scan. Their keys can be reused, unless a label in
+  one is also a study code: then `export` says so.
+
+More scans can be left out than before, each with its reason: a scan or a 4D
+volume whose head is not where its mask expects it. `CHANGELOG.md` lists every
+change.
 
 ## Upgrading to 0.24.0
 

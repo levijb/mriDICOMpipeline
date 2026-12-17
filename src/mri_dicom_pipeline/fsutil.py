@@ -19,6 +19,7 @@ import uuid
 # that holds them, then fails with Access denied or a sharing violation; both
 # are PermissionError. The operations below retry it for up to this long.
 LOCKED_RETRY_SECONDS = 30
+MODES = os.name != "nt"  # whether files have POSIX modes; on Windows every mode check below is skipped
 
 
 def plain_folder(path):
@@ -136,21 +137,71 @@ def building_name(destination):
     return destination.with_name(".building_" + destination.name)
 
 
+def waiting_name(destination):
+    """Where a defaced export waits for its QC approval (0.25.0): <parent>/.awaiting_qc_<name>."""
+    destination = Path(destination)
+    return destination.with_name(".awaiting_qc_" + destination.name)
+
+
 @contextlib.contextmanager
-def building(destination):
+def private_umask():
+    """Everything the process creates meanwhile is for its owner only (export, 0.25.0). Yields the umask before."""
+    if not MODES:
+        yield 0
+        return
+    before = os.umask(0o077)
+    try:
+        yield before
+    finally:
+        os.umask(before)
+
+
+def others_can_read(path):
+    """Whether the group or other users have any permission on a file or folder."""
+    return MODES and bool(stat.S_IMODE(os.stat(path).st_mode) & 0o077)
+
+
+def owner_only(path):
+    """Gives a file mode 0600 or a folder 0700, whatever the umask, and checks that the file system kept it."""
+    if not MODES:
+        return
+    path = Path(path)
+    path.chmod(0o700 if path.is_dir() else 0o600)
+    if others_can_read(path):
+        raise OSError(errno.EPERM, "a file or folder can't be made private to its owner here: the file system ignores "
+                                   "its mode")
+
+
+def ordinary_contents(folder, umask):
+    """What umask allows for everything inside a folder private_umask made, before it is put in place: the folder's
+    own mode keeps it private until ordinary_folder."""
+    if MODES:
+        for path in Path(folder).rglob("*"):
+            path.chmod((0o777 if path.is_dir() else 0o666) & ~umask)
+
+
+def ordinary_folder(folder, umask):
+    if MODES:
+        Path(folder).chmod(0o777 & ~umask)
+
+
+@contextlib.contextmanager
+def building(destination, final=None):
     """new_folder's pattern for a fixed name (export, 0.18.0): yields <parent>/.building_<name>, which must not exist.
-    When the block ends well, an empty destination folder is removed and the building folder renamed to it; any
-    exception, a stop included, removes the building folder instead."""
+    When the block ends well, an empty destination folder is removed and the building folder renamed to it, or to
+    final (0.25.0, waiting_name), which leaves destination as it is; any exception, a stop included, removes the
+    building folder instead."""
     destination = Path(destination)
     parent = destination.parent
     parent.mkdir(parents=True, exist_ok=True)
     folder = building_name(destination)
     folder.mkdir()
+    target = destination if final is None else Path(final)
     try:
         yield folder
-        if destination.exists():
-            retry_locked(destination.rmdir)  # only an empty folder can be removed
-        retry_locked(lambda: folder.rename(destination))
+        if target.exists():
+            retry_locked(target.rmdir)  # only an empty folder can be removed
+        retry_locked(lambda: folder.rename(target))
     except BaseException:
         remove_tree(folder, parent)
         raise
