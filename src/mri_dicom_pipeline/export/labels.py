@@ -9,7 +9,11 @@ into the export, and the run refuses a key inside the export or the BIDS root (c
 - New subjects get the next free numbers, in a random order (secrets.SystemRandom), so a label says nothing about the
   study code it replaces. Each label is zero-padded to three digits, or more from 1000 on, when it is made, and never
   padded again.
-- The key is written after the leak check passes, before the export is put in place, through a temporary file.
+- A new label never equals a study code, as text or as a number (0.25.0): with a code 1 or 001, the first label is
+  sub-002. The codes are those of every subject folder in the BIDS root, exported or not, and of the key. A number
+  passed over is a row of the key too, its study code "(not used)", so the key still has no gap and a lost row is
+  still found. A key whose label is a study code is refused.
+- The key is written last, once the release is in place (release.write_key_last), through a temporary file beside it.
 
 Without --renumber (collaborator mode) the labels are the study codes, and no key is read or written.
 """
@@ -25,20 +29,27 @@ from secrets import SystemRandom
 import uuid
 
 from .. import fsutil
+from ..review.apply import cell_number
 from ..summarize import measure
 
 HEADER = ["study_code", "export_label"]
 LABEL = re.compile(r"sub-([0-9]+)")
+NOT_USED = "(not used)"  # no subject ID: roster.valid_id allows no bracket or space
 
 
 def _n(n, word, words=None):
     return f"{n} {word if n == 1 else words or word + 's'}"
 
 
+def _numbers(codes):
+    """The numbers study codes hold: no label may be one of them."""
+    return {cell_number(code) for code in codes if code != NOT_USED} - {None}
+
+
 def read_key(path, subjects):
-    """The key's rows [(study code as written, label number, label text)], checked, and {subject: label text} for
-    the root's subjects it names (a code matches as text, or as an equal number, as summarize matches a measure's
-    subjects: a spreadsheet can drop leading zeros). An empty list when the file doesn't exist."""
+    """The key's rows [(study code as written, label number, label text)], checked, and {subject: label text} for the
+    subjects (every code of the root) it names (a code matches as text, or as an equal number, as summarize matches
+    a measure's subjects: a spreadsheet can drop leading zeros). An empty list when the file doesn't exist."""
     path = Path(path)
     if not path.exists():
         return {"rows": [], "by_subject": {}}
@@ -61,7 +72,7 @@ def read_key(path, subjects):
     if malformed:
         raise ValueError(f"{_n(malformed, 'label')} of the --key file {'is' if malformed == 1 else 'are'} not sub- "
                          "and digits")
-    codes = [code for code, _, _ in rows]
+    codes = [code for code, _, _ in rows if code != NOT_USED]
     numbers = sorted(number for _, number, _ in rows)
     if len(set(codes)) < len(codes):
         raise ValueError(f"{_n(len(codes) - len(set(codes)), 'study code')} of the --key file "
@@ -70,6 +81,12 @@ def read_key(path, subjects):
         raise ValueError("a label of the --key file appears twice")
     if numbers != list(range(1, len(numbers) + 1)):
         raise ValueError("the --key file's labels are not numbered 1 to N without gaps")
+    taken = _numbers([*subjects, *codes])
+    clash = sum(number in taken for code, number, _ in rows if code != NOT_USED)
+    if clash:
+        raise ValueError(f"{_n(clash, 'label')} of the --key file {'is' if clash == 1 else 'are'} also a study code, "
+                         "so a release would show the code: give a new --key file, which gives every subject a new "
+                         "label, and tell whoever has an earlier export")
     found = measure.index(subjects)
     by_subject, many = {}, 0
     for code, _, label in rows:
@@ -89,18 +106,22 @@ def read_key(path, subjects):
     return {"rows": rows, "by_subject": {s: labels[0] for s, labels in by_subject.items()}}
 
 
-def assign(codes, key):
+def assign(codes, key, root_codes=()):
     """{study code: label text} for the exported codes, the key's rows after this export, and the counts of labels
-    reused and made. key: read_key's, or None without --renumber, when the labels are the codes."""
+    reused and made. key: read_key's, or None without --renumber, when the labels are the codes. root_codes: every
+    study code of the BIDS root; no new label equals one, nor a code of the key."""
     if key is None:
         return {code: code for code in codes}, None, {"reused": 0, "made": 0}
     labels = {code: key["by_subject"][code] for code in codes if code in key["by_subject"]}
     new = sorted(code for code in codes if code not in labels)
     SystemRandom().shuffle(new)
     rows = list(key["rows"])
-    for number, code in enumerate(new, len(rows) + 1):
-        labels[code] = f"{number:03d}"
-        rows.append((code, number, labels[code]))
+    taken = _numbers([*root_codes, *codes, *(code for code, _, _ in rows)])
+    for code in new:
+        while len(rows) + 1 in taken:
+            rows.append((NOT_USED, len(rows) + 1, f"{len(rows) + 1:03d}"))
+        labels[code] = f"{len(rows) + 1:03d}"
+        rows.append((code, len(rows) + 1, labels[code]))
     return labels, rows, {"reused": len(codes) - len(new), "made": len(new)}
 
 
@@ -113,16 +134,17 @@ def key_text(rows):
     return buffer.getvalue().encode("utf-8")
 
 
-def write_key(path, rows):
-    """The key, through a temporary file beside it, synced and then put in place."""
+def write_key(path, data):
+    """The key (key_text's bytes), as a new owner-only file beside the old one, synced and then put in its place."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(".tmp_" + uuid.uuid4().hex[:12])
     try:
-        with temp.open("wb") as f:
-            f.write(key_text(rows))
+        with fsutil.private_umask(), temp.open("wb") as f:
+            f.write(data)
             f.flush()
             os.fsync(f.fileno())
+        fsutil.owner_only(temp)
         fsutil.retry_locked(lambda: os.replace(temp, path))
     finally:
         temp.unlink(missing_ok=True)

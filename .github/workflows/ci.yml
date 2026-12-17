@@ -46,7 +46,9 @@ jobs:
       - run: python -m pip install -e ".[test]"
       - name: Fail here rather than test with matplotlib present
         run: python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('matplotlib') is not None)"
-      - run: python -m pytest tests/test_summarize.py tests/test_plots.py tests/test_derivative.py tests/test_export.py -rs
+      - run: >-
+          python -m pytest tests/test_summarize.py tests/test_plots.py tests/test_derivative.py tests/test_export.py
+          tests/test_export_hardening.py -rs
 
   real-converter:
     name: real-converter (${{ matrix.os }}, dcm2niix ${{ matrix.version }})
@@ -115,6 +117,78 @@ jobs:
       - run: python -m pytest tests/test_bids_export.py -rs
       - run: python -m pytest tests/test_export.py tests/test_export_deface.py -m bids_tools -rs
       - run: python -m pytest tests/acceptance -m bids_tools -rs
+
+  joint:
+    # The acceptance cases that need dcm2niix, the BIDS validator and PyBIDS at once (0.25.0): the real-converter job
+    # lacks the last two and the bids job the first, so both skip them. Here a skip is a failure (tests/conftest.py).
+    name: real converter and BIDS tools together
+    runs-on: ubuntu-latest
+    env:
+      MRI_PIPELINE_NO_SKIPS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e ".[test,acceptance]" "bids-validator-deno==3.0.2" "pybids==0.22.0"
+      - name: Download dcm2niix v1.0.20261029
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/dcm2niix.zip" \
+              https://github.com/rordenlab/dcm2niix/releases/download/v1.0.20261029/dcm2niix_lnx.zip
+          echo "decc03fe9c08e696700876bd0e28fbc1dda5be11979905dfa5a5e01063cdf758  $RUNNER_TEMP/dcm2niix.zip" \
+              | sha256sum --check
+          unzip -q "$RUNNER_TEMP/dcm2niix.zip" -d "$RUNNER_TEMP/dcm2niix"
+          chmod +x "$RUNNER_TEMP/dcm2niix/dcm2niix"
+          echo "MRI_PIPELINE_DCM2NIIX=$RUNNER_TEMP/dcm2niix/dcm2niix" >> "$GITHUB_ENV"
+      - run: python -m pytest tests/acceptance -m "real_converter and bids_tools" -rs
+
+  fsl:
+    # export's defacing with FSL's real flirt and pydeface's own template and face mask (0.25.0): everywhere else a
+    # stand-in takes flirt's place. A skip is a failure. FSL's licence allows non-commercial use only, which covers this
+    # project's tests; nothing of FSL is kept or published. The heads are moved copies of pydeface's average template.
+    name: defacing with FSL
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MRI_PIPELINE_NO_SKIPS: '1'
+      FSL_FLIRT: fsl-flirt=2111.4=h28ab0de_3
+      FSL_FLIRT_SHA256: f12fcd76e08db2847d0eb334fc877f2af3f991d33f65e16c9389d4c28f9bc809
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e ".[test,plots]" "nibabel==5.5.0" "numpy>=2"
+      - name: Install pydeface 2.1.0 (its data files; export never runs it)
+        run: |
+          echo "pydeface==2.1.0 --hash=sha256:957aac1daaedd437a4191d450c4b2829e052351e33272b79ae978c9703edc99e" \
+              > "$RUNNER_TEMP/pydeface.txt"
+          python -m pip install --no-deps --require-hashes -r "$RUNNER_TEMP/pydeface.txt"
+      - name: Install flirt from FSL's conda channel
+        run: |
+          # GitHub's Ubuntu image no longer carries conda: a pinned micromamba, checked against its release's sum.
+          curl -fsSL -o "$RUNNER_TEMP/micromamba" \
+              https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-linux-64
+          echo "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd  $RUNNER_TEMP/micromamba" \
+              | sha256sum --check
+          chmod +x "$RUNNER_TEMP/micromamba"
+          "$RUNNER_TEMP/micromamba" create -y -r "$RUNNER_TEMP/mamba" -p "$RUNNER_TEMP/fsl" --override-channels \
+              -c https://fsl.fmrib.ox.ac.uk/fsldownloads/fslconda/public/ -c conda-forge "$FSL_FLIRT"
+          # micromamba checks each package against its channel's index; flirt itself against the sum pinned here.
+          python - <<'PY'
+          import glob, json, os, sys
+          [meta] = glob.glob(os.environ["RUNNER_TEMP"] + "/fsl/conda-meta/fsl-flirt-*.json")
+          found = json.load(open(meta)).get("sha256")
+          sys.exit(None if found == os.environ["FSL_FLIRT_SHA256"] else f"fsl-flirt's sha256 is {found}")
+          PY
+          "$RUNNER_TEMP/micromamba" list -r "$RUNNER_TEMP/mamba" -p "$RUNNER_TEMP/fsl"
+          # Only flirt goes on PATH: the environment may hold a python of its own.
+          mkdir "$RUNNER_TEMP/flirt"
+          ln -s "$RUNNER_TEMP/fsl/bin/flirt" "$RUNNER_TEMP/flirt/flirt"
+          "$RUNNER_TEMP/flirt/flirt" -version
+          echo "FSLDIR=$RUNNER_TEMP/fsl" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/flirt" >> "$GITHUB_PATH"
+      - run: python -m pytest tests/test_real_fsl.py -rs --durations=10
 
   calibration:
     # Round 4 D-13: the header reader and the pixel sampler on the public dcm_qa vendor datasets.

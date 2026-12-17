@@ -152,9 +152,17 @@ def standin(monkeypatch):
 
 
 def run_export(tmp_path, root, *extra, mode='dua', output=None):
-    return runner.main('export', ['--project-root', str(tmp_path), '--mode', mode, '--bids-root', str(root),
+    """An export, and when it ends awaiting its QC approval (0.25.0; test_export_release.py), the approval: the tests
+    here look at the release."""
+    code = runner.main('export', ['--project-root', str(tmp_path), '--mode', mode, '--bids-root', str(root),
                                   '--output', str(output or tmp_path / 'out'), '--name', 'Test export',
                                   *map(str, extra)])
+    for record in (tmp_path / 'Reports' / 'export').glob('*/release.json'):
+        waits = json.loads(record.read_text())
+        if code == 0 and waits['state'] == 'awaiting_qc':
+            assert runner.main('export', ['--project-root', str(tmp_path), '--approve', waits['run_id'],
+                                          '--approved-by', 'A. Tester']) == 0
+    return code
 
 
 def reports(tmp_path):

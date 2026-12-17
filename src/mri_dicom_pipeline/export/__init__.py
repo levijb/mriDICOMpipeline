@@ -6,14 +6,16 @@ Two modes (the owner's decisions, 2026-12-13):
 - public: HIPAA Safe Harbor de-identification. New labels always, no date anywhere (days since the first visit only),
   ages of 90 or more written as 90, and every scan defaced.
 
-The steps (run): every refusal first, while nothing is written (make_plan: the BIDS root, --subjects, the key,
---demographics, --measure and, when defacing, each visit's grid groups and the scans left out before defacing,
-deface.plan); then a private report folder, REPORT_ROOT/export/<date_time>/ (fsutil.new_folder), which is kept
-whatever the outcome; then the export itself, built as <parent>/.building_<name> (fsutil.building): each visit
-defaced (deface.run_visit, with fsl.FslTools) and copied by --workers threads, its QC page drawn (qc.page), the tables
-written new, the leak check (leaks.check), the key, and the rename. A stop, an error or a leak removes the unfinished
-folder and leaves the key unchanged. The defacing work folders, which hold faces, are removed after each visit and at
-the end of the run whatever happens.
+The steps (run): every refusal first, while nothing is written (make_plan: the BIDS root and its current selection,
+--subjects, the key, --withhold, --demographics, --measure and, when defacing, each visit's grid groups and the scans
+left out before defacing, deface.plan); then a private report folder, REPORT_ROOT/export/<date_time>/
+(fsutil.new_folder), which is kept whatever the outcome; then the export itself, built as <parent>/.building_<name>
+(fsutil.building): each visit defaced (deface.run_visit, with fsl.FslTools) and copied by --workers threads, its QC
+page drawn (qc.page), the tables written new, the leak check (leaks.check), the manifest, the rename, and the key last
+(0.25.0). A defaced export is renamed to .awaiting_qc_<name> instead, and only --approve releases it and writes the
+key (release). An export with no scan left releases nothing. A stop, an error or a leak removes the unfinished folder
+and leaves the key unchanged. The defacing work folders, which hold faces, are removed after each visit and at the end
+of the run whatever happens. The report, the key and the unfinished or waiting folder are for their owner only.
 
 What reaches the export: NIfTI files whose header text is cleared and extensions dropped, in a gzip stream with no
 name and an mtime of 0 (nifti.write_clean); an undefaced copy is checked to hold its source's image (same_image), a
@@ -21,9 +23,12 @@ defaced one to differ from it only by a stored 0 under the face mask (deface.che
 fields only (source.sidecar); .bval and .bvec unchanged; and tables written new (tables). No hidden file, no table,
 README, code/ or report of the root. The console prints counts and the two folders only. The private report holds
 study codes and dates, as Reports/ does: export.log, options.json (with the defacing tools' versions and checks, and
-the seconds of each phase), files.csv (each file's source and export path), omitted.csv (each scan left out, with its
-reason), defacing.csv (each scan defacing tried, named as files.csv names it: its group, method, head voxels, %
-removed, displacement, seconds, outcome and first failed try), qc/ (a page per visit) and, after a failed leak check,
+the seconds of each phase), files.csv (each file's source and export path), manifest.csv (each file released, or
+waiting for its approval, with its size and SHA-256), not_current.csv (each visit folder of the root that is not in its
+current selection, with the reason), omitted.csv (each scan left out, with its reason), defacing.csv (each scan
+defacing tried, named as files.csv names it: its group, method, head voxels, % removed, displacement, seconds, outcome,
+first failed try, and the worst volume by its own facts, deface.check_file), release.json and approval.json (a defaced
+export's approval, release), qc/ (a page per visit) and, after a failed leak check,
 leaks.csv.
 """
 
@@ -46,19 +51,25 @@ import uuid
 
 from .. import __version__, fsutil, nifti, reports
 from ..selection.command import fmt
-from . import deface, labels as labelling, leaks, qc, source, tables
+from . import deface, labels as labelling, leaks, qc, release, source, tables
 from .deface import Stopped
+from .release import key_lock, key_lock_path  # noqa: F401  (runner.main takes the key's lock)
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.export")
 FILE_FIELDS = ["source", "export", "kind", "defaced", "sha256"]
 OMITTED_FIELDS = ["source", "export", "reason"]
+NOT_CURRENT_FIELDS = ["source", "reason", "detail"]
 LEAK_FIELDS = ["file", "check", "count"]
 DEFACING_FIELDS = ["export", "suffix", "group", "method", "image", "head_voxels", "removed_percent",
-                   "displacement_mm", "no_face_in_view", "seconds", "outcome", "first_try"]
+                   "displacement_mm", "no_face_in_view", "seconds", "outcome", "first_try", *deface.OWN_FIELDS]
 
 
 class LeakFound(Exception):
     """The leak check found something: the unfinished export is removed and the run exits 1."""
+
+
+class NothingReleased(Exception):
+    """Every scan was left out: an export of tables only is no release, and the run exits 1."""
 
 
 def check_defacing(cfg):
@@ -84,26 +95,32 @@ def _n(n, word, words=None):
 def make_plan(cfg, log):
     """Everything the export will write, from its inputs; every refusal is raised here, before anything is written."""
     source.check_marker(cfg.bids_root)
+    release.check_private(cfg.key, cfg.export_reports)
+    if cfg.key is not None:
+        release.check_waiting(cfg.key)
+    withheld = release.withheld(cfg) if cfg.withhold is not None else set()
     root = source.read_root(cfg, log)
     visits, exported = root["visits"], root["exported"]
-    key = labelling.read_key(cfg.key, root["subjects"]) if cfg.renumbered else None
-    names, key_rows, label_counts = labelling.assign(exported, key)
+    key = labelling.read_key(cfg.key, root["codes"]) if cfg.renumbered else None
+    names, key_rows, label_counts = labelling.assign(exported, key, root["codes"])
     numbers = labelling.sessions(visits)
-    people = tables.read_demographics(cfg, root["subjects"], exported) if cfg.demographics is not None else None
-    tests = tables.read_measure(cfg, root["subjects"], exported) if cfg.measure is not None else None
+    people = tables.read_demographics(cfg, root["codes"], exported) if cfg.demographics is not None else None
+    tests = tables.read_measure(cfg, root["codes"], exported) if cfg.measure is not None else None
     ages, age_counts = tables.ages(people, visits, cfg.mode == "public") if people is not None else ({}, {})
     firsts = {}
     for v in visits:
         firsts[v["code"]] = min(firsts.get(v["code"], v["day"]), v["day"])
     plan = {"root": root, "visits": [], "names": names, "key_rows": key_rows, "label_counts": label_counts,
             "people": people, "tests": tests, "age_counts": age_counts, "firsts": firsts, "omitted": [],
-            "sessions": {}}
+            "sessions": {}, "values_dropped": Counter()}
     for v in visits:
         label, number = names[v["code"]], numbers[(v["code"], v["session"])]
-        planned = _plan_visit(v, label, number, plan["omitted"])
+        planned = _plan_visit(v, label, number, plan["omitted"], cfg.mode == "public")
+        plan["values_dropped"].update(planned["values_dropped"])
+        planned["left_before"] = _withhold(planned, withheld, plan["omitted"])
         if cfg.defacing:
             planned["groups"], left = deface.plan(planned)
-            planned["left_before"] = _omit(planned, left, plan["omitted"])
+            planned["left_before"] += _omit(planned, left, plan["omitted"])
         plan["visits"].append(planned)
         plan["sessions"].setdefault(v["code"], []).append({
             "session_id": f"ses-{number}", "days_since_first_visit": v["day"] - firsts[v["code"]],
@@ -111,7 +128,17 @@ def make_plan(cfg, log):
     return plan
 
 
-def _plan_visit(v, label, number, omitted):
+def _withhold(planned, withheld, omitted):
+    """Leaves out the scans the owner rejected at QC, and what goes with each (deface.cascade)."""
+    v = planned["visit"]
+    left = {f["export"]: "withheld_at_qc" for f in planned["files"]
+            if f"sub-{v['code']}/ses-{v['session']}/{f['data']['path']}" in withheld}
+    if left:
+        deface.cascade(planned, left)
+    return _omit(planned, left, omitted)
+
+
+def _plan_visit(v, label, number, omitted, public=False):
     """One visit's files under their new names, and its sidecars as the export writes them."""
     old_prefix, new_prefix = f"sub-{v['code']}/ses-{v['session']}/", f"sub-{label}/ses-{number}/"
     new_name = f"sub-{label}_ses-{number}"
@@ -122,18 +149,20 @@ def _plan_visit(v, label, number, omitted):
         return f"bids::{new_prefix}{renamed[uri[len(old):]]}" if uri.startswith(old) and uri[len(old):] in renamed \
             else None
 
-    files, dropped = [], 0
+    files, dropped, values_dropped = [], 0, Counter()
     for d in v["data"]:
         new = renamed[d["path"]]
-        sidecar, lost, missing = source.sidecar(d["sidecar"], target)
+        sidecar, lost, missing, broken = source.sidecar(d["sidecar"], target, public)
         if missing:
             omitted.append({"source": f"sub-{v['code']}/ses-{v['session']}/{d['path']}", "export": new_prefix + new,
                             "reason": "target_not_exported"})
             continue
         dropped += lost
+        values_dropped.update(broken)
         files.append({"data": d, "export": new, "sidecar": sidecar,
                       "companions": [(c, new[:-7] + c[len(d["path"]) - 7:]) for c in d["companions"]]})
-    return {"visit": v, "folder": new_prefix, "prefix": new_name, "files": files, "dropped_keys": dropped}
+    return {"visit": v, "folder": new_prefix, "prefix": new_name, "files": files, "dropped_keys": dropped,
+            "values_dropped": values_dropped}
 
 
 def _omit(planned, left, omitted):
@@ -151,13 +180,12 @@ def _omit(planned, left, omitted):
 
 def copy_visit(planned, building, stop, defacing=None):
     """Write one visit's files into the building folder, defaced when defacing is given ({"tools", "work": the
-    folder for work folders, "qc": the QC sheet's folder or None}). Returns {"rows": files.csv's rows, "written":
-    the export paths written, "omitted": the scans left out while defacing, "defacing": defacing.csv's rows, "qc":
-    pages drawn, "qc_failed": pages that could not be drawn}. Stops between files at a stop or another worker's
-    failure."""
+    folder for work folders, "qc": the QC sheet's folder or None}). Returns {"rows": files.csv's rows, "omitted": the
+    scans left out while defacing, "defacing": defacing.csv's rows, "qc": pages drawn, "qc_failed": pages that could
+    not be drawn}. Stops between files at a stop or another worker's failure."""
     v, folder = planned["visit"], building / planned["folder"]
     origin = f"sub-{v['code']}/ses-{v['session']}/"
-    out = {"rows": [], "written": [], "omitted": [], "defacing": [], "qc": 0, "qc_failed": 0}
+    out = {"rows": [], "omitted": [], "defacing": [], "qc": 0, "qc_failed": 0}
     done, work = None, None
     try:
         if defacing is not None:
@@ -197,8 +225,6 @@ def copy_visit(planned, building, stop, defacing=None):
                     raise nifti.SourceChanged("the file differs from its inventory")
                 out["rows"].append(_write(folder, new, raw, origin + old, planned["folder"], old.rsplit(".", 1)[1]))
                 nifti.check_companion(folder / new)
-            out["written"] += [planned["folder"] + w for w in
-                               (f["export"], f["export"][:-7] + ".json", *(new for _, new in f["companions"]))]
         left_out = planned.get("left_before", []) + out["omitted"]
         if defacing is not None and defacing["qc"] is not None and (done or left_out):
             out["qc"], out["qc_failed"] = _qc_page(planned, done, left_out, defacing["qc"])
@@ -238,7 +264,7 @@ def _write(folder, rel, data, origin, prefix, kind):
 def copy_all(cfg, plan, building, stop, defacing=None):
     """Every visit's files, --workers visits at once; the first failure stops the others. Returns copy_visit's
     results merged, the rows sorted by export path."""
-    merged = {"rows": [], "written": [], "omitted": [], "defacing": [], "qc": 0, "qc_failed": 0}
+    merged = {"rows": [], "omitted": [], "defacing": [], "qc": 0, "qc_failed": 0}
     with futures.ThreadPoolExecutor(max_workers=cfg.workers) as pool:
         jobs = [pool.submit(copy_visit, planned, building, stop, defacing) for planned in plan["visits"]]
         try:
@@ -315,16 +341,24 @@ def write_tables(cfg, plan, building, defaced_lines=None):
     return list(written)
 
 
+def planned_files(plan):
+    """The paths the plan says the visits' files have once the copy is done: what the final check expects, whatever
+    the copy reports (0.25.0)."""
+    return {planned["folder"] + name for planned in plan["visits"] for f in planned["files"]
+            for name in (f["export"], f["export"][:-7] + ".json", *(new for _, new in f["companions"]))}
+
+
 def leak_facts(cfg, plan):
     exported = set(plan["root"]["exported"])
     days = {v["visit"]["day"] for v in plan["visits"]}
     births = {p["birth"] for p in (plan["people"] or {}).values() if p["birth"] is not None}
     if plan["tests"] is not None:
         days |= {day for own in plan["tests"]["tests"].values() for day, _ in own}
-    return leaks.facts(cfg.mode, exported if cfg.renumbered else (), plan["names"].values(),
+    return leaks.facts(cfg.mode, exported if cfg.renumbered else (),
                        {s["session_id"][4:] for rows in plan["sessions"].values() for s in rows}, days | births,
                        births, [cfg.bids_root, cfg.project_root, cfg.reports, cfg.output,
-                                fsutil.building_name(cfg.output), *([cfg.key] if cfg.key else []), Path.home()])
+                                fsutil.building_name(cfg.output), fsutil.waiting_name(cfg.output),
+                                *([cfg.key] if cfg.key else []), Path.home()])
 
 
 # ---- the console -------------------------------------------------------------------------------------------------
@@ -339,17 +373,25 @@ def console_lines(cfg, plan, written=True):
              f"{_n(scans, 'scan')} ({_n(files, 'file')} with their sidecars and gradient files)"]
     if root["listed_missing"]:
         lines.append(f"--subjects: {_n(root['listed_missing'], 'listed subject')} "
-                     f"{'has' if root['listed_missing'] == 1 else 'have'} no visit in the BIDS root")
+                     f"{'has' if root['listed_missing'] == 1 else 'have'} no visit in the BIDS root's current "
+                     "selection")
+    if root["not_current"]:
+        lines.append(f"Not exported: {_n(len(root['not_current']), 'visit folder')} not in the current selection")
     if root["empty"]:
         lines.append(f"Not exported: {_n(root['empty'], 'visit')} with no data file in the BIDS root")
     counts = plan["label_counts"]
     if cfg.renumbered:
         lines.append(f"Labels: {counts['reused']:,} from the key, {counts['made']:,} new"
-                     + (f" (the key {'gains' if written else 'would gain'} {_n(counts['made'], 'row')})"
+                     + (f" (the key {'gains' if written and not cfg.defacing else 'would gain'} "
+                        f"{_n(counts['made'], 'row')}{' once approved' if written and cfg.defacing else ''})"
                         if counts["made"] else ""))
     else:
         lines.append("Labels: the study codes (no --renumber)")
     lines += _defacing_lines(cfg, plan, written)
+    if plan["values_dropped"]:
+        dropped = plan["values_dropped"]
+        lines.append(f"Sidecar values dropped by the public rules: {sum(dropped.values()):,} ("
+                     + ", ".join(f"{k} {n}" for k, n in sorted(dropped.items())) + ")")
     if plan["omitted"]:
         reasons = Counter(o["reason"] for o in plan["omitted"])
         lines.append(f"Left out: {_n(len(plan['omitted']), 'scan')} ("
@@ -380,10 +422,12 @@ def _defacing_lines(cfg, plan, written):
     rows = [r for r in plan["defacing"]["rows"] if r["outcome"] == "defaced"]
     kinds = Counter(r["suffix"] for r in rows)
     no_face = sum(1 for r in rows if r["no_face_in_view"])
-    fallbacks = sum(1 for r in rows if r["first_try"].startswith("rigid:"))
+    fallbacks = sum(1 for r in rows if "rigid:" in r["first_try"])
+    alone = sum(1 for r in rows if r["first_try"].startswith("shared:"))
     lines = [f"Defaced: {_n(len(rows), 'scan')}" + (" (" + ", ".join(
         f"{k} {n}" for k, n in sorted(kinds.items(), key=lambda item: (-item[1], item[0])))
         + (f"; {fallbacks:,} by their own template registration after a rigid one failed" if fallbacks else "")
+        + (f"; {alone:,} registered alone, as the head had moved on a shared grid" if alone else "")
         + ")" if rows else "") + (f"; {no_face:,} had no face in view" if no_face else "")]
     if rows:
         seconds = [r["seconds"] for r in rows]
@@ -418,11 +462,22 @@ def run(cfg, stopper):
             return _stopped(stopper)
         print("\n".join(console_lines(cfg, plan, written=False) + ["Nothing was written."]), flush=True)
         return 0
+    for parent in (cfg.reports, cfg.output.parent):
+        parent.mkdir(parents=True, exist_ok=True)  # ordinary folders: only what export makes in them is private
+    with fsutil.private_umask() as umask:
+        return _run(cfg, stopper, plan, notes, started, umask)
+
+
+def _run(cfg, stopper, plan, notes, started, umask):
+    """The run after its refusals, with every file and folder it makes private to its owner."""
+    cfg.export_reports.mkdir(exist_ok=True)
+    fsutil.owner_only(cfg.export_reports)
     record = {"run_id": cfg.run_id, "package_version": __version__, "python": platform.python_version(),
               "platform": sys.platform, "options": _options(cfg), "outcome": "aborted",
               "seconds_by_phase": {"plan": round(time.monotonic() - started, 2)}}
     error, code = None, 2
     with fsutil.new_folder(cfg.export_reports, cfg.run_id[:15]) as (report, name):
+        fsutil.owner_only(report)
         final = cfg.export_reports / name
         handler = logging.FileHandler(report / "export.log", encoding="utf-8")
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y%m%d %H:%M:%S"))
@@ -434,13 +489,17 @@ def run(cfg, stopper):
                         cfg.mode, cfg.bids_root, cfg.output, cfg.workers, cfg.defacing)
             for note in notes:
                 LOGGER.info(note)
-            code, record["outcome"] = _export(cfg, plan, stopper, report, final, record)
+            reports.write_csv(report / "not_current.csv", plan["root"]["not_current"], NOT_CURRENT_FIELDS)
+            code, record["outcome"] = _export(cfg, plan, stopper, report, final, record, umask)
         except (ValueError, RuntimeError, OSError) as e:
             LOGGER.exception("RUN ABORTED")
             record["outcome"] = "error"
             error = e
         finally:
             fsutil.remove_tree(report / ".work", report)  # the defacing work folders, which hold faces
+            if record["outcome"] not in ("ok", "awaiting_qc"):
+                release.write_manifest(report, [])  # nothing was released
+                (report / release.PENDING_KEY).unlink(missing_ok=True)
             record["seconds"] = round(time.monotonic() - started, 2)
             LOGGER.info("RUN %s END outcome=%s", cfg.run_id, record["outcome"])
             LOGGER.removeHandler(handler)
@@ -453,7 +512,7 @@ def run(cfg, stopper):
     return code
 
 
-def _export(cfg, plan, stopper, report, final, record):
+def _export(cfg, plan, stopper, report, final, record, umask):
     """(exit code, outcome)."""
     phases = record["seconds_by_phase"]
     leak_found = []
@@ -469,8 +528,11 @@ def _export(cfg, plan, stopper, report, final, record):
         drawing = qc.available()
         defacing = {"tools": tools, "work": report / ".work", "qc": report / "qc" if drawing else None}
         defaced_lines = tables.defaced_lines(versions)
+    key_text = labelling.key_text(plan["key_rows"]) if plan["key_rows"] is not None else None
+    waiting, recorded = fsutil.waiting_name(cfg.output) if cfg.defacing else None, False
     try:
-        with fsutil.building(cfg.output) as building:
+        with fsutil.building(cfg.output, waiting) as building:
+            fsutil.owner_only(building)
             started = time.monotonic()
             copied = copy_all(cfg, plan, building, stop, defacing)
             phases["copy"] = round(time.monotonic() - started, 2)
@@ -480,7 +542,7 @@ def _export(cfg, plan, stopper, report, final, record):
             plan["defacing"] = {"rows": copied["defacing"], "qc": copied["qc"], "qc_failed": copied["qc_failed"],
                                 "qc_skipped": defacing is not None and defacing["qc"] is None}
             started = time.monotonic()
-            written = copied["written"] + write_tables(cfg, plan, building, defaced_lines)
+            written = planned_files(plan) | set(write_tables(cfg, plan, building, defaced_lines))
             phases["tables"] = round(time.monotonic() - started, 2)
             reports.write_csv(report / "files.csv", [{k: fmt(r[k]) for k in FILE_FIELDS} for r in copied["rows"]],
                               FILE_FIELDS)
@@ -488,16 +550,46 @@ def _export(cfg, plan, stopper, report, final, record):
             if defacing is not None:
                 reports.write_csv(report / "defacing.csv", [{k: fmt(r[k]) for k in DEFACING_FIELDS}
                                                             for r in copied["defacing"]], DEFACING_FIELDS)
+            if not copied["rows"]:
+                raise NothingReleased
             started = time.monotonic()
-            leak_found = leaks.check(building, set(written), leak_facts(cfg, plan))
+            leak_found = leaks.check(building, written, leak_facts(cfg, plan))
+            manifest = release.inventory(building, {r["export"]: r["kind"] for r in copied["rows"]})
+            sums = {r["export"]: r["sha256"] for r in manifest}
+            leak_found += [(r["export"], "changed_file", 1) for r in copied["rows"]
+                           if sums.get(r["export"], r["sha256"]) != r["sha256"]]
             phases["leak_check"] = round(time.monotonic() - started, 2)
             if leak_found:
                 raise LeakFound
             if stopper.event.is_set():
                 raise Stopped
-            if plan["key_rows"] is not None:
-                labelling.write_key(cfg.key, plan["key_rows"])
+            digest = release.write_manifest(report, manifest)
+            if cfg.defacing:
+                recorded = True
+                release.record_waiting(report, cfg, digest, len(manifest), key_text, {
+                    "pages": copied["qc"], "failed": copied["qc_failed"], "drawn": defacing["qc"] is not None})
+            else:
+                if key_text is not None:
+                    (report / release.PENDING_KEY).write_bytes(key_text)  # until the key itself is written
+                fsutil.ordinary_contents(building, umask)
+        if not cfg.defacing:
+            if key_text is not None:
+                try:
+                    release.write_key_last(cfg.key, key_text, cfg.output, fsutil.building_name(cfg.output))
+                except BaseException:
+                    fsutil.remove_tree(fsutil.building_name(cfg.output), cfg.output.parent)
+                    raise
+                (report / release.PENDING_KEY).unlink(missing_ok=True)
                 LOGGER.info("Wrote the key: %s rows", len(plan["key_rows"]))
+            fsutil.ordinary_folder(cfg.output, umask)
+    except NothingReleased:
+        LOGGER.error("Every scan was left out: nothing was released")
+        _log_omitted(plan)
+        reasons = Counter(o["reason"] for o in plan["omitted"])
+        print("Nothing was released: every scan was left out"
+              + (" (" + ", ".join(f"{r} {n}" for r, n in sorted(reasons.items())) + ")" if reasons else "")
+              + f"; the key is unchanged. Details: {final}", flush=True)
+        return 1, "nothing_released"
     except Stopped:
         LOGGER.warning("Stopped; the unfinished export was removed")
         print("Stopped; the unfinished export was removed, and the key is unchanged.", flush=True)
@@ -510,22 +602,41 @@ def _export(cfg, plan, stopper, report, final, record):
         print(f"Leak check: {leaks.summary(leak_found)}; nothing was written, and the key is unchanged. "
               f"Details: {final}", flush=True)
         return 1, "leak_found"
+    except BaseException:
+        if recorded:  # the checked copy could not take its waiting name: no release waits
+            (report / release.RECORD).unlink(missing_ok=True)
+            release.forget_waiting(cfg.key)
+        raise
     record["counts"] = {"subjects": len(plan["names"]), "sessions": len(plan["visits"]),
                         "files": len(copied["rows"]), "omitted": len(plan["omitted"]),
                         "defaced": sum(r["outcome"] == "defaced" for r in copied["defacing"]),
-                        "sidecar_keys_dropped": sum(p["dropped_keys"] for p in plan["visits"])}
+                        "not_current": len(plan["root"]["not_current"]),
+                        "sidecar_keys_dropped": sum(p["dropped_keys"] for p in plan["visits"]),
+                        "sidecar_values_dropped": dict(sorted(plan["values_dropped"].items()))}
+    _log_omitted(plan)
+    lines = console_lines(cfg, plan) + [f"Private report (study codes and dates): {final}"]
+    if cfg.defacing:
+        look = f"Look at every page in {final / 'qc'}" if copied["qc"] else \
+            f"No QC page was drawn: look at the scans themselves in {waiting}"
+        lines += [f"Awaiting QC approval, not released: {waiting}", f"{look}, then run one of:",
+                  "  " + release.command("approve", cfg.run_id, cfg.export_reports),
+                  "  " + release.command("discard", cfg.run_id, cfg.export_reports)]
+    else:
+        lines.append(f"Written: {cfg.output}")
+    print("\n".join(lines), flush=True)
+    return 0, "awaiting_qc" if cfg.defacing else "ok"
+
+
+def _log_omitted(plan):
     for o in plan["omitted"]:
         LOGGER.warning("LEFT OUT %s: %s", o["source"], o["reason"])
-    print("\n".join(console_lines(cfg, plan) + [f"Private report (study codes and dates): {final}",
-                                                f"Written: {cfg.output}"]), flush=True)
-    return 0, "ok"
 
 
 def _options(cfg):
     """The options as given and as resolved, for options.json (a private file: paths are fine there)."""
     keys = ("mode", "bids_root", "output", "name", "project_root", "reports", "renumber", "key", "deface", "workers",
             "subjects", "subject_column", "demographics", "demographics_date_order", "measure", "measure_name",
-            "measure_date_order", "renumbered", "defacing")
+            "measure_date_order", "renumbered", "defacing", "withhold", "withhold_run")
     out = {k: (str(getattr(cfg, k)) if isinstance(getattr(cfg, k), os.PathLike) else getattr(cfg, k))
            for k in keys if hasattr(cfg, k)}
     out["demographics_columns"] = getattr(cfg, "demographics_columns", None)

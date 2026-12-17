@@ -271,12 +271,13 @@ def voxel_blocks(path):
 def write_clean(source, destination, sha256=None, volume=None):
     """Copy a gzipped single-file NIfTI image with clean_header's header (export, 0.18.0).
 
-    The voxel data are copied byte for byte; the header's text and extensions are not. With volume (defacing), each
-    3D volume's stored bytes (volume_layout) pass through volume(data), which returns as many bytes; the bytes after
-    the last volume, if any, are copied unchanged. The gzip stream has no file name, an mtime of 0 and level 6, as
-    validate_and_gzip writes. The source is hashed as it is read: when sha256 is given and differs, SourceChanged is
-    raised. Returns {"size", "sha256"} of the written file and "signature", the source's image_signature, computed on
-    the way, for same_image (or, defaced, same_geometry) against the copy. The destination is deleted on any failure.
+    The voxel data are copied byte for byte; the header's text and extensions are not, nor is any byte after the voxel
+    data the header declares (0.25.0). With volume (defacing), each 3D volume's stored bytes (volume_layout) pass
+    through volume(data), which returns as many bytes. The gzip stream has no file name, an mtime of 0 and level 6,
+    as validate_and_gzip writes. The source is hashed as it is read: when sha256 is given and differs, SourceChanged
+    is raised. Returns {"size", "sha256"} of the written file and "signature", the source's image_signature (of the
+    declared voxel data), computed on the way, for same_image (or, defaced, same_geometry) against the copy. The
+    destination is deleted on any failure.
     """
     destination = Path(destination)
     try:
@@ -303,12 +304,15 @@ def write_clean(source, destination, sha256=None, volume=None):
                                     if len(changed) != size:
                                         raise ValueError("A defaced volume changed size")
                                     out.write(changed)
-                            for block in iter(lambda: src.read(1024 * 1024), b""):
+                            while count < required:
+                                block = src.read(min(required - count, 1024 * 1024))
+                                if not block:
+                                    raise ValueError("Truncated NIfTI pixel data")
                                 voxels.update(block)
                                 count += len(block)
                                 out.write(block)
-                    if count < required:
-                        raise ValueError("Truncated NIfTI pixel data")
+                    while src.read(1024 * 1024):
+                        pass  # to the end, so the stream's own checksum is checked
             except (zlib.error, struct.error, EOFError, gzip.BadGzipFile) as e:
                 raise ValueError(f"Unreadable NIfTI data ({type(e).__name__})") from None
             while reading.read(1024 * 1024):

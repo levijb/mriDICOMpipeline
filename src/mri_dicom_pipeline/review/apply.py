@@ -24,6 +24,7 @@ from __future__ import annotations
 import codecs
 import csv
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 import io
 import math
 import os
@@ -59,16 +60,19 @@ def decode(raw):
 
 
 def cell_number(text):
-    """The number a cell holds, or None: what same() compares when the texts differ (0.11.0: summarize --measure
-    indexes subject IDs by it)."""
-    if not _NUMBER.fullmatch(text):
+    """The number a cell holds, exactly, or None: what same() compares when the texts differ (0.11.0: summarize
+    --measure indexes subject IDs by it). A Decimal, never a float (0.25.0): two IDs of 16 digits or more that differ
+    in the last one are one float. A number too large for a float is still none, as it was."""
+    if not _NUMBER.fullmatch(text) or not math.isfinite(float(text)):
         return None
-    value = float(text)
-    return value if math.isfinite(value) else None
+    try:
+        return Decimal(text)
+    except InvalidOperation:  # an exponent beyond Decimal's
+        return None
 
 
 def same(a, b):
-    """True when two cells hold the same value: equal as text, or both numbers and equal (Excel drops leading
+    """True when two cells hold the same value: equal as text, or both numbers and exactly equal (Excel drops leading
     zeros and writes long numbers in scientific notation)."""
     if a == b:
         return True
