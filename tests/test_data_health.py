@@ -683,7 +683,9 @@ def test_a_failed_new_session_is_one_other_problem(tmp_path, monkeypatch):
     cfg = cfg_at(tmp_path)
     found = health.problems(state, rows, cfg)
     d1, d2 = date(2020, 1, 1).toordinal(), date(2019, 3, 1).toordinal()
-    assert found == {'placed': {'S1': {d1: {'other'}}, 'S2': {d2: {'held'}}}, 'unplaced': 0}
+    # 0.26.0: and each placed problem's cause, for summarize.listed (data/listed_sessions.csv's cause column)
+    assert found == {'placed': {'S1': {d1: {'other'}}, 'S2': {d2: {'held'}}}, 'unplaced': 0,
+                     'causes': {('S1', d1): {health.NOT_PREPARED}, ('S2', d2): {CONFLICT}}}
     lanes = health.problem_lanes(scope, found['placed'])
     plot = tables.problem_timeline(lanes, HEAD, None, found['unplaced'])
     from mri_dicom_pipeline.plots import timelines

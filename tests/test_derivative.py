@@ -218,20 +218,21 @@ def masked(text):
 
 
 SIX_ARGS = ('--min-sessions', 2, '--min-interval', '9m', '--max-interval', '15m')
-# The 7 study plots' tables, and since 0.16.0 select_outcomes', the select folder's plot after them.
+# The study plots' tables (8 since 0.26.0, with sessions_at_least), and since 0.16.0 select_outcomes', the select
+# folder's plot after them.
 STUDY_TABLES = ('modality_combinations', 'scan_quality', 'protocols', 'scanners_by_year', 'sessions_follow_up',
-                'scan_sets', 'gaps', 'select_outcomes')
+                'sessions_at_least', 'scan_sets', 'gaps', 'select_outcomes')
 CRITERIA_TABLES = ('overview', 'funnel', 'sensitivity', 'qualifying_gaps', 'chain_modality_combinations',
                    'chain_quality', 'chain_protocols', 'chain_scanners_by_year')
-# The six-subject study's plots: the 7 study plots (select listed T1 only: 3D T1 is the one scan set counted),
-# select_outcomes (0.16.0), the timelines, 3D T1's timeline (0.13.0; the six other sets' are skipped, named
-# together), and the 8 plots of the criteria; without matplotlib (the no-plots CI job), the skip line instead. The
-# seven-modality timeline (0.15.0) is skipped too: select did not list all seven.
+# The six-subject study's plots: the 8 study plots (0.26.0; 7 until 0.24.1; select listed T1 only: 3D T1 is the one
+# scan set counted), select_outcomes (0.16.0), the timelines, 3D T1's timeline (0.13.0; the six other sets' are
+# skipped, named together), and the 8 plots of the criteria; without matplotlib (the no-plots CI job), the skip line
+# instead. The seven-modality timeline (0.15.0) is skipped too: select did not list all seven.
 SIX_SET_SKIPS = '; skipped: seven-modality timeline (select did not list all seven modalities); 3D T1 + FLAIR, 3D ' \
     'T1 + FLAIR + T2, 3D T1 + FLAIR + SWI, 3D T1 + FLAIR + DWI, 3D T1 + FLAIR + QSM and 3D T1 + FLAIR + T1_POST ' \
     'timelines (select did not list every modality of the set)'
 # 0.17.0: the files in plots/, with the timelines labelled by subject ID, and in plots/deidentified/, the copy to share.
-SIX_PLOTS = 'Plots: 20 written in plots/ (subject IDs and session dates; timelines: 2 PDFs, 2 pages), 20 in ' \
+SIX_PLOTS = 'Plots: 21 written in plots/ (subject IDs and session dates; timelines: 2 PDFs, 2 pages), 21 in ' \
     f'plots/deidentified/ to share, with their tables in tables/{SIX_SET_SKIPS}' if plots.available() else plots.SKIPPED
 # 0.17.0: the Data line counts data/'s CSV files only, drawn or not; from 0.12.1 to 0.16.1 it named the copy of the
 # timelines in data/, or said why it was not drawn.
@@ -828,7 +829,7 @@ def test_the_plots_of_three_thousand_visits_take_less_than_two_minutes(project, 
                      '15m') == 0
     assert time.monotonic() - started < 120
     out = capsys.readouterr().out
-    assert 'Plots: 20 written in plots/ (subject IDs and session dates; timelines: 2 PDFs, 38 pages), 20 in ' \
+    assert 'Plots: 21 written in plots/ (subject IDs and session dates; timelines: 2 PDFs, 38 pages), 21 in ' \
            'plots/deidentified/ to share' in out
     assert 'seven-modality timeline (select did not list all seven modalities)' in out
     folder = only_folder(project)
@@ -927,7 +928,7 @@ def test_the_six_subject_study_plots(project, monkeypatch, capsys):
     assert '"row N" is the subject\'s row in subjects.csv' not in copy
     found.clear()
     assert summarize(project, *SIX_ARGS, '--no-data') == 0
-    assert 'Plots: 16 written in plots/ (no subject IDs or dates: --no-data), 20 in plots/deidentified/ to share ' \
+    assert 'Plots: 17 written in plots/ (no subject IDs or dates: --no-data), 21 in plots/deidentified/ to share ' \
            f'(timelines: 2 PDFs, 2 pages), with their tables in tables/{SIX_SET_SKIPS}\n' in capsys.readouterr().out
     folder = folders(project)[-1]
     assert plot_folders(folder) == (sorted(f'{name}.png' for name in drawn), files)
@@ -1152,7 +1153,7 @@ def test_nobody_qualifying_skips_the_chain_plots(project, capsys):
     six_study(project)
     assert summarize(project, '--min-sessions', 2, '--min-interval', '7y') == 0  # S105's longest gap is 6.0 years
     out = capsys.readouterr().out
-    assert "Plots: 16 written in plots/ (subject IDs and session dates; timelines: 2 PDFs, 2 pages), 16 in " \
+    assert "Plots: 17 written in plots/ (subject IDs and session dates; timelines: 2 PDFs, 2 pages), 17 in " \
            f"plots/deidentified/ to share, with their tables in tables/{SIX_SET_SKIPS}; the chains' scans (no " \
            "subject qualifies now)\n" in out
     folder = only_folder(project)
@@ -1651,17 +1652,17 @@ def test_measure_on_a_select_folder(project, tmp_path, capsys):
     from test_summarize import plot_folders
     assert summarize(project, *columns) == 0
     out = capsys.readouterr().out
-    # 7 study plots, select_outcomes, 2 measure_pairs and 2 measure_spans; timelines.pdf and 3D T1's and 3D T1 +
-    # FLAIR's timelines, a PDF and a page each; the measure timeline's PDF and page in plots/ only.
-    assert 'Plots: 20 written in plots/ (subject IDs and session dates; timelines: 3 PDFs, 3 pages; measure ' \
-           'timeline: 1 page), 18 in plots/deidentified/ to share, with their tables in tables/' in out
+    # 8 study plots (0.26.0; 7 until 0.24.1), select_outcomes, 2 measure_pairs and 2 measure_spans; timelines.pdf and
+    # 3D T1's and 3D T1 + FLAIR's timelines, a PDF and a page each; the measure timeline's PDF and page in plots/ only.
+    assert 'Plots: 21 written in plots/ (subject IDs and session dates; timelines: 3 PDFs, 3 pages; measure ' \
+           'timeline: 1 page), 19 in plots/deidentified/ to share, with their tables in tables/' in out
     folder = folders(project)[-1]
     names, copies = plot_folders(folder)
     assert sorted(set(names) - set(copies)) == ['measure_timeline.pdf', 'measure_timeline_p1.png']
     assert sorted(p.name for p in (folder / 'data').iterdir()) == [
         'measure_subjects.csv', 'measure_tests.csv', 'scans.csv', 'sessions.csv', 'subjects.csv']
     assert summarize(project, *columns, '--no-data') == 0
-    assert 'Plots: 12 written in plots/ (no subject IDs or dates: --no-data), 18 in plots/deidentified/ to share ' \
+    assert 'Plots: 13 written in plots/ (no subject IDs or dates: --no-data), 19 in plots/deidentified/ to share ' \
            '(timelines: 3 PDFs, 3 pages), with their tables in tables/' in capsys.readouterr().out
     names, again = plot_folders(folders(project)[-1])
     assert again == copies and names == [name for name in copies if not name.startswith('timelines')]

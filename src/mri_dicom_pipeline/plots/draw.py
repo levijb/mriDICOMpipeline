@@ -3,7 +3,8 @@ tables/ is what is drawn. Called inside style.context(); matplotlib is imported 
 
 Since 0.24.0 a figure with two or more data panels draws each panel's letter (plot.data["letters"], tables.letters)
 in bold before the panel's title, in the title's size and colour (panel_title, and status_bars' own titles), so the
-subtitle can name a panel by its letter. Every letter is a text artist with gid "letter".
+subtitle can name a panel by its letter. Every letter is a text artist with gid "letter". Since 0.26.0 the title
+starts four spaces further right (letter_gap), the letter where it was.
 """
 
 from __future__ import annotations
@@ -68,22 +69,48 @@ def upper_year(label):
 
 FOLLOW_TITLE = "years from first to last session"  # the first-to-last panels' title (0.13.0; 0.24.0: "years between
 # first and last visit" until 0.23.0, shorter for the letters, in the subtitles' words)
-LETTER_GAP_PT = 4.0  # between a panel's letter and its title (0.24.0)
+LETTER_GAP_PT = 4.0  # between a panel's letter and its title (0.24.0); since 0.26.0 the least gap
+TITLE_SPACES = 4  # 0.26.0: the title moves this many spaces further right, the letter keeping its place
+TITLE_EDGE_PX = 6  # 0.26.0: the least room between a moved title's end and the figure's right edge, in pixels
 
 
-def letter_inches(fig, letter, fontsize):
-    """The room a panel's letter takes before its title, in inches: the bold letter and LETTER_GAP_PT."""
-    return _text_inches(fig, letter, fontsize, "bold")[0] + LETTER_GAP_PT / 72
+def spaces_inches(fig, fontsize, n=None):
+    """The width of n spaces (TITLE_SPACES when None) in the titles' font at fontsize, in inches (0.26.0): 'x', the
+    spaces and 'x', less 'xx'."""
+    n = TITLE_SPACES if n is None else n
+    return _text_inches(fig, "x" + " " * n + "x", fontsize)[0] - _text_inches(fig, "xx", fontsize)[0]
 
 
-def panel_title(ax, title, letter="", fontsize=9.5):
+def letter_gap(fig, letter, title, fontsize, left_in, right_in=None):
+    """The gap between a panel's letter and its title, in points (0.26.0): LETTER_GAP_PT and the width of TITLE_SPACES
+    spaces; less of the spaces' width where the title, its letter at left_in inches from the figure's left edge, would
+    end past right_in, and never less than LETTER_GAP_PT. right_in: TITLE_EDGE_PX inside the figure's right edge, or a
+    panel's right edge for a title wrapped to its panel (grouped_steps). 0.24.0 and 0.24.1: LETTER_GAP_PT alone. A
+    title of several lines ends at its widest."""
+    extra = spaces_inches(fig, fontsize)
+    end = left_in + _text_inches(fig, letter, fontsize, "bold")[0] + LETTER_GAP_PT / 72 + extra + \
+        _text_inches(fig, title, fontsize)[0]
+    over = end - (style.WIDTH_IN - TITLE_EDGE_PX / style.DPI if right_in is None else right_in)
+    return LETTER_GAP_PT + max(0.0, extra - max(0.0, over)) * 72
+
+
+def letter_inches(fig, letter, fontsize, gap_pt=LETTER_GAP_PT):
+    """The room a panel's letter takes before its title, in inches: the bold letter and the gap (letter_gap)."""
+    return _text_inches(fig, letter, fontsize, "bold")[0] + gap_pt / 72
+
+
+def panel_title(ax, title, letter="", fontsize=9.5, right_in=None):
     """A panel's title at its top left, in ink (ax.set_title, loc left). With a letter (0.24.0) the title moves right
-    by letter_inches, and the bold letter, in the title's size and colour, ends LETTER_GAP_PT before it, its top on the
-    title's top: on the title's first line, at the panel's left edge, wherever matplotlib puts the title."""
+    by letter_inches, and the bold letter, in the title's size and colour, ends the gap before it, its top on the
+    title's top: on the title's first line, at the panel's left edge, wherever matplotlib puts the title. 0.26.0: the
+    gap is letter_gap's, four spaces wider than 0.24.0's LETTER_GAP_PT, so the title moves right and the letter stays
+    where it was; right_in: letter_gap's."""
     t = ax.set_title(title, fontsize=fontsize, color=INK, loc="left")
     if letter:
-        t.set_x(letter_inches(ax.figure, letter, fontsize) / (ax.get_position().width * style.WIDTH_IN))
-        ax.annotate(letter, xy=(0, 1), xycoords=t, xytext=(-LETTER_GAP_PT, 0), textcoords="offset points",
+        box = ax.get_position()
+        gap = letter_gap(ax.figure, letter, title, fontsize, box.x0 * style.WIDTH_IN, right_in)
+        t.set_x(letter_inches(ax.figure, letter, fontsize, gap) / (box.width * style.WIDTH_IN))
+        ax.annotate(letter, xy=(0, 1), xycoords=t, xytext=(-gap, 0), textcoords="offset points",
                     ha="right", va="top", fontsize=fontsize, color=INK, weight="bold", gid="letter")
     return t
 
@@ -242,32 +269,70 @@ def stacked_years(plot):
     return fig
 
 
+TICK_ROOM_PX = 6  # the least room between two neighbouring bin labels when every bin is labelled (0.26.0)
+
+
+def bin_ticks(ax, fig, labels, fontsize=8.5):
+    """A label on every bin when the widest label and TICK_ROOM_PX fit in a bin's width; else sparse_ticks' every
+    second bin (0.26.0)."""
+    per_bin = ax.get_position().width * style.WIDTH_IN * style.DPI / (len(labels) + 0.2)
+    widest = max(_text_inches(fig, label, fontsize)[0] for label in labels) * style.DPI
+    if widest + TICK_ROOM_PX <= per_bin:
+        ax.set_xticks(range(len(labels)), labels, fontsize=fontsize)
+    else:
+        sparse_ticks(ax, labels, fontsize)
+
+
+def _columns(ax, fig, rows):
+    """One panel's columns (two_panels, at_least_bars): a blue column per row, its count on top."""
+    xs = list(range(len(rows)))
+    counts = _numbers(rows, "subjects")
+    ax.set_xlim(-0.6, len(rows) - 0.4)
+    ax.bar(xs, counts, width=style.bar_size(ax, fig, len(rows) + 0.2), color=BLUE)
+    for x, c in zip(xs, counts):
+        ax.annotate(str(c), (x, c), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
+                    fontsize=7.5, color=INK)
+    ax.set_ylim(0, max(counts) * 1.18 if max(counts) else 1)
+    ax.set_ylabel("subjects")
+    style.hgrid(ax)
+    style.counts(ax)
+
+
+FOLLOW_PANEL_IN, FOLLOW_GAP_IN = 2.2, 0.75  # sessions_follow_up's panels, stacked, and the room between them (0.26.0)
+
+
 def two_panels(plot):
-    """Two column charts side by side, the count on each column; each panel's letter before its title (0.24.0)."""
+    """sessions_follow_up: two column charts, the count on each column; each panel's letter before its title (0.24.0).
+    Since 0.26.0 they are stacked, A above B, each the full width, with 20 and 22 bins: every bin is labelled when
+    the labels fit (bin_ticks; panel A's do), else every second (panel B's "1 session" is wider than a bin). Side by
+    side until 0.24.1."""
     panels = _in_order(r["panel"] for r in plot.rows)
-    fig, top = _start(plot, 2.6, bottom_in=0.5)
+    fig, top = _start(plot, FOLLOW_PANEL_IN * len(panels) + FOLLOW_GAP_IN * (len(panels) - 1), bottom_in=0.5)
     height = fig.get_figheight()
-    grid = fig.add_gridspec(1, len(panels), left=LEFT, right=RIGHT, top=style.y_at(fig, top + 0.45),
-                            bottom=0.5 / height, wspace=0.25)
+    grid = fig.add_gridspec(len(panels), 1, left=LEFT, right=RIGHT, top=style.y_at(fig, top + 0.45),
+                            bottom=0.5 / height, hspace=FOLLOW_GAP_IN / FOLLOW_PANEL_IN)
     titles = {"sessions each": "sessions per subject", "first to last": FOLLOW_TITLE}
     for i, name in enumerate(panels):
-        ax = fig.add_subplot(grid[0, i])
+        ax = fig.add_subplot(grid[i, 0])
         rows = [r for r in plot.rows if r["panel"] == name]
-        xs = list(range(len(rows)))
-        counts = _numbers(rows, "subjects")
-        ax.set_xlim(-0.6, len(rows) - 0.4)
-        ax.bar(xs, counts, width=style.bar_size(ax, fig, len(rows) + 0.2), color=BLUE)
-        for x, c in zip(xs, counts):
-            ax.annotate(str(c), (x, c), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
-                        fontsize=7.5, color=INK)
+        _columns(ax, fig, rows)
         bins = _numbers(rows, "bin")
-        sparse_ticks(ax, [upper_year(b) for b in bins] if name == "first to last" else bins)
-        ax.set_ylim(0, max(counts) * 1.18 if max(counts) else 1)
+        bin_ticks(ax, fig, [upper_year(b) for b in bins] if name == "first to last" else bins)
         panel_title(ax, titles.get(name, name), plot.data.get("letters", {}).get(name, ""))
-        if i == 0:
-            ax.set_ylabel("subjects")
-        style.hgrid(ax)
-        style.counts(ax)
+    return fig
+
+
+def at_least_bars(plot):
+    """sessions_at_least (0.26.0): one column per bin (1+ to 20+), the subjects with at least that many sessions, the
+    count on each; one panel, so no letter and no panel title."""
+    fig, top = _start(plot, 2.6, bottom_in=0.5)
+    height = fig.get_figheight()
+    fig.subplots_adjust(left=LEFT, right=RIGHT, top=style.y_at(fig, top + 0.3), bottom=0.5 / height)
+    ax = fig.add_subplot()
+    _columns(ax, fig, plot.rows)
+    bin_ticks(ax, fig, _numbers(plot.rows, "bin"))
+    ax.tick_params(axis="x", length=0)
+    ax.set_xlabel("sessions, at least")
     return fig
 
 
@@ -400,7 +465,9 @@ def grouped_steps(plot):
     raised so they stay inside it. Since 0.24.0 a figure of two or more panels (measure_pairs) has each panel's letter
     before its title, whose room is less by the letter's; and a panel whose bins are narrower than the longest word of
     their labels ("sessions", in the funnel's "1+ sessions w/ scan set") is widened until each bin holds it
-    (_word_ratios); with every word fitting, the panels are as wide as before."""
+    (_word_ratios); with every word fitting, the panels are as wide as before. Since 0.26.0 a title moves right by as
+    much of letter_gap's four spaces as its panel holds, its lines kept: a title that fills its panel (the span
+    panel's "Years apart, at 365 d" in the narrowest) keeps 0.24.0's gap."""
     d = plot.data
     groups = _in_order(r["set"] for r in plot.rows)
     panels = _in_order(r[d["panel"]] for r in plot.rows)
@@ -473,7 +540,8 @@ def grouped_steps(plot):
         for b in d["marked"].get(name, ()):
             ax.get_xticklabels()[bins.index(b)].set_fontweight("bold")
         ax.tick_params(axis="x", length=0)
-        panel_title(ax, titles[name], letters.get(name, ""))
+        # 0.26.0: the title wraps as 0.24.0's did, and moves right by as much of the four spaces as its panel holds
+        panel_title(ax, titles[name], letters.get(name, ""), right_in=ax.get_position().x1 * style.WIDTH_IN)
         if i == 0:
             ax.set_ylabel("subjects")
         elif share:
@@ -582,9 +650,10 @@ def status_bars(plot):
     letters = d.get("letters", {})
     for p in STATUS_PANELS:
         x, y = starts[p], style.y_at(fig, band + 0.08)
-        if letters.get(p):
+        if letters.get(p):  # 0.26.0: letter_gap's room, four spaces wider than 0.24.0's
             fig.text(x, y, letters[p], fontsize=9.5, color=INK, va="top", weight="bold", gid="letter")
-            x += letter_inches(fig, letters[p], 9.5) / style.WIDTH_IN
+            gap = letter_gap(fig, letters[p], STATUS_TITLES[p], 9.5, x * style.WIDTH_IN)
+            x += letter_inches(fig, letters[p], 9.5, gap) / style.WIDTH_IN
         fig.text(x, y, STATUS_TITLES[p], fontsize=9.5, color=INK, va="top")
     ends = {"uploads": 0.5 - PANEL_GAP / 2, "zips": 0.975}
     for p in STATUS_PANELS:
@@ -868,4 +937,4 @@ def sensitivity(plot):
 DRAW = {"stacked_bars": stacked_bars, "quality": quality, "protocols": protocols, "stacked_years": stacked_years,
         "two_panels": two_panels, "set_rows": set_rows, "gaps": gaps, "overview": overview, "funnel": funnel,
         "sensitivity": sensitivity, "grouped_steps": grouped_steps, "status_bars": status_bars, "gap_bins": gap_bins,
-        "outcome_bars": outcome_bars}
+        "outcome_bars": outcome_bars, "at_least": at_least_bars}

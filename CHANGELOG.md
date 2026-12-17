@@ -2,6 +2,68 @@
 
 This file starts with 0.24.0. Earlier releases are described in `docs/runbook.md`, one "Upgrading to" section each.
 
+## 0.26.0
+
+The owner's six plot requests for `summarize`. No count changes: on the test studies every file of `tables/` and
+`data/` is 0.24.1's byte for byte, but `sessions_follow_up.csv`, whose rows regroup the same subjects into the new
+bins, and the two new files below. `summary.txt` keeps its blocks and bins; it gains one line, and its `Plots:` and
+`Data:` lines count the new files. `prepare`, `convert`, `select`, `review` and `export` are unchanged.
+
+### Added
+
+- **`sessions_at_least`**: one bar per `1+` to `20+`, each the number of subjects with at least that many sessions,
+  so the bars never rise. Title "Subjects with at least N sessions". Its table, `tables/sessions_at_least.csv`, has
+  `bin` and `subjects`. It comes right after `sessions_follow_up`, on the master data and on a `select` folder, with
+  a copy in `plots/deidentified/`.
+- **The not-processed timeline**, `timelines_not_processed.pdf` and `_p1.png` (the master data only): the sessions
+  of the reference CSV (`sessions.csv`, `prepare`'s list of the study's MRI sessions) that have not come through the
+  pipeline yet. Each listed session inside the dates is processed (the summary describes it), uploaded but not
+  processed (an upload of it is held, damaged, not converted or still waiting, as the problem timeline places it) or
+  not uploaded. A lane per subject with one not processed, by subject ID; each listed session a mark: a hollow
+  dark-green ring, a filled deep-amber diamond, a filled deep-red circle. `plots/deidentified/` labels the lanes
+  `row N` with x in years since the subject's first listed session; `plots/` labels them by subject ID on the
+  calendar axis. A note counts the uploads it can't place.
+- **`--reference-csv CSV`, `--reference-subject-column COL` and `--reference-date-column COL`** for `summarize`, as
+  `prepare`'s `--reference-csv`, `--subject-column` and `--date-column` (default `PROJECT_ROOT/sessions.csv`,
+  `subject_id` and `scan_date`). `prepare` records neither the file nor the columns, so they are given again. The
+  master data only: refused with `--output-root`. A missing or unreadable file never stops `summarize`: the plot is
+  skipped with the reason.
+- **`summary.txt`'s `listed` line**, last in the Pipeline status block:
+  `listed          1000 sessions in the reference CSV: 940 processed, 20 uploaded not processed, 40 not uploaded`,
+  or why there is none.
+- **`data/listed_sessions.csv`** (the master data): one row per listed session inside the dates, `subject_id`,
+  `date`, `status` (`processed`, `uploaded_not_processed` or `not_uploaded`) and `cause` (the cause of each stuck
+  upload, as `pipeline_status` words it; empty otherwise). The `Data:` line counts it.
+- **In this plot**: every timeline's page has, right after the Included line, what the whole timeline holds, for
+  example `In this plot: 120 subjects with 980 sessions`, a scan set's `... 980 sessions with 3D T1 + FLAIR`, the
+  measure timeline's `... with 980 MRI sessions and 1400 SDMT tests`. A session counts when the timeline draws it a
+  mark.
+
+### Changed
+
+- **More room after a panel's letter.** The letter stays where it was, and the title starts four spaces further
+  right: the gap is 4 pt and the width of four spaces in the title's font and size, or less where the title would
+  then end past the figure's right edge (on `measure_pairs`, past its panel), never less than 4 pt.
+- **`measure_pairs`' subtitle**: a lead line, then a line per panel:
+
+  ```
+  Two MRI sessions with the scan set: the later session requires a test within the time window
+  A: every subject, then those with 1+ to 5+ sessions with the scans; no test is needed
+  B: subjects whose later session has an SDMT test within 90 days, by the years between the two sessions
+  C: the same pairs at each test window, at any time span; 90 days, the main window, is shaded and equals B's "any"
+  ```
+
+  B adds `, on or before it` or `, on or after it` with `--measure-side before` or `after`. `summary.txt`'s rule
+  and `measure_spans_<N>y` are unchanged.
+- **`modality_combinations`' lead** (and the chain copy's) is shorter: `A session counts in every bar whose
+  modalities it has (at least one acquisition of each). All 3D: every modality of the bar that can be 3D has a 3D
+  acquisition (DWI never does, so its bar needs only T1 and FLAIR in 3D); an unknown acquisition type counts as 2D.
+  The first two parts of a bar are the sessions with its scan set.` (`chosen scan` on a `select` folder, as before).
+- **`sessions_follow_up` runs to 20+**: A, sessions per subject, `1` to `19`, then `20+`; B, `1 session`, `<1 y`,
+  `1-2 y` ... `19-20 y`, then `20+ y`, drawn `1 y` to `20 y` and `20+ y`. The panels are stacked, A above B, each
+  the full width. Its table has the new bins: the same subjects, regrouped. The summary's blocks and `scan_sets`
+  keep their 10+ bins.
+
 ## 0.24.1
 
 Plot polish after 0.24.0 was checked on real data. Only `summarize`'s plots change: four subtitles get new line

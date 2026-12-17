@@ -210,16 +210,18 @@ def _in_window(day, cfg):
 
 def problems(state, rows, cfg):
     """The problem visits: {"placed": {subject: {day number: {kinds}}}, "unplaced": the problems with no subject or
-    date}. A session that is not described has its visit's day (its kind: not converted for a conversion not done,
-    partial or failed, else other); a session waiting for another of its visit is left out, the visit being placed
-    by that session. An open prepare: issue with a subject and a session label is at the label's date (held, or
-    damaged for that category), when that date is inside --sessions-from/--sessions-to.
+    date, "causes" (0.26.0, for summarize.listed): {(subject, day number): {the cause of each placed problem}}, an
+    upload's session_cause or a held ZIP's hold_category}. A session that is not described has its visit's day (its
+    kind: not converted for a conversion not done, partial or failed, else other); a session waiting for another of
+    its visit is left out, the visit being placed by that session. An open prepare: issue with a subject and a
+    session label is at the label's date (held, or damaged for that category), when that date is inside
+    --sessions-from/--sessions-to.
 
     0.16.1: a new session whose prepare failed for a reason other than a hold (no free space, an unreadable object)
     has a session entry (failed or interrupted) and a prepare: issue for its ZIP. Its session row is placed as other
     (not prepared), so the issue with the same subject and session label is not placed again: the visit gets one
     mark. pipeline_status and the held, why line still count the issue, as they count ZIPs."""
-    placed, unplaced, failed = {}, 0, set()
+    placed, unplaced, failed, causes = {}, 0, set(), {}
     for row in rows:
         cause = session_cause(row)
         if cause is None or cause == WAITING_WORDS:
@@ -229,6 +231,7 @@ def problems(state, rows, cfg):
             continue
         day = date.fromisoformat(row["date"]).toordinal()
         placed.setdefault(row["subject_id"], {}).setdefault(day, set()).add(_kind(cause))
+        causes.setdefault((row["subject_id"], day), set()).add(cause)
         if cause == NOT_PREPARED and row["upload"]:
             failed.add((row["subject_id"], row["upload"]))
     for issue in held(state):
@@ -241,9 +244,11 @@ def problems(state, rows, cfg):
             continue
         if not _in_window(day, cfg):
             continue
-        kind = "damaged" if hold_category(issue) == DAMAGED else "held"
-        placed.setdefault(subject, {}).setdefault(day.toordinal(), set()).add(kind)
-    return {"placed": placed, "unplaced": unplaced}
+        category = hold_category(issue)
+        placed.setdefault(subject, {}).setdefault(day.toordinal(), set()).add("damaged" if category == DAMAGED
+                                                                              else "held")
+        causes.setdefault((subject, day.toordinal()), set()).add(category)
+    return {"placed": placed, "unplaced": unplaced, "causes": causes}
 
 
 def more_once_fixed(scope, placed, cfg):

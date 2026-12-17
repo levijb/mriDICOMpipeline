@@ -139,8 +139,9 @@ def test_modality_combinations_has_seven_fixed_bars_in_three_parts():
     with_set = {key: sum(key in tables.visit_sets(v) for v in visits) for key, *_ in tables.SCAN_SETS}
     for key, *_ in tables.SCAN_SETS:
         assert sum(r['sessions'] for r in plot.rows if r['set'] == key and r['part'] != 'no 3D T1') == with_set[key]
-    assert 'An unknown acquisition type counts as 2D' in plot.subtitle
-    assert "T1 + FLAIR + DWI bar's all-3D part needs only T1 and FLAIR 3D" in plot.subtitle
+    # 0.26.0: the owner's shorter lead (test_plot_requests has it word for word)
+    assert 'an unknown acquisition type counts as 2D' in plot.subtitle
+    assert '(DWI never does, so its bar needs only T1 and FLAIR in 3D)' in plot.subtitle
     # On a select folder, the bar of a set select can't count is not drawn, and the subtitle says why.
     skipped = {'t1_flair_qsm': 'select did not list QSM'}
     derived = tables.modality_combinations(visits, [], 'scope', chosen=True, skipped=skipped)
@@ -434,7 +435,7 @@ def test_the_table_is_what_is_drawn():
             names = list(dict.fromkeys(r['scanner'] for r in rows))
             assert [b.get_height() for b in bars(fig)] == [r['sessions'] for n in names for r in rows
                                                            if r['scanner'] == n]
-        elif plot.kind == 'two_panels':
+        elif plot.kind in ('two_panels', 'at_least'):  # 0.26.0: sessions_at_least, one column per row
             assert [b.get_height() for b in bars(fig)] == [r['subjects'] for r in rows]
         elif plot.kind == 'grouped_steps':  # each panel, then each set in it
             d = plot.data
@@ -648,11 +649,12 @@ def test_two_runs_write_the_same_bytes_and_the_pdf_has_no_creation_date(tmp_path
     assert first == second
     for name in ('plots/timelines.pdf', 'plots/deidentified/timelines.pdf'):
         assert b'/CreationDate' not in first[name], name
-    # 0.17.0: every PNG in plots/ and again in plots/deidentified/ (22 each since 0.15.0); every plot but the timelines
-    # copied byte for byte, and the timelines drawn twice, the copy with IDs on calendar years.
+    # 0.17.0: every PNG in plots/ and again in plots/deidentified/ (22 each since 0.15.0, 23 since 0.26.0 with
+    # sessions_at_least); every plot but the timelines copied byte for byte, and the timelines drawn twice, the copy
+    # with IDs on calendar years.
     pngs = sorted(name.rsplit('/', 1)[1] for name in first if name.startswith('plots/') and name.endswith('.png')
                   and name.count('/') == 1)
-    assert len(pngs) == 22 and sorted(name for name in first if name.startswith('plots/deidentified/')) == sorted(
+    assert len(pngs) == 23 and sorted(name for name in first if name.startswith('plots/deidentified/')) == sorted(
         f'plots/deidentified/{name}' for name in pngs + ['timelines.pdf'])
     for name in pngs:
         same = first[f'plots/{name}'] == first[f'plots/deidentified/{name}']
@@ -1077,7 +1079,8 @@ def test_the_first_to_last_panels_are_labelled_by_their_upper_year():
     """0.13.0: visits_follow_up's second panel is titled "years between first and last visit", and each scan set's
     row of scan_sets "<set>: years between first and last visit with the set"; every other bar is labelled by its
     upper year (1-2 y reads 2 y), as 1 visit, 2 y, 4 y, 6 y, 8 y and 10+ y, and the bars between keep a bare tick. The
-    tables keep the bin names. The visits panels are unchanged."""
+    tables keep the bin names. The visits panels are unchanged. 0.26.0: sessions_follow_up runs to 20+, stacked: its
+    span panel labels every other bar to 18 y, then 20+ y; its sessions panel, whose labels fit, every bar."""
     from mri_dicom_pipeline.plots import draw
     assert [draw.upper_year(b) for b in describe.FOLLOW_LABELS] == [
         '1 session', '1 y', '2 y', '3 y', '4 y', '5 y', '6 y', '7 y', '8 y', '9 y', '10 y', '10+ y']
@@ -1085,15 +1088,16 @@ def test_the_first_to_last_panels_are_labelled_by_their_upper_year():
     visits = real_scale_study()
     follow = tables.visits_follow_up(visits, [], 'scope')
     sets = tables.scan_sets(visits, [], 'scope')
-    assert [r['bin'] for r in follow.rows if r['panel'] == 'first to last'] == list(describe.FOLLOW_LABELS)
+    assert [r['bin'] for r in follow.rows if r['panel'] == 'first to last'] == list(describe.LONG_FOLLOW_LABELS)
     assert [r['bin'] for r in sets.rows if r['panel'] == 'first to last'][:12] == list(describe.FOLLOW_LABELS)
     shown = ['1 session', '', '2 y', '', '4 y', '', '6 y', '', '8 y', '', '', '10+ y']
     visits_shown = ['1', '', '3', '', '5', '', '7', '', '', '10+']
     fig = drawn(follow)
+    long_shown = ['1 session'] + ['' if k % 2 else f'{k} y' for k in range(1, 19)] + ['', '', '20+ y']
     assert fig.axes[1].get_title(loc='left') == 'years from first to last session'
-    assert [t.get_text() for t in fig.axes[1].get_xticklabels()] == shown and len(fig.axes[1].get_xticks()) == 12
+    assert [t.get_text() for t in fig.axes[1].get_xticklabels()] == long_shown and len(fig.axes[1].get_xticks()) == 22
     assert fig.axes[0].get_title(loc='left') == 'sessions per subject'
-    assert [t.get_text() for t in fig.axes[0].get_xticklabels()] == visits_shown
+    assert [t.get_text() for t in fig.axes[0].get_xticklabels()] == list(describe.LONG_VISIT_BINS)
     fig = drawn(sets)
     for i, name in enumerate(SEVEN_SETS):
         each, span = fig.axes[1 + 2 * i], fig.axes[2 + 2 * i]
@@ -1983,7 +1987,7 @@ def test_no_lead_repeats_a_count_of_the_included_line():
                 (chosen, plot.name)
         assert leads['modality_combinations'].startswith('A session counts in every bar whose modalities it has (')
         assert leads['chain_modality_combinations'].startswith('A session counts in every bar ')
-        assert leads['chain_modality_combinations'].endswith(f'its scan set · {scope}')
+        assert leads['chain_modality_combinations'].endswith(f'its scan set. · {scope}')  # 0.26.0: the lead's period
         assert leads['scan_sets'].startswith('A session has a set when it has a 3D T1 and an acquisition')
         with_t1 = sum(bool(v['modalities'].get('T1')) for v in visits)
         assert f'· {with_t1} T1, ' in leads['scan_quality']

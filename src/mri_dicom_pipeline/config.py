@@ -184,6 +184,13 @@ def summarize_parser():
                    help=f"The data set's name in the Included line of the summary and of every plot, 1 to "
                         f"{DATA_NAME_MOST} printable ASCII characters; default: All data, or with --output-root the "
                         "folder's name followed by cohort")
+    p.add_argument("--reference-csv", type=Path, metavar="CSV",
+                   help="The study's list of MRI sessions, as prepare reads it, for the timeline of the listed "
+                        "sessions not processed yet (not with --output-root); default: PROJECT_ROOT/sessions.csv")
+    p.add_argument("--reference-subject-column", metavar="COL",
+                   help="Its subject ID column, as prepare's --subject-column (default: subject_id)")
+    p.add_argument("--reference-date-column", metavar="COL",
+                   help="Its date column, as prepare's --date-column (default: scan_date)")
     p.add_argument("--no-plots", action="store_true", help="Write the text and the plots' tables, but draw no plot")
     p.add_argument("--no-data", action="store_true",
                    help="Leave out data/, the CSV files with subject IDs and session dates; the folder then holds "
@@ -482,14 +489,17 @@ def configure_summarize(args):
     """Roots and options of summarize. On the master data it takes select's lock on DicomExtracted, Niftis and Reports
     (runner.main), and writes select's header cache, one run_history.csv row and a new folder in the summary root.
     With --output-root (0.12.0) it reads that select folder only, takes no lock, and writes only its new folder."""
-    from .describe import MODALITY_ORDER
+    from .describe import MODALITY_ORDER, join_words
     args.run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
     args.given_roots = sorted(name for name in ("project_root", "output_root", "report_root", "dicom_root",
                                                 "nifti_root", "summary_root") if getattr(args, name))
     if args.output_root is not None:
-        given = [f"--{name.replace('_', '-')}" for name in ("dicom_root", "nifti_root") if getattr(args, name)]
+        # 0.26.0: the reference CSV's options too; the not-processed timeline is the master data's only
+        given = [f"--{name.replace('_', '-')}" for name in ("dicom_root", "nifti_root", "reference_csv",
+                                                           "reference_subject_column", "reference_date_column")
+                 if getattr(args, name)]
         if given:
-            raise ValueError(f"{' and '.join(given)} {'is' if len(given) == 1 else 'are'} for the master data: a "
+            raise ValueError(f"{join_words(given)} {'is' if len(given) == 1 else 'are'} for the master data: a "
                              "select folder is read from its selection.csv")
     args.project_root = (args.project_root or Path.cwd()).resolve()
     args.output = args.output_root.resolve() if args.output_root is not None else None
@@ -498,6 +508,11 @@ def configure_summarize(args):
     args.niftis = (args.nifti_root or args.project_root / "Niftis").resolve()
     args.uploads = (args.project_root / "DicomUploads").resolve()
     args.work = (args.project_root / ".work").resolve()
+    # 0.26.0: the reference CSV, read by summarize.listed (a missing or unreadable file only skips its plot)
+    args.reference = (args.reference_csv or args.project_root / "sessions.csv").resolve()
+    args.reference_subject_column = _column(args, "reference_subject_column", "subject_id")
+    args.reference_date_column = _column(args, "reference_date_column", "scan_date")
+    _distinct([args.reference_subject_column, args.reference_date_column], "--reference")
     default = args.output / "summary" if args.output else args.reports / "summary"
     args.summary_root = (args.summary_root or default).resolve()
     args.audit = False  # summarize has no --audit; the header cache is read as select reads it without one

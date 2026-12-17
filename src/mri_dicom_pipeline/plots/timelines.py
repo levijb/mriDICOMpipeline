@@ -60,6 +60,15 @@ mark, centred on the visit's x (_problem_marks).
 0.24.0: the words a timeline draws say session for visit (one subject's scans on one date), and every page's subtitle
 starts with summarize's head lines, the Included line first (data["head"]). No letters: the pages hold lanes, not
 panels.
+
+0.26.0: directly after the Included line, every page's subtitle says what the whole timeline holds, across its pages
+(data["holds"], plots.tables.holds_line: "In this plot: 120 subjects with 980 sessions"). And there is a timeline of
+the reference CSV's sessions not processed yet (plots.tables.not_processed_timeline, summarize.listed), on the master
+data: timelines_not_processed.pdf, a lane per subject with a listed session not processed, by subject ID, each listed
+session a mark by its status (style.LISTED_MARKS: a hollow ring processed, a filled diamond uploaded but not
+processed, a filled circle not uploaded), no boxes. Its x is years since the subject's first listed session in the
+copy to share, whose lanes are "row N", N the lane's number; in plots/'s the run's calendar axis. data["listed"] marks
+it; every other timeline draws as before, a line taller.
 """
 
 from __future__ import annotations
@@ -68,7 +77,7 @@ from datetime import date
 
 from . import style
 from .style import AXIS, INK, INK2, OTHER, SURFACE
-from .tables import THREE_D
+from .tables import THREE_D, with_holds
 
 LANES = 30
 PAGE_IN = 11.0
@@ -102,6 +111,11 @@ PROBLEM_WORDS = {"held": "held ZIP", "damaged": "damaged ZIP", "not converted": 
 PROBLEM_KEYS = (("filled", style.DESCRIBED, "described session"),
                 *((kind if kind != "not converted" else "circle", style.PROBLEM_MARKS[kind][0], PROBLEM_WORDS[kind])
                   for kind in style.PROBLEM_MARKS))
+# The not-processed timeline's legend (0.26.0): each status's mark, in data/listed_sessions.csv's order.
+LISTED_KEY_WORDS = {"processed": "processed", "uploaded_not_processed": "uploaded, not processed",
+                    "not_uploaded": "not uploaded"}
+LISTED_KEYS = tuple((status, style.LISTED_MARKS[status][0], LISTED_KEY_WORDS[status]) for status in style.LISTED_MARKS)
+LISTED_RIGHT = {"processed": "processed", "uploaded_not_processed": "uploaded", "not_uploaded": "not uploaded"}
 MARK_STATES = {"held": "held", "damaged": "damaged", "other": "other"}  # legend states drawn as a kind's mark
 MARK_GAP_PT = 1.0  # between one visit's problem marks, side by side (0.16.1)
 
@@ -120,6 +134,8 @@ def note(plot, ids):
     in plots/deidentified/ it says what "row N" (and "other N") is."""
     if ids:
         return f"Lanes are labelled by subject ID; plots/deidentified/{files(plot)[0]} is the copy to share"
+    if plot.data.get("listed"):  # 0.26.0
+        return "\"row N\" is the Nth subject of this plot, by subject ID"
     if plot.data.get("problems") and plot.data["problems"]["others"]:
         return "\"row N\" is the subject's row in subjects.csv; \"other N\" is a subject with no described session"
     return "\"row N\" is the subject's row in subjects.csv"
@@ -215,6 +231,8 @@ def cell_keys(plotted, kind):
     not-converted circle, once. Nothing for no box."""
     if kind == "problems":  # 0.16.0: the problem timeline's box and marks, one group
         return [(None, list(PROBLEM_KEYS))]
+    if kind == "listed":  # 0.26.0: the not-processed timeline's marks, one group
+        return [(None, list(LISTED_KEYS))]
     words = CELL_WORDS[kind]
     groups = []
     for m, color in zip(plotted, style.cell_colors(plotted)):
@@ -232,6 +250,10 @@ def _key(fig, x, y, state, color):
     from matplotlib.lines import Line2D
     from matplotlib.patches import Rectangle
     w, h = KEY_IN / style.WIDTH_IN, KEY_IN / fig.get_figheight()
+    if state in style.LISTED_MARKS:  # a listed session's status (0.26.0), as page draws it
+        fig.lines.append(Line2D([x + w / 2], [y], transform=fig.transFigure, ls="none", figure=fig,
+                                **listed_mark(state)))
+        return
     if state in MARK_STATES:  # a problem kind's mark (0.16.0)
         color_, marker, size = style.PROBLEM_MARKS[state]
         fig.lines.append(Line2D([x + w / 2], [y], transform=fig.transFigure, ls="none", marker=marker, ms=size,
@@ -256,7 +278,7 @@ def _cells_legend(fig, top, plotted, kind):
     timeline), then each group of cell_keys; a group that would run past the right edge starts a new line under the
     first. Returns the lines."""
     y = style.y_at(fig, top + 0.12)
-    words = "Sessions:" if kind == "problems" else "Cells, top to bottom:"
+    words = {"problems": "Sessions:", "listed": "Listed sessions:"}.get(kind, "Cells, top to bottom:")
     lead = fig.text(0.012, y, words, fontsize=8.5, color=INK, va="center", weight="bold")
     indent = 0.012 + style.text_width(fig, lead) + 0.012
     x, line = indent, 0
@@ -319,6 +341,8 @@ def page_height(subtitle, lanes, legend, full=LANES):
 
 def _who(data):
     """Which subjects the lanes are, for the subtitle."""
+    if data.get("listed"):  # 0.26.0
+        return "the subjects with a listed session not processed yet, by subject ID"
     if data.get("problems"):
         p = data["problems"]
         who = f"the subjects with a problem session: {p['listed']} in subjects.csv order"
@@ -337,6 +361,9 @@ def _who(data):
 
 
 def _right_label(data, lane):
+    if data.get("listed"):  # 0.26.0: the subject's listed sessions by status, nonzero only
+        counts = lane["counts"]
+        return " · ".join(f"{counts[s]} {LISTED_RIGHT[s]}" for s in style.LISTED_MARKS if counts.get(s))
     if data.get("problems"):  # 0.16.0: the described visits and each kind's problem visits, nonzero only
         counts = lane["counts"]
         return " · ".join(f"{counts[k]} {k}" for k in ("described", *style.PROBLEM_MARKS) if counts[k])
@@ -354,8 +381,9 @@ def _right_label(data, lane):
 
 
 def _subtitle(plot, k, ids=False):
-    """Page k's subtitle: the head lines, then which lanes the page holds and who they are, and what x is: in
-    plots/'s copy (ids, 0.17.0) the session's date."""
+    """Page k's subtitle: the head lines with, since 0.26.0, what the whole timeline holds after the Included line
+    (data["holds"]), then which lanes the page holds and who they are, and what x is: in plots/'s copy (ids, 0.17.0)
+    the session's date; then the not-processed timeline's note (0.26.0), when it has one."""
     data = plot.data
     per, total = per_page(plot), len(data["lanes"])
     first, last = k * per + 1, k * per + len(data["lanes"][k * per:(k + 1) * per])
@@ -363,9 +391,12 @@ def _subtitle(plot, k, ids=False):
     numbers = f"lanes {first}-{last} of {total}: {_who(data)}; {x_words}"
     if data.get("problems"):
         numbers = numbers.replace("first session", "first described or problem session") + _problem_notes(data)
+    if data.get("listed"):
+        numbers = numbers.replace("first session", "first listed session")
     if data["window"]:
         numbers += f"; {data['window']}"
-    return "\n".join(data["head"] + [numbers])
+    note_ = [data["note"]] if data.get("note") else []
+    return "\n".join(with_holds(data["head"], data.get("holds", "")) + [numbers] + note_)
 
 
 def _problem_notes(data):
@@ -380,6 +411,14 @@ def _problem_notes(data):
         text += f"; up to {p['more']} more subject{'' if p['more'] == 1 else 's'} could qualify, if every problem " \
                 "session qualified"
     return text
+
+
+def listed_mark(status):
+    """A listed session's Line2D keywords (0.26.0): style.LISTED_MARKS' marker, size and colour; the processed ring
+    hollow, with a LISTED_EDGE_PT line, the others filled."""
+    color, marker, size, filled = style.LISTED_MARKS[status]
+    return dict(marker=marker, ms=size, mfc=color if filled else SURFACE, mec=color,
+                mew=0.5 if filled else style.LISTED_EDGE_PT)
 
 
 def mark_edge(kind):
@@ -513,6 +552,7 @@ def page(plot, k, ids=False, shared=None, years=None):
     follow, after, chain, circles = [], [], [], []
     boxes = {"filled": [], "hollow": [], "review": []}
     problems, marks = data.get("problems"), []
+    listed = {status: [] for status in style.LISTED_MARKS} if data.get("listed") else None
 
     def ends(lane, key):
         """A line's (from, to) x: in calendar years from the lane's day numbers with ids, else its years."""
@@ -534,6 +574,9 @@ def page(plot, k, ids=False, shared=None, years=None):
             chain.append([(found_chain[0], y), (found_chain[1], y)])
         for visit in lane["visits"]:
             x = year_x(visit["day"]) if ids else visit["x"]
+            if listed is not None:  # 0.26.0: a mark by status, on the lane's line
+                listed[visit["status"]].append((x, y))
+                continue
             if problems is not None:  # 0.16.0: the box above the lane's line, the marks below it
                 if visit["described"]:
                     boxes["filled"].append((x, y + gap / 2, style.DESCRIBED))
@@ -561,6 +604,10 @@ def page(plot, k, ids=False, shared=None, years=None):
     if circles:
         ax.plot([x for x, _ in circles], [y for _, y in circles], "o", ms=7, mfc=SURFACE, mec=INK2, mew=1,
                 ls="none", zorder=4)
+    for status, found in (listed or {}).items():  # 0.26.0: each status's marks, the rings first
+        if found:
+            ax.plot([x for x, _ in found], [y for _, y in found], ls="none", zorder=4, clip_on=False,
+                    gid=f"listed {status}", **listed_mark(status))
     ax.set_yticks([])
     ax.spines["left"].set_visible(False)
     if ids:  # 0.17.0: calendar years, the measure timeline's tick rule
@@ -570,6 +617,7 @@ def page(plot, k, ids=False, shared=None, years=None):
     else:
         ax.set_xticks(range(0, x_max + 1, 1 if x_max <= 12 else 2))
         ax.set_xlabel("years since the subject's first described or problem session" if problems is not None
+                      else "years since the subject's first listed session" if listed is not None
                       else "years since the subject's first session")
     style.hgrid(ax, "x")
     fig.text(0.988, NOTE_IN / height, note(plot, ids), fontsize=8, color=INK2, ha="right")

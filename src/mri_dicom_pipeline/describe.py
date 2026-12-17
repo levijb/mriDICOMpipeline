@@ -25,10 +25,15 @@ VISIT_BINS = tuple(str(n) for n in range(1, 10)) + ("10+",)
 # A subject's follow-up, first to last session (0.12.0): one session, then one-year bins to 10+ years. 0.24.0: the
 # first bin is "1 session" ("1 visit" until 0.23.0).
 FOLLOW_LABELS = ("1 session", "<1 y") + tuple(f"{k}-{k + 1} y" for k in range(1, 10)) + ("10+ y",)
+# The bins of the sessions_follow_up plot (0.26.0): the same, on to 20+. The summary's blocks and the scan sets keep
+# VISIT_BINS and FOLLOW_LABELS.
+LONG_VISIT_BINS = tuple(str(n) for n in range(1, 20)) + ("20+",)
+LONG_FOLLOW_LABELS = ("1 session", "<1 y") + tuple(f"{k}-{k + 1} y" for k in range(1, 20)) + ("20+ y",)
 # The span bins use the duration options' whole-day lower bounds (summarize.chain.bound_days): N years of 365.25 days
 # is floor(N x 365.25) days, so 1, 2 and 5 years are 365, 730 and 1826 days.
 SPAN_LIMITS = tuple(math.floor(years * 365.25 + 1e-9) for years in (1, 2, 5))
 FOLLOW_LIMITS = tuple(math.floor(years * 365.25 + 1e-9) for years in range(1, 11))
+LONG_FOLLOW_LIMITS = tuple(math.floor(years * 365.25 + 1e-9) for years in range(1, 21))  # 0.26.0
 # A visit's modality falls into the best of these bins among its acquisitions, in this order (unknown last). 0.14.0
 # adds 3D <=1.5 mm, a largest native side over 1.3 and up to 1.5 mm: mostly pixels under 1 mm with slices of 1.4 to
 # 1.5 mm, which select's 3D T1 tiers take since rules revision 6.
@@ -176,17 +181,18 @@ def span_steps(days):
     return [step for step, limit in zip(SPAN_STEPS, (0, *SPAN_LIMITS)) if days >= limit]
 
 
-def follow_bin(visits, days):
+def follow_bin(visits, days, labels=FOLLOW_LABELS):
     """A follow-up's bin (FOLLOW_LABELS): '1 session' for a single session, else the days from first to last in one-year
-    bins, 10+ y past ten years."""
+    bins, 10+ y past ten years; with labels LONG_FOLLOW_LABELS (0.26.0) to 20+ y past twenty."""
     if visits <= 1:
-        return FOLLOW_LABELS[0]
-    for limit, label in zip(FOLLOW_LIMITS, FOLLOW_LABELS[1:]):
+        return labels[0]
+    for limit, label in zip(LONG_FOLLOW_LIMITS, labels[1:-1]):  # FOLLOW_LIMITS for FOLLOW_LABELS
         if days < limit:
             return label
-    return FOLLOW_LABELS[-1]
+    return labels[-1]
 
 
-def visits_bin(n):
-    """Sessions per subject (VISIT_BINS): 1 to 9, then 10+."""
-    return "10+" if n >= 10 else str(n)
+def visits_bin(n, most=10):
+    """Sessions per subject (VISIT_BINS): 1 to 9, then 10+; with most 20 (0.26.0, LONG_VISIT_BINS) 1 to 19, then
+    20+."""
+    return f"{most}+" if n >= most else str(n)
