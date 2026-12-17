@@ -161,6 +161,32 @@ def others_can_read(path):
     return MODES and bool(stat.S_IMODE(os.stat(path).st_mode) & 0o077)
 
 
+def world_can_read(path):
+    """Whether users outside the group can read a file or list a folder (0.27.0: the key and its folder)."""
+    return MODES and bool(stat.S_IMODE(os.stat(path).st_mode) & 0o004)
+
+
+def outside_group(path):
+    """Whether users outside the group have any permission on a file."""
+    return MODES and bool(stat.S_IMODE(os.stat(path).st_mode) & 0o007)
+
+
+def share_with_group(path, folder):
+    """Gives a file its folder's group and mode 0640 (0.27.0: the key, its lock and its marker in a lab folder): the
+    group first, while the file is still 0600, so it is never readable by another group. True when done; False when
+    the group can't be set (the user is not in the folder's group): the file then stays 0600."""
+    if not MODES:
+        return True
+    path = Path(path)
+    try:
+        os.chown(path, -1, os.stat(folder).st_gid)
+    except OSError:
+        path.chmod(0o600)
+        return False
+    path.chmod(0o640)
+    return True
+
+
 def owner_only(path):
     """Gives a file mode 0600 or a folder 0700, whatever the umask, and checks that the file system kept it."""
     if not MODES:

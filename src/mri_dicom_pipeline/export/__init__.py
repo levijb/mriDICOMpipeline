@@ -30,6 +30,13 @@ defacing tried, named as files.csv names it: its group, method, head voxels, % r
 first failed try, and the worst volume by its own facts, deface.check_file), release.json and approval.json (a defaced
 export's approval, release), qc/ (a page per visit) and, after a failed leak check,
 leaks.csv.
+
+0.27.0: a defaced build ends with its QC at its full size (sheets.py): the flagged sessions, each with its full page
+(qc/flagged.csv, qc/flagged/), and every other session on a contact sheet (qc/sheets/, qc/sheets.csv); --approve
+releases it only once every sheet and flagged page has an approving decision (decisions.py). --name is optional: the
+default is 'MRI <modalities>, collaborator release <N>' or 'MRI <modalities>, public release <N>' (default_name),
+recorded in export.log and options.json and read by the leak check as every field is. The key may be read by its
+folder's group (release.py).
 """
 
 from __future__ import annotations
@@ -50,8 +57,9 @@ import time
 import uuid
 
 from .. import __version__, fsutil, nifti, reports
+from ..selection import rules
 from ..selection.command import fmt
-from . import deface, labels as labelling, leaks, qc, release, source, tables
+from . import deface, labels as labelling, leaks, qc, release, sheets, source, tables
 from .deface import Stopped
 from .release import key_lock, key_lock_path  # noqa: F401  (runner.main takes the key's lock)
 
@@ -96,6 +104,7 @@ def make_plan(cfg, log):
     """Everything the export will write, from its inputs; every refusal is raised here, before anything is written."""
     source.check_marker(cfg.bids_root)
     release.check_private(cfg.key, cfg.export_reports)
+    warning = release.key_folder_warning(cfg.key)
     if cfg.key is not None:
         release.check_waiting(cfg.key)
     withheld = release.withheld(cfg) if cfg.withhold is not None else set()
@@ -112,7 +121,8 @@ def make_plan(cfg, log):
         firsts[v["code"]] = min(firsts.get(v["code"], v["day"]), v["day"])
     plan = {"root": root, "visits": [], "names": names, "key_rows": key_rows, "label_counts": label_counts,
             "people": people, "tests": tests, "age_counts": age_counts, "firsts": firsts, "omitted": [],
-            "sessions": {}, "values_dropped": Counter()}
+            "sessions": {}, "values_dropped": Counter(), "warnings": [warning] if warning else [],
+            "release_number": release.releases(cfg.export_reports, cfg.mode) + 1}
     for v in visits:
         label, number = names[v["code"]], numbers[(v["code"], v["session"])]
         planned = _plan_visit(v, label, number, plan["omitted"], cfg.mode == "public")
@@ -126,6 +136,21 @@ def make_plan(cfg, log):
             "session_id": f"ses-{number}", "days_since_first_visit": v["day"] - firsts[v["code"]],
             "visit_date": tables.iso(v["day"]), "age": ages.get((v["code"], v["session"]), "n/a"), **v["scanner"]})
     return plan
+
+
+def modalities(plan):
+    """The modalities of the scans the plan exports, in the package's order: 'T1 and FLAIR', 'T1, FLAIR, DWI and
+    SWI'."""
+    roles = {f["data"]["role"] for planned in plan["visits"] for f in planned["files"]} - {""}
+    ordered = [r for r in rules.REPORT_ROLES if r in roles] + sorted(roles - set(rules.REPORT_ROLES))
+    return deface._and(ordered) if ordered else "scans"
+
+
+def default_name(cfg, plan):
+    """The dataset's Name without --name (0.27.0): 'MRI T1 and FLAIR, public release 1'. N is one more than the
+    releases of the mode this report root records (release.releases)."""
+    kind = "public" if cfg.mode == "public" else "collaborator"
+    return f"MRI {modalities(plan)}, {kind} release {plan['release_number']}"
 
 
 def _withhold(planned, withheld, omitted):
@@ -307,7 +332,7 @@ def write_tables(cfg, plan, building, defaced_lines=None):
     mode = cfg.mode
     people, tests = plan["people"], plan["tests"]
     names = plan["names"]
-    written["dataset_description.json"] = tables.description(cfg.name, mode)
+    written["dataset_description.json"] = tables.description(plan["name"], mode)
     written["participants.tsv"] = tables.participants(names, people)
     written["participants.json"] = tables.participants_json(people is not None)
     header = tables.sessions_header(mode, people is not None)
@@ -387,6 +412,8 @@ def console_lines(cfg, plan, written=True):
                         if counts["made"] else ""))
     else:
         lines.append("Labels: the study codes (no --renumber)")
+    if cfg.name is None:  # the default holds no identifier: the mode, the modalities and a number
+        lines.append(f"Name: {plan.get('name') or default_name(cfg, plan)} (the default; --name gives another)")
     lines += _defacing_lines(cfg, plan, written)
     if plan["values_dropped"]:
         dropped = plan["values_dropped"]
@@ -456,6 +483,9 @@ def run(cfg, stopper):
         # The key, --subjects, --demographics and --measure turn their own OSErrors into messages that name the
         # option; what is left comes from the root, and its text holds a path with a study code and a date.
         raise ValueError(f"the BIDS root can't be read ({e.strerror or type(e).__name__})") from None
+    for warning in plan["warnings"]:
+        print(warning, flush=True)
+        notes.append(warning)
     if cfg.dry_run:
         if stopper.signum is not None:
             print("Stopped; nothing was written.", flush=True)
@@ -522,7 +552,7 @@ def _export(cfg, plan, stopper, report, final, record, umask):
         tools = deface.tools(stop, report / ".work")  # writes the edge-padded face mask there, once
         versions = tools.versions()
         record["defacing"] = {"tool": "pydeface's template and face mask, registered with FSL's flirt",
-                              **versions, "checks": deface.CHECKS}
+                              **versions, "checks": deface.CHECKS, "flags": sheets.FLAGS}
         LOGGER.info("Defacing with pydeface %s (template %s, face mask %s), FSL %s, %s", versions["pydeface"],
                     versions["template_sha256"], versions["facemask_sha256"], versions["fsl"], versions["flirt"])
         drawing = qc.available()
@@ -541,6 +571,9 @@ def _export(cfg, plan, stopper, report, final, record, umask):
             plan["omitted"] = sorted(plan["omitted"] + copied["omitted"], key=lambda o: o["export"])
             plan["defacing"] = {"rows": copied["defacing"], "qc": copied["qc"], "qc_failed": copied["qc_failed"],
                                 "qc_skipped": defacing is not None and defacing["qc"] is None}
+            plan["name"] = cfg.name or default_name(cfg, plan)  # the modalities of what was copied
+            record["name"] = plan["name"]
+            LOGGER.info("Name: %s (%s)", plan["name"], "--name" if cfg.name else "the default")
             started = time.monotonic()
             written = planned_files(plan) | set(write_tables(cfg, plan, building, defaced_lines))
             phases["tables"] = round(time.monotonic() - started, 2)
@@ -575,12 +608,15 @@ def _export(cfg, plan, stopper, report, final, record, umask):
         if not cfg.defacing:
             if key_text is not None:
                 try:
-                    release.write_key_last(cfg.key, key_text, cfg.output, fsutil.building_name(cfg.output))
+                    shared = release.write_key_last(cfg.key, key_text, cfg.output, fsutil.building_name(cfg.output))
                 except BaseException:
                     fsutil.remove_tree(fsutil.building_name(cfg.output), cfg.output.parent)
                     raise
                 (report / release.PENDING_KEY).unlink(missing_ok=True)
                 LOGGER.info("Wrote the key: %s rows", len(plan["key_rows"]))
+                if not shared:
+                    LOGGER.warning(release.NOT_SHARED)
+                    plan["warnings"].append(release.NOT_SHARED)
             fsutil.ordinary_folder(cfg.output, umask)
     except NothingReleased:
         LOGGER.error("Every scan was left out: nothing was released")
@@ -614,17 +650,46 @@ def _export(cfg, plan, stopper, report, final, record, umask):
                         "sidecar_keys_dropped": sum(p["dropped_keys"] for p in plan["visits"]),
                         "sidecar_values_dropped": dict(sorted(plan["values_dropped"].items()))}
     _log_omitted(plan)
-    lines = console_lines(cfg, plan) + [f"Private report (study codes and dates): {final}"]
+    stopped = False
     if cfg.defacing:
-        look = f"Look at every page in {final / 'qc'}" if copied["qc"] else \
-            f"No QC page was drawn: look at the scans themselves in {waiting}"
-        lines += [f"Awaiting QC approval, not released: {waiting}", f"{look}, then run one of:",
+        review, stopped = _review(cfg, report, final, stop, record)
+    lines = console_lines(cfg, plan) + [f"Private report (study codes and dates): {final}"]
+    lines += [w for w in plan["warnings"] if w == release.NOT_SHARED]
+    if cfg.defacing:
+        lines += [f"Awaiting QC approval, not released: {waiting}", *review,
+                  "Once every sheet and flagged page is approved, release it; or discard it:",
                   "  " + release.command("approve", cfg.run_id, cfg.export_reports),
                   "  " + release.command("discard", cfg.run_id, cfg.export_reports)]
     else:
         lines.append(f"Written: {cfg.output}")
     print("\n".join(lines), flush=True)
-    return 0, "awaiting_qc" if cfg.defacing else "ok"
+    return (_stopped(stopper) if stopped else 0), "awaiting_qc" if cfg.defacing else "ok"
+
+
+def _review(cfg, report, final, stop, record):
+    """The waiting release's flagged sessions and contact sheets (sheets.make), drawn after the build: (the console's
+    lines, whether a stop came meanwhile). A failure here leaves the release waiting: export --qc-sheets RUN_ID draws
+    them later."""
+    def run_command(action, item=""):
+        return release.command(action, cfg.run_id, cfg.export_reports, item)
+    again = run_command("qc-sheets")
+    lacking = sheets.available()
+    if lacking:
+        LOGGER.warning("Contact sheets not drawn: %s", lacking)
+        return [f"Contact sheets: not drawn ({lacking}); then run {again}"], False
+    started = time.monotonic()
+    try:
+        counts = sheets.make(report, fsutil.read_json(report / release.RECORD), cfg.workers, stop, LOGGER.info)
+    except Stopped:
+        LOGGER.warning("Stopped while drawing the contact sheets; the release waits")
+        return [f"Stopped while drawing the contact sheets; the release waits: run {again}"], True
+    except Exception:  # noqa: BLE001  (the release is checked and waits: only the sheets are missing)
+        LOGGER.exception("Contact sheets not drawn")
+        return [f"The contact sheets could not be drawn (see export.log): run {again}"], False
+    finally:
+        record["seconds_by_phase"]["qc_sheets"] = round(time.monotonic() - started, 2)
+    record["qc_review"] = counts
+    return release.review_lines(counts, final / "qc", run_command).splitlines(), False
 
 
 def _log_omitted(plan):
