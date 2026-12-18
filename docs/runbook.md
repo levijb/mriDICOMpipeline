@@ -1003,6 +1003,39 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.28.0
+
+Only `summarize` changes, and no count changes (see `CHANGELOG.md`). Nothing
+needs running: the next `summarize` draws the new plots.
+
+* **The protocol names.** `summarize` now reads each counted scan's sidecar
+  for the scanner's protocol name, and draws `protocol_names_<modality>` for
+  each listed modality with a session (guide, ["The protocol
+  names"](guide.md#the-protocol-names)). On the master data this reads one
+  small file per scan counted: expect under a minute more on a cluster (an
+  estimate), with a progress line every 30 s while it reads. On a `select`
+  folder it reads the chosen scans' sidecars in the output root, so
+  summarize a published output root; a folder of reports only skips the
+  figures and says why.
+* **Each name in three stages:** raw, cleaned, then final, its synonyms in
+  one spelling (`axial`, `ax`, `tra` ... as `ax`) and its words in any order.
+  The figures count the final names. To check the stages, read
+  `data/protocol_names.txt`, a text table of each modality's final names with
+  their cleaned and raw names under them; `summary.txt`'s new Protocol names
+  block counts them, after `Scanners`.
+* **Before sharing,** look at `plots/deidentified/protocol_names_*.png` and
+  `tables/protocol_names_*.csv`: they show the final names used by 5 or
+  more subjects, free text typed at the scanner, with dates and long numbers
+  removed. `plots/`, `data/protocol_names.csv` and `data/protocol_names.txt`
+  hold every name: keep them private, like the rest of `plots/` and `data/`.
+* **Scripts that read a summary folder:** `tables/protocol_names_<modality>.csv`,
+  `data/protocol_names.csv` and `data/protocol_names.txt` are new; `data/` is
+  no longer CSV files only, and the `Data:` line reads `N files in data/`
+  (it read `N CSV files`). `criteria.json` has a `protocol_names` key after
+  `data`, its `data.files` lists the new files, and the `Data:` and `Plots:`
+  lines count them. `summary.txt` gains the Protocol names block. Every other
+  file of `tables/` and `data/` is as before.
+
 ## Upgrading to 0.27.0
 
 Only `export` changes (see `CHANGELOG.md`): a defaced copy is approved sheet by

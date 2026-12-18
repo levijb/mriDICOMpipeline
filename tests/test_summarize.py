@@ -163,7 +163,12 @@ MODALITY_TIMELINE = ['timelines_modalities.pdf', 'timelines_modalities_p1.png']
 # date_gaps is skipped here (no date differs: the study's ZIPs are named by their StudyDates, and the ZIPs placed in
 # the upload folders have no issue); the problem timeline, right after the seven-modality timeline, has one lane:
 # S003, prepared and not converted, so with no described visit ("other 1").
-MASTER_TABLES = STUDY_PLOTS + ('pipeline_status', 'date_gaps')
+# 0.28.0: a protocol_names figure per listed modality with a session, after the plots of what holds data back: here
+# T1, T1_POST, FLAIR and DWI (the default modalities, or every one present). plots/ holds every protocol name; its
+# copy in plots/deidentified/ (and its table) folds the names of fewer than 5 subjects, so it is drawn on its own.
+NAME_PLOTS = ('protocol_names_t1', 'protocol_names_t1_post', 'protocol_names_flair', 'protocol_names_dwi')
+NAME_FILES = [f'{name}.png' for name in NAME_PLOTS]
+MASTER_TABLES = STUDY_PLOTS + ('pipeline_status', 'date_gaps') + NAME_PLOTS
 PROBLEM_TIMELINE = ['timelines_problems.pdf', 'timelines_problems_p1.png']
 # 0.26.0: the not-processed timeline, right after the problem timeline: sessions.csv lists the five sessions of
 # SESSIONS; four are described and S003's waits for its conversion, so it has one lane, S003, with one listed session.
@@ -177,35 +182,39 @@ SKIPS = SET_SKIPS.replace('; skipped: ', '; skipped: date gaps (no dates differ)
 # plots/deidentified/, the timelines labelled "row N" and every other plot copied byte for byte.
 PLOT_FILES = tuple(f'{name}.png' for name in STUDY_PLOTS) + ('pipeline_status.png', 'timelines.pdf', 'timelines_p1.png',
                                                              *MODALITY_TIMELINE, *PROBLEM_TIMELINE,
-                                                             *NOT_PROCESSED_TIMELINE, *SET_TIMELINES)
+                                                             *NOT_PROCESSED_TIMELINE, *SET_TIMELINES, *NAME_FILES)
 TIMELINE_FILES = ['timelines.pdf', 'timelines_p1.png', *MODALITY_TIMELINE, *PROBLEM_TIMELINE, *NOT_PROCESSED_TIMELINE,
                   *SET_TIMELINES]
-COPIED = [name for name in PLOT_FILES if name not in TIMELINE_FILES]  # the plots copied into plots/deidentified/
+# the plots copied into plots/deidentified/ byte for byte (0.28.0: not the protocol names, drawn for it alone)
+COPIED = [name for name in PLOT_FILES if name not in TIMELINE_FILES and name not in NAME_FILES]
 # 0.17.0: the files in plots/, which holds subject IDs and visit dates, and in plots/deidentified/, the copy to share.
-DRAWN = f'Plots: 23 written in plots/ (subject IDs and session dates; timelines: 7 PDFs, 7 pages), 23 in ' \
+DRAWN = f'Plots: 27 written in plots/ (subject IDs and session dates; timelines: 7 PDFs, 7 pages), 27 in ' \
     f'plots/deidentified/ to share, with their tables in tables/{SKIPS}'
-# 0.17.0: the Data line counts the CSV files only, data/ holding nothing else, and says to share plots/deidentified/;
+# 0.17.0: the Data line counts the files of data/ and says to share plots/deidentified/;
 # 0.12.1 to 0.16.1 named the copy of the subject timelines in data/, or said why it was not drawn.
 SHARE = 'share summary.txt, tables/ and plots/deidentified/ only'
-# 0.21.0: the master data's shared_sittings.csv makes five; 0.26.0: listed_sessions.csv six.
-DATA_LINE = f'Data: 6 CSV files in data/ (subject IDs and session dates; {SHARE})'
+# 0.21.0: the master data's shared_sittings.csv makes five; 0.26.0: listed_sessions.csv six; 0.28.0:
+# protocol_names.csv and protocol_names.txt eight, and data/ is no longer CSV files only: the line says "files".
+DATA_LINE = f'Data: 8 files in data/ (subject IDs and session dates; {SHARE})'
 # The figures of the timelines as text_artists names them: plots/'s, labelled by subject ID, and plots/deidentified/'s.
 TIMELINE_FIGURES = [name for pdf, png in zip(TIMELINE_FILES[::2], TIMELINE_FILES[1::2])
                     for name in (f'{pdf} page 1', png, f'deidentified/{pdf} page 1', f'deidentified/{png}')]
 DATA_ORDER = ['pipeline_uploads.csv', 'sessions.csv', 'scans.csv', 'subjects.csv',
-              'shared_sittings.csv', 'listed_sessions.csv']  # criteria.json's order
+              'shared_sittings.csv', 'listed_sessions.csv', 'protocol_names.csv',
+              'protocol_names.txt']  # criteria.json's order
 
 
 def plot_folders(folder):
     """(plots/'s file names, plots/deidentified/'s) of a summary folder (0.17.0), checking that plots/ holds
-    deidentified/ and that each plot copied into it is plots/'s byte for byte."""
+    deidentified/ and that each plot copied into it is plots/'s byte for byte (0.28.0: but the protocol names, whose
+    copy folds the rare names)."""
     top = folder / 'plots'
     shared = top / 'deidentified'
     assert shared.is_dir() and not [p for p in top.iterdir() if p.is_dir() and p != shared]
     names = sorted(p.name for p in top.iterdir() if p.is_file())
     copies = sorted(p.name for p in shared.iterdir())
     for name in set(names) & set(copies):
-        if not name.startswith(('timelines', 'measure_timeline')):
+        if not name.startswith(('timelines', 'measure_timeline', 'protocol_names')):
             assert (top / name).read_bytes() == (shared / name).read_bytes(), name
     return names, copies
 
@@ -304,6 +313,15 @@ QSM, 0 sessions
 
 Scanners
   sessions        GE 3 T 2, GE 1.5 T 1, SIEMENS 1.5 T 1
+
+Protocol names, distinct per modality (each raw -> cleaned -> final in data/protocol_names.txt)
+  T1              3 raw names, 3 cleaned, 3 final
+  T1_POST         1 raw name, 1 cleaned, 1 final
+  T2              0 raw names, 0 cleaned, 0 final
+  FLAIR           2 raw names, 2 cleaned, 2 final
+  DWI             1 raw name, 1 cleaned, 1 final
+  SWI             0 raw names, 0 cleaned, 0 final
+  QSM             0 raw names, 0 cleaned, 0 final
 
 {plots}
 {data}
@@ -488,8 +506,9 @@ def test_every_plot_is_written_for_a_normal_study(shared_study, monkeypatch, cap
         assert int.from_bytes(chunks[0][1][:4], 'big') == 1500, path.name
         assert not {kind for kind, _ in chunks} & {b'tEXt', b'zTXt', b'iTXt'}, path.name
     assert sorted(name for name, _ in found) == sorted([f'{name}.png' for name in STUDY_PLOTS] +
-                                                      ['pipeline_status.png'] + TIMELINE_FIGURES)
-    assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(DATA_FILES)  # 0.17.0: CSV files only
+                                                      ['pipeline_status.png'] + TIMELINE_FIGURES + NAME_FILES +
+                                                      [f'deidentified/{name}' for name in NAME_FILES])
+    assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(DATA_FILES)
     fonts = {font for _, texts in found for _, font in texts}
     assert fonts == {'DejaVu Sans'}
     assert [r['modality'] for r in table(folder, 'scan_quality')][::6] == ['T1', 'T1_POST', 'FLAIR', 'DWI']  # 6 bins
@@ -503,7 +522,8 @@ def test_empty_data_skips_every_plot(tmp_path, converter, capsys):
     only the gaps are skipped (0.12.0: 3D T1 alone is a scan set), the date gaps, the problem timeline (no visit has
     a problem), and the timelines of the six other scan sets (0.13.0), named together; the seven-modality timeline
     (0.15.0) is drawn. 0.26.0: the not-processed timeline is drawn first, S001's listed session uploaded but not
-    processed, and skipped once it is processed; sessions_at_least is skipped with sessions_follow_up, then drawn."""
+    processed, and skipped once it is processed; sessions_at_least is skipped with sessions_follow_up, then drawn.
+    0.28.0: no protocol_names figure while no modality has a session, then T1's."""
     pytest.importorskip('matplotlib')
     project = tmp_path / 'one'
     project.mkdir()
@@ -534,7 +554,7 @@ def test_empty_data_skips_every_plot(tmp_path, converter, capsys):
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
     capsys.readouterr()
     assert summarize(project) == 0
-    assert 'Plots: 14 written in plots/ (subject IDs and session dates; timelines: 3 PDFs, 3 pages), 14 in ' \
+    assert 'Plots: 15 written in plots/ (subject IDs and session dates; timelines: 3 PDFs, 3 pages), 15 in ' \
         'plots/deidentified/ to share, with their tables in tables/; skipped: gaps ' \
         '(no subject has two sessions); date gaps (no dates differ); problem timeline (no session has a problem); ' \
         'not-processed timeline (every listed session is processed); ' \
@@ -543,7 +563,8 @@ def test_empty_data_skips_every_plot(tmp_path, converter, capsys):
     folder = folders(project)[-1]
     stems = sorted([n for n in STUDY_PLOTS if n != 'gaps'] + ['pipeline_status', 'timelines', 'timelines_p1',
                                                                'timelines_modalities', 'timelines_modalities_p1',
-                                                               'timelines_t1', 'timelines_t1_p1'])
+                                                               'timelines_t1', 'timelines_t1_p1',
+                                                               'protocol_names_t1'])
     assert [sorted(name.rsplit('.', 1)[0] for name in names) for names in plot_folders(folder)] == [stems, stems]
     assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(DATA_FILES)
 
@@ -893,14 +914,14 @@ def test_scan_sets_need_every_scan_at_one_visit(tmp_path, converter, monkeypatch
 
 # ---- step 3 of 0.10.1: the rows behind the counts, in data/ -------------------------------------------------------
 
-DATA_FILES = ['listed_sessions.csv', 'pipeline_uploads.csv', 'scans.csv', 'sessions.csv', 'shared_sittings.csv',
-              'subjects.csv']  # sorted
+DATA_FILES = ['listed_sessions.csv', 'pipeline_uploads.csv', 'protocol_names.csv', 'protocol_names.txt', 'scans.csv',
+              'sessions.csv', 'shared_sittings.csv', 'subjects.csv']  # sorted
 
 
 def data_rows(folder):
-    """{file name: rows} of a summary folder's data/."""
+    """{file name: rows} of a summary folder's data/ CSV files."""
     found = {}
-    for name in DATA_FILES:
+    for name in (n for n in DATA_FILES if n.endswith('.csv')):
         with (folder / 'data' / name).open(newline='', encoding='utf-8') as f:
             found[name] = list(csv.DictReader(f))
     return found
@@ -931,7 +952,8 @@ def test_the_data_files_hold_every_session_visit_scan_and_subject(project, tmp_p
     assert criteria['given']['no_data'] is False
     assert criteria['data'] == {'written': True, 'files': ['data/pipeline_uploads.csv', 'data/sessions.csv',
                                                           'data/scans.csv', 'data/subjects.csv',
-                                                          'data/shared_sittings.csv', 'data/listed_sessions.csv']}
+                                                          'data/shared_sittings.csv', 'data/listed_sessions.csv',
+                                                          'data/protocol_names.csv', 'data/protocol_names.txt']}
     assert found_shared(folder) == []  # 0.21.0: no sitting key is found under two subjects in this study
     found = data_rows(folder)
     sessions, visits, scans, subjects = (found[name] for name in ('pipeline_uploads.csv', 'sessions.csv', 'scans.csv',
@@ -1097,7 +1119,7 @@ def test_no_data_leaves_data_out_and_the_date_window_limits_the_rows(shared_stud
     assert summarize(project, '--no-plots') == 0
     first, second = folders(project)[-2:]
     assert first != folder and second != folder
-    assert digest(first / 'data') == digest(second / 'data') and len(digest(first / 'data')) == 6
+    assert digest(first / 'data') == digest(second / 'data') and len(digest(first / 'data')) == 8
     before = set(folders(project))
     assert summarize(project, '--no-plots', '--sessions-from', '2016-01-01', '--sessions-to', '20171231') == 0
     (window,) = set(folders(project)) - before
@@ -1145,8 +1167,8 @@ def test_subject_ids_and_visit_dates_are_in_data_and_nowhere_else(shared_study, 
         if path.is_file() and parts[0] != 'data' and not (parts[0] == 'plots' and parts[1].startswith('timelines')):
             outside[path.relative_to(folder).as_posix()] = searchable_bytes(path).decode('utf-8', 'replace')
     # The console, the figures' text, summary.txt and criteria.json, every plot of plots/deidentified/, the plots of
-    # plots/ but its timelines, and every table.
-    assert len(outside) == 2 + 2 + len(PLOT_FILES) + len(COPIED) + len(MASTER_TABLES)
+    # plots/ but its timelines (0.28.0: its protocol names among them), and every table.
+    assert len(outside) == 2 + 2 + len(PLOT_FILES) + len(COPIED) + len(NAME_FILES) + len(MASTER_TABLES)
     assert {name: sorted(n for n in needles if n in text) for name, text in outside.items()
             if any(n in text for n in needles)} == {}
     labels = {text for name, texts in found if name.startswith('timelines') for text, _ in texts}
@@ -1184,10 +1206,11 @@ def test_criteria_on_the_master_data(shared_study, monkeypatch, capsys):
     assert 'modalities: T1, T1_POST, T2, FLAIR, DWI, SWI and QSM (default; --modalities all for every modality)\n' \
         in out
     # 0.26.0: sessions_at_least and the not-processed timeline; listed_sessions.csv
-    assert '\n\n' + MASTER_RESULT + plots_line('Plots: 31 written in plots/ (subject IDs and session dates; '
-                                                'timelines: 7 PDFs, 7 pages), 31 in plots/deidentified/ to share, '
+    # 0.28.0: the four protocol_names figures; protocol_names.csv and protocol_names.txt
+    assert '\n\n' + MASTER_RESULT + plots_line('Plots: 35 written in plots/ (subject IDs and session dates; '
+                                                'timelines: 7 PDFs, 7 pages), 35 in plots/deidentified/ to share, '
                                                 f'with their tables in tables/{SKIPS}') in out
-    assert f'\nData: 7 CSV files in data/ (subject IDs and session dates; {SHARE})\n' in out
+    assert f'\nData: 9 files in data/ (subject IDs and session dates; {SHARE})\n' in out
     assert 'after review' not in out
     assert out.rstrip().endswith('To publish: mri-dicom-pipeline select --publish with your select options and '
                                  '--subjects REPORT_ROOT/summary/' + out.rstrip().split('REPORT_ROOT/summary/')[1])
@@ -1338,9 +1361,9 @@ def pdf_pages(path):
 def test_the_timelines_are_drawn_again_in_plots_with_subject_ids(shared_study, monkeypatch, capsys):
     """0.12.1: the copy of the timelines labelled by subject ID: S001 and S002, the two subjects in scope (S003 is not
     converted). 0.17.0: it is plots/'s, on calendar years, and plots/deidentified/'s keeps "row N"; until 0.16.1 the
-    copy was in data/ and plots/ had "row N". data/ holds the CSV files only: the Data line counts them, and
-    criteria.json lists them alone. With --no-data, plots/deidentified/ is complete, plots/ holds the other plots and no
-    timeline, data/ is not written, and the Plots line says plots/ holds no ID."""
+    copy was in data/ and plots/ had "row N". data/ holds the CSV files (and, 0.28.0, protocol_names.txt) only: the
+    Data line counts them, and criteria.json lists them alone. With --no-data, plots/deidentified/ is complete,
+    plots/ holds the other plots and no timeline, data/ is not written, and the Plots line says plots/ holds no ID."""
     pytest.importorskip('matplotlib')
     project = shared_study
     found = text_artists(monkeypatch)
@@ -1369,7 +1392,7 @@ def test_the_timelines_are_drawn_again_in_plots_with_subject_ids(shared_study, m
     assert summarize(project, '--no-data') == 0
     out = capsys.readouterr().out
     folder = new_folder(project, before)
-    assert '\nPlots: 9 written in plots/ (no subject IDs or dates: --no-data), 23 in plots/deidentified/ to share ' \
+    assert '\nPlots: 9 written in plots/ (no subject IDs or dates: --no-data), 27 in plots/deidentified/ to share ' \
            f'(timelines: 7 PDFs, 7 pages), with their tables in tables/{SKIPS}\nData: not written (--no-data)\n' in out
     assert plot_folders(folder) == (sorted(COPIED), sorted(PLOT_FILES)) and not (folder / 'data').exists()
     assert json.loads((folder / 'criteria.json').read_text())['data'] == {'written': False, 'files': []}
@@ -1384,7 +1407,8 @@ def test_a_timeline_per_scan_set_on_the_master_data(shared_study, monkeypatch, c
     T1 + FLAIR + T1_POST (0.15.0): S001 alone, its 2016 visit, row 1, its cells T1, FLAIR and T1_POST. The other four
     sets have no subject: their timelines are skipped and named. With criteria, a set's timeline has no chain line and
     no group: each lane's label is its visits with the set and their span, and its legend names its modalities'
-    symbols; the Plots line counts its files, and the Data line and criteria.json, data/'s CSV files only."""
+    symbols; the Plots line counts its files, and the Data line and criteria.json data/'s files only: CSV files and
+    (0.28.0) protocol_names.txt."""
     pytest.importorskip('matplotlib')
     project = shared_study
     found = text_artists(monkeypatch)
@@ -1393,13 +1417,13 @@ def test_a_timeline_per_scan_set_on_the_master_data(shared_study, monkeypatch, c
     assert summarize(project, '--require', 'T1,FLAIR', '--min-sessions', 2) == 0
     out = capsys.readouterr().out
     folder = new_folder(project, before)
-    assert 'Plots: 31 written in plots/ (subject IDs and session dates; timelines: 7 PDFs, 7 pages), 31 in ' \
-           f'plots/deidentified/ to share, with their tables in tables/{SKIPS}\n' in out
-    assert f'\nData: 7 CSV files in data/ (subject IDs and session dates; {SHARE})\n' in out
+    assert 'Plots: 35 written in plots/ (subject IDs and session dates; timelines: 7 PDFs, 7 pages), 35 in ' \
+           f'plots/deidentified/ to share, with their tables in tables/{SKIPS}\n' in out  # 0.28.0: + 4 names
+    assert f'\nData: 9 files in data/ (subject IDs and session dates; {SHARE})\n' in out
     for names in plot_folders(folder):
         assert sorted(name for name in names if name.startswith('timelines')) == sorted(TIMELINE_FILES)
-    assert not [name for name in json.loads((folder / 'criteria.json').read_text())['data']['files']
-                if not name.endswith('.csv')]
+    assert [name for name in json.loads((folder / 'criteria.json').read_text())['data']['files']
+            if not name.endswith('.csv')] == ['data/protocol_names.txt']
     texts = {name: [t for t, _ in figure] for name, figure in found}
     t1 = texts['deidentified/timelines_t1.pdf page 1']
     t1_flair = texts['deidentified/timelines_t1_flair.pdf page 1']

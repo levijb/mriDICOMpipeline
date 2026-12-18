@@ -138,6 +138,49 @@ def test_description_sentinels_are_forbidden_outside_their_published_fields(tmp_
             writer.writerow(dict(cell_values, file=values["ProtocolName"]))
         assert sentinels.forbidden_output_values(rel, path) == [values["ProtocolName"]]
 
+    # 0.28.0: summarize's data/protocol_names.csv holds a scan's raw name (its SeriesDescription, else its
+    # ProtocolName) in raw_name, on the master data and a select folder; no other field, column or file may.
+    series, protocol, study = (next(hit for hit, (field, _) in sentinels.DESCRIPTION_CHANNELS.items() if field == name)
+                               for name in ("SeriesDescription", "ProtocolName", "StudyDescription"))
+    header = "modality,raw_name,cleaned_name,acquisitions,sessions,subjects\n"
+    for rel in ("Reports/summary/run/data/protocol_names.csv", "Selected/summary/run/data/protocol_names.csv",
+                "BIDS/summary/run/data/protocol_names.csv"):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(header + f"T2,{series},x,1,1,1\nT2,{protocol},x,1,1,1\n", encoding="utf-8")
+        assert not sentinels.forbidden_output_values(rel, path), rel
+        path.write_text(header + f"T2,x,{series},1,1,1\nT2,{study},x,1,1,1\n", encoding="utf-8")
+        assert sentinels.forbidden_output_values(rel, path) == sorted([series, study]), rel
+    for rel in ("Reports/summary/run/tables/protocol_names_t2.csv", "Reports/summary/run/data/scans.csv",
+                "Reports/summary/run/protocol_names.csv"):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(header + f"T2,{series},x,1,1,1\n", encoding="utf-8")
+        assert sentinels.forbidden_output_values(rel, path) == [series], rel
+    # data/protocol_names.txt (0.28.0), the same as a text table: a raw name on a raw name's line only (six spaces in
+    # after its counts); never as a final or cleaned name (two and four spaces in), nor anywhere for another field.
+    head = "T2: 2 raw names, 1 cleaned, 1 final; 2 acquisitions, 2 sessions, 2 subjects\n" \
+        "  acquisitions  sessions  subjects  final name\n"
+
+    def table_text(final, cleaned, raws):
+        counts = " " * 13 + "2" + " " * 9 + "2" + " " * 9 + "2"
+        return head + f"{counts}  {final}\n{counts}    {cleaned}\n" + \
+            "".join(f"             1         1         1      {raw}\n" for raw in raws)
+
+    for rel in ("Reports/summary/run/data/protocol_names.txt", "Selected/summary/run/data/protocol_names.txt",
+                "BIDS/summary/run/data/protocol_names.txt"):
+        path = tmp_path / rel
+        path.write_text(table_text("x", "x", [series, protocol]), encoding="utf-8")
+        assert not sentinels.forbidden_output_values(rel, path), rel
+        for text in (table_text(series, "x", ["x"]), table_text("x", series, ["x"]), head + f"{series}\n",
+                     table_text("x", "x", [series, study])):
+            path.write_text(text, encoding="utf-8")
+            assert sentinels.forbidden_output_values(rel, path), (rel, text)
+    rel = "Reports/summary/run/tables/protocol_names.txt"
+    path = tmp_path / rel
+    path.write_text(table_text("x", "x", [series]), encoding="utf-8")
+    assert sentinels.forbidden_output_values(rel, path) == [series]
+
 
 def test_description_sentinels_in_converter_diagnostics_only(tmp_path):
     values = " ".join(sentinels.DESCRIPTION_CHANNELS)
@@ -247,9 +290,9 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     every root option absolute: the text of every artist of every figure saved but plots/'s timelines, collected
     before it is saved (titles, tick labels, legends, annotations), every file of plots/deidentified/, and every
     table, summary.txt, criteria.json and the console text hold no subject ID, no visit date and no path. The IDs and
-    dates are in data/ (0.10.1), which holds the CSV files only (0.17.0) and no path of the project, and in plots/'s
-    timelines, labelled with the subject IDs on calendar years (0.17.0; a copy in data/ from 0.12.1 to 0.16.1), which
-    show no path."""
+    dates are in data/ (0.10.1), which holds CSV files (0.17.0; and protocol_names.txt, 0.28.0) and no path of the
+    project, and in plots/'s timelines, labelled with the subject IDs on calendar years (0.17.0; a copy in data/ from
+    0.12.1 to 0.16.1), which show no path."""
     pytest.importorskip("matplotlib")
     from matplotlib.text import Text
     from mri_dicom_pipeline import runner
@@ -303,17 +346,18 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     needles = _identifiers(selected, project)
     hits = {name: sorted(n for n in needles if n in text) for name, text in corpus.items()}
     assert not {name: found for name, found in hits.items() if found}
-    # data/ holds the subject IDs and visit dates, as the guide says, and no path of the project: its CSV files only
-    # (0.17.0), as criteria.json lists. plots/ holds the timelines labelled with the subject IDs (0.17.0; data/ from
-    # 0.12.1 to 0.16.1): the subject timelines, the seven-modality timeline (0.15.0) and each scan set's timeline
-    # drawn (0.13.0), and plots/deidentified/ the same names labelled "row N".
+    # data/ holds the subject IDs and visit dates, as the guide says, and no path of the project: its CSV files
+    # (0.17.0) and protocol_names.txt (0.28.0) only, as criteria.json lists. plots/ holds the timelines labelled with
+    # the subject IDs (0.17.0; data/ from 0.12.1 to 0.16.1): the subject timelines, the seven-modality timeline
+    # (0.15.0) and each scan set's timeline drawn (0.13.0), and plots/deidentified/ the same names labelled "row N".
     listed = sorted(os.listdir(data))
     with open(os.path.join(summary, "criteria.json"), encoding="utf-8") as f:
         assert listed == sorted(name.split("/", 1)[1] for name in json.load(f)["data"]["files"])
     # shared_sittings.csv (0.21.0): the pairs of sessions under two subjects with one sitting key; listed_sessions.csv
-    # (0.26.0): the reference CSV's sessions and their status, with subject IDs and dates.
-    assert listed == ["listed_sessions.csv", "pipeline_uploads.csv", "scans.csv", "sessions.csv", "shared_sittings.csv",
-                      "subjects.csv"]
+    # (0.26.0): the reference CSV's sessions and their status, with subject IDs and dates; protocol_names.csv and .txt
+    # (0.28.0): the scanner's protocol names, raw, cleaned and final (test_protocol_names_reach_only_data_and_plots).
+    assert listed == ["listed_sessions.csv", "pipeline_uploads.csv", "protocol_names.csv", "protocol_names.txt",
+                      "scans.csv", "sessions.csv", "shared_sittings.csv", "subjects.csv"]
     figures = [n for n in os.listdir(os.path.join(summary, "plots")) if n.startswith("timelines")]
     assert {"timelines.pdf", "timelines_p1.png", "timelines_modalities.pdf", "timelines_modalities_p1.png"} <= \
         set(figures)
@@ -322,7 +366,7 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     assert set(figures) <= set(os.listdir(shared[0]))
     held = ""
     for name in sorted(os.listdir(data)):
-        if name.endswith(".csv"):
+        if name.endswith((".csv", ".txt")):
             with open(os.path.join(data, name), encoding="utf-8") as f:
                 held += f.read()
     with open(os.path.join(selected, "selection.csv"), newline="", encoding="utf-8") as f:
@@ -335,6 +379,78 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
     assert not [n for n in needles if (os.sep in n or "/" in n) and any(n in t for t in id_texts)]
     roots = {n for n in needles if os.sep in n or "/" in n}
     assert roots and not [n for n in roots if n in held]
+
+
+def test_protocol_names_reach_only_data_and_plots(sentinel_run, monkeypatch, capsys):
+    """0.28.0: the sentinel exam's SeriesDescription (R4SENT_SeriesDescription, on every scan) is each scan's protocol
+    name. summarize, on the master data and on the select folder, run again in this process: data/protocol_names.csv
+    holds it raw, cleaned and final (r4sent seriesdescription: no synonym), data/protocol_names.txt the same on a raw
+    name's line, and plots/'s protocol_names figures draw the final name. Nothing else holds the sentinel token in any
+    letter case: not the console or summary.txt (their Protocol names block counts the names only), criteria.json,
+    tables/, any file of plots/deidentified/ or plots/ (a PNG's text chunks), nor the text of any other figure. The
+    exam has one subject, so the copy to share folds the name into "other (rare names)"."""
+    pytest.importorskip("matplotlib")
+    from matplotlib.text import Text
+    from mri_dicom_pipeline import runner
+    from mri_dicom_pipeline.plots import style
+    project, selected, _bids_root, _steps = sentinel_run
+    series = next(hit for hit, (field, _) in sentinels.DESCRIPTION_CHANNELS.items() if field == "SeriesDescription")
+    token = series.split("_")[0].lower()  # r4sent
+    cleaned = series.replace("_", " ").lower()
+    saved = []
+    png, pdf = style.save_png, style.save_pdf
+
+    def collect(fig, target):
+        fig.canvas.draw()
+        saved.append((os.path.basename(os.path.dirname(str(target))), os.path.basename(str(target)),
+                      [t.get_text() for t in fig.findobj(Text)]))
+
+    monkeypatch.setattr(style, "save_png", lambda fig, target: (collect(fig, target), png(fig, target)))
+    monkeypatch.setattr(style, "save_pdf", lambda figures, target: ([collect(f, target) for f in figures],
+                                                                    pdf(figures, target)))
+    base = os.path.dirname(project.root)
+    summaries = os.path.join(base, "names_summaries")
+    selected_summaries = os.path.join(selected, "summary")
+    before = set(os.listdir(selected_summaries))
+    capsys.readouterr()
+    assert runner.main("summarize", ["--project-root", project.root, "--summary-root", summaries]) == 0
+    assert runner.main("summarize", ["--project-root", project.root, "--output-root", selected]) == 0
+    captured = capsys.readouterr()
+    folders = [os.path.join(summaries, os.listdir(summaries)[0])] + [
+        os.path.join(selected_summaries, name) for name in set(os.listdir(selected_summaries)) - before]
+    assert len(folders) == 2
+    for folder in folders:
+        with open(os.path.join(folder, "data", "protocol_names.csv"), newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        assert "T2" in [r["modality"] for r in rows], folder
+        assert {(r["raw_name"], r["cleaned_name"], r["final_name"]) for r in rows} == {(series, cleaned, cleaned)}
+        with open(os.path.join(folder, "data", "protocol_names.txt"), encoding="utf-8") as f:
+            lines = f.read().split("\n")
+        assert [line for line in lines if series in line] and \
+            all(sentinels.RAW_NAME_LINE.fullmatch(line) for line in lines if series in line), folder
+        with open(os.path.join(folder, "summary.txt"), encoding="utf-8") as f:
+            assert "\nProtocol names, distinct per modality (each raw -> cleaned -> final in " \
+                   "data/protocol_names.txt)\n  " in f.read()
+        for modality in {r["modality"].lower() for r in rows}:
+            assert os.path.isfile(os.path.join(folder, "plots", f"protocol_names_{modality}.png"))
+            with open(os.path.join(folder, "tables", f"protocol_names_{modality}.csv"), newline="",
+                      encoding="utf-8") as f:
+                assert [r["name"] for r in csv.DictReader(f) if r["panel"] == "names"] == ["other (rare names)"]
+    private = [t for where, name, texts in saved if where == "plots" and name.startswith("protocol_names")
+               for t in texts]
+    assert cleaned in private
+    corpus = {"console": captured.out + captured.err,
+              "figures": "\n".join(t for where, name, texts in saved
+                                   if where != "plots" or not name.startswith("protocol_names") for t in texts)}
+    for folder in folders:
+        for dirpath, _dirs, names in os.walk(folder):
+            if os.path.basename(dirpath) == "data":
+                continue
+            for name in names:
+                path = os.path.join(dirpath, name)
+                corpus[os.path.relpath(path, base)] = _searchable(path).decode("utf-8", "replace")
+    assert len(corpus) > 40
+    assert not [name for name, text in corpus.items() if token in text.lower()]
 
 
 def test_measure_values_ids_dates_and_file_name_stay_in_data(sentinel_run, monkeypatch, capsys):

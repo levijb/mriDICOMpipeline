@@ -11,7 +11,8 @@ plots/deidentified/ is the copy to share, complete on its own: each timeline lab
 subject's first visit, and every other plot of plots/ copied byte for byte. Nothing here writes a subject ID or a date
 to plots/deidentified/ or tables/. With ids=False (summarize --no-data) plots/ leaves out the figures with IDs and
 dates. Until 0.16.1 plots/ held what plots/deidentified/ holds now, and the figures with IDs were in data/
-(write_data_timelines).
+(write_data_timelines). Since 0.28.0 the protocol_names figures are drawn twice too: plots/ with every protocol name
+(left out with --no-data), plots/deidentified/ and tables/ with the names used by few subjects folded.
 """
 
 from __future__ import annotations
@@ -22,7 +23,9 @@ from . import tables  # noqa: F401  (plots.tables is the commands' entry to the 
 
 SKIPPED = "plots skipped: install mri-dicom-pipeline[plots]"
 SHARED = "deidentified"  # plots/'s subfolder to share (0.17.0)
-PRIVATE_KINDS = ("timelines", "measure_timeline")  # the figures plots/ holds with subject IDs and dates
+# The figures whose plots/ copy is private (left out with --no-data): with subject IDs and dates, and (0.28.0) the
+# protocol names with every name, whose copy to share folds the rare ones.
+PRIVATE_KINDS = ("timelines", "measure_timeline", "protocol_names")
 
 
 def available():
@@ -155,6 +158,8 @@ def write(folder, found, how, ids=True):
       first visit; with ids also in plots/, labelled by subject ID on the run's calendar axis
       (timelines.year_range, one for every timeline);
     - the measure timeline (summarize --measure): with ids its PDF and a PNG per page in plots/ only;
+    - a protocol_names figure (0.28.0): plots/deidentified/<name>.png from its rows, the rare names folded, and with ids
+      plots/<name>.png from its private rows (tables.private_copy), every name shown;
     - any other plot: plots/<name>.png, copied byte for byte into plots/deidentified/.
     ids False (--no-data): plots/ holds no subject ID or date. Until 0.16.1 plots/ held the copy to share, and
     write_data_timelines drew the copy with IDs into data/."""
@@ -180,6 +185,11 @@ def write(folder, found, how, ids=True):
                     timelines.write(plot, private, ids=True, years=years)
             elif plot.kind == "measure_timeline":
                 measure_timeline.write(plot.data, private)
+            elif plot.kind == "protocol_names":  # 0.28.0: every name in plots/, the rare ones folded in the copy
+                name = f"{plot.name}.png"
+                if ids:
+                    style.save_png(draw.DRAW[plot.kind](tables.private_copy(plot)), private / name)
+                style.save_png(draw.DRAW[plot.kind](plot), shared / name)
             else:
                 name = f"{plot.name}.png"
                 style.save_png(draw.DRAW[plot.kind](plot), private / name)

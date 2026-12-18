@@ -7,7 +7,9 @@ command's Availability block and drop the pipeline status; with criteria, both e
 the Pipeline status block says why the ZIPs not prepared are held ("held, why", summarize.health's categories, as the
 pipeline_status plot words them), and the master data's Result block how many more subjects could qualify once every
 problem session did ("once fixed", only when there are any). Since 0.26.0 the Pipeline status block ends with the
-reference CSV's sessions by status ("listed", summarize.listed), or why there are none.
+reference CSV's sessions by status ("listed", summarize.listed), or why there are none. Since 0.28.0 the Protocol
+names block follows Scanners: per listed modality, how many distinct raw, cleaned and final protocol names it has
+(summarize.names), never a name.
 
 0.24.0, the owner's words: a session is one subject's scans on one date (a "visit" until 0.23.0), and one prepared
 upload of the pipeline (a "session" until 0.23.0) is an upload. The header's second line is the Included line
@@ -22,6 +24,7 @@ import textwrap
 from ..describe import (FOLLOW_LABELS, LABEL, MODALITY_ORDER, QUALITY_BINS, SPAN_STEPS, VISIT_BINS, bins_items,
                         bins_text, join_words, line, number, plural, ranked_items, share_text, wrap_items)
 from ..plots.tables import SCAN_SETS, SET_NAMES, measure_rule, units_text
+from .names import counts_text
 
 # What was counted, the line after the Included line in summary.txt and the console (0.24.0; until 0.23.0 these words
 # were the "included:" line, and every plot's first subtitle line).
@@ -238,6 +241,22 @@ def _measure(f):
     return out
 
 
+def _names(n):
+    """The Protocol names block (0.28.0), after Scanners: per listed modality its distinct raw, cleaned and final names
+    (summarize.names.counts), counts only, never a name; then the acquisitions (chosen scans) with no name and with an
+    unreadable sidecar, when there are any. On a dry run, or a select folder without session folders, why none was
+    read."""
+    if n["skip"]:
+        return ["", f"Protocol names: not read ({n['skip']})"]
+    where = f" (each raw -> cleaned -> final in {n['file']})" if n["file"] else ""
+    out = ["", f"Protocol names, distinct per modality{where}"]
+    for m, c in n["counts"]:
+        missing = [f"{units_text(c['no_name'], m, n['chosen'])} with no name"] if c["no_name"] else []
+        missing += [f"{c['unreadable']} unreadable"] if c["unreadable"] else []
+        out += _prose(m, counts_text(c) + (f"; {', '.join(missing)}" if missing else ""))
+    return out
+
+
 def render(f):
     """The summary text from what summarize counted (summarize.run). f["kind"] is master (the default) or derivative."""
     c = f["counts"]
@@ -267,6 +286,8 @@ def render(f):
     if "measure" in f:
         out += _measure(f["measure"])
     out += ["", "Scanners", *_wrapped("sessions", ranked_items(c["scanners"]))]
+    if "names" in f:
+        out += _names(f["names"])
     if f.get("result"):
         out += _result(f["result"], master)
     out += [""] + f["ending"]

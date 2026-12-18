@@ -310,11 +310,12 @@ def _number(text):
 
 
 def unit(row):
-    """One chosen or kept scan as a unit, the keys of study.unit plus select's outcome."""
+    """One chosen or kept scan as a unit, the keys of study.unit plus select's outcome and (0.28.0, for its protocol
+    name, summarize.names) its source NIfTI path, selection.csv's source ('' for kept_all)."""
     acq = row["mr_acq"]
     return {"quality": quality_bin(acq, largest_side(row["native_mm"])), "acq": acq if acq in ("2D", "3D") else "",
             "family": row.get("family") or "unknown", "field": _number(row["field_t"]),
-            "maker": row["manufacturer"] or None, "outcome": row["outcome"]}
+            "maker": row["manufacturer"] or None, "outcome": row["outcome"], "source": row.get("source", "")}
 
 
 def scan_row(day, row, found, volume):

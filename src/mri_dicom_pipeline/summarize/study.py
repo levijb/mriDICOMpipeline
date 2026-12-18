@@ -55,14 +55,17 @@ def unit(series, family):
 def units(session):
     """{modality: [unit]} of an analyzed visit: the acquisitions of each ranked role (select's candidates; an
     SWI_PHASE acquisition holds phase images only and is not an SWI), and the volumes of the roles that never get
-    acquisitions. The T1 against T1_POST split is identity.analyze's (assign_phases, split_t1)."""
+    acquisitions. The T1 against T1_POST split is identity.analyze's (assign_phases, split_t1). Since 0.28.0 each unit
+    also has its volume's NIfTI path in the NIfTI root (relpath; an acquisition's primary volume), for its protocol
+    name (summarize.names); nothing else reads it."""
     found = {}
     for acq in session.acquisitions:
         if acq.role in RANKED:
-            found.setdefault(acq.role, []).append(unit(acq.primary.series, acq.family))
+            found.setdefault(acq.role, []).append(dict(unit(acq.primary.series, acq.family),
+                                                       relpath=acq.primary.relpath))
     for v in session.volumes:
         if v.role in VOLUME_ROLES:
-            found.setdefault(v.role, []).append(unit(v.series, v.family))
+            found.setdefault(v.role, []).append(dict(unit(v.series, v.family), relpath=v.relpath))
     return found
 
 

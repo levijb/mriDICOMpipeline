@@ -1153,8 +1153,10 @@ def test_selector_version_does_not_follow_the_package_version():
     0.21.0+rules8, and every visit is republished once. 0.22.0 adds exam dates to prepare's damaged ZIP report
     and keeps the selector version. 0.23.0 changes the receipts that trigger republishing. 0.24.0 changes only
     summarize's words, files, columns and options (a session for a visit) and keeps it; 0.24.1 only summarize's
-    plots; 0.25.0 hardens export and keeps it; 0.26.0 only summarize's plots, options and data/ files."""
-    assert __version__ == '0.27.0'
+    plots; 0.25.0 hardens export and keeps it; 0.26.0 only summarize's plots, options and data/ files; 0.27.0 only
+    export's QC sheets, release names and key; 0.28.0 only summarize's plots, tables and data/ files (the protocol
+    names), reading the published sidecars."""
+    assert __version__ == '0.28.0'
     assert selection.SELECTION_RELEASE == '0.21.0'
     assert selection.SELECTOR_VERSION == '0.21.0+rules8'
 

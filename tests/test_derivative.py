@@ -195,6 +195,8 @@ T1, 13 sessions (87%)
 Scanners
   sessions        SIEMENS 3 T 6, GE 3 T 5, SIEMENS 1.5 T 2, unknown 2
 
+Protocol names: not read (no session folder in the output root: select ran without --publish)
+
 Result
   sessions        13 qualifying, 1 pending review, 1 not qualifying, 1 not ready, 0 excluded
   subjects        6 with a qualifying session; 2 qualify now; up to 3 could qualify after review (1 more)
@@ -203,7 +205,7 @@ Result
                   8-9 y: 0, 9-10 y: 0, 10+ y: 0
 
 {plots}
-Data: 4 CSV files in data/ (subject IDs and session dates; share summary.txt, tables/ and plots/deidentified/ only); \
+Data: 6 files in data/ (subject IDs and session dates; share summary.txt, tables/ and plots/deidentified/ only); \
 pipeline_uploads.csv is written for the master data only; scans.csv lacks the volume facts (no \
 selection_volumes.csv)
 Wrote summary/<name>/ in the output root.
@@ -224,18 +226,23 @@ STUDY_TABLES = ('modality_combinations', 'scan_quality', 'protocols', 'scanners_
                 'sessions_at_least', 'scan_sets', 'gaps', 'select_outcomes')
 CRITERIA_TABLES = ('overview', 'funnel', 'sensitivity', 'qualifying_gaps', 'chain_modality_combinations',
                    'chain_quality', 'chain_protocols', 'chain_scanners_by_year')
+# 0.28.0: the protocol_names table of T1, the one modality select listed. A selection.csv written here has no session
+# folder beside it, so the figure is skipped (summarize.names.NOT_PUBLISHED) and the table holds its header only.
+NAME_TABLES = ('protocol_names_t1',)
+NAMES_SKIP = 'protocol names (no session folder in the output root: select ran without --publish)'
 # The six-subject study's plots: the 8 study plots (0.26.0; 7 until 0.24.1; select listed T1 only: 3D T1 is the one
 # scan set counted), select_outcomes (0.16.0), the timelines, 3D T1's timeline (0.13.0; the six other sets' are
 # skipped, named together), and the 8 plots of the criteria; without matplotlib (the no-plots CI job), the skip line
 # instead. The seven-modality timeline (0.15.0) is skipped too: select did not list all seven.
-SIX_SET_SKIPS = '; skipped: seven-modality timeline (select did not list all seven modalities); 3D T1 + FLAIR, 3D ' \
-    'T1 + FLAIR + T2, 3D T1 + FLAIR + SWI, 3D T1 + FLAIR + DWI, 3D T1 + FLAIR + QSM and 3D T1 + FLAIR + T1_POST ' \
-    'timelines (select did not list every modality of the set)'
+SIX_SET_SKIPS = f'; skipped: {NAMES_SKIP}; seven-modality timeline (select did not list all seven modalities); ' \
+    '3D T1 + FLAIR, 3D T1 + FLAIR + T2, 3D T1 + FLAIR + SWI, 3D T1 + FLAIR + DWI, 3D T1 + FLAIR + QSM and 3D T1 + ' \
+    'FLAIR + T1_POST timelines (select did not list every modality of the set)'
 # 0.17.0: the files in plots/, with the timelines labelled by subject ID, and in plots/deidentified/, the copy to share.
 SIX_PLOTS = 'Plots: 21 written in plots/ (subject IDs and session dates; timelines: 2 PDFs, 2 pages), 21 in ' \
     f'plots/deidentified/ to share, with their tables in tables/{SIX_SET_SKIPS}' if plots.available() else plots.SKIPPED
-# 0.17.0: the Data line counts data/'s CSV files only, drawn or not; from 0.12.1 to 0.16.1 it named the copy of the
-# timelines in data/, or said why it was not drawn.
+# 0.17.0: the Data line counts data/'s files only, drawn or not (CSV files only until 0.26.0; 0.28.0 adds
+# protocol_names.txt); from 0.12.1 to 0.16.1 it named the copy of the timelines in data/, or said why it was not
+# drawn.
 TIMELINE_FILES = ['timelines.pdf', 'timelines_p1.png', 'timelines_t1.pdf', 'timelines_t1_p1.png']
 
 
@@ -323,9 +330,15 @@ def test_the_six_subject_study(project, capsys):
     folder = only_folder(project)
     assert masked((folder / 'summary.txt').read_text(encoding='utf-8')) == masked(out)
     assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(
-        ['qualifying_subjects.csv', 'scans.csv', 'subjects.csv', 'sessions.csv'])  # 0.17.0: CSV files only
+        ['qualifying_subjects.csv', 'scans.csv', 'subjects.csv', 'sessions.csv', 'protocol_names.csv',
+         'protocol_names.txt'])
     assert json.loads((folder / 'criteria.json').read_text())['data']['files'] == [
-        'data/sessions.csv', 'data/scans.csv', 'data/subjects.csv', 'data/qualifying_subjects.csv']
+        'data/sessions.csv', 'data/scans.csv', 'data/subjects.csv', 'data/protocol_names.csv',
+        'data/protocol_names.txt', 'data/qualifying_subjects.csv']
+    assert (folder / 'data/protocol_names.csv').read_text(encoding='utf-8') == \
+        'modality,raw_name,cleaned_name,final_name,acquisitions,sessions,subjects\n'  # 0.28.0: no session folder
+    assert (folder / 'data/protocol_names.txt').read_text(encoding='utf-8').endswith(
+        '\n\nNo name read: no session folder in the output root: select ran without --publish.\n')
     subjects = {r['subject_id']: r for r in table(folder / 'data/subjects.csv')}
     assert list(table(folder / 'data/subjects.csv')[0]) == SUBJECT_COLUMNS + CRITERIA_SUBJECT_COLUMNS
     assert [r['row'] for r in subjects.values()] == ['1', '2', '3', '4', '5', '6']
@@ -368,12 +381,13 @@ def test_without_criteria_the_result_and_the_subject_list_are_left_out(project, 
     assert '\nResult\n' not in out and 'To publish' not in out and 'Nothing to publish' not in out
     assert 'modalities: T1 (default; --modalities all for every modality; T1_POST, T2, FLAIR, DWI, SWI and QSM left ' \
         'out: select did not list them)' in out
-    assert 'Data: 3 CSV files in data/' in out
+    assert 'Data: 5 files in data/' in out
     folder = only_folder(project)
-    assert sorted(p.name for p in (folder / 'data').iterdir()) == ['scans.csv', 'sessions.csv', 'subjects.csv']
+    assert sorted(p.name for p in (folder / 'data').iterdir()) == ['protocol_names.csv', 'protocol_names.txt',
+                                                                  'scans.csv', 'sessions.csv', 'subjects.csv']
     assert list(table(folder / 'data/subjects.csv')[0]) == SUBJECT_COLUMNS
     assert 'status' not in table(folder / 'data/sessions.csv')[0]
-    assert sorted(p.stem for p in (folder / 'tables').iterdir()) == sorted(STUDY_TABLES)
+    assert sorted(p.stem for p in (folder / 'tables').iterdir()) == sorted(STUDY_TABLES + NAME_TABLES)
     assert json.loads((folder / 'criteria.json').read_text())['criteria'] is None
     # --min-visits alone turns the criteria on.
     assert summarize(project, '--min-sessions', 1, '--no-plots') == 0
@@ -753,7 +767,10 @@ def test_criteria_json_holds_no_path(project, tmp_path, capsys):
     folder = only_folder(project)
     criteria = json.loads((folder / 'criteria.json').read_text())
     assert list(criteria) == ['package_version', 'run_id', 'data_set', 'given', 'resolved', 'plots', 'data',
-                              'selection_csv', 'selection_volumes_csv', 'run_record', 'warnings', 'criteria']
+                              'protocol_names', 'selection_csv', 'selection_volumes_csv', 'run_record', 'warnings',
+                              'criteria']
+    assert criteria['protocol_names'] == {'name_fields': ['SeriesDescription', 'ProtocolName'], 'top_names': 20,
+                                          'shared_copy_folds_names_used_by_fewer_than': 5}  # 0.28.0
     assert criteria['data_set'] == 'derivative'
     assert criteria['given'] == {'modalities': None, 'visits_from': None, 'visits_to': None, 'no_plots': False,
                                  'no_data': False, 'roots_given': ['output_root', 'project_root', 'report_root'],
@@ -767,7 +784,8 @@ def test_criteria_json_holds_no_path(project, tmp_path, capsys):
     assert criteria['selection_volumes_csv'] == {'read': False, 'rows': 0, 'matches': None}
     assert criteria['run_record']['matches'] and criteria['run_record']['scope']['modalities'] == ['T1']
     assert criteria['data'] == {'written': True, 'files': ['data/sessions.csv', 'data/scans.csv', 'data/subjects.csv',
-                                                          'data/qualifying_subjects.csv']}  # 0.17.0: CSV files only
+                                                          'data/protocol_names.csv', 'data/protocol_names.txt',
+                                                          'data/qualifying_subjects.csv']}
     for path in (p for p in folder.rglob('*') if p.is_file()):  # the plots, their tables and data/ too
         data = path.read_bytes()
         for root in (tmp_path, project):
@@ -836,7 +854,8 @@ def test_the_plots_of_three_thousand_visits_take_less_than_two_minutes(project, 
     assert (folder / 'plots/select_outcomes.png').read_bytes() == (
         folder / 'plots/deidentified/select_outcomes.png').read_bytes()
     assert sorted(p.name for p in (folder / 'data').iterdir()) == sorted(
-        ['qualifying_subjects.csv', 'scans.csv', 'subjects.csv', 'sessions.csv'])
+        ['qualifying_subjects.csv', 'scans.csv', 'subjects.csv', 'sessions.csv', 'protocol_names.csv',
+         'protocol_names.txt'])
     assert len(table(folder / 'tables/select_outcomes.csv')) == 14 * len(summary.OUTCOME_ORDER)
 
 
@@ -869,7 +888,7 @@ def test_the_six_subject_study_plots(project, monkeypatch, capsys):
     and S104 qualify, rows 1 and 5, then S102 after review, row 3, then S101 and S105 by their intervals, then S103
     with too few visits), 3D T1's timeline (0.13.0), the overview, funnel, sensitivity and qualifying gaps, and the 4
     plots of the chain visits. 0.17.0: in plots/, the timelines labelled by subject ID, and in plots/deidentified/,
-    labelled "row N", every other plot a copy of plots/'s; data/ holds the CSV files only. With --no-data,
+    labelled "row N", every other plot a copy of plots/'s; data/ holds no figure. With --no-data,
     plots/deidentified/ is the same and plots/ holds no timeline."""
     pytest.importorskip('matplotlib')
     from test_summarize import plot_folders, text_artists
@@ -881,8 +900,8 @@ def test_the_six_subject_study_plots(project, monkeypatch, capsys):
     drawn = list(STUDY_TABLES + CRITERIA_TABLES)
     files = sorted([f'{name}.png' for name in drawn] + TIMELINE_FILES)
     assert plot_folders(folder) == (files, files)
-    assert sorted(p.stem for p in (folder / 'tables').iterdir()) == sorted(STUDY_TABLES + CRITERIA_TABLES)
-    assert not [p for p in (folder / 'data').iterdir() if p.suffix != '.csv']
+    assert sorted(p.stem for p in (folder / 'tables').iterdir()) == sorted(STUDY_TABLES + CRITERIA_TABLES + NAME_TABLES)
+    assert [p.name for p in (folder / 'data').iterdir() if p.suffix != '.csv'] == ['protocol_names.txt']  # 0.28.0
     assert pdf_pages(folder / 'plots/deidentified/timelines.pdf') == 1
     assert lane_labels(found, 'deidentified/timelines.pdf page 1') == [
         'row 1', 'row 5', 'row 3', 'row 2', 'row 6', 'row 4']
@@ -1027,7 +1046,8 @@ def test_a_select_folders_timeline_per_scan_set(project, monkeypatch, capsys):
     assert 'Lanes are labelled by subject ID; plots/deidentified/timelines_t1.pdf is the copy to share' in copy
     assert [t for t in copy if 'with the set ·' in t] == [t for t in page if 'with the set ·' in t]
     assert json.loads((folder / 'criteria.json').read_text())['data']['files'] == [
-        'data/sessions.csv', 'data/scans.csv', 'data/subjects.csv', 'data/qualifying_subjects.csv']
+        'data/sessions.csv', 'data/scans.csv', 'data/subjects.csv', 'data/protocol_names.csv',
+        'data/protocol_names.txt', 'data/qualifying_subjects.csv']
 
 
 SEVEN = ('T1', 'T1_POST', 'T2', 'FLAIR', 'DWI', 'SWI', 'QSM')
@@ -1212,17 +1232,18 @@ def test_without_matplotlib_the_tables_are_written(project, monkeypatch, capsys)
     monkeypatch.setitem(sys.modules, 'matplotlib', None)
     assert summarize(project, *SIX_ARGS) == 0
     out = capsys.readouterr().out
-    assert 'plots skipped: install mri-dicom-pipeline[plots]\nData: 4 CSV files in data/' in out
+    assert 'plots skipped: install mri-dicom-pipeline[plots]\nData: 6 files in data/' in out
     assert 'plots/deidentified/ only); pipeline_uploads.csv' in out  # 0.17.0: no word of the timelines
     folder = only_folder(project)
     assert not (folder / 'plots').exists() and sorted(p.stem for p in (folder / 'tables').iterdir()) == \
-        sorted(STUDY_TABLES + CRITERIA_TABLES)
-    assert not [p for p in (folder / 'data').iterdir() if not p.name.endswith('.csv')]
+        sorted(STUDY_TABLES + CRITERIA_TABLES + NAME_TABLES)
+    assert [p.name for p in (folder / 'data').iterdir() if not p.name.endswith('.csv')] == ['protocol_names.txt']
     assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     out = capsys.readouterr().out
-    assert 'Plots: not drawn (--no-plots); their tables are in tables/\nData: 4 CSV files in data/' in out
+    assert 'Plots: not drawn (--no-plots); their tables are in tables/\nData: 6 files in data/' in out
     assert 'plots/deidentified/ only); pipeline_uploads.csv' in out
-    assert not [p for p in (folders(project)[-1] / 'data').iterdir() if not p.name.endswith('.csv')]
+    assert [p.name for p in (folders(project)[-1] / 'data').iterdir() if not p.name.endswith('.csv')] == [
+        'protocol_names.txt']
     assert summarize(project, *SIX_ARGS, '--dry-run') == 0
     assert 'Plots: not drawn (dry run)\nData: not written (dry run)\nDry run: nothing was written' in \
         capsys.readouterr().out
@@ -1648,7 +1669,7 @@ def test_measure_on_a_select_folder(project, tmp_path, capsys):
     if not plots.available():
         return
     # 0.17.0: the measure timeline in plots/ beside the timelines labelled by subject ID, never in plots/deidentified/;
-    # data/ the CSV files only; with --no-data none of them in plots/.
+    # data/ no figure; with --no-data none of them in plots/.
     from test_summarize import plot_folders
     assert summarize(project, *columns) == 0
     out = capsys.readouterr().out
@@ -1660,7 +1681,8 @@ def test_measure_on_a_select_folder(project, tmp_path, capsys):
     names, copies = plot_folders(folder)
     assert sorted(set(names) - set(copies)) == ['measure_timeline.pdf', 'measure_timeline_p1.png']
     assert sorted(p.name for p in (folder / 'data').iterdir()) == [
-        'measure_subjects.csv', 'measure_tests.csv', 'scans.csv', 'sessions.csv', 'subjects.csv']
+        'measure_subjects.csv', 'measure_tests.csv', 'protocol_names.csv', 'protocol_names.txt', 'scans.csv',
+        'sessions.csv', 'subjects.csv']
     assert summarize(project, *columns, '--no-data') == 0
     assert 'Plots: 13 written in plots/ (no subject IDs or dates: --no-data), 19 in plots/deidentified/ to share ' \
            '(timelines: 3 PDFs, 3 pages), with their tables in tables/' in capsys.readouterr().out

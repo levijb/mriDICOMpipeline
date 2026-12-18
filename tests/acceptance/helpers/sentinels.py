@@ -40,6 +40,15 @@ CONVERTER_OUTPUT_UID = re.compile(
 REVIEW_PAGE = re.compile(r"Reports/review/[^/]+/rows/R\d+\.html$")
 REVIEW_NAME = re.compile(r'<span class="series-description">[^<]*</span>')
 REVIEW_SENTINELS = {dicom_builder.sentinel_value(field) for field in ("SeriesDescription", "ProtocolName")}
+# summarize's data/protocol_names.csv (0.28.0): a scan's raw name, its SeriesDescription or else its ProtocolName, in
+# the raw_name column only (its cleaned name is lowercased, so it never matches a sentinel), on the master data
+# (Reports/summary/) and a select folder (Selected/ or BIDS/summary/).
+SUMMARY_NAMES = re.compile(r"(?:Reports|Selected|BIDS)/summary/[^/]+/data/protocol_names\.csv$")
+NAME_SENTINELS = REVIEW_SENTINELS
+# data/protocol_names.txt (0.28.0), the same names as a text table: a raw name on a raw name's line only, its three
+# counts then the name six spaces in (a final name's two, a cleaned name's four).
+SUMMARY_NAMES_TEXT = re.compile(r"(?:Reports|Selected|BIDS)/summary/[^/]+/data/protocol_names\.txt$")
+RAW_NAME_LINE = re.compile(r" *\d+ +\d+ +\d+ {6}\S.*")
 
 
 def needles_for_prv01():
@@ -102,6 +111,17 @@ def forbidden_output_values(rel, path):
             return [hit for hit in hits if hit not in DESCRIPTION_CHANNELS
                     or hit in json.dumps({k: v for k, v in data.items()
                                           if k != DESCRIPTION_CHANNELS[hit][0] or not isinstance(v, str)})]
+        if SUMMARY_NAMES.fullmatch(rel):
+            with path.open(newline="", encoding="utf-8") as f:
+                reader = csv.DictReader(f, strict=True)
+                fields = reader.fieldnames
+                rows = list(reader)
+            return [hit for hit in hits if hit not in NAME_SENTINELS or any(hit in field for field in fields)
+                    or any(hit in (v or "") for row in rows for k, v in row.items() if k != "raw_name")]
+        if SUMMARY_NAMES_TEXT.fullmatch(rel):
+            lines = path.read_text(encoding="utf-8").split("\n")
+            outside = "\n".join(line for line in lines if not RAW_NAME_LINE.fullmatch(line))
+            return [hit for hit in hits if hit not in NAME_SENTINELS or hit in outside]
         if SCAN_CSV.fullmatch(rel):
             with path.open(newline="", encoding="utf-8-sig") as f:
                 reader = csv.DictReader(f, strict=True)
