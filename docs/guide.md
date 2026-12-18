@@ -25,6 +25,7 @@ resolving holds, crash recovery, Slurm settings) are in
   - [Exams downloaded one scan at a time](#exams-downloaded-one-scan-at-a-time)
   - [Uploads and canonical ZIPs](#uploads-and-canonical-zips)
   - [Held ZIPs](#held-zips)
+  - [Scans that don't cover the whole brain](#scans-that-dont-cover-the-whole-brain)
 - [Fast repeated runs](#fast-repeated-runs)
 - [What "converted" means](#what-converted-means)
 - [Parallel work and recovery](#parallel-work-and-recovery)
@@ -218,7 +219,11 @@ scans you need one at a time, one ZIP each, and:
   first: each export is a different study to the archive, so each becomes a
   session (`20260725`, `20260725_2`, ...);
 * the visit waits until every ZIP of that date is converted, so prepare and
-  convert all of them before relying on `select`.
+  convert all of them before relying on `select`;
+* each ZIP is converted alone, so a ZIP of one scan has no 3D T1 to compare
+  with: only the minimum lengths decide whether it goes to `partial_coverage/`
+  (see [Scans that don't cover the whole
+  brain](#scans-that-dont-cover-the-whole-brain)).
 
 `select` then treats the sessions as the one exam they are (they keep the
 exam's StudyDate and StudyTime): one clock and the scanner's series
@@ -519,14 +524,36 @@ The columns appear in this order.
     subject_id, session, file, scan_type, series_number, series_description,
     protocol_name, study_description, procedure_step_description, image_type,
     mr_acquisition_type, manufacturer, model, field_strength_t, tr_ms, te_ms,
-    ti_ms, flip_deg, slice_thickness_mm, voxel_mm, matrix, n_volumes, echo_number
+    ti_ms, flip_deg, slice_thickness_mm, voxel_mm, matrix, n_volumes, echo_number,
+    coverage_mm, slice_plane, fov_mm, t1_fraction, partial_coverage, coverage_clues
 
 Image type words are separated by a backslash. TR, TE and TI are in
 milliseconds. Voxel size in millimeters, matrix and volume count come from
 the NIfTI header. The spatial columns use x × y × z.
 
+The last six columns (0.29.0) give each scan's brain coverage (see [Scans
+that don't cover the whole brain](#scans-that-dont-cover-the-whole-brain)):
+
+* `coverage_mm`: its lengths in millimeters, LR × AP × SI;
+* `slice_plane`: `axial`, `coronal` or `sagittal`, such as
+  `axial oblique 20°` when tilted by more than 10 degrees, or `unknown`;
+* `fov_mm`: its two in-plane lengths, in LR, AP, SI order;
+* `t1_fraction`: the share of the session's 3D T1 it overlaps, LR × AP × SI,
+  such as `1.00 × 0.32 × 1.00` (empty without a T1, or for a scan that is not
+  assessed);
+* `partial_coverage`: the reasons it is partial, such as
+  `AP 54 mm < 120; AP 32% of T1 < 60%` (empty unless partial);
+* `coverage_clues`: the clue words, such as `fat_sat_name; orbit_name`.
+
+A derived copy has its volume's values. A conversion made since 0.29.0 takes
+them from each sidecar's `coverage` block. An older one is never moved: its
+values are computed from its headers and sidecars, and its scans stay in
+their type folders even when the `partial_coverage` column has a reason.
+
 `convert` atomically rewrites a subject's CSV after a publication changes
-or is removed, or if its CSV is missing or unreadable. A subject with no
+or is removed, or if its CSV is missing or unreadable. A CSV with other
+columns counts as unreadable, so after an upgrade that adds columns the
+first `convert` rewrites every subject's CSV once. A subject with no
 publication has no CSV. Every real run rebuilds the combined file from the
 subject rows. An unchanged run with readable CSVs reads no sidecars for
 this step. A dry run writes neither file.
@@ -548,6 +575,112 @@ If the extraction changed or is missing or invalid, `convert` logs the
 count and leaves the old publication alone. Its scan CSV description cells
 are blank until you explicitly reconvert it. Fields from an individual
 series whose header cannot be found or read also stay blank.
+
+### Scans that don't cover the whole brain
+
+Since 0.29.0 `convert` measures how much of the brain each volume covers, and
+files a volume that doesn't cover it in a folder of its own inside the session
+folder, under its usual name:
+
+    Niftis/Subjects/S001/20260725/partial_coverage/T1/S001_20260725_T1_<stable-token>.nii.gz
+
+Its derived copies (`_Eq_`, `_Tilt_`, `_ROI`, `_ADC`), `.bval` and `.bvec`
+sit beside it. The typical case is a brain and orbits exam, whose orbit series
+cover about half the brain. The session's receipt, inventory and crash-safe
+publication cover the folder like any other.
+
+**Measuring.** Everything comes from the NIfTI header and its dcm2niix
+sidecar; no DICOM object is read. A voxel axis's length is its voxel count
+times its voxel size, from the sform, else the qform, else the voxel sizes
+alone. The axes are matched to left-right (LR), front-back (AP) and up-down
+(SI) by their direction, so an oblique slab is measured across its own
+thickness. The slice plane (axial, coronal or sagittal) is that of the axis
+with the largest voxel size, with its obliquity when that is over 10 degrees.
+dcm2niix turns a 3D scan to the nearest standard orientation, so when the
+voxels are the same size on two or three axes the DICOM orientation in the
+sidecar (`ImageOrientationPatientDICOM`) gives the plane. A header with voxel
+sizes only has plane `unknown`. The field of view is the two in-plane lengths.
+A header that states no voxel size (a length of 0 or not a number) is not
+measured and gets no verdict.
+
+**Which scans are assessed:** T1, T1_POST, FLAIR, T2, DWI, SWI, SWI_PHASE,
+ADC, EADC, QSM and GRE. Every other scan type (LOCALIZER, MRA, MRV, PERFUSION,
+SWI_MINIP, OTHER) is measured and recorded, but never assessed and never
+moved. So is a localizer under another name (its ImageType says LOCALIZER) and
+every single-slice image, whatever its type. A type added later is recorded,
+not moved, until someone decides. There is no proton-density type: a PD series
+is filed as T2 when its name also says T2, otherwise as OTHER.
+
+**A scan is partial when either rule finds a reason:**
+
+1. **A length under its minimum:** 100 mm LR, 120 mm AP or 90 mm SI. The
+   reason reads `SI 52 mm < 90`.
+2. **It overlaps less than 60% of the session's 3D T1** along one of its own
+   axes. The reason reads `AP 32% of T1 < 60%`. The T1 is the conversion's
+   largest 3D T1 or T1_POST with no rule 1 reason; on each axis its length
+   counts as at most a whole brain (140 mm LR, 170 mm AP, 130 mm SI). This
+   catches a slab of the right height placed too low.
+
+Lengths are rounded to 0.1 mm and fractions to 0.01 before they are compared,
+so 89.9 mm is partial and 90.0 mm is not. The T1 belongs to one conversion,
+that is one upload: a ZIP of one scan has none, so only rule 1 applies to it
+(see [Exams downloaded one scan at a time](#exams-downloaded-one-scan-at-a-time)).
+
+**Clues** are recorded as evidence and never decide:
+
+* `orbit_name`: ORBIT, ORBITS or ORB in the series description or protocol
+  name;
+* `orbit_study`: the same in the study or procedure step description;
+* `fat_sat_name`: FS, FATSAT, FAT SAT, SPIR, SPAIR or STIR in the series
+  description or protocol name;
+* `small_fov`: an in-plane length under 180 mm.
+
+Words are matched whole (`ORBITAL` is not ORBIT). Only these four words are
+recorded; no description text is copied.
+
+**Where it is recorded:**
+
+* Every volume converted since 0.29.0 has a `coverage` block in its sidecar:
+  `revision`, `grid` (`sform`, `qform` or `pixdim`), `coverage_mm` [LR, AP,
+  SI], `slice_plane`, `obliquity_deg`, `fov_mm`, `reference_fraction` [LR,
+  AP, SI] (null without a T1), `partial` (null when not assessed), `reasons`
+  and `clues`.
+* `sessions_scan_info.csv` has six columns for it (see [Scan
+  lists](#scan-lists)).
+* `convert`'s note for the session counts the volumes moved, for example
+  `1 volume(s) in partial_coverage/`.
+
+`export` never copies the block: its sidecars keep technical fields only. Nor
+do `select --bids` sidecars. `select`'s standard layout copies the whole
+sidecar, block included.
+
+**Older conversions stay where they are.** A session converted before 0.29.0
+is never moved; its scan-list columns are computed from its headers and
+sidecars. Only an explicit `convert --force-reconvert --session KEY` files it
+with the rule. Its partial scans then move, which changes their volume and
+candidate IDs in `select`'s reports. A `selection_overrides.csv` row that
+names one of them, or a `none` row that saw it, becomes stale: that modality
+is `review_required` (`override_stale`) until it is reviewed again.
+
+**`select` decides as before.** It reads a volume's type from the folder after
+`partial_coverage/` (`partial_coverage/T1/` is T1), so its labels, roles,
+outcomes and reasons are unchanged. Its own `partial_coverage` reason is a
+different rule: T1, T1_POST, FLAIR and T2 need a slice stack of at least
+110 mm (`min_extent_mm`). The two can disagree. An axial T2 with 100 mm of
+slices stays in `T2/`, yet `select` gives it `partial_coverage`. A coronal T1
+with 112 mm of slices goes to `partial_coverage/T1/` (under 120 mm AP), yet
+`select` can choose it.
+
+A scan in `partial_coverage/` has a different path, so a different volume and
+candidate ID, from what an earlier version would have given it. Where scans
+tie on every ranked fact, `select` may then name the other of two identical
+copies, another of equal runners-up, or number BIDS runs that share a series
+number the other way. A session without a scan in `partial_coverage/` gets the
+same reports as before.
+
+Not to be confused with a `partial` conversion, which lacks a required series
+(see [What "converted" means](#what-converted-means)), or with
+`--accept-partial`.
 
 ## Fast repeated runs
 
@@ -3158,6 +3291,7 @@ No timestamped report folder is created, apart from the review sheets that
 | Reports/summary/<date_time>/ | A `summarize` run on the master data: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds the CSV files with subject IDs and session dates, with criteria `qualifying_subjects.csv`, and with `--measure` the measure's tests; `plots/` the timelines labelled with the IDs on calendar years, and with `--measure` the measure timeline; `plots/deidentified/` is the copy to share; the rest holds counts only |
 | Reports/.selection_cache | Series and volume facts for `select` and `summarize`, including the sitting key |
 | Niftis/sessions_scan_info.csv | Combined private inventory of published scans |
+| Niftis/Subjects/<ID>/<session>/partial_coverage/<TYPE>/ | Scans that don't cover the whole brain (0.29.0) |
 | Niftis/Subjects/<ID>/sessions_scan_info.csv | Private inventory of one subject's published scans |
 | Reports/review/<date_time>/ | A review sheet (`review`): a page per open choice, `decisions.csv` to fill in, `sheet.json` for `--apply`, `review.log`; private |
 

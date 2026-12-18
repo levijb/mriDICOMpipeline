@@ -180,6 +180,7 @@ study/
     HELD_FOR_REVIEW/  CORRUPTED_FILE/  DUPLICATES/     (made when needed)
   DicomExtracted/Subjects/S001/20260725/dicom/00000001.dcm
   Niftis/Subjects/S001/20260725/ADC/S001_20260725_ADC_<stable-token>.nii.gz
+  Niftis/Subjects/S001/20260725/partial_coverage/T1/   scans that don't cover the whole brain
   Reports/
     pipeline.log  issues.csv  session_status.csv  renamed_uploads.csv
     review/<date_time>/              a review sheet: index.html, rows/, decisions.csv
