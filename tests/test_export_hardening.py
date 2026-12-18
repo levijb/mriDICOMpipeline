@@ -285,18 +285,19 @@ def test_the_report_the_key_and_the_unfinished_release_are_owner_only(root, tmp_
     private = ({0o700}, {0o600})
     assert seen == [(private, private)]
     assert modes(tmp_path / 'Reports' / 'export') == private
-    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    assert stat.S_IMODE(key.stat().st_mode) == 0o640  # 0.27.0: its folder's group may read it
     assert modes(tmp_path / 'out') == ({0o775}, {0o664})  # the release itself: the ordinary permissions
 
 
 @posix
 def test_an_existing_key_or_report_folder_others_can_read_is_refused(root, tmp_path, capsys):
+    """Since 0.27.0 the key's group may read it (test_export_qc_sheets.py); users outside the group may not."""
     key = tmp_path / 'key.csv'
     write_key(key, KEY)
-    key.chmod(0o640)
+    key.chmod(0o644)
     assert run_export(tmp_path, root, '--renumber', '--key', key) == 2
-    assert f'chmod 600 {key}' in capsys.readouterr().err
-    key.chmod(0o600)
+    assert f'chmod 640 {key}' in capsys.readouterr().err
+    key.chmod(0o640)
     folder = tmp_path / 'Reports' / 'export'
     folder.mkdir(parents=True)
     folder.chmod(0o750)

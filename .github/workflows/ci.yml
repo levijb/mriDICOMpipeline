@@ -109,7 +109,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -e ".[test,acceptance]" "bids-validator-deno==3.0.2" "pybids==0.22.0"
+      # plots: a defaced export is released only after its contact sheets are approved (0.27.0)
+      - run: python -m pip install -e ".[test,acceptance,plots]" "bids-validator-deno==3.0.2" "pybids==0.22.0"
       - name: Fail here rather than let the checks skip silently
         run: |
           bids-validator-deno --version
@@ -172,8 +173,15 @@ jobs:
           echo "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd  $RUNNER_TEMP/micromamba" \
               | sha256sum --check
           chmod +x "$RUNNER_TEMP/micromamba"
-          "$RUNNER_TEMP/micromamba" create -y -r "$RUNNER_TEMP/mamba" -p "$RUNNER_TEMP/fsl" --override-channels \
-              -c https://fsl.fmrib.ox.ac.uk/fsldownloads/fslconda/public/ -c conda-forge "$FSL_FLIRT"
+          # FSL's server sometimes resets or times out: three tries, a minute apart; the package cache keeps what
+          # came, so a try fetches only what is missing.
+          for attempt in 1 2 3; do
+            rm -rf "$RUNNER_TEMP/fsl"
+            "$RUNNER_TEMP/micromamba" create -y -r "$RUNNER_TEMP/mamba" -p "$RUNNER_TEMP/fsl" --override-channels \
+                -c https://fsl.fmrib.ox.ac.uk/fsldownloads/fslconda/public/ -c conda-forge "$FSL_FLIRT" && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            echo "micromamba create failed (try $attempt of 3); trying again in 60 s"; sleep 60
+          done
           # micromamba checks each package against its channel's index; flirt itself against the sum pinned here.
           python - <<'PY'
           import glob, json, os, sys

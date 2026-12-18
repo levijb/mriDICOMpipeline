@@ -48,6 +48,14 @@ def waiting(root, tmp_path, standin, capsys):
 
 
 def approve(tmp_path, *extra, by='A. Tester'):
+    """The release; first, while the run waits, every contact sheet and flagged page approved (0.27.0,
+    test_export_qc_sheets.py)."""
+    report = reports(tmp_path)[-1]
+    if record(tmp_path)['state'] == 'awaiting_qc' and (report / 'qc' / 'review.json').is_file():
+        review = json.loads((report / 'qc' / 'review.json').read_text())
+        for entry in review['sheets'] + review['pages']:
+            kind, item = entry['item'].split(' ', 1)
+            assert call(tmp_path, '--approve', run_id(tmp_path), f'--{kind}', item, f'--approved-by={by}') == 0
     return call(tmp_path, '--approve', run_id(tmp_path), f'--approved-by={by}', *extra)
 
 
@@ -177,14 +185,28 @@ def test_a_rename_that_fails_leaves_no_waiting_release(root, tmp_path, standin, 
 
 
 def test_approval_without_qc_pages_is_recorded_as_such(root, tmp_path, standin, monkeypatch, capsys):
+    """0.25.0 released a build that drew no QC page on its approval alone. Since 0.27.0 its contact sheets must be
+    made (--qc-sheets, where matplotlib is) and approved first; a flagged session's page is then drawn from the
+    release, and the approval still records that the build drew no page."""
     standin()
-    monkeypatch.setitem(sys.modules, 'matplotlib', None)
-    assert build(tmp_path, root) == 0
-    assert 'No QC page was drawn: look at the scans themselves' in capsys.readouterr().out
+    with monkeypatch.context() as m:
+        m.setitem(sys.modules, 'matplotlib', None)
+        assert build(tmp_path, root) == 0
+        console = capsys.readouterr().out
+        assert 'Contact sheets: not drawn (the contact sheets need matplotlib' in console
+        assert f'--qc-sheets {run_id(tmp_path)}' in console
+        assert call(tmp_path, '--approve', run_id(tmp_path), '--approved-by=A. Tester') == 2
+        assert 'has no contact sheets yet' in capsys.readouterr().err and not (tmp_path / 'out').exists()
+        assert call(tmp_path, '--qc-sheets', run_id(tmp_path)) == 2
+        assert 'the contact sheets need matplotlib' in capsys.readouterr().err
+    assert call(tmp_path, '--qc-sheets', run_id(tmp_path)) == 0
+    qc = reports(tmp_path)[0] / 'qc'
+    assert [p.name for p in (qc / 'flagged').iterdir()] == ['sub-7702_ses-02.png']  # drawn from the release
     assert approve(tmp_path) == 0
     approval = record(tmp_path, name='approval.json')
     assert approval['qc_pages_drawn'] is False and approval['qc'] == {'pages': 0, 'failed': 0, 'drawn': False}
-    assert 'No QC page was drawn for this release' in capsys.readouterr().out and (tmp_path / 'out').is_dir()
+    assert (approval['contact_sheets'], approval['flagged_pages'], len(approval['decisions'])) == (1, 1, 2)
+    assert 'No QC page was drawn by the build' in capsys.readouterr().out and (tmp_path / 'out').is_dir()
 
 
 def test_withheld_scans_are_the_same_subjects_after_the_labels_are_drawn_again(root, tmp_path, standin, capsys):
@@ -225,12 +247,28 @@ def test_withheld_scans_are_the_same_subjects_after_the_labels_are_drawn_again(r
 @pytest.mark.parametrize('args, message', [
     (['--approve', 'x'], '--approve and --approved-by go together'),
     (['--approved-by', 'x'], '--approved-by needs --approve'),
-    (['--approve', 'x', '--discard', 'x', '--approved-by', 'y'], 'either --approve or --discard'),
+    (['--approve', 'x', '--discard', 'x', '--approved-by', 'y'], 'give one of --approve, --reject, --discard,'),
     (['--approve', 'x', '--approved-by', ' '], '--approved-by: 1 to 100 printable characters'),
     (['--approve', 'x', '--approved-by', 'y', '--mode', 'dua'], '--approve takes no --mode'),
     (['--discard', 'x', '--dry-run'], '--discard takes no --dry-run'),
     (['--discard', 'x'], 'no run x with a release under'),
-    (['--mode', 'dua'], 'export needs --bids-root, --output, --name')])
+    (['--mode', 'dua'], 'export needs --bids-root, --output'),  # --name is optional since 0.27.0
+    # 0.27.0: the decisions on one sheet or page, --qc-sheets and --qc-status.
+    (['--sheet', '1'], '--sheet needs --approve or --reject'),
+    (['--reason', 'x', '--page', 'sub-001/ses-01'], '--page, --reason need --approve or --reject'),
+    (['--reject', 'x', '--sheet', '1'], '--reject needs --sheet or --page, and --reason'),
+    (['--reject', 'x', '--reason', 'an ear'], '--reject needs --sheet or --page, and --reason'),
+    (['--reject', 'x', '--sheet', '1', '--reason', 'y', '--approved-by', 'z'], '--approve and --approved-by go'),
+    (['--approve', 'x', '--approved-by', 'y', '--reason', 'z'], '--approve takes no --reason'),
+    (['--approve', 'x', '--approved-by', 'y', '--sheet', '1', '--page', 'sub-1/ses-1'], 'give --sheet or --page'),
+    (['--approve', 'x', '--approved-by', 'y', '--sheet', '0'], "--sheet: a sheet's number, 1 or more"),
+    (['--approve', 'x', '--approved-by', 'y', '--page', '7701_20160415'], "--page: a flagged session's export"),
+    (['--reject', 'x', '--sheet', '1', '--reason', ' '], '--reason: 1 to 300 printable characters'),
+    (['--qc-sheets', 'x', '--approved-by', 'y'], '--approve and --approved-by go together'),
+    (['--qc-status', 'x', '--workers', '2'], '--qc-status takes no --workers'),
+    (['--discard', 'x', '--sheet', '1'], '--discard takes no --sheet'),
+    (['--qc-sheets', 'x', '--workers', '2'], 'no run x with a release under'),
+    (['--qc-status', 'x'], 'no run x with a release under')])
 def test_approval_option_refusals(tmp_path, capsys, args, message):
     assert call(tmp_path, *args) == 2
     assert message in capsys.readouterr().err and not (tmp_path / 'Reports').exists()
@@ -243,7 +281,7 @@ def test_the_waiting_release_and_its_report_are_owner_only(waiting, tmp_path):
     folders, files = modes(tmp_path / 'out')
     assert len(folders) == len(files) == 1 and folders != {0o700}
     assert modes(tmp_path / 'Reports/export') == ({0o700}, {0o600})
-    assert modes(tmp_path / 'key.csv')[0] == set() and (tmp_path / 'key.csv').stat().st_mode & 0o777 == 0o600
+    assert modes(tmp_path / 'key.csv')[0] == set() and (tmp_path / 'key.csv').stat().st_mode & 0o777 == 0o640
 
 
 def test_an_export_without_defacing_needs_no_approval(root, tmp_path, capsys):

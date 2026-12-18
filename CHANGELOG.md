@@ -54,6 +54,52 @@ ones, and with plots its `Plots:` line counts the figures. `criteria.json` gains
   "top_names": 20, "shared_copy_folds_names_used_by_fewer_than": 5}`. `--no-data` leaves the full figures out of
   `plots/`. `summary.txt` and the console name no protocol.
 
+## 0.27.0
+
+The QC of a defaced export at its full size, default release names, and the key in a lab folder: the owner's
+decisions for the first release. Only `export` changes: what a release holds, the defacing and its checks, the leak
+check's findings and every 0.25.0 refusal are as they were. `prepare`, `convert`, `select`, `review` and `summarize`
+are unchanged.
+
+### Added
+
+- **Flagged sessions.** A defaced build flags each session whose evidence says a person should look at its full QC
+  page: a scan that needed another try (`first_try`), one left out for a defacing reason (not a `rec-mip` projection
+  or `withheld_at_qc`), every scan of a kind left out, a rigid move, a volume's head shift or a removed share within a
+  quarter of its limit (15 mm, 6 mm, 26.25%), a template registration that removes under 2%, no face in view, the
+  template registered on the scan itself, or a page that was not drawn. `qc/flagged.csv` lists them by export label
+  with their reasons, and `qc/flagged/sub-<label>_ses-<nn>.png` holds each one's page; a page the build did not draw
+  is drawn from the copy. The thresholds are in `options.json` (`defacing.flags`).
+- **Contact sheets.** Every other session goes on a sheet, 50 to a sheet in export-label order,
+  `qc/sheets/sheet_01.png`, ..., listed in `qc/sheets.csv`: each scan as released, small, by its mid-sagittal slice
+  and its side view (the brightest voxel across left-right), which shows a face left as a profile wherever the head
+  lies. Tiles are labelled with the export label and the scans' names; no study code, date or path.
+- **A decision per sheet and per flagged page:** `export --approve RUN_ID --sheet N --approved-by NAME` (or
+  `--page LABEL`), and `export --reject RUN_ID --sheet N --reason TEXT` (or `--page`; `--rejected-by NAME`, default
+  the login name), in `qc/decisions.csv` with the SHA-256 of the sheet or page as it was. `export --qc-status RUN_ID`
+  prints counts only.
+- **`export --qc-sheets RUN_ID`** makes a waiting copy's sheets again, or for the first time for one built by 0.25.0
+  or 0.26.0, from its report and its waiting folder: each file is checked against the manifest as it is read, and only
+  the report's `qc/` is written. `--workers N` reads N scans at once.
+- **Default names:** without `--name`, `MRI <modalities>, collaborator release <N>` or `MRI <modalities>, public
+  release <N>`, the modalities exported in the package's order and N one more than the report root's earlier releases
+  of the mode (`ok`, or approved). The console prints a default name; `export.log` and `options.json` (`name`) record
+  the name used, and the leak check reads it as every field.
+
+### Changed
+
+- **`export --approve RUN_ID --approved-by NAME`** releases a defaced copy only when every sheet and flagged page is
+  approved and nothing of the run was rejected, and its sheets cover every scan of the copy; a rejection is final for
+  the run. `approval.json` lists every decision. A copy built without matplotlib, or by 0.25.0 or 0.26.0, needs
+  `--qc-sheets` first.
+- **`--name` is optional.**
+- **The key** gets its folder's group and mode `0640`, and so do its lock and its marker (they were `0600`). A key
+  that users outside its group can read is refused, with `chmod 640`; a group-readable one is allowed. A key folder
+  that others can read gives a warning on the console and in `export.log`. When the folder's group can't be set, the
+  key stays `0600`, and the console says so. Reports, QC pages, sheets and the building and waiting folders stay
+  owner-only.
+- `options.json` of a defaced build records `qc_review` (the counts) and the seconds of `qc_sheets`.
+
 ## 0.26.0
 
 The owner's six plot requests for `summarize`. No count changes: on the test studies every file of `tables/` and

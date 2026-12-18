@@ -92,10 +92,11 @@ def _canonical(data, affine):
     return np.asanyarray(img.dataobj), [float(z) for z in img.header.get_zooms()[:3]]
 
 
-def page(path, title, rows, left_out):
+def page(path, title, rows, left_out, note=None):
     """Draw one visit's page to path (PNG). rows: [{"name", "method", "removed", "displacement", "first_try",
-    "no_face", "source", "volume", "keep"}]; left_out: [(export name, reason)]. Returns the lines of text drawn, as
-    (text, points), each at most fits(points) characters long."""
+    "no_face", "source", "volume", "keep"}]; left_out: [(export name, reason)]. keep None (0.27.0: a page drawn from
+    the release, sheets.py) tints nothing, and note then says what the panels show. Returns the lines of text drawn,
+    as (text, points), each at most fits(points) characters long."""
     import numpy as np
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.colors import ListedColormap
@@ -114,12 +115,13 @@ def page(path, title, rows, left_out):
         drawn.append((line, size))
 
     text(1 - 0.12 / height, title, 12, color=INK, weight="bold")
-    text(1 - 0.36 / height, "Left: the mid-sagittal slice, the region removed in red. Right: the side view (maximum "
-         "intensity) as exported.", 8, color=INK2)
+    text(1 - 0.36 / height, note or "Left: the mid-sagittal slice, the region removed in red. Right: the side view "
+         "(maximum intensity) as exported.", 8, color=INK2)
     tint = ListedColormap([RED])
     for k, row in enumerate(rows):
         data, img = read_volume(row["source"], row["volume"])
-        keep = np.asarray(row["keep"]).reshape(data.shape, order="F")
+        keep = (np.ones(data.shape, dtype=bool) if row["keep"] is None
+                else np.asarray(row["keep"]).reshape(data.shape, order="F"))
         image, zooms = _canonical(data, img.affine)
         kept, _ = _canonical(keep.astype(np.uint8), img.affine)
         removed = kept < 1

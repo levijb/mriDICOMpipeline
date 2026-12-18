@@ -800,8 +800,26 @@ example with `module load FSL`, and check it with `which flirt` and
 `echo "$FSLDIR"`. The module's name depends on the cluster: `module avail`
 lists it.
 
-**The order for a release:** publish the BIDS root, export it as a job, look at
-the QC pages when it was defaced, approve it, then give the copy away.
+**The order for a release:** publish the BIDS root, export it as a job; when it
+was defaced, look at its contact sheets and flagged pages and record a decision
+for each, then release it; then give the copy away.
+
+**Where the key lives (0.27.0).** Keep the keys in a lab folder outside the
+project, that the lab group can read and other users can't, for example
+`/path/to/lab/export_keys/`. Make it once (`LABGROUP` is your lab's group; the
+`2` makes new files take the folder's group):
+
+```bash
+mkdir -p /path/to/lab/export_keys
+chgrp LABGROUP /path/to/lab/export_keys
+chmod 2750 /path/to/lab/export_keys
+```
+
+`export` gives a new key, its lock and its marker the folder's group and mode
+`0640`. It refuses a key that users outside its group can read (with the
+`chmod 640` command that fixes it), and warns, on the console and in
+`export.log`, when the folder is readable by them. The reports stay
+owner-only.
 
 ```bash
 sbatch --job-name=select_bids --constraint=cpu4mem16a --cpus-per-task=4 --output=%x_%j.out --signal=B:TERM@120 \
@@ -818,7 +836,7 @@ refuses, naming what is missing, as the job would.
 
 ```bash
 mri-dicom-pipeline export --mode dua --project-root /path/to/study --bids-root /path/to/study/BIDS \
-    --output /path/to/share/lab_b --name "MRI study, collaborator copy" --renumber --key /path/to/private/lab_b_key.csv \
+    --output /path/to/share/lab_b --name "MRI study, collaborator copy" --renumber --key /path/to/lab/export_keys/lab_b_key.csv \
     --demographics /path/to/demographics.csv --sex-column sex --birth-date-column birth_date \
     --measure /path/to/scores.csv --measure-column score --measure-name SDMT --dry-run
 ```
@@ -831,7 +849,7 @@ limits](#slurm-time-limits)):
 ```bash
 sbatch --job-name=export --constraint=cpu4mem16a --cpus-per-task=4 --output=%x_%j.out \
     --signal=B:TERM@120 \
-    --wrap 'exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode dua --project-root /path/to/study --bids-root /path/to/study/BIDS --output /path/to/share/lab_b --name "MRI study, collaborator copy" --renumber --key /path/to/private/lab_b_key.csv --workers "$SLURM_CPUS_PER_TASK"'
+    --wrap 'exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode dua --project-root /path/to/study --bids-root /path/to/study/BIDS --output /path/to/share/lab_b --name "MRI study, collaborator copy" --renumber --key /path/to/lab/export_keys/lab_b_key.csv --workers "$SLURM_CPUS_PER_TASK"'
 ```
 
 Public mode, or `--deface`, needs FSL loaded in the job, so write a job
@@ -848,34 +866,50 @@ script, for example `export_public.sbatch`, and submit it with
 module load FSL  # before set -u: some module scripts read unset variables
 set -euo pipefail
 exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode public --project-root /path/to/study \
-    --bids-root /path/to/study/BIDS --output /path/to/share/public_release --name "MRI study, public release" \
-    --key /path/to/private/public_key.csv --workers "$SLURM_CPUS_PER_TASK" \
+    --bids-root /path/to/study/BIDS --output /path/to/share/public_release \
+    --key /path/to/lab/export_keys/public_key.csv --workers "$SLURM_CPUS_PER_TASK" \
     --demographics /path/to/demographics.csv --sex-column sex --birth-date-column birth_date
 ```
 
 * **The copy is a full copy** of every scan it exports: give `--output` the
   disk space of the BIDS root's exported visits.
+* **The name** (0.27.0): without `--name`, as in the public job above, the
+  copy is named `MRI <modalities>, public release <N>` (or `collaborator
+  release <N>`), N counting this report root's earlier releases of the mode;
+  the console prints it, and a dry run shows it first.
 * **Defacing** registers pydeface's template to each visit with `flirt`, on
   copies of about 1 mm; its time grows with the scans' size, and `--workers`
   defaces that many visits at once. The console counts the scans defaced, by
   type (and those defaced by their own template registration after a rigid
   one failed, or registered alone), and those left out, by reason; the run
   still exits 0. A second export repeats every registration.
-* **A defaced copy waits for your approval** (0.25.0) in `.awaiting_qc_<name>`
-  beside `--output`; the job's log ends with the two commands. **Look at every
-  page of the QC sheet** (`Reports/export/<date_time>/qc/`, one page per
-  visit). `defacing.csv` beside it, sorted by `removed_percent`,
-  `displacement_mm`, `worst_shift_mm` or `first_try`, shows which pages to open
-  first. Then, on any node:
+* **A defaced copy waits for your QC** (0.25.0; a decision per sheet and per
+  flagged page since 0.27.0) in `.awaiting_qc_<name>` beside `--output`; the
+  job's log ends with the commands. In `Reports/export/<date_time>/qc/`:
+  **look at every contact sheet** (`sheets/`, 50 sessions a sheet, each scan's
+  mid-sagittal slice and side view as released) **and every flagged page**
+  (`flagged/`, the sessions whose defacing needed a closer look;
+  `flagged.csv` says why). A tile that looks wrong: its full page is
+  `qc/<study code>_<date>.png`, and `files.csv` maps the export label to the
+  study code and date. Then, on any node, record a decision for each sheet
+  and each flagged page, and release:
 
   ```bash
+  mri-dicom-pipeline export --approve <run ID> --sheet 1 --approved-by "A. Name" --project-root /path/to/study
+  mri-dicom-pipeline export --approve <run ID> --page sub-012/ses-02 --approved-by "A. Name" --project-root /path/to/study
+  mri-dicom-pipeline export --reject <run ID> --sheet 7 --reason "what you saw" --project-root /path/to/study
+  mri-dicom-pipeline export --qc-status <run ID> --project-root /path/to/study
   mri-dicom-pipeline export --approve <run ID> --approved-by "A. Name" --project-root /path/to/study
   ```
 
-  Approval reads every file of the copy again, so run it as a job for a large
-  one. To leave scans out, list them in a CSV (`export_name`, their names in
-  that run's `files.csv`), run `export --discard <run ID>`, and export again
-  with `--withhold rejected.csv --withhold-run <run ID>`.
+  The last one releases the copy only when every sheet and flagged page is
+  approved and none was rejected. It reads every file of the copy again, so run
+  it as a job for a large one. **A rejection is final for the run:** look at the
+  rest too, list the scans to leave out in a CSV (`export_name`, their names in
+  that run's `files.csv`), run `export --discard <run ID>`, export again with
+  `--withhold rejected.csv --withhold-run <run ID>`, and check the new run's
+  sheets. `export --qc-sheets <run ID>` makes a run's sheets again (it needs
+  the `plots` extra; not FSL).
 * **It takes `select`'s lock on the BIDS root:** a `select` run on that root
   is refused while it runs, and it is refused while one runs.
 * **The console prints counts only** and the two folders: the copy, and the
@@ -1001,6 +1035,45 @@ needs running: the next `summarize` draws the new plots.
   `data`, its `data.files` lists the new files, and the `Data:` and `Plots:`
   lines count them. `summary.txt` gains the Protocol names block. Every other
   file of `tables/` and `data/` is as before.
+
+## Upgrading to 0.27.0
+
+Only `export` changes (see `CHANGELOG.md`): a defaced copy is approved sheet by
+sheet, `--name` is optional, and the key may live in a lab folder. `prepare`,
+`convert`, `select`, `review` and `summarize` write what 0.26.0 wrote.
+
+* **Install** with the `deface` and `plots` extras where you export:
+  `"/path/to/venv/bin/python" -m pip install ".[deface,plots]"` from the
+  checkout. The contact sheets need matplotlib.
+* **A copy that waits from 0.25.0 or 0.26.0** keeps waiting: 0.27.0 releases it
+  only once its contact sheets are made and every sheet and flagged page is
+  approved. Make them from its report and its waiting folder, without building
+  again, as a job for a large copy (it reads every released scan once; no FSL):
+
+  ```bash
+  sbatch --job-name=qc_sheets --constraint=cpu4mem16a --cpus-per-task=4 --output=%x_%j.out --signal=B:TERM@120 \
+      --wrap 'exec "/path/to/venv/bin/mri-dicom-pipeline" export --qc-sheets <run ID> --project-root /path/to/study --workers "$SLURM_CPUS_PER_TASK"'
+  ```
+
+  Then look at the sheets and flagged pages, record the decisions and release
+  it ([Exporting for a collaborator or a
+  repository](#exporting-for-a-collaborator-or-a-repository)).
+* **Scripts** that approved a copy right after its build must record a
+  decision for each sheet and flagged page first; `--approve` alone refuses
+  until then. Scripts that read `options.json` find `name`, the name used, and
+  `qc_review`, the counts of the sheets and flagged sessions.
+* **Moving a key into the lab folder:** only when no copy built from it waits
+  (no `.<key>.awaiting_qc` file beside it), as a waiting copy records where its
+  key is. Then:
+
+  ```bash
+  mv /path/to/private/public_key.csv /path/to/lab/export_keys/
+  chgrp LABGROUP /path/to/lab/export_keys/public_key.csv
+  chmod 640 /path/to/lab/export_keys/public_key.csv
+  ```
+
+  and give the new path to `--key`. A key the group can read was refused
+  before 0.27.0; one that other users can read still is.
 
 ## Upgrading to 0.26.0
 

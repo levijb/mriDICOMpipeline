@@ -135,7 +135,9 @@ def key_text(rows):
 
 
 def write_key(path, data):
-    """The key (key_text's bytes), as a new owner-only file beside the old one, synced and then put in its place."""
+    """The key (key_text's bytes), as a new file beside the old one, synced and then put in its place. Since 0.27.0 it
+    gets its folder's group and mode 0640, as the owner keeps the key in a lab folder (fsutil.share_with_group). Returns
+    False when the group could not be set: the key is then owner-only (0600), and the caller says so."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(".tmp_" + uuid.uuid4().hex[:12])
@@ -145,9 +147,11 @@ def write_key(path, data):
             f.flush()
             os.fsync(f.fileno())
         fsutil.owner_only(temp)
+        shared = fsutil.share_with_group(temp, path.parent)
         fsutil.retry_locked(lambda: os.replace(temp, path))
     finally:
         temp.unlink(missing_ok=True)
+    return shared
 
 
 def sessions(visits):
