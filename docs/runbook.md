@@ -983,15 +983,24 @@ needs running: the next `summarize` draws the new plots.
   folder it reads the chosen scans' sidecars in the output root, so
   summarize a published output root; a folder of reports only skips the
   figures and says why.
+* **Each name in three stages:** raw, cleaned, then final, its synonyms in
+  one spelling (`axial`, `ax`, `tra` ... as `ax`) and its words in any order.
+  The figures count the final names. To check the stages, read
+  `data/protocol_names.txt`, a text table of each modality's final names with
+  their cleaned and raw names under them; `summary.txt`'s new Protocol names
+  block counts them, after `Scanners`.
 * **Before sharing,** look at `plots/deidentified/protocol_names_*.png` and
-  `tables/protocol_names_*.csv`: they show the cleaned names used by 5 or
+  `tables/protocol_names_*.csv`: they show the final names used by 5 or
   more subjects, free text typed at the scanner, with dates and long numbers
-  removed. `plots/` and `data/protocol_names.csv` hold every name: keep them
-  private, like the rest of `plots/` and `data/`.
-* **Scripts that read a summary folder:** `tables/protocol_names_<modality>.csv`
-  and `data/protocol_names.csv` are new, `criteria.json` has a
-  `protocol_names` key after `data`, and the `Data:` and `Plots:` lines count
-  the new files. Every other file of `tables/` and `data/` is as before.
+  removed. `plots/`, `data/protocol_names.csv` and `data/protocol_names.txt`
+  hold every name: keep them private, like the rest of `plots/` and `data/`.
+* **Scripts that read a summary folder:** `tables/protocol_names_<modality>.csv`,
+  `data/protocol_names.csv` and `data/protocol_names.txt` are new; `data/` is
+  no longer CSV files only, and the `Data:` line reads `N files in data/`
+  (it read `N CSV files`). `criteria.json` has a `protocol_names` key after
+  `data`, its `data.files` lists the new files, and the `Data:` and `Plots:`
+  lines count them. `summary.txt` gains the Protocol names block. Every other
+  file of `tables/` and `data/` is as before.
 
 ## Upgrading to 0.26.0
 

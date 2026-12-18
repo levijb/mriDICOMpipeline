@@ -1794,6 +1794,12 @@ criteria). Then:
   subject's number of such sessions; and the span from its first such session to
   its last, in the bins above;
 * the scanners;
+* the protocol names (0.28.0), counts only, never a name: per listed
+  modality, how many distinct raw, cleaned and final names its scans have,
+  for example
+  `T1              52 raw names, 40 cleaned, 18 final`, then, when
+  there are any, how many of its units have no name or an unreadable sidecar
+  (see "The protocol names" below);
 * with criteria, the result (below).
 
 It ends with the `Plots:` line, the `Data:` line, a line that names the new
@@ -1806,10 +1812,11 @@ its reason, for example
 With `--no-data`, `plots/` holds no timeline and says so, and the timelines
 are counted with `plots/deidentified/`:
 `Plots: 9 written in plots/ (no subject IDs or dates: --no-data), 27 in plots/deidentified/ to share (timelines: 9 PDFs, 38 pages), with their tables in tables/; ...`.
-The `Data:` line counts the CSV files in `data/`, which holds nothing else,
-and reads
-`Data: 4 CSV files in data/ (subject IDs and session dates; share summary.txt, tables/ and plots/deidentified/ only)`
-on the master data, or `Data: not written (--no-data)`. A `select` folder's
+The `Data:` line counts the files in `data/`, its CSV files and (0.28.0)
+the text table `protocol_names.txt`, and reads
+`Data: 8 files in data/ (subject IDs and session dates; share summary.txt, tables/ and plots/deidentified/ only)`
+on the master data, or `Data: not written (--no-data)`; from 0.17.0 to
+0.26.0, when `data/` held CSV files only, it read `CSV files`. A `select` folder's
 says that it writes no `pipeline_uploads.csv`, and why `scans.csv` lacks the
 volume facts when it does. With criteria it counts `qualifying_subjects.csv`
 too, and with `--measure` the measure's files (below). Until 0.16.1
@@ -1937,7 +1944,8 @@ The plots:
 * `protocol_names_<modality>` (0.28.0): one figure per listed modality with a
   session, after the plots above, named by the modality in lower case
   (`protocol_names_t1`, `protocol_names_t1_post`). A, a horizontal bar per
-  cleaned protocol name, the 20 with the most sessions (ties by name), then
+  final protocol name (its synonyms in one spelling, its words in any order;
+  see "The protocol names" below), the 20 with the most sessions (ties by name), then
   `other`, the rest. A bar's length is its sessions: a session counts once
   per name, whatever its acquisitions with it, and `other` counts each
   session and subject once across its names. Each bar is labelled with its
@@ -1956,7 +1964,7 @@ The plots:
   `...`; its table has the whole name. Its table has a row per bar (`panel`
   `names`: `name`, `family`, `sessions`, `subjects`) and per bar and year
   (`panel` `years`: `name`, `year`, `sessions`, zeros included). See "The
-  protocol names" below for where the names come from, their cleaning and
+  protocol names" below for where the names come from, their three stages and
   what is shared.
 * `timelines.pdf`, with page 1 also as `timelines_p1.png`: one lane per
   subject in scope, 30 lanes a page, in `subjects.csv` order (with criteria,
@@ -2228,7 +2236,17 @@ tables, prints `plots skipped: install mri-dicom-pipeline[plots]`, and exits
 
 Since 0.28.0 each `protocol_names_<modality>` figure shows the scanner's own
 names of the scans, "somewhat cleaned", beside the sequence families of the
-`protocols` plot.
+`protocols` plot. Each name passes three stages:
+
+1. **raw**: the name as the scanner wrote it;
+2. **cleaned**: lowercased, without dates, times and repeat counters ("The
+   cleaning" below);
+3. **final**: the cleaned name with its synonyms in one spelling, its words
+   then in any order ("The final names" below), so `axial t2` and `ax t2`, or
+   `sagittal t1 volume` and `t1 sag vol`, are one protocol.
+
+The figures, `tables/` and the rule of the copy to share count the final
+names; `data/` lists all three stages.
 
 **Where the names come from.** A scan's name is its NIfTI sidecar's
 `SeriesDescription` (in the sidecars since 0.23.0), else its `ProtocolName`,
@@ -2245,8 +2263,9 @@ else `(no name)`.
   missing, counts as `(unreadable)`: never fatal, and never named.
 * A `select` folder of reports only (no `--publish`) has no session folder:
   the figures are skipped, `protocol names (no session folder in the output
-  root: select ran without --publish)`, and `data/protocol_names.csv` has its
-  header only.
+  root: select ran without --publish)`, `data/protocol_names.csv` has its
+  header only, `data/protocol_names.txt` says why, and the summary's block
+  reads `Protocol names: not read (...)` with the same reason.
 * The names are read in memory, after the header facts. The header cache
   keeps no description text, as before.
 
@@ -2281,7 +2300,7 @@ names only for conversions with descriptions and are rebuilt at the end of a
 5. A name that is empty after cleaning, or a single character, is
    `(no name)`: a series named after its timestamp keeps nothing of it.
 
-Names that clean to the same text are one bar. For example:
+Names that clean to the same text are one cleaned name. For example:
 
 | Raw name | Cleaned |
 |---|---|
@@ -2300,8 +2319,97 @@ The rules have edges: a final single digit always goes, so `flair 2` reads
 `flair` even when the 2 is not a counter; a year standing alone stays, as only
 full dates go; a scanner's stamp such as `:Jan 14 2021 10-00-00 EST` goes
 whole, so a stamped map's name merges with its plain name.
-`data/protocol_names.csv` lists every raw name beside its cleaned name, so the
-cleaning can be checked.
+
+**The final names.** Cleaning leaves one protocol under several spellings,
+such as `axial t2` and `ax t2`. The owner's rule (2026-12-18) is conceptual
+common sense: names that differ only in these words are the same protocol.
+
+1. **The synonyms,** exactly these, each in its final spelling:
+
+   | Means the same | Final spelling |
+   |---|---|
+   | `axial`, `axi`, `ax`, `tra`, `trans`, `transverse` | `ax` |
+   | `sagittal`, `sagit`, `sag` | `sag` |
+   | `coronal`, `cor` | `cor` |
+   | `oblique`, `obl` | `obl` |
+   | `3 plane`, `3 pl`, `3pl`, `three plane` | `3 plane` |
+   | `reformat`, `reformatted`, `mpr` | `mpr` |
+   | `volume`, `vol` | `vol` |
+   | `t1w`, `t1 weighted` | `t1` |
+   | `t2w`, `t2 weighted` | `t2` |
+   | `post contrast`, `postcontrast`, `post` | `post` |
+   | `pre contrast`, `precontrast`, `pre` | `pre` |
+
+   * Whole words only: `axials`, `saxial`, `t1wi`, `postop` and `ax/sag`
+     stay as they are.
+   * Punctuation around a word stays, and the word still matches:
+     `t1 (reformat)` is `t1 (mpr)`, `axial: t2` is `ax: t2`.
+   * The phrases of two words go first, and their words must be separated by
+     a space only: `(post contrast) t1` is `(post) t1`, while
+     `post: contrast` stays.
+   * **Not merged, on purpose:** `recon` (a reconstruction, not a reformat),
+     `dti` and `dwi`, `nd`, `norm`, `3d` and `2d`, b-values and resolutions,
+     and the `s` of names such as `saxial`. `(no name)` and `(unreadable)`
+     pass through.
+2. **Word order is ignored.** After the synonyms, names with the same words
+   (counted, so `t1 sag t1 vol` is not `sag t1 vol`) in any order are one
+   final name: `sag t1 vol`, `t1 sag vol` and `sagittal t1 volume` are one.
+3. **Its label** is the group's most common spelling after the synonyms, by
+   acquisitions (chosen scans on a `select` folder), ties by the text, so it
+   is the same on every run over the same data. Each modality labels its
+   own names.
+
+For example, within one modality:
+
+| Raw names (acquisitions) | Cleaned | Final |
+|---|---|---|
+| `SAGITTAL T1 VOLUME` (3), `T1_SAG_VOL` (3) | `sagittal t1 volume`, `t1 sag vol` | `sag t1 vol` (a tie, by the text) |
+| `AX T2` (5), `T2 AXIAL` (2), `TRA T2` (1) | `ax t2`, `t2 axial`, `tra t2` | `ax t2` |
+| `T1W_MPRAGE`, `T1 Weighted MPRAGE` | `t1w mprage`, `t1 weighted mprage` | `t1 mprage` |
+| `3-pl Localizer`, `3PL LOC` | `3 pl localizer`, `3pl loc` | `3 plane localizer`, `3 plane loc` |
+| `T1 RECON`, `T1 MPR` | `t1 recon`, `t1 mpr` | `t1 recon`, `t1 mpr` (not merged) |
+
+**What `data/` holds.** Two private files list every raw name with its
+cleaned and final names, so each stage can be checked:
+
+* `data/protocol_names.csv`: a row per modality and raw name (table below);
+* `data/protocol_names.txt`: the same as a text table to read. Per listed
+  modality, its totals, then each final name by sessions, each of its
+  cleaned names under it and their raw names under those, with their
+  acquisitions, sessions and subjects in aligned columns. A modality with no
+  scan has its totals only. It is plain ASCII but for the raw names' own
+  characters; a character that does not print, such as a tab, is written
+  escaped (`\t`), and an empty raw name `(none)`. For example (made-up names):
+
+  ```text
+  T1: 4 raw names, 3 cleaned, 1 final; 9 acquisitions, 8 sessions, 6 subjects
+    acquisitions  sessions  subjects  final name
+                                        cleaned name
+                                          raw name
+               9         8         6  sag t1 vol
+               5         4         4    sag t1 vol
+               3         3         3      SAG_T1_VOL
+               2         2         2      Sag T1 Vol (1)
+               3         3         3    sagittal t1 volume
+               3         3         3      SAGITTAL T1 VOLUME
+               1         1         1    t1 sag vol
+               1         1         1      T1 SAG VOL 2015-03-12
+  ```
+
+**The summary's block** (`summary.txt` and the console) counts the names
+and names none: per listed modality its distinct raw names (an empty one is
+none), cleaned and final names (`(no name)` and `(unreadable)` are none),
+then the units with no name and with an unreadable sidecar when there are
+any, after the `Scanners` block:
+
+```text
+Protocol names, distinct per modality (each raw -> cleaned -> final in data/protocol_names.txt)
+  T1              52 raw names, 40 cleaned, 18 final; 6 acquisitions with no name
+  FLAIR           31 raw names, 27 cleaned, 11 final
+```
+
+With `--no-data` the heading ends at `per modality`; on a dry run, which reads
+no name, it reads `Protocol names: not read (dry run)`.
 
 **What is shared.** The names are free text typed at the scanner:
 
@@ -2309,7 +2417,7 @@ cleaning can be checked.
   the team; left out with `--no-data`.
 * `plots/deidentified/protocol_names_<modality>.png` and
   `tables/protocol_names_<modality>.csv` are the same figure and table, but a
-  cleaned name used by fewer than 5 distinct subjects folds into
+  final name used by fewer than 5 distinct subjects folds into
   `other (rare names)`, a bar of its own after `other`. The subtitle's last
   line says so: `Names used by fewer than 5 subjects are folded into other (rare names)`.
   `(no name)` and `(unreadable)` hold no scanner text and never fold.
@@ -2320,9 +2428,10 @@ cleaning can be checked.
    "shared_copy_folds_names_used_by_fewer_than": 5}
   ```
 
-* `data/protocol_names.csv` holds every raw and cleaned name.
-* `summary.txt` and the console name no protocol; the Plots line counts the
-  figures.
+* `data/protocol_names.csv` and `data/protocol_names.txt` hold every raw,
+  cleaned and final name; `data/` stays the only place raw names are written.
+* `summary.txt` and the console name no protocol: their Protocol names block
+  counts the names, and the Plots line counts the figures.
 
 #### The files
 
@@ -2338,7 +2447,7 @@ In `summary/<date_time>/`:
 | `plots/timelines.pdf`, `plots/timelines_p1.png`, `plots/timelines_modalities.pdf`, `plots/timelines_modalities_p1.png`, `plots/timelines_problems.pdf`, `plots/timelines_problems_p1.png`, `plots/timelines_not_processed.pdf`, `plots/timelines_not_processed_p1.png`, `plots/timelines_<key>.pdf`, `plots/timelines_<key>_p1.png` | The subject timelines, the seven-modality timeline, the problem timeline, the not-processed timeline (0.26.0) and each scan set's, each lane labelled with its subject ID, on calendar years (since 0.17.0; in `data/` from 0.12.1 to 0.16.1); left out with `--no-data` |
 | `plots/measure_timeline.pdf`, `plots/measure_timeline_p<k>.png` | With `--measure`: the measure timeline, at calendar dates, its rows labelled with the subject IDs (below; since 0.17.0, in `data/` until 0.16.1); left out with `--no-data` |
 | `plots/deidentified/` | The copy to share (since 0.17.0): every plot of `plots/` but the measure timeline, the timelines labelled `row N` with x in years since the subject's first session, the protocol names with the rare ones folded (0.28.0), the other plots byte for byte; complete whatever the options |
-| `data/*.csv` | The rows behind the counts, with subject IDs and session dates (below), and with `--measure` the matched tests and every subject's pairs; nothing but CSV files since 0.17.0; left out with `--no-data` |
+| `data/*.csv`, `data/protocol_names.txt` | The rows behind the counts, with subject IDs and session dates (below), and with `--measure` the matched tests and every subject's pairs; CSV files since 0.17.0, and since 0.28.0 one text table, `protocol_names.txt`; left out with `--no-data` |
 
 **The tables of 0.16.0's plots** have fixed rows, so a script can read
 them whatever the data:
@@ -2382,7 +2491,8 @@ names").
 | `subjects.csv` | Subject in scope | `row` (each lane's `row N` in `plots/deidentified/timelines.pdf`, the seven-modality timeline and the scan sets' timelines), `subject_id`, `sessions` (counted), `first_session`, `last_session`, `span_days`, `span_years`; per scan set (seven) `<set>_sessions` and `<set>_span_days` (from its first session with the set to its last; empty without one, or for a set a `select` folder can't see); on a `select` folder `sessions_not_ready` and `sessions_excluded`; with criteria the subject's result (below) |
 | `shared_sittings.csv` | Pair of uploads under different subjects with one sitting key (master data only, 0.21.0; the header alone when there is none) | `sitting` (a number for each shared key, from 1; the key itself is not written), `subject_id`, `upload`, `other_subject_id`, `other_upload` |
 | `listed_sessions.csv` | Session of the reference CSV inside the dates (master data only, 0.26.0; the header alone when the reference CSV is missing or unreadable), by subject and date | `subject_id`, `date` (`YYYY-MM-DD`), `status` (`processed`, `uploaded_not_processed` or `not_uploaded`), `cause` (for `uploaded_not_processed`, the cause of each stuck upload of the date, as `pipeline_status` words it, such as `conversion failed` or `damaged or cut short`, joined by `; `; else empty) |
-| `protocol_names.csv` | Listed modality and raw protocol name (0.28.0, both data sets; the header alone on a `select` folder with no session folder), by modality, cleaned name and raw name | `modality`; `raw_name` (the sidecar's `SeriesDescription`, else its `ProtocolName`; empty for `(no name)` and `(unreadable)`); `cleaned_name`; `acquisitions` (its units, as the summary counts them; chosen scans on a `select` folder); `sessions` and `subjects` (each counted once) |
+| `protocol_names.csv` | Listed modality and raw protocol name (0.28.0, both data sets; the header alone on a `select` folder with no session folder), by modality, final name, cleaned name and raw name | `modality`; `raw_name` (the sidecar's `SeriesDescription`, else its `ProtocolName`; empty for `(no name)` and `(unreadable)`); `cleaned_name`; `final_name` (the name the figures and `tables/` count); `acquisitions` (its units, as the summary counts them; chosen scans on a `select` folder); `sessions` and `subjects` (each counted once) |
+| `protocol_names.txt` | Not a CSV file: the same names as a text table to read (0.28.0, both data sets; "The protocol names" above) | Per listed modality its totals, then each final name, its cleaned names and their raw names, indented, each with its acquisitions, sessions and subjects; on a `select` folder with no session folder, why no name was read |
 | `qualifying_subjects.csv` | Subject who qualifies now (with criteria only) | One column, the one `select --publish --subjects` reads: the run record's `--subject-column` in a `select` folder, else `subject_id` |
 
 `subjects.csv`'s `row` is the label of each lane in
@@ -2775,7 +2885,7 @@ page). It has no copy in `plots/deidentified/`.
 The `Plots:` line then gives its pages, for example
 `Plots: 31 written in plots/ (subject IDs and session dates; timelines: 8 PDFs, 30 pages; measure timeline: 1 page), 29 in plots/deidentified/ to share, with their tables in tables/`,
 and the `Data:` line reads, for example,
-`Data: 6 CSV files in data/ (subject IDs, dates and measure values; share summary.txt, tables/ and plots/deidentified/ only)`.
+`Data: 10 files in data/ (subject IDs, dates and measure values; share summary.txt, tables/ and plots/deidentified/ only)`.
 
 **`criteria.json`** records the measure options as given and as resolved,
 the column names, and the file's SHA-256, encoding, separator and counts:
@@ -2855,8 +2965,8 @@ away is for your IRB or privacy office to decide.
   `shared_sittings.csv` (0.21.0) pairs subject IDs and upload labels,
   `listed_sessions.csv` (0.26.0) lists the reference CSV's subject IDs and
   dates, with each session's status, and on both data sets
-  `protocol_names.csv` (0.28.0) lists the scanner's protocol names, raw and
-  cleaned. The `cohort/<date_time>/`
+  `protocol_names.csv` and `protocol_names.txt` (0.28.0) list the scanner's
+  protocol names, raw, cleaned and final. The `cohort/<date_time>/`
   folders that 0.9.0 to 0.11.0 wrote hold subject IDs and visit dates in
   their CSVs; delete the ones you no longer need. With
   `summarize --measure`, it also holds the measure's tests (subject IDs,
@@ -2888,7 +2998,7 @@ away is for your IRB or privacy office to decide.
   subject ID; the not-processed timeline's `row N` (0.26.0) is the plot's Nth
   subject by subject ID, among the subjects of `data/listed_sessions.csv`
   with a session not processed. Since 0.28.0 `tables/protocol_names_<modality>.csv`
-  and `plots/deidentified/protocol_names_<modality>.png` also hold the cleaned
+  and `plots/deidentified/protocol_names_<modality>.png` also hold the final
   protocol names used by 5 or more subjects: free text typed at the scanner,
   its dates and long numbers removed. Read them before sharing.
   Summary folders written before 0.17.0 keep their layout: their
