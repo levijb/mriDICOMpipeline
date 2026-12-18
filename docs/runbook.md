@@ -941,6 +941,14 @@ them; move them elsewhere first. If the reconversion fails or comes out
 partial, the complete folder stays in place, and `session_status.csv` shows
 the failed attempt in `last_attempt_status` and `last_attempt_folder`.
 
+Since 0.29.0 a reconversion files scans that don't cover the whole brain in
+`partial_coverage/<TYPE>/`. A session converted earlier has them in its type
+folders, so reconverting it moves them, and their volume and candidate IDs
+in `select`'s reports change with their paths. A `selection_overrides.csv`
+row that names one of them, or a `none` row that saw it, becomes stale: that
+modality is `review_required` (`override_stale`) until it is reviewed again
+(`review`, then `review --apply`).
+
 ## After a crash
 
 A run killed partway through (a node failure, `kill -9`, a power cut aside)
@@ -1002,6 +1010,40 @@ record and the state are as they were. Choose one:
 
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
+
+## Upgrading to 0.29.0
+
+`convert` now files scans that don't cover the whole brain in
+`partial_coverage/<TYPE>/` inside the session folder, such as the orbit
+series of a brain and orbits exam (guide, ["Scans that don't cover the whole
+brain"](guide.md#scans-that-dont-cover-the-whole-brain)). See `CHANGELOG.md`.
+
+* **Nothing is moved or reconverted.** Sessions converted before 0.29.0 keep
+  their layout. Only new conversions, and explicit reconversions, use the new
+  folder.
+* **The first `convert` after the upgrade rewrites every scan list once.**
+  This means each subject's `sessions_scan_info.csv` and the combined one, now
+  with six coverage columns at the end. Any real run does it, even with
+  nothing to convert. For an older conversion the columns are computed from
+  its NIfTI headers and sidecars, which are the same files a scan-list rebuild
+  reads (one sidecar and one header per published file). No DICOM object is
+  read and no image moves. A dry run writes nothing.
+* **`select` republishes nothing.** It reads every existing conversion as
+  0.28.0 did, so each visit is `unchanged`. `summarize`'s numbers do not
+  change.
+* **New conversions carry a `coverage` block in every sidecar**, so their
+  BIDS manifests list other sidecar hashes than 0.28.0 would have. A new
+  conversion is published as new in any case. `export` never copies the block.
+* **A scan in `partial_coverage/`** has a different path, so a different
+  volume and candidate ID, from what 0.28.0 would have given it. `select`'s
+  outcomes, reasons and roles do not change; where scans tie on every ranked
+  fact it may name the other of two identical copies or another equal
+  runner-up (guide, same section).
+* **Scripts that list a session's scans** by `Niftis/Subjects/*/*/<TYPE>/`
+  miss the partial ones. Use `sessions_scan_info.csv` (its `file` column has
+  the path) or a recursive search.
+* **`--force-reconvert` of an older session** moves its partial scans and so
+  changes their IDs (see [Explicit reconversion](#explicit-reconversion)).
 
 ## Upgrading to 0.28.0
 

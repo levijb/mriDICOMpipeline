@@ -273,6 +273,10 @@ Switches (environment variables):
   FAKE_CONVERTER_GEOMETRY  an sform: "<mm>[,<series number>:<mm>,...]" gives every voxel that size (a listed series
                           its own), RAS, the volume centred on 0, so export's defacing tests have a head with a
                           front, and series of different sizes different grids
+  FAKE_CONVERTER_AFFINE   with FAKE_CONVERTER_DIMS, an sform from each series' ImageOrientationPatient, its slices'
+                          ImagePositionPatient and its PixelSpacing (LPS turned to RAS, millimetres), so the NIfTI's
+                          grid is the DICOM's, and ImageOrientationPatientDICOM in the sidecar, as dcm2niix writes
+                          it: the brain-coverage tests (0.29.0) measure real-looking stacks
 """
 import json, os, pathlib, shutil, struct, subprocess, sys, time
 import pydicom
@@ -282,12 +286,14 @@ out, source = pathlib.Path(args[args.index('-o') + 1]), pathlib.Path(args[-1])
 pattern = args[args.index('-f') + 1]
 skip = set(filter(None, os.environ.get('FAKE_CONVERTER_SKIP', '').split(',')))
 dims_mode = bool(os.environ.get('FAKE_CONVERTER_DIMS'))
-series, counts = {}, {}
+series, counts, places = {}, {}, {}
 for path in sorted(source.iterdir()):
     ds = pydicom.dcmread(path, stop_before_pixels=True, force=True)
     if 'Rows' in ds and str(ds.get('SeriesInstanceUID', '')) not in skip:
         series.setdefault(str(ds.SeriesInstanceUID), ds)
         counts[str(ds.SeriesInstanceUID)] = counts.get(str(ds.SeriesInstanceUID), 0) + 1
+        if 'ImagePositionPatient' in ds:
+            places.setdefault(str(ds.SeriesInstanceUID), []).append([float(v) for v in ds.ImagePositionPatient])
 for uid, ds in series.items():
     series_uid = str(ds.get('SeriesTime', '')) if os.environ.get('FAKE_CONVERTER_XA') else uid
     stem = (pattern.replace('%o', str(ds.file_meta.get('MediaStorageSOPInstanceUID', '')))
@@ -330,6 +336,21 @@ for uid, ds in series.items():
             row = [0.0, 0.0, 0.0, -(shape[axis] - 1) / 2 * mm]
             row[axis] = mm
             struct.pack_into('<4f', h, 280 + 16 * axis, *row)
+    if dims_mode and os.environ.get('FAKE_CONVERTER_AFFINE') and 'ImageOrientationPatient' in ds and uid in places:
+        iop = [float(v) for v in ds.ImageOrientationPatient]
+        x, y = iop[:3], iop[3:]
+        normal = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]]
+        along = sorted((sum(p[i] * normal[i] for i in range(3)), p) for p in places[uid])
+        first = along[0][1]
+        step = ((along[-1][0] - along[0][0]) / (len(along) - 1) if len(along) > 1
+                else float(ds.get('SliceThickness', 1)))
+        row_mm, column_mm = (float(v) for v in ds.PixelSpacing)  # between rows, between columns
+        steps = [[v * column_mm for v in x], [v * row_mm for v in y], [v * step for v in normal]]
+        struct.pack_into('<8f', h, 76, 1, column_mm, row_mm, step, 1, 1, 1, 1)
+        h[123] = 2  # millimetres
+        struct.pack_into('<h', h, 254, 1)  # sform_code
+        for axis, sign in enumerate((-1, -1, 1)):  # LPS to RAS
+            struct.pack_into('<4f', h, 280 + 16 * axis, *[sign * s[axis] for s in steps], sign * first[axis])
     if os.environ.get('FAKE_CONVERTER_HEADER_TEXT'):
         h[4:14] = b'FAKE_TYPE\\0'
         h[14:32] = b'FAKE_DB_NAME'.ljust(18, b'\\0')
@@ -379,6 +400,8 @@ for uid, ds in series.items():
                 if key in ds:
                     value = ds.get(key)
                     sidecar[name] = float(value) if key == 'MagneticFieldStrength' else str(value)
+        if os.environ.get('FAKE_CONVERTER_AFFINE') and 'ImageOrientationPatient' in ds:
+            sidecar['ImageOrientationPatientDICOM'] = [float(v) for v in ds.ImageOrientationPatient]
         sidecar.update(extra.get('sidecar', {}))
     (out / (stem + '.json')).write_text(json.dumps(sidecar))
     if not dims_mode:

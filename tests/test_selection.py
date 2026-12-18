@@ -1155,8 +1155,10 @@ def test_selector_version_does_not_follow_the_package_version():
     summarize's words, files, columns and options (a session for a visit) and keeps it; 0.24.1 only summarize's
     plots; 0.25.0 hardens export and keeps it; 0.26.0 only summarize's plots, options and data/ files; 0.27.0 only
     export's QC sheets, release names and key; 0.28.0 only summarize's plots, tables and data/ files (the protocol
-    names), reading the published sidecars."""
-    assert __version__ == '0.28.0'
+    names), reading the published sidecars. 0.29.0 files scans that don't cover the whole brain in
+    partial_coverage/<TYPE>/ at conversion; select reads the type from the folder after it, so no label, role or
+    decision changes, and it keeps the selector version."""
+    assert __version__ == '0.29.0'
     assert selection.SELECTION_RELEASE == '0.21.0'
     assert selection.SELECTOR_VERSION == '0.21.0+rules8'
 

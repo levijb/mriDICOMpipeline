@@ -4,20 +4,26 @@ from __future__ import annotations
 
 import copy
 import errno
+import gzip
 import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import uuid
+import zlib
 
 from . import __version__, classify, config, fsutil, nifti, receipts, recovery, reports
+# The brain coverage of each volume (0.29.0). Not `coverage`: convert_one's `coverage` is the receipt's
+# required-series coverage (receipts.coverage).
+from . import coverage as brain_coverage
 
 # A converter that died from one of these signals was stopped, not broken:
 # Slurm sends SIGTERM to every process of the job at its time limit (Q12).
@@ -55,6 +61,30 @@ def _nifti_stem(path):
     return path.name[:-7] if path.name.endswith(".nii.gz") else path.stem
 
 
+def _sidecar(path):
+    """A converter sidecar as a dict, or None when it is missing, unreadable or not a JSON object."""
+    try:
+        metadata = fsutil.read_json(path)
+    except (OSError, ValueError):
+        return None
+    return metadata if isinstance(metadata, dict) else None
+
+
+def coverage_blocks(raw, volumes, sidecars, scans):
+    """{stem: coverage block} of one conversion's volumes (0.29.0, brain_coverage.assess); the caller leaves derived
+    copies out. A volume whose header can't be read gets no block: the loop reports its error as before."""
+    found = {}
+    for nii in volumes:
+        stem = _nifti_stem(nii)
+        try:
+            with (gzip.open if nii.name.endswith(".gz") else open)(nii, "rb") as src:
+                header = nifti.read_header(src)
+        except (OSError, ValueError, EOFError, struct.error, zlib.error):
+            continue
+        found[stem] = {"header": header, "scan_type": scans[stem], "sidecar": sidecars[stem] or {}}
+    return brain_coverage.assess(found)
+
+
 def series_by_image(root, inventory, stop=None):
     """The series key of each extracted image, by its instance UID (the %o in an output name)."""
     import pydicom
@@ -80,6 +110,10 @@ def organize_conversion(raw, output, sid, label, archive_digest, dicom_study_dat
     series_of maps an image's instance UID to its series key: an output named
     series_<uid>_... belongs to that image's series.
     A stop raises InterruptedError before the next volume (Q12).
+    Since 0.29.0 a first pass reads each volume's header and sidecar and assesses its brain coverage
+    (brain_coverage.assess, one reference per conversion); a partial volume is filed in partial_coverage/<scan type>/
+    under its usual name, with its derived copies and .bval/.bvec beside it, and every volume's sidecar gets
+    the coverage block.
     Returns (volumes, files, errors, converted series keys, converter versions).
     """
     series_of = series_of or {}
@@ -90,6 +124,11 @@ def organize_conversion(raw, output, sid, label, archive_digest, dicom_study_dat
     stems = {_nifti_stem(p) for p in niftis}
     overlays = {p: m for p in niftis if (m := OVERLAY.fullmatch(_nifti_stem(p))) and m[1] in stems
                 and not (raw / (_nifti_stem(p) + ".json")).exists()}
+    own = [p for p in niftis if p not in overlays]
+    sidecars = {_nifti_stem(p): _sidecar(raw / (_nifti_stem(p) + ".json")) for p in own}
+    scans = {stem: classify.classify(m.get("SeriesDescription"), m.get("ProtocolName"), m.get("ImageType"))
+             for stem, m in ((s, sidecars[s] or {}) for s in sidecars)}
+    blocks = coverage_blocks(raw, own, sidecars, scans)
     for nii in niftis:
         if stop is not None and stop.is_set():
             raise InterruptedError("Conversion interrupted")
@@ -97,17 +136,14 @@ def organize_conversion(raw, output, sid, label, archive_digest, dicom_study_dat
             continue
         stem = _nifti_stem(nii)
         meta_path = raw / (stem + ".json")
-        metadata = {}
-        try:
-            metadata = fsutil.read_json(meta_path)
-            if not isinstance(metadata, dict):
-                raise ValueError("sidecar is not a JSON object")
-        except (OSError, ValueError) as e:
+        metadata = sidecars[stem]
+        if metadata is None:
             metadata = {}
             errors.append("Missing/invalid JSON sidecar for volume " + hashlib.sha256(stem.encode()).hexdigest()[:12])
-        scan = classify.classify(metadata.get("SeriesDescription"), metadata.get("ProtocolName"), metadata.get("ImageType"))
-        directory = output / scan
-        directory.mkdir(exist_ok=True)
+        scan = scans[stem]
+        block = blocks.get(stem)
+        directory = output / brain_coverage.FOLDER / scan if brain_coverage.is_partial(block) else output / scan
+        directory.mkdir(parents=True, exist_ok=True)
         token = hashlib.sha256(stem.encode()).hexdigest()[:16]
         base = f"{sid}_{label}_{scan}_{token}"
         dest = directory / (base + ".nii.gz")
@@ -122,6 +158,8 @@ def organize_conversion(raw, output, sid, label, archive_digest, dicom_study_dat
             enriched.update(subject_id=sid, session=label, session_date=label[:8],
                             dicom_study_date=dicom_study_date, scan_type=scan,
                             source_archive_sha256=archive_digest, source_series_key=series_key)
+            if block is not None:
+                enriched["coverage"] = block
             sidecar = directory / (base + ".json")
             fsutil.atomic_json(sidecar, enriched)
             if description_sidecars is not None and (fields := nifti.descriptions(metadata)):
@@ -357,8 +395,12 @@ def convert_one(entry, cfg, stop):
             updated["conversion"] = record
             updated.pop("last_attempt", None)
             event["clear_issues"].append("output:" + key)
+            # Counts only (0.29.0): one sidecar per volume filed in partial_coverage/.
+            partial = sum(item["name"].startswith(brain_coverage.FOLDER + "/") and item["name"].endswith(".json")
+                          for item in file_list)
             event["note"] = (f"{n_volumes} volumes; " + ("accepted with errors: " + "; ".join(accepted) if accepted
                                                          else "all required series and companions published")
+                             + (f"; {partial} volume(s) in {brain_coverage.FOLDER}/" if partial else "")
                              + ("" if cleaned else f"; previous folder {aside} not deleted yet, later runs retry"))
         else:
             preserve = True

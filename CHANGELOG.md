@@ -2,6 +2,58 @@
 
 This file starts with 0.24.0. Earlier releases are described in `docs/runbook.md`, one "Upgrading to" section each.
 
+## 0.29.0
+
+`convert` files scans that don't cover the whole brain in a folder of their own, as the owner designed it on
+2026-12-18. The typical case is the orbit series of a brain and orbits exam. No conversion made before 0.29.0 is moved
+or reconverted, and no `select` decision changes: `select` reads every existing conversion as 0.28.0 did, so nothing
+is republished, and `summarize`'s numbers are unchanged. The first `convert` after the upgrade rewrites every scan
+list once, with six new columns.
+
+### Added
+
+- **`Niftis/Subjects/<ID>/<session>/partial_coverage/<TYPE>/`**: a scan that doesn't cover the whole brain, under its
+  usual name, with its derived copies (`_Eq_`, `_Tilt_`, `_ROI`, `_ADC`), `.bval` and `.bvec` beside it. It is inside
+  the session folder, so the receipt, the inventory and the crash-safe publication cover it.
+- **The measurements**, from the NIfTI header and its dcm2niix sidecar only (`coverage.py`, revision 1):
+  - each voxel axis's length (voxel count times voxel size, from the sform, else the qform, else the voxel sizes);
+  - the axes matched to LR, AP and SI by their direction, so an oblique slab is measured across its own thickness;
+  - the slice plane (the axis with the largest voxel size; for voxels of one size the sidecar's
+    `ImageOrientationPatientDICOM`) and its obliquity;
+  - the two in-plane lengths.
+
+  A length of 0 or not a number means not measured, and no verdict.
+- **Two rules.** A scan is partial when either finds a reason:
+  - **rule 1:** a length under 100 mm LR, 120 mm AP or 90 mm SI (`SI 52 mm < 90`);
+  - **rule 2:** it overlaps less than 60% of the conversion's largest 3D T1 or T1_POST that passes rule 1, along one
+    of its own axes, the T1's length capped at a whole brain (140, 170 and 130 mm) (`AP 32% of T1 < 60%`).
+
+  The T1 belongs to one conversion (one upload), so a ZIP of one scan has only rule 1.
+- **Which scans are assessed (the owner's list):** T1, T1_POST, FLAIR, T2, DWI, SWI, SWI_PHASE, ADC, EADC, QSM and
+  GRE. LOCALIZER (also by its ImageType), MRA, MRV, PERFUSION, SWI_MINIP, OTHER, any later type and every
+  single-slice image are measured and recorded, never assessed or moved.
+- **Clues**, evidence only, as fixed words: `orbit_name`, `orbit_study`, `fat_sat_name` and `small_fov`. No
+  description text is copied.
+- **The sidecar's `coverage` block** in every volume converted since 0.29.0: `revision`, `grid`, `coverage_mm`,
+  `slice_plane`, `obliquity_deg`, `fov_mm`, `reference_fraction`, `partial`, `reasons` and `clues`. `export` and
+  `select --bids` leave it out. `select`'s standard layout copies it with the rest of the sidecar.
+- **Six scan-list columns** at the end of every `sessions_scan_info.csv`: `coverage_mm`, `slice_plane`, `fov_mm`,
+  `t1_fraction`, `partial_coverage` (the reasons) and `coverage_clues`. A new conversion's come from the block. An
+  older conversion's are computed from its headers and sidecars, and its scans are never moved.
+- **The session note** counts the scans moved: `1 volume(s) in partial_coverage/`.
+
+### Changed
+
+- **`select` reads a volume's type from the folder after `partial_coverage/`**, so its labels, roles, outcomes and
+  reasons, `SELECTOR_VERSION` and `SELECTION_RELEASE` (0.21.0) are unchanged. For a scan in `partial_coverage/`, its
+  path, volume ID and candidate ID differ from those 0.28.0 would have given it. Where scans tie on every ranked fact,
+  `select` may then name the other of two identical copies, another equal runner-up, or number BIDS runs that share
+  a series number the other way. A new conversion's BIDS manifest lists sidecar hashes that include the block.
+- **`convert --force-reconvert` of an older session** moves its partial scans, which changes their IDs. An override
+  row that names one becomes stale (`override_stale`).
+- **Tests:** the fake converter gains `FAKE_CONVERTER_AFFINE` (an sform and `ImageOrientationPatientDICOM` from each
+  series' DICOM geometry). `tests/test_scan_descriptions.py` uses 12 mm voxels, so its scans stay whole brain.
+
 ## 0.28.0
 
 The scanner's own protocol names in `summarize`, as the owner specified them on 2026-12-17, each in three stages (raw,

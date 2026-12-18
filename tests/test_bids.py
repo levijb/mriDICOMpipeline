@@ -299,12 +299,13 @@ def test_complete_only_counts_exported_selections():
 def test_sidecar_keeps_technical_fields_and_scan_descriptions():
     raw = json.dumps({"EchoTime": 0.03, "subject_id": "S001", "session_date": "2026-07-25", "dicom_study_date": "x",
                       "selection_role": "T1", "source_series_key": "k", "PatientName": "x",
-                      "SeriesDescription": " AX T1 MPRAGE ", "ProtocolName": "", "StudyDescription": 8})
+                      "SeriesDescription": " AX T1 MPRAGE ", "ProtocolName": "", "StudyDescription": 8,
+                      "coverage": {"revision": 1, "partial": True, "reasons": ["AP 54 mm < 120"]}})
     assert bids.sidecar(raw, {"Units": "arbitrary"}) == {
         "EchoTime": 0.03, "Units": "arbitrary", "SeriesDescription": "AX T1 MPRAGE"}
     assert not set(nifti.DESCRIPTION_FIELDS) & nifti.TECH_FIELDS
     assert not {"subject_id", "session", "session_date", "dicom_study_date", "scan_type", "source_archive_sha256",
-                "source_series_key", "PatientName", "AcquisitionTime"} & nifti.TECH_FIELDS
+                "source_series_key", "PatientName", "AcquisitionTime", "coverage"} & nifti.TECH_FIELDS
 
 
 def write_header(path, nifti2=False, sform=None, quatern=None, pixdim=(1, 2.0, 2.0, 3.0)):
