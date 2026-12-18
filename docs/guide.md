@@ -34,6 +34,7 @@ resolving holds, crash recovery, Slurm settings) are in
   - [Exporting a copy to share](#exporting-a-copy-to-share)
     - [Defacing (public mode and `--deface`)](#defacing-public-mode-and---deface)
   - [Summarizing the study](#summarizing-the-study)
+    - [The protocol names](#the-protocol-names)
     - [Criteria across sessions](#criteria-across-sessions)
 - [Privacy](#privacy)
 - [Where to look](#where-to-look)
@@ -1593,7 +1594,7 @@ mri-dicom-pipeline summarize --output-root /data/explore_t1_3d --min-sessions 2 
 
 | | The master data (default) | A `select` folder (`--output-root DIR`) |
 |---|---|---|
-| Reads | The pipeline state and `select`'s header cache | `DIR/selection.csv`, the run record `DIR/selection_run.json`, and `DIR/selection_volumes.csv` when it is there |
+| Reads | The pipeline state and `select`'s header cache; for the protocol names (0.28.0), the NIfTI sidecar of each scan counted | `DIR/selection.csv`, the run record `DIR/selection_run.json`, and `DIR/selection_volumes.csv` when it is there; for the protocol names (0.28.0), the chosen scans' sidecars in `DIR`, through each session folder's manifest |
 | A session has a modality when | it has at least one acquisition of it | `select` chose or kept a scan of it (`selected`, `selected_fallback`, `kept_all`) |
 | Pending review | does not exist | counted apart |
 | Writes | `REPORT_ROOT/summary/<date_time>/` (`--summary-root`) | `DIR/summary/<date_time>/` (`--summary-root`) |
@@ -1824,16 +1825,19 @@ numbers in `tables/`, and since 0.17.0 a copy to share into
 * **`plots/` is for the team.** Its timelines are labelled by subject ID and
   drawn on calendar years ("The calendar axis" below), and with `--measure`
   it holds the measure timeline, so it holds subject IDs and session dates:
-  keep it private, like `data/`. Each timeline's note names its copy to
+  keep it private, like `data/`. Since 0.28.0 its `protocol_names_<modality>`
+  figures show every protocol name of the top 20, free text typed at the
+  scanner. Each timeline's note names its copy to
   share: `Lanes are labelled by subject ID; plots/deidentified/timelines.pdf is the copy to share`.
 * **`plots/deidentified/` is the copy to share,** complete on its own: each
   timeline labelled `row N` (and the problem timeline's `other N`), x in
-  years since the subject's first session, and every other plot of `plots/`
-  copied byte for byte. It has no measure timeline, which shows dates, and
-  holds no subject ID and no date.
+  years since the subject's first session, the `protocol_names_<modality>`
+  figures (0.28.0) drawn again with the names of fewer than 5 subjects folded,
+  and every other plot of `plots/` copied byte for byte. It has no measure
+  timeline, which shows dates, and holds no subject ID and no date.
 
-`--no-data` leaves the timelines and the measure timeline out of `plots/`,
-which then holds the other plots; `plots/deidentified/` is the same whatever
+`--no-data` leaves the timelines, the measure timeline and (0.28.0) the
+protocol names out of `plots/`, which then holds the other plots; `plots/deidentified/` is the same whatever
 the options. With `--no-plots`, or without the `plots` extra, there is no
 `plots/` folder. Until 0.16.1 `plots/` held what `plots/deidentified/` holds
 now, and `data/` held the timelines labelled by subject ID and the measure
@@ -1845,7 +1849,7 @@ reading order, left to right, then top to bottom. Where a subtitle speaks
 of one panel, it names it by its letter. The figures with letters are
 `protocols` and `chain_protocols` (a panel per modality, when there are two
 or more), `sessions_follow_up`, `scan_sets`, each `measure_pairs_<key>`,
-`pipeline_status` and `date_gaps`. A figure of one panel has none, and the
+`pipeline_status`, `date_gaps` and (0.28.0) each `protocol_names_<modality>`. A figure of one panel has none, and the
 timelines, whose pages hold lanes, have none. A panel that is not drawn (a
 scan set a `select` folder leaves out) takes no letter, so the letters stay
 consecutive. The tables are as before. Since 0.26.0 the title starts four
@@ -1930,6 +1934,30 @@ The plots:
   count. The sessions not ready are not in the bars; the subtitle counts them.
   Skipped as `select listed no modality` when the Availability block reads
   `(none)`, or `no evaluated session`.
+* `protocol_names_<modality>` (0.28.0): one figure per listed modality with a
+  session, after the plots above, named by the modality in lower case
+  (`protocol_names_t1`, `protocol_names_t1_post`). A, a horizontal bar per
+  cleaned protocol name, the 20 with the most sessions (ties by name), then
+  `other`, the rest. A bar's length is its sessions: a session counts once
+  per name, whatever its acquisitions with it, and `other` counts each
+  session and subject once across its names. Each bar is labelled with its
+  sessions and distinct subjects, `412 sess / 96 subj`, and coloured by the
+  sequence family of most of its acquisitions, as the `protocols` plot names
+  them (its 5 families, the rest `other`): the first family blue, as the
+  `protocols` bars are, then red, green, yellow and aqua, `other` light gray,
+  and `mixed`, a hollow bar, when no family has more than half. The legend
+  names the families drawn, in the `protocols` plot's order. B, the same rows
+  by scan year, a column for every year of the data set's sessions: a cell
+  holds a name's sessions in that year, in five steps of blue (darker for
+  more), with its count inside where it fits; an empty cell is blank. The
+  subtitle is the Included line, `In this plot: 96 subjects with 412 sessions with T1`,
+  then `A: ...` and `B: ...`, and in `plots/deidentified/` the folding rule.
+  A name's label wraps to two lines of 32 characters, a longer name cut with
+  `...`; its table has the whole name. Its table has a row per bar (`panel`
+  `names`: `name`, `family`, `sessions`, `subjects`) and per bar and year
+  (`panel` `years`: `name`, `year`, `sessions`, zeros included). See "The
+  protocol names" below for where the names come from, their cleaning and
+  what is shared.
 * `timelines.pdf`, with page 1 also as `timelines_p1.png`: one lane per
   subject in scope, 30 lanes a page, in `subjects.csv` order (with criteria,
   grouped by result as the overview groups them). In `plots/deidentified/`
@@ -2196,6 +2224,106 @@ extra (see Installation); without it, `summarize` writes its text and
 tables, prints `plots skipped: install mri-dicom-pipeline[plots]`, and exits
 0.
 
+#### The protocol names
+
+Since 0.28.0 each `protocol_names_<modality>` figure shows the scanner's own
+names of the scans, "somewhat cleaned", beside the sequence families of the
+`protocols` plot.
+
+**Where the names come from.** A scan's name is its NIfTI sidecar's
+`SeriesDescription` (in the sidecars since 0.23.0), else its `ProtocolName`,
+else `(no name)`.
+
+* On the master data, `summarize` reads the sidecar of every scan it counts
+  of a listed modality, in `Niftis/`: each acquisition's first-echo magnitude
+  volume, and each volume of a derived map or kept role.
+* On a `select` folder, it reads each chosen scan's sidecar in the output
+  root, found through its session folder's manifest (`selection.json`, or
+  `.selection.json` in a BIDS root); a `kept_all` modality names no single
+  scan, so each of its NIfTI files counts.
+* A sidecar that can't be read, or a chosen scan whose session folder is
+  missing, counts as `(unreadable)`: never fatal, and never named.
+* A `select` folder of reports only (no `--publish`) has no session folder:
+  the figures are skipped, `protocol names (no session folder in the output
+  root: select ran without --publish)`, and `data/protocol_names.csv` has its
+  header only.
+* The names are read in memory, after the header facts. The header cache
+  keeps no description text, as before.
+
+The cost is one small JSON file per scan counted: 17,000 sidecars took 1.2 s
+on a laptop's disk. On a network file system, where each file
+opened is a round trip, expect under a minute for as many (an estimate).
+While the names are read, a line on stderr gives the progress every 30 s.
+The subjects' `sessions_scan_info.csv` files read faster, but they hold the
+names only for conversions with descriptions and are rebuilt at the end of a
+`convert` run, so `summarize` reads the sidecars of the very scans it counts.
+
+**The cleaning**, in this order, on the raw name:
+
+1. Full dates and long digit runs go first, before separators become spaces,
+   so `12.03.2015` is seen as one date: first a date with a day, a month's
+   name and a 4-digit year (`12Mar2015`, `Mar-12-2015`, `Jan 14 2021`); then
+   `YYYY-MM-DD` and the like with `-`, `.`, `_` or `/`; `D[D]/M[M]/YY[YY]`,
+   `D[D]-M[M]-YYYY`, `M[M].D[D].YY` and the like, with a day and a month in
+   range; and any run of 6 or more digits (`YYYYMMDD`, `YYMMDD`, or a longer
+   number such as an accession number); then times of day (`18h00m`, `9h29`,
+   `10:30`, `10:30:15`, `10-00-00`), each with a time zone that follows it
+   (`EST`, `EDT`, `UTC`, ...). Every other number stays, a lone 4-digit one
+   too: `1000`, `b1000`, `b=2000`, `2000`, `2015`, `12345`.
+2. Lowercase; `_` and `-` become spaces, and `.` too unless it stands between
+   two digits, so `0.7x0.7`, `1.5mm` and `10.0` stay whole; spaces collapse;
+   the ends are trimmed of spaces and of a colon, semicolon or comma left
+   there.
+3. Trailing repeat counters go: a final `(1)`, `(2)`, ..., then a final
+   standalone single digit, each once.
+4. Every other token stays, `nd`, `mpr`, `norm`, `sag`, `ax`, `cor`, `3d` and
+   `2d` among them: they mark different images.
+5. A name that is empty after cleaning, or a single character, is
+   `(no name)`: a series named after its timestamp keeps nothing of it.
+
+Names that clean to the same text are one bar. For example:
+
+| Raw name | Cleaned |
+|---|---|
+| `SAG 3D T1 BRAVO` | `sag 3d t1 bravo` |
+| `AX_FLAIR_2` | `ax flair` |
+| `T1_MPRAGE (1)` | `t1 mprage` |
+| `FLAIR 12.03.2015`, `FLAIR_2015-03-12` | `flair` |
+| `DTI 20150312` | `dti` |
+| `MPRAGE_2015_ND` | `mprage 2015 nd` |
+| `T1_MPR_ND` | `t1 mpr nd` |
+| `DWI b1000`, `DWI 2000` | `dwi b1000`, `dwi 2000` |
+| `ep2d_diff_mddw_30` | `ep2d diff mddw 30` |
+| `2015-03-12` | `(no name)` |
+
+The rules have edges: a final single digit always goes, so `flair 2` reads
+`flair` even when the 2 is not a counter; a year standing alone stays, as only
+full dates go; a scanner's stamp such as `:Jan 14 2021 10-00-00 EST` goes
+whole, so a stamped map's name merges with its plain name.
+`data/protocol_names.csv` lists every raw name beside its cleaned name, so the
+cleaning can be checked.
+
+**What is shared.** The names are free text typed at the scanner:
+
+* `plots/protocol_names_<modality>.png` shows every name of the top 20, for
+  the team; left out with `--no-data`.
+* `plots/deidentified/protocol_names_<modality>.png` and
+  `tables/protocol_names_<modality>.csv` are the same figure and table, but a
+  cleaned name used by fewer than 5 distinct subjects folds into
+  `other (rare names)`, a bar of its own after `other`. The subtitle's last
+  line says so: `Names used by fewer than 5 subjects are folded into other (rare names)`.
+  `(no name)` and `(unreadable)` hold no scanner text and never fold.
+  `criteria.json`'s `protocol_names` records the rule:
+
+  ```json
+  {"name_fields": ["SeriesDescription", "ProtocolName"], "top_names": 20,
+   "shared_copy_folds_names_used_by_fewer_than": 5}
+  ```
+
+* `data/protocol_names.csv` holds every raw and cleaned name.
+* `summary.txt` and the console name no protocol; the Plots line counts the
+  figures.
+
 #### The files
 
 In `summary/<date_time>/`:
@@ -2203,12 +2331,13 @@ In `summary/<date_time>/`:
 | File | Content |
 |---|---|
 | `summary.txt` | The printed summary |
-| `criteria.json` | The data set; the options as given (path options only as given or not) and as resolved; on the master data the identity settings; on a `select` folder the SHA-256 of `selection.csv`, whether `selection_volumes.csv` was read and matched, the run record's scope and profile hash, and the warnings; the criteria; whether plots were drawn and with which matplotlib, and which `data/` files were written |
+| `criteria.json` | The data set; the options as given (path options only as given or not) and as resolved; on the master data the identity settings; on a `select` folder the SHA-256 of `selection.csv`, whether `selection_volumes.csv` was read and matched, the run record's scope and profile hash, and the warnings; the criteria; whether plots were drawn and with which matplotlib, and which `data/` files were written; the protocol names' rule (0.28.0) |
 | `tables/*.csv` | One table per plot, with exactly the numbers the plot draws; written also with `--no-plots` or without matplotlib (below) |
-| `plots/*.png` | The plots but the timelines, for the team; each copied into `plots/deidentified/` |
+| `plots/*.png` | The plots but the timelines, for the team; each copied into `plots/deidentified/`, but the protocol names |
+| `plots/protocol_names_<modality>.png` | Each listed modality's protocol names (0.28.0), every name of the top 20 shown; `plots/deidentified/` holds its copy with the names of fewer than 5 subjects folded, drawn again; left out of `plots/` with `--no-data` |
 | `plots/timelines.pdf`, `plots/timelines_p1.png`, `plots/timelines_modalities.pdf`, `plots/timelines_modalities_p1.png`, `plots/timelines_problems.pdf`, `plots/timelines_problems_p1.png`, `plots/timelines_not_processed.pdf`, `plots/timelines_not_processed_p1.png`, `plots/timelines_<key>.pdf`, `plots/timelines_<key>_p1.png` | The subject timelines, the seven-modality timeline, the problem timeline, the not-processed timeline (0.26.0) and each scan set's, each lane labelled with its subject ID, on calendar years (since 0.17.0; in `data/` from 0.12.1 to 0.16.1); left out with `--no-data` |
 | `plots/measure_timeline.pdf`, `plots/measure_timeline_p<k>.png` | With `--measure`: the measure timeline, at calendar dates, its rows labelled with the subject IDs (below; since 0.17.0, in `data/` until 0.16.1); left out with `--no-data` |
-| `plots/deidentified/` | The copy to share (since 0.17.0): every plot of `plots/` but the measure timeline, the timelines labelled `row N` with x in years since the subject's first session, the other plots byte for byte; complete whatever the options |
+| `plots/deidentified/` | The copy to share (since 0.17.0): every plot of `plots/` but the measure timeline, the timelines labelled `row N` with x in years since the subject's first session, the protocol names with the rare ones folded (0.28.0), the other plots byte for byte; complete whatever the options |
 | `data/*.csv` | The rows behind the counts, with subject IDs and session dates (below), and with `--measure` the matched tests and every subject's pairs; nothing but CSV files since 0.17.0; left out with `--no-data` |
 
 **The tables of 0.16.0's plots** have fixed rows, so a script can read
@@ -2223,9 +2352,11 @@ them whatever the data:
 **The data files** in `data/` hold the rows behind every count, so that
 further analyses and plots need no new run. Unlike the rest of the folder,
 they hold subject IDs, upload labels, session dates and NIfTI paths, as
-`select`'s reports do: share `summary.txt`, `tables/` and
-`plots/deidentified/`, not `data/` or `plots/`. They come from what
-`summarize` has already read: no header is read for them.
+`select`'s reports do, and (0.28.0) the scanner's protocol names: share
+`summary.txt`, `tables/` and `plots/deidentified/`, not `data/` or `plots/`.
+They come from what `summarize` has already read: no header is read for them,
+and `protocol_names.csv` comes from the scans' sidecars ("The protocol
+names").
 
 * **They join `select`'s reports.** A column that holds a fact `selection.csv`
   or `selection_volumes.csv` also holds has the same name and format there:
@@ -2251,6 +2382,7 @@ they hold subject IDs, upload labels, session dates and NIfTI paths, as
 | `subjects.csv` | Subject in scope | `row` (each lane's `row N` in `plots/deidentified/timelines.pdf`, the seven-modality timeline and the scan sets' timelines), `subject_id`, `sessions` (counted), `first_session`, `last_session`, `span_days`, `span_years`; per scan set (seven) `<set>_sessions` and `<set>_span_days` (from its first session with the set to its last; empty without one, or for a set a `select` folder can't see); on a `select` folder `sessions_not_ready` and `sessions_excluded`; with criteria the subject's result (below) |
 | `shared_sittings.csv` | Pair of uploads under different subjects with one sitting key (master data only, 0.21.0; the header alone when there is none) | `sitting` (a number for each shared key, from 1; the key itself is not written), `subject_id`, `upload`, `other_subject_id`, `other_upload` |
 | `listed_sessions.csv` | Session of the reference CSV inside the dates (master data only, 0.26.0; the header alone when the reference CSV is missing or unreadable), by subject and date | `subject_id`, `date` (`YYYY-MM-DD`), `status` (`processed`, `uploaded_not_processed` or `not_uploaded`), `cause` (for `uploaded_not_processed`, the cause of each stuck upload of the date, as `pipeline_status` words it, such as `conversion failed` or `damaged or cut short`, joined by `; `; else empty) |
+| `protocol_names.csv` | Listed modality and raw protocol name (0.28.0, both data sets; the header alone on a `select` folder with no session folder), by modality, cleaned name and raw name | `modality`; `raw_name` (the sidecar's `SeriesDescription`, else its `ProtocolName`; empty for `(no name)` and `(unreadable)`); `cleaned_name`; `acquisitions` (its units, as the summary counts them; chosen scans on a `select` folder); `sessions` and `subjects` (each counted once) |
 | `qualifying_subjects.csv` | Subject who qualifies now (with criteria only) | One column, the one `select --publish --subjects` reads: the run record's `--subject-column` in a `select` folder, else `subject_id` |
 
 `subjects.csv`'s `row` is the label of each lane in
@@ -2399,14 +2531,18 @@ else: no log, no state, no `Selected/` file. The first run on a cold cache
 reads every converted upload's DICOM headers, about as long as a first
 `select`: about 2 hours for 700 uploads on one CPU. With a warm cache, after
 `select` or an earlier `summarize`, it takes under a minute, and reads only
-the uploads converted since. The identity step uses the built-in profile. A
+the uploads converted since. Since 0.28.0 it also reads the sidecar of each
+scan it counts, for its protocol name: about a second for 17,000 sidecars on
+a laptop, and under a minute expected on a cluster. The identity step uses the
+built-in profile. A
 project profile that changes `min_tensor_directions` can make `select` name a
 DWI family differently from `summarize`; the contrast phase never depends on
 a profile.
 
 **A `select` folder.** `summarize --output-root` is read-only toward the
 project. It reads `selection.csv`, `selection_run.json` and
-`selection_volumes.csv`, and for the warnings only `run_history.csv` and the
+`selection_volumes.csv`, since 0.28.0 the session folders' manifests and the
+chosen scans' sidecars, and for the warnings only `run_history.csv` and the
 overrides file; it opens no image and no pipeline state, takes no lock,
 writes no log and no history row, and writes nothing outside its new folder.
 So it never blocks a `select` run on the same folder, and a `select` run
@@ -2716,9 +2852,11 @@ away is for your IRB or privacy office to decide.
   hold subject IDs, upload labels, session dates and NIfTI paths relative to
   `Niftis/` by design, as `select`'s reports do; with criteria,
   `qualifying_subjects.csv` lists subject IDs, and on the master data
-  `shared_sittings.csv` (0.21.0) pairs subject IDs and upload labels, and
+  `shared_sittings.csv` (0.21.0) pairs subject IDs and upload labels,
   `listed_sessions.csv` (0.26.0) lists the reference CSV's subject IDs and
-  dates, with each session's status. The `cohort/<date_time>/`
+  dates, with each session's status, and on both data sets
+  `protocol_names.csv` (0.28.0) lists the scanner's protocol names, raw and
+  cleaned. The `cohort/<date_time>/`
   folders that 0.9.0 to 0.11.0 wrote hold subject IDs and visit dates in
   their CSVs; delete the ones you no longer need. With
   `summarize --measure`, it also holds the measure's tests (subject IDs,
@@ -2732,7 +2870,9 @@ away is for your IRB or privacy office to decide.
   them, whose lanes are the subjects of the reference CSV with a session not
   processed, at its listed dates; and with `summarize --measure` its measure
   timeline shows each subject's sessions and tests at calendar dates, its rows
-  labelled with the IDs (no measure value). Keep it private, like `data/`;
+  labelled with the IDs (no measure value); and its `protocol_names_<modality>`
+  figures (0.28.0) show every protocol name of the top 20. Keep it private,
+  like `data/`;
   `plots/deidentified/` is the copy to share. `summarize --no-data` leaves
   these figures out of `plots/`.
 * summary folders (`Reports/summary/<date_time>/`, `summary/<date_time>/` in
@@ -2747,7 +2887,11 @@ away is for your IRB or privacy office to decide.
   `plots/deidentified/` is a row number, which `subjects.csv` maps to a
   subject ID; the not-processed timeline's `row N` (0.26.0) is the plot's Nth
   subject by subject ID, among the subjects of `data/listed_sessions.csv`
-  with a session not processed. Summary folders written before 0.17.0 keep their layout: their
+  with a session not processed. Since 0.28.0 `tables/protocol_names_<modality>.csv`
+  and `plots/deidentified/protocol_names_<modality>.png` also hold the cleaned
+  protocol names used by 5 or more subjects: free text typed at the scanner,
+  its dates and long numbers removed. Read them before sharing.
+  Summary folders written before 0.17.0 keep their layout: their
   `plots/` is the copy to share, and their `data/` holds the timelines with
   the IDs.
   `selection_run.json` holds `select`'s options and the names of the files it
@@ -2755,8 +2899,10 @@ away is for your IRB or privacy office to decide.
 
 File and folder names inside the ZIPs, which can contain patient names, are
 not written to reports, logs or state. `select` copies NIfTI files
-unchanged. Summaries, selection reports, header caches and pipeline-authored
-log lines omit the four free-text fields. Selection reports can show terms
+unchanged. Selection reports, header caches and pipeline-authored log lines
+omit the four free-text fields. Summaries before 0.28.0 held none of them; since
+0.28.0 they hold a scan's `SeriesDescription` or `ProtocolName` as its
+protocol name only, as above. Selection reports can show terms
 drawn from a fixed MRI vocabulary.
 
 ## Where to look

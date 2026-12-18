@@ -969,6 +969,30 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.28.0
+
+Only `summarize` changes, and no count changes (see `CHANGELOG.md`). Nothing
+needs running: the next `summarize` draws the new plots.
+
+* **The protocol names.** `summarize` now reads each counted scan's sidecar
+  for the scanner's protocol name, and draws `protocol_names_<modality>` for
+  each listed modality with a session (guide, ["The protocol
+  names"](guide.md#the-protocol-names)). On the master data this reads one
+  small file per scan counted: expect under a minute more on a cluster (an
+  estimate), with a progress line every 30 s while it reads. On a `select`
+  folder it reads the chosen scans' sidecars in the output root, so
+  summarize a published output root; a folder of reports only skips the
+  figures and says why.
+* **Before sharing,** look at `plots/deidentified/protocol_names_*.png` and
+  `tables/protocol_names_*.csv`: they show the cleaned names used by 5 or
+  more subjects, free text typed at the scanner, with dates and long numbers
+  removed. `plots/` and `data/protocol_names.csv` hold every name: keep them
+  private, like the rest of `plots/` and `data/`.
+* **Scripts that read a summary folder:** `tables/protocol_names_<modality>.csv`
+  and `data/protocol_names.csv` are new, `criteria.json` has a
+  `protocol_names` key after `data`, and the `Data:` and `Plots:` lines count
+  the new files. Every other file of `tables/` and `data/` is as before.
+
 ## Upgrading to 0.26.0
 
 Only `summarize` changes, and no count changes (see `CHANGELOG.md`). Nothing
