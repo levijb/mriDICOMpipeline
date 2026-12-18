@@ -140,6 +140,47 @@ def test_a_phase_image_follows_its_moved_magnitude(release):
         assert face_left(release, name, T1_GRID, BACK) < 0.1
 
 
+def face_on_sheet(scans, template, folder):
+    """Each scan's side view on a contact sheet (0.27.0), beside pydeface's undefaced template on the same grid:
+    [(the mean of the released scan's side view where the face lies, the same of the undefaced head)]. The face's
+    place is pydeface's face mask, carried through the scan's move, seen from the side and kept 3 pixels in from its
+    edge. scans: [(path, spacing, move)]."""
+    from mri_dicom_pipeline.export import sheets
+    tiles, out = [], []
+    for k, (path, spacing, moved) in enumerate(scans):
+        affine = grid(*spacing)
+        undefaced = folder / f'undefaced_{k}.nii.gz'
+        nib.save(nib.Nifti1Image(np.round(template.on(spacing, moved, 'head') * 1000).astype(np.int16), affine),
+                 str(undefaced))
+        face = ~template.on(spacing, moved, 'mask') & (template.on(spacing, moved, 'head') > 0.1)
+        nib.save(nib.Nifti1Image(face.astype(np.uint8), affine), str(folder / f'face_{k}.nii.gz'))
+        region = sheets.views(folder / f'face_{k}.nii.gz')[1] > 0.5
+        for _ in range(3):
+            region = region & np.roll(region, 1, 0) & np.roll(region, -1, 0) & np.roll(region, 1, 1) \
+                & np.roll(region, -1, 1)
+        assert region.sum() > 20
+        released, plain = sheets.views(path), sheets.views(undefaced)
+        out.append((float(released[1][region].mean()), float(plain[1][region].mean())))
+        tiles += [(f'sub-001/ses-0{k + 1}', [('released', *released), ('undefaced', *plain)])]
+    sheets.draw_sheet(folder / 'sheet.png', 'Contact sheet 1 of 1', tiles)
+    assert (folder / 'sheet.png').read_bytes()[:4] == b'\x89PNG'
+    return out
+
+
+def test_a_contact_sheet_shows_no_face_on_the_defaced_heads(release, tmp_path):
+    """Every scan of the export is flagged here (a head moved on a shared grid, a DWI left out): each session keeps
+    its full page and no sheet is drawn. So the scans go on a sheet of their own, beside the undefaced template."""
+    out, report, template = release
+    import json
+    review = json.loads((report / 'qc' / 'review.json').read_text())
+    assert (len(review['sheets']), len(review['pages'])) == (0, 2) and all(p['file'] for p in review['pages'])
+    scans = [(out / 'sub-7701/ses-01/anat/sub-7701_ses-01_T1w.nii.gz', T1_GRID, STILL),
+             (out / 'sub-7701/ses-01/anat/sub-7701_ses-01_FLAIR.nii.gz', FLAIR_GRID, SMALL),
+             (out / 'sub-7701/ses-01/anat/sub-7701_ses-01_ce-gadolinium_T1w.nii.gz', T1_GRID, NODDED)]
+    for released, undefaced in face_on_sheet(scans, template, tmp_path):
+        assert undefaced > 0.15 and released < 0.3 * undefaced, (released, undefaced)
+
+
 def test_the_run_records_real_tools(release):
     import json
     options = json.loads((release[1] / 'options.json').read_text())

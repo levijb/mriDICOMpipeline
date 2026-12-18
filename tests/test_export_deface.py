@@ -160,9 +160,20 @@ def run_export(tmp_path, root, *extra, mode='dua', output=None):
     for record in (tmp_path / 'Reports' / 'export').glob('*/release.json'):
         waits = json.loads(record.read_text())
         if code == 0 and waits['state'] == 'awaiting_qc':
-            assert runner.main('export', ['--project-root', str(tmp_path), '--approve', waits['run_id'],
-                                          '--approved-by', 'A. Tester']) == 0
+            approve_all(tmp_path, waits['run_id'], record.parent)
     return code
+
+
+def approve_all(tmp_path, run_id, report, *where):
+    """Every contact sheet and flagged page of a waiting run approved (0.27.0, test_export_qc_sheets.py), then the
+    release. where: --report-root, as the export had it; else --project-root tmp_path."""
+    where = list(map(str, where)) or ['--project-root', str(tmp_path)]
+    review = json.loads((report / 'qc' / 'review.json').read_text())
+    for entry in review['sheets'] + review['pages']:
+        kind, item = entry['item'].split(' ', 1)
+        assert runner.main('export', [*where, '--approve', run_id, f'--{kind}', item,
+                                      '--approved-by', 'A. Tester']) == 0
+    assert runner.main('export', [*where, '--approve', run_id, '--approved-by', 'A. Tester']) == 0
 
 
 def reports(tmp_path):
@@ -254,15 +265,16 @@ def test_every_scan_is_defaced_under_the_mask_and_unchanged_elsewhere(root, tmp_
     assert [r['reason'] for r in report_rows(report / 'omitted.csv')] == ['projection_not_defaceable']
     assert not (out / 'sub-7701/ses-02/anat/sub-7701_ses-02_rec-mip_angio.nii.gz').exists()
     assert {r['defaced'] for r in report_rows(report / 'files.csv') if r['kind'] == 'data'} == {'true'}
-    # The QC sheet: a PNG per visit, in the private report; the work folders are gone.
-    pages = sorted(p.name for p in (report / 'qc').iterdir())
+    # The QC sheet: a PNG per visit, in the private report (0.27.0: beside the contact sheets and the flagged
+    # pages, test_export_qc_sheets.py); the work folders are gone.
+    pages = sorted(p.name for p in (report / 'qc').glob('*.png'))
     assert pages == ['7701_20150310.png', '7701_20160415.png', '7702_20160415.png', '7702_20180101.png']
     assert all((report / 'qc' / p).read_bytes()[:8] == b'\x89PNG\r\n\x1a\n' for p in pages)
     assert not (report / '.work').exists()
     options = json.loads((report / 'options.json').read_text())
     assert options['defacing']['pydeface'] == '2.1.0' and options['defacing']['checks'] == deface.CHECKS
     assert options['defacing']['checks']['face_mask_pad_mm'] == 80.0
-    assert set(options['seconds_by_phase']) == {'plan', 'copy', 'tables', 'leak_check'}
+    assert set(options['seconds_by_phase']) == {'plan', 'copy', 'tables', 'leak_check', 'qc_sheets'}
     readme = (out / 'README').read_text()
     assert 'pydeface 2.1.0' in readme and 'except the face, set to 0' in readme and 'not defaced' not in readme
     assert 'Not standard BIDS' in readme
@@ -392,12 +404,15 @@ def test_dry_run_with_defacing_counts_and_writes_nothing(root, tmp_path, capsys,
 
 
 def test_without_matplotlib_the_qc_sheet_is_skipped(root, tmp_path, capsys, standin, monkeypatch):
+    """The build waits all the same; since 0.27.0 its release needs the contact sheets first (export --qc-sheets,
+    test_export_release.py), so it is not approved here."""
     standin()
     monkeypatch.setitem(sys.modules, 'matplotlib', None)
     capsys.readouterr()
-    assert run_export(tmp_path, root, '--deface') == 0
+    assert runner.main('export', ['--project-root', str(tmp_path), '--mode', 'dua', '--deface', '--bids-root',
+                                  str(root), '--output', str(tmp_path / 'out'), '--name', 'Test export']) == 0
     assert qc.SKIPPED in capsys.readouterr().out
-    assert not (reports(tmp_path)[0] / 'qc').exists() and (tmp_path / 'out' / 'README').exists()
+    assert not (reports(tmp_path)[0] / 'qc').exists() and (tmp_path / '.awaiting_qc_out' / 'README').exists()
 
 
 def test_a_stop_while_defacing_removes_everything_unfinished(root, tmp_path, capsys, standin, monkeypatch):

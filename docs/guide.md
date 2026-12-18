@@ -1146,8 +1146,8 @@ give to someone outside the project. It only reads the root, and only the
 visits of the root's current selection (below). The copy is a new folder, valid BIDS, of NIfTI files and tables written new; a DICOM
 file is never exported. This is the one way the pipeline writes a copy meant
 to leave the project. A defaced copy is not released by the run that builds
-it: it waits until someone has looked at its QC pages and approved it ([The QC
-approval](#the-qc-approval), below).
+it: it waits until someone has looked at its contact sheets and flagged QC
+pages and approved each one ([The QC approval](#the-qc-approval), below).
 
 ```bash
 mri-dicom-pipeline export --mode dua --bids-root BIDS --output export_lab_b --name "MRI study, collaborator copy" \
@@ -1231,7 +1231,8 @@ someone, which only the sender can judge.
   participant in `phenotype/`. `phenotype/<name>.tsv` has one row per subject:
   `value_1`, `days_since_first_visit_1`, `test_date_1`, `value_2`, ... in date
   order, `n/a` where a subject has fewer tests.
-* **`dataset_description.json`** (`Name` from `--name`), a generated
+* **`dataset_description.json`** (`Name` from `--name`, or the default name
+  below), a generated
   `README` (the mode, what was kept, removed or changed, the defacing tool
   with its versions, and the rules for days and ages; no study code, date or
   path), `.bidsignore`, and
@@ -1243,6 +1244,25 @@ someone, which only the sender can judge.
 
 A visit with no data file in the root (every modality in review, or none
 listed) is not exported. `--subjects CSV` exports only the subjects it lists.
+
+**The name (0.27.0).** `--name` is optional. Without it, the copy is named
+for what it holds: `MRI T1 and FLAIR, collaborator release 1` in collaborator
+mode, `MRI T1 and FLAIR, public release 1` in public mode.
+
+* The modalities are those of the scans exported, in the package's order (T1,
+  T1_POST, T2, FLAIR, DWI, ADC, EADC, SWI, SWI_MINIP, QSM, GRE, MRA, MRV,
+  PERFUSION, then any other), joined with commas and "and":
+  `MRI T1, FLAIR, DWI and SWI`.
+* N is one more than the releases of that mode this report root records: runs
+  that ended `ok`, and defaced runs that were approved. A run that waits, was
+  discarded or failed doesn't count. Keep one report root per study, so N
+  counts that study's releases.
+* The console prints a default name (`Name: ... (the default; --name gives
+  another)`), never one given with `--name`. Either way, `export.log` and
+  `options.json` record the name used.
+* The leak check reads the name as it reads every field: a name holding a
+  study code (with `--renumber` and in public mode), a date (public mode), a
+  birth date or a path stops the run.
 
 **Demographics and the measure** are read as `summarize --measure` reads its
 file: UTF-8 or Windows-1252, commas or semicolons, and dates written
@@ -1299,6 +1319,15 @@ private file that maps them, with two columns, `study_code` and
   `.<key>.lock` and `.<key>.awaiting_qc`.
 * The run refuses a key inside the copy or the BIDS root. Keep it with the
   study's private files.
+* **A key in a lab folder (0.27.0).** Keep the key in a folder outside the
+  project that your lab group can read and other users can't (for example
+  `/path/to/lab/export_keys/`; the [runbook](runbook.md) has the steps). A new
+  key, its lock and its marker get the folder's group and mode `0640`, so the
+  lab can read them. A key that users outside its group can read is refused,
+  with the `chmod 640` command that fixes it. A key folder that they can read
+  gives a warning, on the console and in `export.log`, and the run goes on. If
+  you are not in the folder's group, the key stays `0600`, and the console
+  says so.
 
 **The leak check.** Before the copy is put in place, every file written is
 read again. File and folder names, every TSV, JSON, `README` and
@@ -1334,19 +1363,22 @@ the outcome), `files.csv` (each file's source in the root, its path in the
 copy and its SHA-256), `manifest.csv` (every file released, or waiting for
 approval, with its size and SHA-256; no row when nothing was released),
 `not_current.csv` and `omitted.csv` (each visit folder and each scan left
-out, with its reason), with defacing `defacing.csv`, `qc/`, `release.json`
+out, with its reason), with defacing `defacing.csv`, `qc/` (the QC pages,
+the contact sheets, the flagged pages and the decisions), `release.json`
 and, once approved, `approval.json` (below), and after a failed leak check
 `leaks.csv`. It holds study codes and dates, like the rest of `Reports/`; the
 copy never names it. The defacing's working images, which show faces, are
 removed after each visit and at the end of the run.
 
 **Owner-only folders (0.25.0).** On Linux and macOS, `Reports/export/` and
-everything in it, the key, and a copy that is unfinished or waits for approval
-can be read by their owner only (folders `0700`, files `0600`), whatever the
-umask. A key or a `Reports/export/` folder that others can read is refused,
-with the `chmod` command that fixes it. The released copy gets the ordinary
-permissions of new files. Windows has no such modes: there, keep the reports
-and the key in a folder only you can open.
+everything in it (with the QC pages, the contact sheets and the decisions),
+and a copy that is unfinished or waits for approval can be read by their owner
+only (folders `0700`, files `0600`), whatever the umask. A `Reports/export/`
+folder that others can read is refused, with the `chmod` command that fixes
+it. The key was owner-only too until 0.27.0; now its folder's group may read
+it (above). The released copy gets the ordinary permissions of new files.
+Windows has no such modes: there, keep the reports and the key in a folder
+only you and your lab can open.
 
 **The rules for the run:**
 
@@ -1376,7 +1408,9 @@ and the key in a folder only you can open.
 | 2 | `error`, or no report | Refused before it wrote anything, or failed; nothing was released |
 | 130, 143 | `interrupted`, `terminated` | Stopped; nothing was released |
 
-`--approve` and `--discard` exit 0 when they did it, and 2 when they refused.
+`--approve`, `--reject`, `--discard`, `--qc-sheets` and `--qc-status` exit 0
+when they did it, and 2 when they refused; a stopped `--qc-sheets` exits 130 or
+143 and leaves the earlier sheets as they were.
 
 * Two runs with the same inputs write the same bytes, with two exceptions.
   New labels are drawn at random, so with `--renumber` this holds only when
@@ -1489,12 +1523,13 @@ view holds no part of the face, as for a brain-only slab. A visit that loses
 every scan keeps its row in the sessions file. The numbers above are starting
 values, to be checked on the pilot.
 
-**The QC sheet:** one page per visit in the private report,
+**The QC pages:** one page per visit in the private report,
 `qc/<study code>_<date>.png`. Each defaced scan gets a row: its mid-sagittal
 slice with the removed region in red, and a side view (the maximum-intensity
-projection from left to right) as exported. Look at every page before you
-approve the copy: no nose, lips or chin should remain, and no brain should be
-cut.
+projection from left to right) as exported. On a page, no nose, lips or chin
+should remain, and no brain should be cut. Since 0.27.0 you look at the pages
+of the flagged sessions, and at contact sheets for the rest ([The QC
+approval](#the-qc-approval)).
 pydeface's mask crosses the eye sockets, so the top of each eyeball can
 remain. It shows as a bright spot in front on T2-weighted, SWI and diffusion
 side views. `defacing.csv` in the same folder lists each scan's method, % of
@@ -1510,27 +1545,103 @@ centre (`worst_front_mm`), and how far the head is from where it should be
 (`worst_shift_mm`). The QC page shows the registered volume only, so for a 4D
 scan look at these columns too. The console counts the scans defaced by their
 own template registration after a rigid one failed, and those registered
-alone. Without matplotlib (the `plots` extra) the sheet is skipped with a line
-and the defacing goes on.
+alone. Without matplotlib (the `plots` extra) the pages and the contact sheets
+are skipped with a line and the defacing goes on; the copy then waits until
+`export --qc-sheets` has made its sheets on a machine that has it.
 
 #### The QC approval
 
 A defaced export (public mode, and `--deface`) ends with the checked copy in
-`.awaiting_qc_<name>` beside `--output`, and the key not yet written. The
-console gives the run's ID and the two commands that settle it:
+`.awaiting_qc_<name>` beside `--output`, and the key not yet written. A
+release of a whole study defaces thousands of scans, one QC page per session:
+too many to look at one by one. So since 0.27.0 the build ends by sorting the
+sessions in two, in the private report's `qc/` folder:
+
+* **Flagged sessions** keep their full QC page, copied to
+  `qc/flagged/sub-<label>_ses-<nn>.png` under the session's export label.
+  `qc/flagged.csv` lists them, by export label, with their reasons. A session
+  is flagged when:
+  * a scan needed another try (its `first_try` in `defacing.csv` is not
+    empty: a rigid registration fell back to the template, or a scan was
+    registered alone after its head moved);
+  * a scan was left out for a defacing reason (any reason but `rec-mip`
+    projections, which are never defaced, and `withheld_at_qc`, which is your
+    own decision), or every scan of one kind (every FLAIR, say) was left out,
+    for any reason;
+  * a value lies within a quarter of its limit: a rigid move of 15 mm or more
+    (the limit is 20 mm), a volume's head shift of 6 mm or more (8 mm), a mask
+    that removes 26.25% of the head or more (35%), or a template registration
+    that removes under 2% (at least 1% is needed);
+  * a scan had no face in view, or the template was registered on the scan
+    itself (`template_per_scan`: a visit with no structural scan, or after a
+    fallback);
+  * its QC page could not be drawn.
+
+  A flagged session whose page the build did not draw (without matplotlib
+  then, or on an odd header) gets a page drawn from the copy itself, where
+  the region removed is black, not red.
+* **Every other session** goes on a contact sheet, 50 sessions to a sheet in
+  export-label order: `qc/sheets/sheet_01.png`, ..., with `qc/sheets.csv`
+  listing each sheet's sessions and scans. A tile shows every scan of the
+  session as released, small, twice: its mid-sagittal slice and its side view
+  (the brightest voxel across left-right). A face that is left shows as a
+  profile, a nose, lips or a chin, even when the head lies off the middle of
+  the grid; defaced, the front of the face is black in both. A 4D scan shows
+  the volume its registration used (a DWI's first b0). Each tile is labelled
+  with the session's export label and its scans' names after the session
+  (`T1w`, `FLAIR`), and each sheet's title with its number and the run: no
+  study code, date or path. In collaborator mode without `--renumber`, the
+  export label is the study code.
+
+The thresholds are in `options.json` (`defacing.flags`) and in
+`qc/review.json`. Look at every sheet and every flagged page. A tile's full
+page is `qc/<study code>_<date>.png`; `files.csv` gives the study code and
+date of an export label. Record a decision for each sheet and each flagged
+page; the console gives the run's ID and the commands:
 
 ```bash
+mri-dicom-pipeline export --approve 20270105_101500_1a2b3c4d --sheet 3 --approved-by "A. Name" --report-root /path/to/study/Reports
+mri-dicom-pipeline export --approve 20270105_101500_1a2b3c4d --page sub-012/ses-02 --approved-by "A. Name" --report-root /path/to/study/Reports
+mri-dicom-pipeline export --reject 20270105_101500_1a2b3c4d --sheet 7 --reason "an ear on the fourth tile" --report-root /path/to/study/Reports
+mri-dicom-pipeline export --qc-status 20270105_101500_1a2b3c4d --report-root /path/to/study/Reports
 mri-dicom-pipeline export --approve 20270105_101500_1a2b3c4d --approved-by "A. Name" --report-root /path/to/study/Reports
 mri-dicom-pipeline export --discard 20270105_101500_1a2b3c4d --report-root /path/to/study/Reports
 ```
 
-* **`--approve`** compares the waiting copy with the manifest the leak check
+* **A decision** is a row of `qc/decisions.csv`: the sheet or page, approved
+  or rejected, who, when, the reason (`--reason`, with `--reject`), and the
+  SHA-256 of the sheet or page as it was. A sheet or page that changed since
+  its decision (made again by `--qc-sheets` with other contents, or edited)
+  needs a new one. `--rejected-by NAME` says who rejected it (default: your
+  login name). `--page` takes `sub-012/ses-02` or `sub-012_ses-02`.
+* **A rejection is final for the run.** Look at the rest anyway, so that one
+  new build fixes everything. Then discard the run, fix it (`--withhold` the
+  scans, below, or a change to the defacing), build again, and check the new
+  run's sheets and pages.
+* **`--qc-status RUN_ID`** prints counts only: how many sheets and flagged
+  pages are approved, rejected and waiting.
+* **`--approve RUN_ID` without `--sheet` or `--page`** releases the copy only
+  when every sheet and every flagged page is approved and nothing of the run
+  was ever rejected. Otherwise it refuses, says how many wait (sheets by
+  number, pages by count), and nothing changes. It also checks that the sheets
+  cover the copy: every scan of the waiting copy is on a sheet or in a flagged
+  session. Then it compares the waiting copy with the manifest the leak check
   passed: every file's size and SHA-256, and no file or folder added or
   removed. Then it renames the copy to the output folder, writes the key, and
   records in the report's `approval.json` who approved it, when, the
-  manifest's SHA-256, and whether QC pages were drawn. When anything differs
-  it refuses, and nothing changes. An approval that was interrupted is
-  finished by running it again.
+  manifest's SHA-256, whether QC pages were drawn, and every decision. When
+  anything differs it refuses, and nothing changes. An approval that was
+  interrupted is finished by running it again.
+* **`--qc-sheets RUN_ID`** makes the sheets and flagged pages of a waiting
+  copy again, or for the first time for one built by 0.25.0 or 0.26.0, which
+  drew QC pages only: such a copy can't be released until its sheets are made
+  and approved. It reads the private report and the waiting copy, checks each
+  file against the manifest as it reads it, and writes only into the report's
+  `qc/`. `--workers N` reads N scans at once. It needs matplotlib (the `plots`
+  extra), and nibabel (the `deface` extra) for a page drawn from the copy;
+  not FSL.
+* The console names a sheet by its number and never a session: in
+  collaborator mode without `--renumber`, the labels are study codes.
 * **`--discard`** removes the waiting copy. Its labels are never written to the
   key.
 * **One waiting copy per key:** an export whose key has a copy waiting is
@@ -1550,7 +1661,9 @@ about 1 mm, but the masking and the checks read every voxel of the scan's own
 grid. On the pilot, on one core of a cluster node, a template registration
 took about 5 minutes, a rigid one with its resampling and writing one to two
 minutes, and the slowest grid about 7 minutes. `--workers N` defaces N
-visits at once. A second export repeats every registration.
+visits at once. A second export repeats every registration. The contact
+sheets read every released scan once more, `--workers` scans at a time; that
+is a small part of the build (`qc_sheets` in `options.json`'s seconds).
 
 ### Summarizing the study
 
@@ -2694,18 +2807,24 @@ away is for your IRB or privacy office to decide.
 * the `Name` in a BIDS export's `dataset_description.json`, which is taken
   from the project folder's name. Edit it before sharing the dataset if the
   name identifies anyone; later runs keep the edited file. An `export` copy
-  takes its `Name` from `--name` instead;
+  takes its `Name` from `--name` instead, or since 0.27.0 the default
+  `MRI <modalities>, collaborator release <N>` (or `public release <N>`),
+  which holds no identifier;
 * `export`'s private report folders (`Reports/export/<date_time>/`, or under
   `--report-root`), whose `export.log`, `files.csv`, `not_current.csv`,
   `omitted.csv`, `defacing.csv`, `options.json` and `leaks.csv` hold study
   codes, visit dates and paths by design, whose `key_pending.csv` holds the
   key of a copy that waits for approval, whose `approval.json` names who
-  approved it, and whose QC sheet (`qc/`) shows each visit's faces and names it
-  by study code and date; and the `--key` file, which maps each new label to
-  its study code, and its marker `.<key>.awaiting_qc`, which holds a run ID and
-  a path. Since 0.25.0 all of them can be read by their owner only, on Linux
-  and macOS. Keep them with the study's private files; the copy never names
-  them;
+  approved it, whose QC pages (`qc/`) show each visit's faces and name it by
+  study code and date, whose contact sheets and flagged pages (`qc/sheets/`,
+  `qc/flagged/`, since 0.27.0) show the face region of every released scan by
+  export label, and whose `qc/decisions.csv` names who decided; and the `--key`
+  file, which maps each new label to its study code, and its marker
+  `.<key>.awaiting_qc`, which holds a run ID and a path. Since 0.25.0 all of
+  them can be read by their owner only, on Linux and macOS, except that since
+  0.27.0 the key, its lock and its marker can be read by the key folder's group
+  too (the owner's decision: the key lives in a lab folder). Keep them with the
+  study's private files; the copy never names them;
 * review sheets (`Reports/review/`, or the `--review-root` folder), whose
   pages show subject IDs, dates, series descriptions from the conversion
   sidecars and images to the reviewer. Their `decisions.csv` and `sheet.json`

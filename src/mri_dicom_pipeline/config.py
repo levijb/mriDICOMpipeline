@@ -247,9 +247,10 @@ def export_parser():
                     "--mode dua is for a collaborator under a data use agreement (a limited data set: exact dates, "
                     "the study codes or with --renumber new labels); --mode public is de-identified (no date, new "
                     "labels, ages of 90 or more written as 90) and defaced. A leak check reads every file written "
-                    "before the folder is put in place. A defaced export then waits until --approve records that "
-                    "someone looked at its QC pages. A private report folder, REPORT_ROOT/export/<date_time>/, maps "
-                    "each file to its source",
+                    "before the folder is put in place. A defaced export then waits: its sessions are on contact "
+                    "sheets, or flagged with their full QC pages, and --approve releases it once every sheet and "
+                    "flagged page is approved. A private report folder, REPORT_ROOT/export/<date_time>/, maps each "
+                    "file to its source",
         epilog="Exit codes: 0 released, or waiting for its QC approval, approved or discarded; 1 nothing released: "
                "the leak check found something, or every scan was left out; 2 refused or failed; 130 and 143 stopped")
     p.add_argument("--version", action="version", version=__version__)
@@ -261,7 +262,9 @@ def export_parser():
                         "current selection are exported")
     p.add_argument("--output", type=Path, metavar="DIR",
                    help="The folder to write: it must not exist, or be empty (required)")
-    p.add_argument("--name", help="The dataset's Name in dataset_description.json (required)")
+    p.add_argument("--name", help="The dataset's Name in dataset_description.json; default 'MRI <modalities>, "
+                                  "collaborator release <N>' (dua) or 'MRI <modalities>, public release <N>', N one "
+                                  "more than this report root's earlier releases of the mode")
     p.add_argument("--project-root", type=Path, help="Study data directory; default: current working directory")
     p.add_argument("--report-root", type=Path,
                    help="Reports folder; the private report goes in REPORT_ROOT/export/; default: PROJECT_ROOT/Reports")
@@ -282,13 +285,29 @@ def export_parser():
                    help="Only export the subjects listed in this CSV (column --subject-column), as select does")
     p.add_argument("--subject-column", metavar="COL", help="The subject ID column of --subjects (default: subject_id)")
     q = p.add_argument_group("QC approval (defaced exports)",
-                             "A defaced export waits in .awaiting_qc_<name> beside --output. With --approve or "
-                             "--discard, give --report-root or --project-root as the export had it, and no other "
-                             "option")
+                             "A defaced export waits in .awaiting_qc_<name> beside --output. Its sessions are on "
+                             "contact sheets, or flagged with their full QC pages (qc/ in the private report). With "
+                             "--approve, --reject, --discard, --qc-sheets or --qc-status, give --report-root or "
+                             "--project-root as the export had it, and only the options named here")
     q.add_argument("--approve", metavar="RUN_ID",
-                   help="Release a waiting export: check it against its manifest, put it in place, write the key and "
-                        "record the approval; needs --approved-by")
-    q.add_argument("--approved-by", metavar="NAME", help="Who looked at the QC pages (kept in the private report)")
+                   help="With --sheet or --page: record that one contact sheet or flagged page passed. Alone: release "
+                        "a waiting export once every sheet and flagged page passed: check it against its manifest, put "
+                        "it in place, write the key and record the approval. Needs --approved-by")
+    q.add_argument("--approved-by", metavar="NAME", help="Who looked at the QC (kept in the private report)")
+    q.add_argument("--reject", metavar="RUN_ID",
+                   help="With --sheet or --page and --reason: record that a contact sheet or flagged page failed. A "
+                        "rejection is final: discard the run, fix it and build again")
+    q.add_argument("--sheet", type=int, metavar="N", help="The contact sheet a decision is about")
+    q.add_argument("--page", metavar="LABEL",
+                   help="The flagged session a decision is about, by its export label (sub-001/ses-01)")
+    q.add_argument("--reason", metavar="TEXT", help="Why a sheet or page failed (with --reject)")
+    q.add_argument("--rejected-by", metavar="NAME", help="Who rejected it (with --reject; default: the login name)")
+    q.add_argument("--qc-sheets", metavar="RUN_ID",
+                   help="Make a waiting export's contact sheets and flagged pages: again, or for the first time for "
+                        "one built by 0.25.0 or 0.26.0; reads its report and its waiting folder and writes only into "
+                        "the report (--workers files at once)")
+    q.add_argument("--qc-status", metavar="RUN_ID",
+                   help="Print how many contact sheets and flagged pages are approved, rejected and waiting")
     q.add_argument("--discard", metavar="RUN_ID", help="Remove a waiting export; the key stays as it is")
     q.add_argument("--withhold", type=Path, metavar="CSV",
                    help="Leave out the scans listed in this CSV's column export_name, by their names in "
@@ -330,7 +349,11 @@ DEMOGRAPHICS_OPTIONS = ("demographics_subject_column", "sex_column", "birth_date
 MEASURE_OPTIONS = ("measure_column", "measure_name", "measure_subject_column", "measure_date_column",
                    "measure_date_order")
 NAME_MOST = 100
-SETTLE_OPTIONS = ("approve", "approved_by", "discard", "project_root", "report_root")
+REASON_MOST = 300
+# 0.27.0: the QC actions, each with the options it takes (and --project-root and --report-root).
+SETTLE_ACTIONS = {"approve": ("approved_by", "sheet", "page"), "reject": ("sheet", "page", "reason", "rejected_by"),
+                  "discard": (), "qc_sheets": ("workers",), "qc_status": ()}
+SETTLE_OPTIONS = ("approved_by", "sheet", "page", "reason", "rejected_by")
 
 
 def _flag(name):
@@ -362,23 +385,62 @@ def _overlap(a, b):
     return a == b or a.is_relative_to(b) or b.is_relative_to(a)
 
 
+def _printable(args, name, most):
+    value = getattr(args, name)
+    if value is not None:
+        value = value.strip()
+        if not value or len(value) > most or not value.isprintable():
+            raise ValueError(f"{_flag(name)}: 1 to {most} printable characters")
+        setattr(args, name, value)
+
+
 def _configure_settle(args):
-    """export --approve or --discard (0.25.0): nothing but the run and where its report is."""
-    if (args.approve is None) == (args.discard is None):
-        raise ValueError("give either --approve or --discard, with one run ID" if args.approve is not None
-                         else "--approved-by needs --approve")
+    """export --approve, --reject, --discard, --qc-sheets or --qc-status (0.25.0; 0.27.0 the QC decisions): nothing
+    but the run, the item and where the report is. cfg.settle names the action and cfg.run the run."""
+    given = [a for a in SETTLE_ACTIONS if getattr(args, a) is not None]
+    if len(given) > 1:
+        raise ValueError("give one of --approve, --reject, --discard, --qc-sheets and --qc-status, with one run ID")
+    if not given:
+        if args.approved_by is not None:
+            raise ValueError("--approved-by needs --approve")
+        named = [_flag(k) for k in SETTLE_OPTIONS if getattr(args, k) is not None]
+        raise ValueError(f"{', '.join(named)} need{'s' if len(named) == 1 else ''} --approve or --reject")
+    action = given[0]
     if (args.approve is None) != (args.approved_by is None):
         raise ValueError("--approve and --approved-by go together")
-    if args.approve is not None:
-        args.approved_by = args.approved_by.strip()
-        if not args.approved_by or len(args.approved_by) > NAME_MOST or not args.approved_by.isprintable():
-            raise ValueError(f"--approved-by: 1 to {NAME_MOST} printable characters")
-    extra = [_flag(k) for k, v in vars(args).items() if k not in SETTLE_OPTIONS and v not in (None, False)]
+    _printable(args, "approved_by", NAME_MOST)
+    _printable(args, "rejected_by", NAME_MOST)
+    _printable(args, "reason", REASON_MOST)
+    extra = [_flag(k) for k, v in vars(args).items()
+             if k not in (action, *SETTLE_ACTIONS[action], "project_root", "report_root") and v not in (None, False)]
     if extra:
-        raise ValueError(f"{_flag('approve' if args.approve is not None else 'discard')} takes no {', '.join(extra)}")
+        raise ValueError(f"{_flag(action)} takes no {', '.join(extra)}")
+    if args.sheet is not None and args.page is not None:
+        raise ValueError("give --sheet or --page, not both: a decision is about one item")
+    if action == "reject" and ((args.sheet is None and args.page is None) or args.reason is None):
+        raise ValueError("--reject needs --sheet or --page, and --reason")
+    if args.sheet is not None and args.sheet < 1:
+        raise ValueError("--sheet: a sheet's number, 1 or more")
+    if args.page is not None:
+        found = re.fullmatch(r"(sub-[A-Za-z0-9]+)[/_](ses-[A-Za-z0-9]+)", args.page.strip())
+        if found is None:
+            raise ValueError("--page: a flagged session's export label, such as sub-001/ses-01")
+        args.page = f"{found[1]}/{found[2]}"
+    if action == "qc_sheets":
+        _workers(args)
+    args.settle, args.run = action, getattr(args, action)
     args.project_root = (args.project_root or Path.cwd()).resolve()
     args.export_reports = (args.report_root or args.project_root / "Reports").resolve() / "export"
     return args
+
+
+def _workers(args):
+    allocated = int(os.environ.get("SLURM_CPUS_PER_TASK", "1"))
+    args.workers = args.workers if args.workers is not None else min(4, allocated)
+    if args.workers < 1:
+        raise ValueError("--workers must be 1 or more")
+    if "SLURM_CPUS_PER_TASK" in os.environ and args.workers > allocated:
+        raise ValueError("--workers exceeds SLURM_CPUS_PER_TASK")
 
 
 def configure_export(args):
@@ -386,9 +448,10 @@ def configure_export(args):
     paths. The BIDS root, the key and the CSV files are checked by export.run. The command takes select's lock on the
     BIDS root (runner.main), except in a dry run."""
     from .summarize.measure import NAME_MOST as MEASURE_NAME_MOST
-    if args.approve is not None or args.discard is not None or args.approved_by is not None:
+    if any(getattr(args, name) is not None for name in (*SETTLE_ACTIONS, *SETTLE_OPTIONS)):
         return _configure_settle(args)
-    missing = [_flag(name) for name in ("mode", "bids_root", "output", "name") if getattr(args, name) is None]
+    args.settle = None
+    missing = [_flag(name) for name in ("mode", "bids_root", "output") if getattr(args, name) is None]
     if missing:
         raise ValueError(f"export needs {', '.join(missing)}")
     if (args.withhold is None) != (args.withhold_run is None):
@@ -403,14 +466,10 @@ def configure_export(args):
                          "the study codes to the new labels (it is made when it doesn't exist)")
     args.renumbered = args.renumber or public
     args.defacing = args.deface or public
-    if not args.name.strip() or len(args.name) > NAME_MOST or any(ord(c) < 32 or ord(c) == 127 for c in args.name):
+    if args.name is not None and (not args.name.strip() or len(args.name) > NAME_MOST
+                                  or any(ord(c) < 32 or ord(c) == 127 for c in args.name)):
         raise ValueError(f"--name: 1 to {NAME_MOST} characters, with no line break or other control character")
-    allocated = int(os.environ.get("SLURM_CPUS_PER_TASK", "1"))
-    args.workers = args.workers if args.workers is not None else min(4, allocated)
-    if args.workers < 1:
-        raise ValueError("--workers must be 1 or more")
-    if "SLURM_CPUS_PER_TASK" in os.environ and args.workers > allocated:
-        raise ValueError("--workers exceeds SLURM_CPUS_PER_TASK")
+    _workers(args)
     _needs(args, ["subject_column"], "subjects")
     args.subject_column = _column(args, "subject_column", "subject_id")
     _needs(args, DEMOGRAPHICS_OPTIONS, "demographics")
