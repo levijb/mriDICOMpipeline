@@ -934,7 +934,144 @@ def sensitivity(plot):
     return fig
 
 
+# ---- the protocol names (0.28.0) -----------------------------------------------------------------------------------
+
+NAME_CHARS, NAME_LINES = 32, 2  # a name's label: lines of at most this many characters, at most this many lines
+NAME_PT, NAME_COUNT_PT, CELL_PT = 8.0, 7.5, 6.5  # the names, the bars' labels, the cells' counts
+NAME_ROW_IN = (0.25, 0.36)  # a row's height when every label has one line, else
+NAME_BARS_IN, NAME_GAP_IN, NAME_EDGE_IN = 2.75, 0.32, 0.18  # panel A's width, the room between the panels, B's right
+CELL_MOST_IN = 0.5  # a year's column, at most
+NAME_TITLE_IN = 0.36  # from the legend band to the panels, their titles between
+NAME_LEAD = "Sequence family:"
+YEAR_STEPS = (1, 2, 5, 10)  # panel B labels every year, else every second, fifth or tenth, the first that fits
+
+
+def name_label(name):
+    """A name's label: wrapped between words into lines of NAME_CHARS (a longer word broken), at most NAME_LINES of
+    them; a name that needs more is cut, its last line ending '...'."""
+    lines = textwrap.wrap(name, NAME_CHARS, break_on_hyphens=False) or [name]
+    if len(lines) > NAME_LINES:
+        lines = lines[:NAME_LINES]
+        lines[-1] = lines[-1][:NAME_CHARS - 3].rstrip() + "..."
+    return "\n".join(lines)
+
+
+def name_colors(order):
+    """{family: colour} of a modality's families in the protocols plot's order (tables.family_order): the chromatic
+    slots in turn, other the gray."""
+    slots = iter(style.NAME_FAMILY_COLORS)
+    return {f: style.NAME_OTHER_FAMILY if f == "other" else next(slots) for f in order}
+
+
+def name_cell(n, most):
+    """A cell's ramp step: the five steps of style.NAME_RAMP spread over 1 to the most sessions of any cell, on a log
+    scale (counts run from 1 to hundreds)."""
+    if most <= 1:
+        return style.NAME_RAMP[-1]
+    k = math.floor(len(style.NAME_RAMP) * math.log(n) / math.log(most) - 1e-9)
+    return style.NAME_RAMP[max(0, min(k, len(style.NAME_RAMP) - 1))]
+
+
+def _ink_on(color):
+    """INK or SURFACE, whichever contrasts more with color."""
+    def luminance(c):
+        rgb = [int(c[k:k + 2], 16) / 255 for k in (1, 3, 5)]
+        rgb = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb]
+        return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+    cell = luminance(color)
+    ink = (cell + 0.05) / (luminance(INK) + 0.05)
+    white = (luminance(SURFACE) + 0.05) / (cell + 0.05)
+    return INK if ink >= white else SURFACE
+
+
+def protocol_names(plot):
+    """protocol_names_<modality> (0.28.0): A, a horizontal bar per name (tables.protocol_names' rows, in their order),
+    its length the sessions, labelled '412 sess / 96 subj', in its family's colour (name_colors; mixed hollow); B,
+    the same rows by scan year, a cell per year with sessions (ramp steps, name_cell), its count inside when it fits,
+    an empty cell blank. One label per row, left of A; the legend names the families drawn, in the protocols plot's
+    order, then mixed. Each panel's letter before its title."""
+    from matplotlib.patches import Rectangle
+    from matplotlib.ticker import MaxNLocator
+    d = plot.data
+    bars = [r for r in plot.rows if r["panel"] == "names"]
+    years = list(d["years"])
+    labels = [name_label(r["name"]) for r in bars]
+    counts = [f"{r['sessions']} sess / {r['subjects']} subj" for r in bars]
+    colors = name_colors(d["families"])
+    shown = [f for f in d["families"] if any(r["family"] == f for r in bars)]
+    keys = [(colors[f], f, "box") for f in shown]
+    if any(r["family"] == "mixed" for r in bars):
+        keys.append((style.NAME_MIXED_EDGE, "mixed", "outline"))
+    probe = style.figure(1.0)
+    label_in = max(_text_inches(probe, text, NAME_PT)[0] for text in labels)
+    extra = style.legend_band(probe, 0, keys, lead=NAME_LEAD) - 0.32  # a legend's second line
+    row_in = NAME_ROW_IN[max(text.count("\n") for text in labels) > 0]
+    n = len(bars)
+    area = row_in * n
+    fig, top = _start(plot, area + extra + NAME_TITLE_IN, legend=True, bottom_in=0.62)
+    band = style.legend_band(fig, top, keys, lead=NAME_LEAD)
+    height = fig.get_figheight()
+    left = 0.12 + label_in + 0.1
+    b_left = left + NAME_BARS_IN + NAME_GAP_IN
+    cell = min(CELL_MOST_IN, (style.WIDTH_IN - NAME_EDGE_IN - b_left) / max(len(years), 1))
+    bottom = 1 - (band + NAME_TITLE_IN + area) / height
+    ax = fig.add_axes([left / style.WIDTH_IN, bottom, NAME_BARS_IN / style.WIDTH_IN, area / height])
+    heat = fig.add_axes([b_left / style.WIDTH_IN, bottom, cell * len(years) / style.WIDTH_IN, area / height])
+    ys = [n - 1 - k for k in range(n)]
+    for a in (ax, heat):
+        a.set_ylim(-0.5, n - 0.5)
+    # A: room at each bar's end for its label, NAME_COUNT_PT, 4 pt after the tip and 6 px inside the panel
+    room = [NAME_BARS_IN - 4 / 72 - 6 / style.DPI - _text_inches(fig, text, NAME_COUNT_PT)[0] for text in counts]
+    most = max(r["sessions"] for r in bars) or 1
+    x_max = max([most * 1.02] + [r["sessions"] * NAME_BARS_IN / w for r, w in zip(bars, room) if w > 0])
+    ax.set_xlim(0, x_max)
+    size = style.bar_size(ax, fig, n, horizontal=True, most=0.7)
+    for y, r, text in zip(ys, bars, counts):
+        if r["family"] == "mixed":
+            ax.barh(y, r["sessions"], height=size, color=SURFACE, edgecolor=style.NAME_MIXED_EDGE, linewidth=1.2)
+        else:
+            ax.barh(y, r["sessions"], height=size, color=colors.get(r["family"], style.NAME_OTHER_FAMILY))
+        ax.annotate(text, (r["sessions"], y), xytext=(4, 0), textcoords="offset points", va="center",
+                    fontsize=NAME_COUNT_PT, color=INK)
+    ax.set_yticks(ys, labels, fontsize=NAME_PT, color=INK)
+    ax.tick_params(axis="y", length=0)
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
+    ax.set_xlabel("sessions")
+    style.hgrid(ax, "x")
+    letters = d.get("letters", {})
+    panel_title(ax, "Sessions per protocol name", letters.get("names", ""))
+    # B: a cell per name and year with sessions
+    cells = {(r["name"], r["year"]): r["sessions"] for r in plot.rows if r["panel"] == "years"}
+    top_cell = max(cells.values(), default=0)
+    heat.set_xlim(-0.5, len(years) - 0.5)
+    cell_px, row_px = cell * style.DPI, row_in * style.DPI
+    for y in range(n + 1):
+        heat.axhline(y - 0.5, color=style.GRID, lw=0.6, zorder=0)
+    for y, r in zip(ys, bars):
+        for x, year in enumerate(years):
+            count = cells.get((r["name"], year), 0)
+            if not count:
+                continue
+            fill = name_cell(count, top_cell)
+            heat.add_patch(Rectangle((x - 0.5, y - 0.5), 1, 1, facecolor=fill, edgecolor=SURFACE, linewidth=1,
+                                     gid="cell"))
+            width, tall = _text_inches(fig, str(count), CELL_PT)
+            if width * style.DPI + 4 <= cell_px and tall * style.DPI + 2 <= row_px:
+                heat.text(x, y, str(count), ha="center", va="center", fontsize=CELL_PT, color=_ink_on(fill))
+    year_px = _text_inches(fig, "2000", 8)[0] * style.DPI + TICK_ROOM_PX
+    every = next((k for k in YEAR_STEPS if k * cell_px >= year_px), YEAR_STEPS[-1])
+    ticks = [x for x, year in enumerate(years) if every == 1 or year % every == 0]
+    heat.set_xticks(ticks, [str(years[x]) for x in ticks], fontsize=8)
+    heat.tick_params(axis="x", length=0)
+    heat.set_yticks([])
+    heat.spines["left"].set_visible(False)
+    heat.set_xlabel("scan year")
+    panel_title(heat, "Sessions per scan year", letters.get("years", ""))
+    return fig
+
+
+
 DRAW = {"stacked_bars": stacked_bars, "quality": quality, "protocols": protocols, "stacked_years": stacked_years,
         "two_panels": two_panels, "set_rows": set_rows, "gaps": gaps, "overview": overview, "funnel": funnel,
         "sensitivity": sensitivity, "grouped_steps": grouped_steps, "status_bars": status_bars, "gap_bins": gap_bins,
-        "outcome_bars": outcome_bars, "at_least": at_least_bars}
+        "outcome_bars": outcome_bars, "at_least": at_least_bars, "protocol_names": protocol_names}

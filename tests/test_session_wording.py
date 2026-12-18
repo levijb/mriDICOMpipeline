@@ -208,6 +208,9 @@ def test_the_included_line_heads_the_summary_and_every_figure(written):
         for plot in run_.plots:
             lines = plot.data['head'] if plot.kind in ('timelines', 'measure_timeline') else plot.subtitle.split('\n')
             assert lines[0] == included, (kind, plot.name)
+            if plot.kind == 'protocol_names':  # 0.28.0: its In this plot line right after the Included line
+                assert lines[1].startswith('In this plot: '), (kind, plot.name)
+                lines = lines[:1] + lines[2:]
             # 0.24.1: a lead can take several lines, a line per lettered part. The head lines after the Included line
             # are the Select line (a select folder) and the Criteria line (the plots with criteria), in that order;
             # no other line starts with either word, in any letter case.
@@ -255,10 +258,11 @@ def test_the_renamed_files_and_columns(written):
     master, derived = written['master'].folder, written['derivative'].folder
     assert sorted(p.name for p in (master / 'data').iterdir()) == [  # 0.26.0: listed_sessions.csv joins
         'listed_sessions.csv', 'measure_subjects.csv', 'measure_tests.csv', 'pipeline_uploads.csv',
-        'qualifying_subjects.csv', 'scans.csv', 'sessions.csv', 'shared_sittings.csv', 'subjects.csv']
+        'protocol_names.csv', 'protocol_names.txt', 'qualifying_subjects.csv', 'scans.csv', 'sessions.csv',
+        'shared_sittings.csv', 'subjects.csv']  # 0.28.0: protocol_names.csv and .txt on both data sets
     assert sorted(p.name for p in (derived / 'data').iterdir()) == [
-        'measure_subjects.csv', 'measure_tests.csv', 'qualifying_subjects.csv', 'scans.csv', 'sessions.csv',
-        'subjects.csv']
+        'measure_subjects.csv', 'measure_tests.csv', 'protocol_names.csv', 'protocol_names.txt',
+        'qualifying_subjects.csv', 'scans.csv', 'sessions.csv', 'subjects.csv']
     for folder in (master, derived):
         names = {p.name for p in (folder / 'tables').iterdir()}
         assert 'sessions_follow_up.csv' in names and not [n for n in names if 'visit' in n]

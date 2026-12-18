@@ -106,6 +106,20 @@ LISTED_GREEN, LISTED_AMBER, LISTED_RED = "#147e55", "#c27717", "#9b1b1b"
 LISTED_MARKS = {"processed": (LISTED_GREEN, "o", 7.0, False), "uploaded_not_processed": (LISTED_AMBER, "D", 6.0, True),
                 "not_uploaded": (LISTED_RED, "o", 7.0, True)}
 LISTED_EDGE_PT = 1.6  # the processed ring's line
+# The protocol names (0.28.0, plots.draw.protocol_names). Panel A colours a name's bar by its sequence family, in the
+# protocols plot's order for the modality (plots.tables.family_order: at most five families, then other): the first
+# family blue, as the protocols plot's bars are, then red, green, yellow and aqua; other families the light 2D gray;
+# mixed (no family with more than half) a hollow bar with an INK2 outline. Bars of any two families can be neighbours,
+# so the five pass the dataviz validator as all pairs, in light mode on white: inside the lightness band, chroma
+# floor, worst CVD dE 8.3 (green and red, protan), worst normal-vision dE 17.2 (aqua and green). The gray against
+# each: worst CVD dE 10.2, normal 17.3. Yellow (2.05:1), aqua (2.54:1) and the gray sit below 3:1 on white: each bar has
+# its label and a legend key, and tables/ holds the family of every bar. Panel B, sessions per cell, takes the blue
+# ramp's steps 250, 350, 450, 550 and 700, which pass the validator as an ordinal ramp (one hue, every adjacent
+# lightness gap at least 0.06, the light end 2.06:1 on white); a cell's count is in ink or white, whichever contrasts
+# more (ink on the first three).
+NAME_FAMILY_COLORS = (BLUE, RED, GREEN, YELLOW, AQUA)
+NAME_OTHER_FAMILY, NAME_MIXED_EDGE = TWO_D, INK2
+NAME_RAMP = (RAMP_250, RAMP_350, RAMP_450, "#1b64be", "#0e3d7e")
 FONT = "DejaVu Sans"  # ships with matplotlib, so every machine draws the same glyphs
 WIDTH_IN, DPI = 10.0, 150  # PNG files are 1,500 px wide
 BAR_PX = 24  # the thickest bar, in pixels

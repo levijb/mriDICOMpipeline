@@ -2,6 +2,58 @@
 
 This file starts with 0.24.0. Earlier releases are described in `docs/runbook.md`, one "Upgrading to" section each.
 
+## 0.28.0
+
+The scanner's own protocol names in `summarize`, as the owner specified them on 2026-12-17, each in three stages (raw,
+cleaned, final; the final names as the owner approved them on 2026-12-18). No count changes: on the test studies
+every file of `tables/` and `data/` is 0.26.0's byte for byte, and the new files below are the only others.
+`summary.txt` gains the Protocol names block, its `Data:` line counts `files` (no longer `CSV files`) and the new
+ones, and with plots its `Plots:` line counts the figures. `criteria.json` gains `protocol_names`. The header cache,
+`prepare`, `convert`, `select`, `review` and `export` are unchanged.
+
+### Added
+
+- **`protocol_names_<modality>`**, one figure per listed modality with a session (`protocol_names_t1`,
+  `protocol_names_flair`, ...), after the plots of what holds data back, on the master data and on a `select`
+  folder. A: a horizontal bar per final protocol name, the 20 with the most sessions, then `other`; a bar's length
+  is its sessions (a session counts once per name), its label `412 sess / 96 subj`, its colour the sequence family of
+  most of its acquisitions as the `protocols` plot names them, `mixed` (a hollow bar) when none has more than half.
+  B: the same rows by scan year, sessions per cell in five steps of blue, the count inside where it fits. The
+  subtitle: the Included line, `In this plot: S subjects with N sessions with T1`, then a line per panel. Its table,
+  `tables/protocol_names_<modality>.csv`, has `panel`, `name`, `family`, `year`, `sessions` and `subjects`.
+- **The names**: a scan's NIfTI sidecar's `SeriesDescription`, else its `ProtocolName`, else `(no name)`; a
+  sidecar that can't be read is `(unreadable)`, counted and never named. The master data reads the sidecars in
+  `Niftis/`, a `select` folder the chosen scans' sidecars in its output root (through each session folder's
+  manifest); a folder of reports only skips the figures with the reason
+  `no session folder in the output root: select ran without --publish`.
+- **The cleaning**: full dates (a month's name first), runs of 6 or more digits and times of day with their time
+  zone go first (a lone year stays); then lowercase, `_`, `-` and `.` as spaces (a dot between two digits stays),
+  spaces collapsed, a colon, semicolon or comma trimmed at the ends; a final `(1)`, then a final single digit; a name
+  left with one character is `(no name)`; the other tokens
+  stay (`nd`, `mpr`, `norm`, `sag`, `ax`, `cor`, `3d`, `2d`, b-values).
+- **The final names**: the cleaned name with each synonym in one spelling (`axial`, `axi`, `ax`, `tra`, `trans`,
+  `transverse` as `ax`; `sagittal`, `sagit` as `sag`; `coronal` as `cor`; `oblique` as `obl`; `3 pl`, `3pl`,
+  `three plane` as `3 plane`; `reformat`, `reformatted` as `mpr`; `volume` as `vol`; `t1w`, `t1 weighted` as `t1`;
+  `t2w`, `t2 weighted` as `t2`; `post contrast`, `postcontrast` as `post`; `pre contrast`, `precontrast` as `pre`),
+  whole words only, the punctuation around a word kept, the phrases first; then names with the same words in any
+  order are one, labelled by the most common spelling by acquisitions (ties by the text). `recon`, `dti` and `dwi`,
+  `nd`, `norm`, `3d` and `2d`, b-values, resolutions and the `s` of `saxial` are not merged. The bars, the heatmap
+  rows, `tables/` and the rule of the copy to share count the final names.
+- **`data/protocol_names.csv`** (both data sets): `modality`, `raw_name`, `cleaned_name`, `final_name`,
+  `acquisitions`, `sessions`, `subjects`, so each stage can be checked.
+- **`data/protocol_names.txt`** (both data sets), the same as a text table to read: per listed modality its totals,
+  then each final name, its cleaned names and their raw names under it, with their acquisitions, sessions and
+  subjects. `data/` is no longer CSV files only: the `Data:` line reads `N files in data/`, and `criteria.json`'s
+  `data.files` lists it.
+- **The Protocol names block** of `summary.txt` and the console, after `Scanners`, counts only: per listed modality
+  `52 raw names, 40 cleaned, 18 final`, and the units with no name or an unreadable sidecar when there are any;
+  `Protocol names: not read (...)` on a dry run or a `select` folder of reports only.
+- **The copy to share folds rare names**: `plots/` draws every name of the top 20; `plots/deidentified/` and
+  `tables/` fold a final name used by fewer than 5 distinct subjects into `other (rare names)`, and the subtitle
+  says so. `criteria.json`'s `protocol_names`: `{"name_fields": ["SeriesDescription", "ProtocolName"],
+  "top_names": 20, "shared_copy_folds_names_used_by_fewer_than": 5}`. `--no-data` leaves the full figures out of
+  `plots/`. `summary.txt` and the console name no protocol.
+
 ## 0.26.0
 
 The owner's six plot requests for `summarize`. No count changes: on the test studies every file of `tables/` and

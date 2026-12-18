@@ -1,5 +1,5 @@
-"""summarize's data/ folder (0.10.1): the rows behind every count of the summary, as CSV files, so that further
-analyses and plots need no new run.
+"""summarize's data/ folder (0.10.1): the rows behind every count of the summary, as CSV files (and since 0.28.0 one
+text table), so that further analyses and plots need no new run.
 
 Unlike the rest of the summary folder, these files hold subject IDs, session dates and NIfTI paths, as select's
 reports do; summary.txt, criteria.json, plots/ and tables/ stay counts only. Since 0.12.1 data/ also holds a copy of
@@ -22,6 +22,13 @@ The comments by the column lists below name each column's old name.
 - listed_sessions.csv (0.26.0, summarize.listed): every session of the reference CSV inside the dates, with its
   status (processed, uploaded_not_processed or not_uploaded) and the cause of a stuck upload; its header only when the
   reference CSV is missing or unreadable.
+- protocol_names.csv (0.28.0, summarize.names, both data sets): per listed modality, every raw protocol name (the
+  sidecar's SeriesDescription, else ProtocolName) with its cleaned and final names and its acquisitions (chosen scans
+  on a select folder), sessions and subjects, so the cleaning can be checked. No subject ID or date, but the names are
+  free text typed at the scanner, so it is as private as the rest of data/.
+- protocol_names.txt (0.28.0, summarize.names.text): the same names as a text table to read, the one file of data/
+  that is no CSV: per modality its totals, then each final name, its cleaned names under it and their raw names under
+  those, with their counts.
 
 A select folder (0.12.0, summarize --output-root) writes the same files where they mean something:
 - sessions.csv: every session of selection.csv, whether it is counted (inside the dates and not waiting for
@@ -70,6 +77,10 @@ LISTED_FIELDS = ["subject_id", "date", "status", "cause"]  # 0.26.0 (summarize.l
 UPLOADS = "pipeline_uploads.csv"
 SESSIONS = "sessions.csv"
 LISTED = "listed_sessions.csv"  # 0.26.0: the reference CSV's sessions by status (summarize.listed.FILE)
+NAMES = "protocol_names.csv"  # 0.28.0: the protocol names, raw, cleaned and final (summarize.names.FILE)
+NAMES_FIELDS = ["modality", "raw_name", "cleaned_name", "final_name", "acquisitions", "sessions",
+                "subjects"]  # names.FIELDS
+NAMES_TEXT = "protocol_names.txt"  # 0.28.0: the same as a text table, raw -> cleaned -> final (names.TEXT_FILE)
 
 
 def set_column(name):
@@ -128,9 +139,11 @@ def subject_fields(kind, criteria):
 
 def files(kind, criteria):
     """The data/ files a run writes, in order. The master data's shared_sittings.csv (0.21.0) and
-    listed_sessions.csv (0.26.0) follow its others."""
+    listed_sessions.csv (0.26.0) follow its others, then on both data sets protocol_names.csv and protocol_names.txt
+    (0.28.0), the one file of data/ that is no CSV."""
     names = ([UPLOADS] if kind == "master" else []) + [SESSIONS, "scans.csv", "subjects.csv"]
-    return names + ([SHARED, LISTED] if kind == "master" else []) + ([QUALIFYING] if criteria else [])
+    return names + ([SHARED, LISTED] if kind == "master" else []) + [NAMES, NAMES_TEXT] + \
+        ([QUALIFYING] if criteria else [])
 
 
 def _text(row, fields):
@@ -258,10 +271,11 @@ def qualifying_rows(scope, column):
 
 
 def write(folder, state, seen, visits, kind="master", scope=None, criteria=False, column="subject_id",
-          skipped=None, shared=None, listed=None):
+          skipped=None, shared=None, listed=None, names=None, names_text=""):
     """data/ in the summary folder being built. visits: every visit record of the data set; scope: the subjects in
     scope ({subject_id, visits}), by subject; shared: health.shared_sittings and listed: summarize.listed.statuses
-    (the master data). Returns the names written."""
+    (the master data); names: summarize.names.rows and names_text summarize.names.text (0.28.0). Returns the names
+    written."""
     out = folder / FOLDER
     out.mkdir()
     if scope is None:
@@ -269,18 +283,22 @@ def write(folder, state, seen, visits, kind="master", scope=None, criteria=False
     built = {SESSIONS: (visit_rows(visits, kind, criteria, skipped), visit_fields(kind, criteria)),
              "scans.csv": ([r for v in sorted(visits, key=lambda v: (v["subject"], v["day"])) for r in v["scans"]],
                            SCAN_FIELDS if kind == "master" else DERIVATIVE_SCAN_FIELDS),
-             "subjects.csv": (subject_rows(scope, kind, criteria, skipped), subject_fields(kind, criteria))}
+             "subjects.csv": (subject_rows(scope, kind, criteria, skipped), subject_fields(kind, criteria)),
+             NAMES: ([_text(r, NAMES_FIELDS) for r in names or []], NAMES_FIELDS)}
     if kind == "master":
         built[UPLOADS] = (session_rows(state, seen), SESSION_FIELDS)
         built[SHARED] = ([_text(r, SHARED_FIELDS) for r in (shared or {}).get("rows", [])], SHARED_FIELDS)
         built[LISTED] = ([_text(r, LISTED_FIELDS) for r in (listed or {}).get("rows", [])], LISTED_FIELDS)
     if criteria:
         built[QUALIFYING] = (qualifying_rows(scope, column), [column])
-    names = files(kind, criteria)
-    for name in names:
+    written = files(kind, criteria)
+    for name in written:
+        if name == NAMES_TEXT:
+            (out / name).write_bytes(names_text.encode("utf-8"))
+            continue
         rows, fields = built[name]
         reports.write_csv(out / name, rows, fields)
-    return names
+    return written
 
 
 def scope_of(visits):

@@ -14,8 +14,9 @@
 The folder is built as .building_<name> and renamed when complete. Like the console summary, summary.txt,
 criteria.json, tables/ and plots/deidentified/ hold counts only: no subject ID, no visit date and no path. Two
 subfolders hold more, for the team (0.17.0):
-- data/ (0.10.1): CSV files only, the rows behind the counts, with subject IDs, visit dates and NIfTI paths
-  (summarize.data). From 0.12.1 to 0.16.1 it also held the timelines labelled by subject ID and the measure timeline;
+- data/ (0.10.1): CSV files (and since 0.28.0 the text table protocol_names.txt), the rows behind the counts, with
+  subject IDs, visit dates and NIfTI paths (summarize.data). From 0.12.1 to 0.16.1 it also held the timelines labelled
+  by subject ID and the measure timeline;
 - plots/: every plot (plots.write), the timelines labelled by subject ID on calendar years and the measure timeline
   among them, so it holds subject IDs and visit dates. Its plots/deidentified/ is the copy to share: the timelines
   labelled "row N" with x in years since the first visit, and every other plot copied byte for byte.
@@ -45,6 +46,13 @@ summary draws select_outcomes instead (its Availability block as bars). Neither 
 Since 0.26.0 the master data's summary also reads the reference CSV (summarize.listed; --reference-csv,
 --reference-subject-column, --reference-date-column): the Pipeline status block's listed line, data/listed_sessions.csv
 and timelines_not_processed.pdf, the listed sessions not processed yet. A missing or unreadable CSV only skips them.
+
+Since 0.28.0 both data sets read the scanner's protocol name of every scan counted (summarize.names: the NIfTI sidecars
+of the master data, or the chosen scans' sidecars in a select folder's output root), after the header facts: a
+protocol_names figure per listed modality with a session, after the plots of what holds data back, and
+data/protocol_names.csv and .txt, each name raw, cleaned and final (its synonyms in one spelling, its words in any
+order). The names stay out of summary.txt and the console, whose Protocol names block counts them only, and out of
+the header cache; the copy to share folds the rare ones (plots.tables.protocol_names).
 """
 
 from __future__ import annotations
@@ -61,7 +69,7 @@ from ..describe import MODALITY_ORDER, join_words, plural
 from ..plots import tables
 from ..selection import command, rules
 from ..state import State, refuse_moved_project
-from . import criteria, data, derivative, health, longitudinal, measure, study, summary
+from . import criteria, data, derivative, health, longitudinal, measure, names, study, summary
 from . import listed as reference  # 0.26.0; listed is the modalities' name in _finish
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.summarize")
@@ -236,11 +244,12 @@ def data_set_name(cfg, master):
 
 
 def _data_line(cfg, measured=False, kind="master", on=False, note=""):
-    """The summary's Data line (0.10.1): the CSV files in data/, what they hold (with --measure, 0.11.0, measure values
+    """The summary's Data line (0.10.1): the files in data/, what they hold (with --measure, 0.11.0, measure values
     too) and what to share. A select folder (0.12.0) writes no pipeline_uploads.csv, and its line says so, and why
-    scans.csv lacks the volume facts. Since 0.17.0 data/ holds the CSV files only, and the line ends 'share
-    summary.txt, tables/ and plots/deidentified/ only'; from 0.12.1 to 0.16.1 it also named the timelines drawn into
-    data/ with their pages, or why they were not drawn."""
+    scans.csv lacks the volume facts. Since 0.17.0 the line ends 'share summary.txt, tables/ and plots/deidentified/
+    only'; from 0.12.1 to 0.16.1 it also named the timelines drawn into data/ with their pages, or why they were not
+    drawn. From 0.17.0 to 0.26.0 data/ held CSV files only, and the line counted 'CSV files'; since 0.28.0 it holds
+    protocol_names.txt too, and the line counts 'files'."""
     if cfg.dry_run:
         return "Data: not written (dry run)"
     if cfg.no_data:
@@ -249,7 +258,7 @@ def _data_line(cfg, measured=False, kind="master", on=False, note=""):
     tail = f"; {data.UPLOADS} is written for the master data only" if kind == "derivative" else ""
     tail += f"; {note}" if note else ""
     held = "subject IDs, dates and measure values" if measured else "subject IDs and session dates"
-    return f"Data: {n} CSV files in data/ ({held}; share summary.txt, tables/ and plots/{plots.SHARED}/ only){tail}"
+    return f"Data: {n} files in data/ ({held}; share summary.txt, tables/ and plots/{plots.SHARED}/ only){tail}"
 
 
 def _written(cfg, name, kind):
@@ -396,6 +405,10 @@ def _finish(cfg, stopper, ds, extra, keys, row):
                         tables.date_gaps(held["gaps"], head, health.GAP_BINS, (health.NOT_KNOWN, health.NO_DATES),
                                          (health.PREPARED_PART, health.HELD_PART))] if master else \
             [tables.select_outcomes(extra["availability"], head, summary.OUTCOME_ORDER)]
+    found_names, names_skip = [], "dry run"
+    if not cfg.dry_run:  # 0.28.0: the protocol names, a figure per listed modality with a session
+        found_names, names_skip = names.read(cfg, kind, counted, listed, stopper.event)
+        found_plots += tables.protocol_names(found_names, counted, listed, head, chosen=not master, skip=names_skip)
     match = m = None
     if cfg.measure_settings:
         match = measure.match(cfg.measure_settings, cfg.measure_file, counted)
@@ -410,7 +423,10 @@ def _finish(cfg, stopper, ds, extra, keys, row):
                                           held["listed"] if master else None)
     facts = {"version": __version__, "kind": kind, "counts": counts, "n_visits": visits, "included": included,
              "modalities": summary.modalities_line(listed, source, localizer, left_out), "criteria_line": criteria_line,
-             "has_family": ds["has_family"], "skipped_sets": skipped, "result": result, **extra}
+             "has_family": ds["has_family"], "skipped_sets": skipped, "result": result, **extra,
+             # 0.28.0: the Protocol names block, counts only
+             "names": {"counts": names.counts(found_names, listed), "skip": names_skip, "chosen": not master,
+                       "file": f"{data.FOLDER}/{data.NAMES_TEXT}" if not cfg.no_data else ""}}
     if match:
         facts["measure"] = {"read": measure.read_counts(match), "counts": m}
     notes = [f"timeline cells: the first {longitudinal.MOST} modalities ({join_words(cells[:longitudinal.MOST])})"] \
@@ -422,7 +438,7 @@ def _finish(cfg, stopper, ds, extra, keys, row):
                            "Dry run: nothing was written; run without --dry-run to write the folder."]
         print(summary.render(facts), flush=True)
         return 0
-    files = [f"{data.FOLDER}/{name}" for name in data.files(kind, on)]  # 0.17.0: CSV files only
+    files = [f"{data.FOLDER}/{name}" for name in data.files(kind, on)]
     record = {"package_version": __version__, "run_id": cfg.run_id, "data_set": kind,
               "given": {"modalities": cfg.modalities, "visits_from": cfg.visits_from, "visits_to": cfg.visits_to,
                         "no_plots": cfg.no_plots, "no_data": cfg.no_data, "roots_given": cfg.given_roots,
@@ -433,7 +449,8 @@ def _finish(cfg, stopper, ds, extra, keys, row):
     if master:
         record.update(keys)
     record.update(plots={"how": how, "matplotlib": plots.matplotlib_version() if how == "draw" else None},
-                  data={"written": not cfg.no_data, "files": [] if cfg.no_data else files})
+                  data={"written": not cfg.no_data, "files": [] if cfg.no_data else files},
+                  protocol_names=names.criteria())  # 0.28.0
     if not master:
         record.update(keys)
     record["criteria"] = {"given": criteria.given(cfg), "resolved": criteria.resolved(cfg, required,
@@ -455,7 +472,9 @@ def _finish(cfg, stopper, ds, extra, keys, row):
             plots.write(building, found_plots, how, ids=not cfg.no_data)
             if not cfg.no_data:
                 data.write(building, ds["state"], ds["seen"], records, kind, scope, on, ds["column"], skipped,
-                           (ds.get("health") or {}).get("shared"), (ds.get("health") or {}).get("listed"))
+                           (ds.get("health") or {}).get("shared"), (ds.get("health") or {}).get("listed"),
+                           names.rows(found_names, listed),
+                           names.text(found_names, listed, chosen=not master, skip=names_skip))
                 if match:
                     measure.write_data(building / data.FOLDER, match)
             if stopper.event.is_set():

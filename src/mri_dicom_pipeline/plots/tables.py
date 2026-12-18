@@ -545,6 +545,124 @@ def study_plots(visits, listed, head, scope, every=False, chosen=False, has_fami
     return found
 
 
+# ---- the protocol names (0.28.0) ---------------------------------------------------------------------------------
+# One figure per listed modality with a session, protocol_names_<modality>: the scanner's names of its scans
+# (summarize.names reads, cleans and finalizes them; entries {"modality", "subject", "day", "year", "family", "raw",
+# "name" (cleaned), "final"}, one per counted unit, or per NIfTI of a kept_all modality on a select folder). Panel A, a
+# bar per final name (its synonyms in one spelling, its words in any order), the top NAMES_TOP by sessions, then the
+# rest as OTHER_NAMES; panel B, the same rows by scan year. A session counts once per name, whatever its number of
+# acquisitions with it; "other" counts its sessions and subjects once across its names.
+# A bar's family is the protocols plot's (family_order: its top families, the rest "other") of most of its entries,
+# MIXED when none has more than half.
+# The names are free text typed at the scanner: the Plot's rows and subtitle (tables/ and plots/deidentified/) are the
+# copy to share, where a final name used by fewer than RARE_SUBJECTS subjects folds into RARE_NAMES; data["private"]
+# holds the full rows and subtitle, which plots.write draws into plots/ only. NO_NAME and UNREADABLE hold no scanner
+# text and never fold as rare.
+
+NAMES_TOP = 20  # panel A's names, by sessions; the rest are OTHER_NAMES
+RARE_SUBJECTS = 5  # the copy to share folds a name used by fewer subjects than this (criteria.json records it)
+NO_NAME, UNREADABLE = "(no name)", "(unreadable)"
+OTHER_NAMES, RARE_NAMES = "other", "other (rare names)"
+MIXED = "mixed"
+NAME_COLUMNS = ["panel", "name", "family", "year", "sessions", "subjects"]
+NAME_PANELS = ("names", "years")
+
+
+def family_order(visits, m):
+    """The protocols plot's families of modality m, in its order: the TOP_FAMILIES with the most units (ties by name),
+    then other when there are more."""
+    families = Counter(u["family"] or "unknown" for v in visits for u in v["modalities"].get(m, ()))
+    ordered = sorted(families, key=lambda f: (-families[f], f))
+    return ordered[:TOP_FAMILIES] + (["other"] if len(ordered) > TOP_FAMILIES else [])
+
+
+def _name_group(entries, order):
+    """One bar's sessions and subjects, its entries by family (as the protocols plot names them) and its sessions by
+    year."""
+    by_year = {}
+    for e in entries:
+        by_year.setdefault(e["year"], set()).add((e["subject"], e["day"]))
+    return {"sessions": {(e["subject"], e["day"]) for e in entries}, "subjects": {e["subject"] for e in entries},
+            "families": Counter(e["family"] if e["family"] in order else "other" for e in entries),
+            "years": by_year}
+
+
+def name_family(families, order):
+    """A bar's family: the one with more than half of its entries (ties in order), else MIXED."""
+    best = min(families, key=lambda f: (-families[f], order.index(f) if f in order else len(order)))
+    return best if 2 * families[best] > sum(families.values()) else MIXED
+
+
+def name_bars(entries, order, fold=False):
+    """[(name, group)] of panel A: the final names by sessions (ties by name), the top NAMES_TOP, then OTHER_NAMES for
+    the rest; with fold (the copy to share), a final name used by fewer than RARE_SUBJECTS subjects (but NO_NAME and
+    UNREADABLE) goes into RARE_NAMES, after them."""
+    order = [f for f in order if f != "other"]
+    by = {}
+    for e in entries:
+        by.setdefault(e["final"], []).append(e)
+    groups = {n: _name_group(found, order) for n, found in by.items()}
+    names = sorted(groups, key=lambda n: (-len(groups[n]["sessions"]), n))
+    rare = [n for n in names if fold and len(groups[n]["subjects"]) < RARE_SUBJECTS and n not in (NO_NAME, UNREADABLE)]
+    kept = [n for n in names if n not in rare]
+    bars = [(n, groups[n]) for n in kept[:NAMES_TOP]]
+    for name, rest in ((OTHER_NAMES, kept[NAMES_TOP:]), (RARE_NAMES, rare)):
+        if rest:
+            bars.append((name, _name_group([e for n in rest for e in by[n]], order)))
+    return bars
+
+
+def _name_rows(bars, order, years):
+    rows = [{"panel": "names", "name": n, "family": name_family(g["families"], order), "year": "",
+             "sessions": len(g["sessions"]), "subjects": len(g["subjects"])} for n, g in bars]
+    rows += [{"panel": "years", "name": n, "family": "", "year": y, "sessions": len(g["years"].get(y, ())),
+              "subjects": ""} for n, g in bars for y in years]
+    return rows
+
+
+def fold_note():
+    """The copy to share's last subtitle line (0.28.0)."""
+    return f"Names used by fewer than {RARE_SUBJECTS} subjects are folded into {RARE_NAMES}"
+
+
+def protocol_names(entries, visits, listed, head, chosen=False, skip=""):
+    """One Plot per listed modality with a session among visits (0.28.0), a bar per final name: its rows and subtitle
+    the copy to share (rare names folded, fold_note last), data["private"] the full rows and subtitle for plots/.
+    data["families"]: family_order, which colours the bars; data["years"]: the scan years of every visit (year_range),
+    so each modality's panel B has the same columns. skip: why none is drawn (a select folder without session
+    folders)."""
+    years = year_range(visits)
+    marks = letters(NAME_PANELS)
+    found = []
+    for m in listed:
+        having = [v for v in visits if v["modalities"].get(m)]
+        if not having:
+            continue
+        own = [e for e in entries if e["modality"] == m]
+        order = family_order(visits, m)
+        holds = holds_line(len({v["subject"] for v in having}), len(having), m)
+        lead = f"{marks['names']}: sessions with each protocol name (SeriesDescription, else ProtocolName; " \
+               f"lowercased, without dates, long numbers and repeat counters; synonyms such as axial and ax in one " \
+               f"spelling, the words in any order), the top {NAMES_TOP}, then the rest as {OTHER_NAMES}; a bar's " \
+               f"colour is the sequence family of most of its {unit_word(m, chosen)}, {MIXED} when none has more " \
+               f"than half\n" \
+               f"{marks['years']}: the same names' sessions per scan year; a darker cell holds more sessions"
+        private = subtitle(with_holds(head, holds), lead)
+        data = {"letters": marks, "families": order, "modality": m, "years": years,
+                "private": {"rows": _name_rows(name_bars(own, order), order, years), "subtitle": private}}
+        found.append(Plot(f"protocol_names_{m.lower()}", "protocol_names", "protocol names", f"Protocol names, {m}",
+                          f"{private}\n{fold_note()}", NAME_COLUMNS,
+                          _name_rows(name_bars(own, order, fold=True), order, years), skip, data))
+    return found
+
+
+def private_copy(plot):
+    """The figure plots/ holds of a protocol_names Plot (0.28.0): its full rows and subtitle, every name shown."""
+    from dataclasses import replace
+    private = plot.data["private"]
+    return replace(plot, rows=private["rows"], subtitle=private["subtitle"])
+
+
 # ---- what holds data back, and what select did (0.16.0) ----------------------------------------------------------
 # pipeline_status and date_gaps (the master data only) take summarize.health's counts, which hold category and cause
 # words, folder names and gaps in days: no reason text, path, subject ID or date. select_outcomes (a select folder
