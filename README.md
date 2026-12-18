@@ -14,7 +14,7 @@ again, even on a study of hundreds of sessions: finished work is skipped, and an
 stopped.
 
 [Quick start](#quick-start) · [User guide](docs/guide.md) · [Runbook](docs/runbook.md) ·
-[Checklist](docs/readme-checklist.md) · [Tests](tests/README.md)
+[MRI protocols](docs/mri-protocols.md) · [Checklist](docs/readme-checklist.md) · [Tests](tests/README.md)
 
 ## How it works
 
@@ -266,6 +266,7 @@ CI on Linux and Windows with Python 3.11 to 3.15, a pinned `dcm2niix` release an
 
 - [User guide](docs/guide.md): input rules, holds, recovery, scan selection, review, BIDS, privacy and report files.
 - [Operator runbook](docs/runbook.md): the first production run, resolving holds, crash recovery and Slurm settings.
+- [MRI protocols](docs/mri-protocols.md): what each scan type the pipeline labels is and shows, and where it is published.
 - [Checklist](docs/readme-checklist.md): each guarantee in the README and the guide, and the test or check behind it.
 - [Tests](tests/README.md): the two test suites and how to run them.
 

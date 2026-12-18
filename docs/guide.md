@@ -810,6 +810,8 @@ in DicomExtracted). All converted series/components are retained in `Niftis/`;
 the separate `select` command chooses among them (see "Scan selection"). Classification is a heuristic that matches
 whole words in the series description (revision 2: for example `AX T2* GRE`
 is GRE, `SWI mIP` is SWI_MINIP, `HEADCOIL T1` is T1); review before analysis.
+[MRI protocols](mri-protocols.md) describes each label's scan type and the
+words that give it.
 
 SIGTERM (for example a Slurm time limit) and Ctrl+C stop the run in order:
 converters are stopped (on Linux with every process they started), sessions
@@ -1897,7 +1899,8 @@ are converted.
   For the derived maps (`ADC`, `EADC`, `SWI_MINIP`) and the kept roles
   (`LOCALIZER`, `MRA`, `MRV`, `PERFUSION`), which have no acquisitions, at
   least one volume. As in `select`, a derived reslice is not an acquisition,
-  and an SWI phase-only acquisition is not an SWI.
+  and an SWI phase-only acquisition is not an SWI. What each modality and
+  map is: [MRI protocols](mri-protocols.md).
 * **Its quality** is the best bin among those acquisitions, by the largest
   native voxel side: `3D <=1.0 mm`, `3D <=1.3 mm`, `3D <=1.5 mm` (since
   0.14.0), `3D coarser`, `2D` or `unknown`; each limit belongs to its bin.
@@ -3331,6 +3334,10 @@ data or logs and performs no conversion; it hashes files only when combined
 with `--audit`. Normal report refreshes use cached metadata; they do not
 reopen all scans.
 
+For what each scan type is (T1, FLAIR, DWI and its maps, SWI, QSM and the
+rest), what it shows, and how the pipeline labels and publishes it, see
+[MRI protocols](mri-protocols.md).
+
 ## Development and validation
 
 ```bash
@@ -3360,8 +3367,11 @@ remove identifiers burned into image pixels.
 ## Repository and data separation
 
 The package source lives in `src/mri_dicom_pipeline`; the tests are in
-`tests/` (see [`tests/README.md`](../tests/README.md)), and `tools/realdata/`
-holds scripts that check a real project's outputs. Commands never submit
+`tests/` (see [`tests/README.md`](../tests/README.md)), `tools/realdata/`
+holds scripts that check a real project's outputs, and `tools/docs/` the
+scripts that draw the documentation's figures (`screenshots.py` for the
+README's review page, `make_protocol_map.py` for the MRI protocols map).
+Commands never submit
 cluster jobs or hardcode an account, partition, institution, or study.
 
 The ignore rules exclude local reference CSVs, imaging archives, extracted

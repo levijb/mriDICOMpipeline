@@ -2,6 +2,20 @@
 
 This file starts with 0.24.0. Earlier releases are described in `docs/runbook.md`, one "Upgrading to" section each.
 
+## Unreleased
+
+Documentation only: no command, output or version changes.
+
+### Added
+
+- **`docs/mri-protocols.md`**: a primer on the scan types the pipeline sorts DICOMs into (T1, T1_POST, T2, FLAIR,
+  proton density, DWI with its trace, ADC and EADC maps, T2* GRE, SWI with its phase, processed and minIP images, QSM,
+  MRA, MRV, perfusion and localizers): what each shows and is used for, a little of the physics, and how the pipeline
+  labels, selects and publishes it, checked against `classify.py` and `select`'s identity, rules and BIDS plan. Linked
+  from the README and the user guide.
+- **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
+  standard library only.
+
 ## 0.29.0
 
 `convert` files scans that don't cover the whole brain in a folder of their own, as the owner designed it on
