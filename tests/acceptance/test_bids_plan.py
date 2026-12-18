@@ -23,7 +23,7 @@ pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 TABLE = records.unit_table("bids_plan.json")
 ADDABLE = {"ContrastBolusIngredient", "Units", "IntendedFor"}
 FORBIDDEN = {"subject_id", "session", "session_date", "dicom_study_date", "scan_type", "source_archive_sha256",
-             "source_series_key", "source_nifti"}
+             "source_series_key", "source_nifti", "coverage"}
 CATALOG_OF = {e["id"]: name for name, data in catalog.load_all().items() for e in data["exams"]}
 
 

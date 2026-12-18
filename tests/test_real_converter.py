@@ -85,7 +85,8 @@ def test_real_converter_scan_descriptions(project, tmp_path, real_dcm2niix):
     assert call(project, "prepare") == 0
     assert call(project, "convert", "--dcm2niix-bin", real_dcm2niix) == 0
     niftis = project / "Niftis/Subjects/S001/20260725"
-    published = [json.loads(p.read_text()) for p in niftis.glob("*/*.json")]
+    # 0.29.0: the T1's 2 x 2 x 3 mm grid is under every minimum, so it is in partial_coverage/T1/.
+    published = [json.loads(p.read_text()) for p in niftis.rglob("*.json") if not p.name.startswith(".")]
     assert {m["SeriesNumber"]: nifti.descriptions(m) for m in published} == {3: expected, 7: {}}
 
 
@@ -543,7 +544,8 @@ def test_real_converter_duplicate_copies_pass_the_image_check(project, tmp_path,
     archive_objects(project, 'S001_20260725.zip', native + copy)
     assert call(project, 'prepare') == 0
     assert call(project, 'convert', '--dcm2niix-bin', real_dcm2niix) == 0
-    files = sorted((project / 'Niftis/Subjects/S001/20260725/T1').glob('*.nii.gz'))
+    # 0.29.0: 16 x 16 x 20 mm is under every minimum, so both copies are in partial_coverage/T1/; select reads T1.
+    files = sorted((project / 'Niftis/Subjects/S001/20260725/partial_coverage/T1').glob('*.nii.gz'))
     assert len(files) == 2 and files[0].read_bytes() != files[1].read_bytes()
     assert run_select(project, tmp_path, '--extras') == 0
     with (project / 'Selected/selection.csv').open(newline='') as f:
@@ -568,8 +570,13 @@ def test_real_converter_select_sagittal_3d_t1(project, tmp_path, real_dcm2niix):
     archive_objects(project, 'S001_20260725.zip', objects)
     assert call(project, 'prepare') == 0
     assert call(project, 'convert', '--dcm2niix-bin', real_dcm2niix) == 0
-    [nifti] = (project / 'Niftis/Subjects/S001/20260725/T1').glob('*.nii.gz')
+    # 0.29.0: 20 x 16 x 16 mm is under every minimum, so it is in partial_coverage/T1/. Its voxels tie (1 mm), so
+    # the sidecar's ImageOrientationPatientDICOM gives the plane: sagittal, its slices along LR.
+    [nifti] = (project / 'Niftis/Subjects/S001/20260725/partial_coverage/T1').glob('*.nii.gz')
     assert list(selection_metadata.nifti_header(nifti)[0][1:4]) == [20, 16, 16]  # rotated: slices first
+    block = json.loads(nifti.with_name(nifti.name[:-7] + '.json').read_text())['coverage']
+    assert (block['coverage_mm'], block['slice_plane'], block['fov_mm']) == ([20.0, 16.0, 16.0], 'sagittal',
+                                                                             [16.0, 16.0])
     assert run_select(project, tmp_path) == 0
     with (project / 'Selected/selection.csv').open(newline='') as f:
         t1_row = next(r for r in csv.DictReader(f) if r['role'] == 'T1')

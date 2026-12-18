@@ -32,7 +32,8 @@ CACHE = Path("Reports/.selection_cache") / (KEY + ".json")
 def converter_options(monkeypatch):
     monkeypatch.setenv("FAKE_CONVERTER_DIMS", "1")
     monkeypatch.setenv("FAKE_CONVERTER_SCANNER", "1")
-    monkeypatch.setenv("FAKE_CONVERTER_GEOMETRY", "1")
+    # 12 mm voxels: the 10-voxel series measure 120 mm, so none is partial (0.29.0) and each stays in its type folder.
+    monkeypatch.setenv("FAKE_CONVERTER_GEOMETRY", "12")
     monkeypatch.setenv("FAKE_CONVERTER_PRINT_DESCRIPTIONS", "1")
 
 
@@ -128,7 +129,8 @@ def test_new_conversion_takes_raw_descriptions_and_writes_scan_csv(project, tmp_
     assert scans[0]["subject_id"] == "S001" and scans[0]["session"] == "20260725"
     assert scans[0]["image_type"] == r"ORIGINAL\PRIMARY\OTHER"
     assert [scans[0][k] for k in ("tr_ms", "te_ms", "ti_ms", "flip_deg")] == ["6", "2.4", "450", "13.0"]
-    assert [scans[0][k] for k in ("voxel_mm", "matrix", "n_volumes")] == ["1 × 1 × 1", "10 × 10 × 10", "1"]
+    assert [scans[0][k] for k in ("voxel_mm", "matrix", "n_volumes")] == ["12 × 12 × 12", "10 × 10 × 10", "1"]
+    assert [scans[0][k] for k in ("coverage_mm", "partial_coverage")] == ["120 × 120 × 120", ""]
     assert [scans[0][k] for k in ("model", "field_strength_t")] == ["SIGNA Premier", "3.0"]
     if not empty:
         log = project / "Reports/latest_convert.log"

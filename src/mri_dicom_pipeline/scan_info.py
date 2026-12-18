@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import uuid
 
-from . import convert, fsutil, nifti, receipts
+from . import convert, coverage, fsutil, nifti, receipts
 
 NAME = "sessions_scan_info.csv"
 INDEX = ".scan_info.json"
@@ -21,7 +21,24 @@ SIDE_COLUMNS = {
     "model": "ManufacturersModelName", "field_strength_t": "MagneticFieldStrength", "tr_ms": "RepetitionTime",
     "te_ms": "EchoTime", "ti_ms": "InversionTime", "flip_deg": "FlipAngle", "slice_thickness_mm": "SliceThickness",
 }
-COLUMNS = ("subject_id", "session", "file", *SIDE_COLUMNS, "voxel_mm", "matrix", "n_volumes", "echo_number")
+# 0.29.0 adds coverage.COLUMNS at the end. read_rows refuses any other header, so the first convert after the upgrade
+# rewrites every subject CSV once (finish), with the brain coverage of older conversions computed from their headers.
+COLUMNS = ("subject_id", "session", "file", *SIDE_COLUMNS, "voxel_mm", "matrix", "n_volumes", "echo_number",
+           *coverage.COLUMNS)
+
+
+def coverage_cells(sidecars, headers):
+    """{sidecar name: the six coverage cells} of one session folder's volumes (0.29.0).
+
+    A sidecar written since 0.29.0 holds convert's block, which is used as it is. For an older conversion (never
+    moved) coverage.assess runs over the session's volumes that have their own sidecar, from the headers already
+    read, the published scan type, MRAcquisitionType and descriptions: the session folder is one conversion.
+    """
+    blocks = {name: raw.get("coverage") for name, raw in sidecars.items()}
+    older = {name: {"header": headers[name], "scan_type": raw.get("scan_type") or "", "sidecar": raw}
+             for name, raw in sidecars.items() if not isinstance(blocks[name], dict) and name in headers}
+    blocks.update(coverage.assess(older) if older else {})
+    return {name: coverage.cells(block) for name, block in blocks.items()}
 
 
 def row_order(row):
@@ -34,7 +51,7 @@ def row_order(row):
 
 def rows_for_session(root, sid, label, folder, include_descriptions):
     listed = {item["name"] for item in fsutil.read_json(folder / receipts.INVENTORY)["files"]}
-    sidecars = {}
+    sidecars, found = {}, []
     for name in sorted(listed):
         if not name.endswith(".nii.gz") or not (folder / name).is_file():
             continue
@@ -46,9 +63,15 @@ def rows_for_session(root, sid, label, folder, include_descriptions):
         if sidecar not in sidecars:
             path = fsutil.owned(folder / sidecar, folder)
             sidecars[sidecar] = fsutil.read_json(path) if path.is_file() else {}
+        with gzip.open(fsutil.owned(folder / name, folder), "rb") as stream:
+            found.append((name, sidecar, nifti.read_header(stream)))
+    # A derived copy is filed by its volume's verdict, so its row has its volume's coverage cells.
+    own = {sidecar: header for name, sidecar, header in found if sidecar == name[:-7] + ".json"}
+    covered = coverage_cells({k: v for k, v in sidecars.items() if isinstance(v, dict)}, own)
+    for name, sidecar, header in found:
         raw = sidecars[sidecar]
         tech = nifti.clean_metadata(raw)
-        fields = dict(tech, scan_type=raw.get("scan_type") or name.split("/", 1)[0])
+        fields = dict(tech, scan_type=raw.get("scan_type") or coverage.scan_folder(name))
         if include_descriptions:
             fields.update(nifti.descriptions(raw))
         row = {column: fields.get(field, "") for column, field in SIDE_COLUMNS.items()}
@@ -60,8 +83,6 @@ def rows_for_session(root, sid, label, folder, include_descriptions):
             except (TypeError, ValueError, OverflowError):
                 value = math.nan
             row[column] = format(value, ".9g") if math.isfinite(value) else ""
-        with gzip.open(fsutil.owned(folder / name, folder), "rb") as stream:
-            header = nifti.read_header(stream)
         dims, geometry = header["dims"], header["fields"]
         # NIfTI spatial units: meters, millimeters, or micrometers. Unspecified uses the pipeline's mm convention.
         scale = {1: 1000, 3: 0.001}.get(geometry["xyzt_units"][0] & 7, 1)
@@ -69,7 +90,8 @@ def rows_for_session(root, sid, label, folder, include_descriptions):
         matrix = [str(dims[i]) if i <= dims[0] else "1" for i in range(1, 4)]
         yield dict(row, subject_id=sid, session=label, file=(folder / name).relative_to(root).as_posix(),
                    voxel_mm=" × ".join(voxel), matrix=" × ".join(matrix), n_volumes=dims[4] if dims[0] >= 4 else 1,
-                   echo_number=tech.get("EchoNumber", ""))
+                   echo_number=tech.get("EchoNumber", ""),
+                   **covered.get(sidecar, dict.fromkeys(coverage.COLUMNS, "")))
 
 
 def read_rows(path):

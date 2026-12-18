@@ -31,8 +31,9 @@ DESCRIPTION_CHANNELS = {
     )
 }
 SCAN_CSV = re.compile(r"Niftis/(?:Subjects/[^/]+/)?sessions_scan_info\.csv$")
+# A published scan's sidecar; since 0.29.0 a conversion's may be below partial_coverage/<TYPE>/.
 SCAN_SIDECAR = re.compile(
-    r"(?:Niftis/Subjects/[^/]+/[^/]+/[^/]+|Selected/Subjects/[^/]+/[^/]+/(?:OTHER/)?[^/]+"
+    r"(?:Niftis/Subjects/[^/]+/[^/]+/(?:partial_coverage/)?[^/]+|Selected/Subjects/[^/]+/[^/]+/(?:OTHER/)?[^/]+"
     r"|BIDS/sub-[^/]+/ses-[^/]+/[^/]+)/[^/.][^/]*\.json$")
 CONVERTER_DIAGNOSTIC = re.compile(r"\d{8} \d{2}:\d{2}:\d{2} INFO dcm2niix: ")
 CONVERTER_OUTPUT_UID = re.compile(

@@ -22,7 +22,7 @@ import re
 import struct
 from statistics import median
 
-from .. import fsutil, receipts
+from .. import coverage, fsutil, receipts
 from .identity import PART_TOKENS, description_phase, description_tokens, gradient_stats, orientation
 
 # 2: positions on the full-precision slice normal (R4-F-023), one-position step and extent (R4-F-024), has_b_value.
@@ -489,7 +489,8 @@ def read_volumes(folder, nifti_root):
             gradients = gradient_stats(values, rows, dims[4] if dims[0] >= 4 else 1)
         volumes.append({"relpath": (folder / name).relative_to(nifti_root).as_posix(), "name": name,
                         "sha256": listed[name]["sha256"], "json_sha256": listed[stem + ".json"]["sha256"],
-                        "folder": name.split("/", 1)[0] if "/" in name else "", "token": stem.rsplit("_", 1)[-1],
+                        # The scan type's folder, also below partial_coverage/ (0.29.0): select's labels stay.
+                        "folder": coverage.scan_folder(name), "token": stem.rsplit("_", 1)[-1],
                         "companions": companions, "sidecar": sidecar, "dims": dims, "pixdim": pixdim,
                         "gradients": gradients})
     return volumes

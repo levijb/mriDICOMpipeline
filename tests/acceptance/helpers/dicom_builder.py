@@ -293,6 +293,10 @@ def _base_dataset(exam, session, series, sentinels):
     if sentinels:
         for keyword in SENTINEL_FIELDS:
             set_keyword(ds, keyword, sentinel_value(keyword))
+        # Words after the description's sentinel, so the series classifies as a scan type (0.29.0's privacy test:
+        # an orbit stack that convert files in partial_coverage/T1/).
+        if series.get("sentinel_description_suffix"):
+            ds.SeriesDescription = sentinel_value("SeriesDescription") + series["sentinel_description_suffix"]
     return ds
 
 

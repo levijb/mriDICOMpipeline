@@ -114,7 +114,8 @@ def test_description_sentinels_are_forbidden_outside_their_published_fields(tmp_
         path.write_text(json.dumps(values), encoding="utf-8")
         assert set(sentinels.forbidden_output_values(rel, path)) == set(values.values()), rel
 
-    for rel in ("Niftis/Subjects/S001/date/T1/scan.json", "Selected/Subjects/S001/date/T1/scan.json",
+    for rel in ("Niftis/Subjects/S001/date/T1/scan.json", "Niftis/Subjects/S001/date/partial_coverage/T1/scan.json",
+                "Selected/Subjects/S001/date/T1/scan.json",
                 "Selected/Subjects/S001/date/OTHER/T1/scan.json",
                 "BIDS/sub-S001/ses-date/anat/scan.json"):
         path = tmp_path / rel
@@ -202,6 +203,45 @@ def test_description_sentinels_in_converter_diagnostics_only(tmp_path):
     assert sentinels.forbidden_output_values("Reports/pipeline.log", path) == [sentinels.UID_ROOT]
     path.write_text(output + f"20260725 12:00:01 INFO dcm2niix: Unexpected UID {uid}\n", encoding="utf-8")
     assert sentinels.forbidden_output_values(rel, path) == [sentinels.UID_ROOT]
+
+
+def test_a_partial_scan_keeps_its_description_in_its_own_fields(tmp_path):
+    """0.29.0: the sentinel exam with an orbit stack (18 coronal slices of 3 mm, its description the sentinel and then
+    COR T1 FS ORBITS). convert files it in partial_coverage/T1/; its sidecar's coverage block, the scan CSVs' coverage
+    columns and the convert log hold no description sentinel, while its own fields and columns keep them."""
+    exam = _sentinel_exam()
+    orbit = json.loads(json.dumps(exam["sessions"][0]["series"][0]))
+    orbit.update(uid_series=4, slices=18, sentinel_description_suffix=" COR T1 FS ORBITS",
+                 geometry={"iop": [1, 0, 0, 0, 0, -1], "first_position": [-77.5, -98.5, 77.5], "step_mm": 3.0,
+                           "pixel_spacing": [5.0, 5.0], "rows": 32, "cols": 32})
+    orbit["tags"].update(SeriesNumber=4, SeriesTime="102000", AcquisitionTime="102010", SliceThickness=3.0,
+                         SpacingBetweenSlices=3.0)
+    exam["sessions"][0]["series"].append(orbit)
+    project = TempProject(os.path.join(str(tmp_path), "project"))
+    project.place_exam(exam)
+    assert project.run("prepare").code == 0
+    args, env = e2e.converter_args(tmp_path, exam, "fake")
+    assert project.run("convert", *args, env=env).code == 0
+    files = {}
+    for tag in ("Niftis", "Reports"):
+        for dirpath, _d, names in os.walk(os.path.join(project.root, tag)):
+            for name in names:
+                path = os.path.join(dirpath, name)
+                files[f"{tag}/" + os.path.relpath(path, os.path.join(project.root, tag)).replace(os.sep, "/")] = path
+    [partial] = [rel for rel in files if "/partial_coverage/T1/" in rel and rel.endswith(".json")]
+    assert sentinels.SCAN_SIDECAR.fullmatch(partial)
+    sidecar = json.load(open(files[partial], encoding="utf-8"))
+    assert sidecar["coverage"]["partial"] is True and "orbit_name" in sidecar["coverage"]["clues"]
+    assert any(hit in sidecar["SeriesDescription"] for hit in sentinels.DESCRIPTION_CHANNELS)
+    hits = {rel: found for rel, path in files.items() if (found := sentinels.forbidden_output_values(rel, path))}
+    assert not hits, hits
+    for rel in ("Niftis/sessions_scan_info.csv", "Niftis/Subjects/S210/sessions_scan_info.csv"):
+        with open(files[rel], newline="", encoding="utf-8-sig") as f:
+            rows = list(csv.DictReader(f))
+        assert any(row["partial_coverage"] for row in rows)
+        cells = " ".join(row[c] for row in rows for c in ("coverage_mm", "slice_plane", "fov_mm", "t1_fraction",
+                                                          "partial_coverage", "coverage_clues"))
+        assert "R4SENT" not in cells and any("R4SENT" in row["series_description"] for row in rows)
 
 
 def test_review_sentinels_are_allowed_only_in_private_page_names(tmp_path):
