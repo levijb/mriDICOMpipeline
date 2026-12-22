@@ -30,7 +30,10 @@ from .identity import KEPT_ROLES, LABEL_FAMILIES, close, family_role, native_sam
 # and a choose in that position keeps its candidate with the warning new_candidates_since_review (_apply_overrides).
 # 9: a reviewer's exclude row holds for a derived map too (0.29.2): an excluded QSM map does not follow its SWI or GRE
 # source, and an excluded map of a selected acquisition is not selected with it.
-RULES_REVISION = 9
+# 10: the sessions of one sitting once more (0.29.3): a series that is in two of them has a record in each
+# (command.visit_series), so its copies are ranked as duplicates, and a reverse b0 and its DWI from two of them are
+# compared by grid only, not by frame of reference (bids._fieldmap_problem). The rules in this file are unchanged.
+RULES_REVISION = 10
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
 REPORT_ROLES = ("LOCALIZER", "T1", "T1_POST", "T2", "FLAIR", "DWI", "ADC", "EADC", "SWI", "SWI_MINIP", "QSM", "GRE",

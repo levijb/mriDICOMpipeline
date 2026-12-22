@@ -66,8 +66,9 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # sessions_one_sitting and new_candidates_since_review), so every visit is republished once.
 # 0.22.0 adds recovered exam dates to prepare's damaged ZIP report, which select never reads, and keeps it.
 # 0.23.0 republishes descriptions through changed conversion receipts and keeps it. 0.29.2: rules revision 9 (a
-# reviewer's exclude row holds for derived maps), so every visit is republished once.
-SELECTION_RELEASE = "0.29.2"
+# reviewer's exclude row holds for derived maps), so every visit is republished once. 0.29.3: rules
+# revision 10 (a series in two sessions of a visit, and a field map from another session), the same.
+SELECTION_RELEASE = "0.29.3"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",
@@ -169,6 +170,10 @@ def visit_series(parts):
     the smallest among that sitting's sessions, so a sitting's sessions share one clock from its first series; and
     s x VISIT_NUMBER_GAP added to its series numbers, so they keep the scanner's numbers within the sitting. When
     every session is its own sitting, s is k and every number is 0.18.0's.
+
+    A series can be in two sessions (0.29.3): a scan downloaded alone, then again with the whole exam, where the
+    archive kept its SeriesInstanceUID. Each keeps a record, the later ones under KEY@<part> (series_ref), so the rules
+    for duplicate copies see two acquisitions; a session's references (ref_series_keys) are to its own records.
     """
     if len(parts) == 1:
         return parts[0]
@@ -182,8 +187,13 @@ def visit_series(parts):
     for k, series in enumerate(parts):
         s = sittings[k]
         delta = own[k][1] - start[s] if own[k] else 0
+        renamed = {key: f"{key}@{k}" for key in series if key in merged}
         for key, record in series.items():
             record = dict(record, visit_part=k, visit_sitting=s)
+            if renamed:
+                record["series_key"] = renamed.get(key, record.get("series_key"))
+                if record.get("ref_series_keys"):
+                    record["ref_series_keys"] = [renamed.get(ref, ref) for ref in record["ref_series_keys"]]
             for field in ("acq_rel_s", "series_rel_s", "bolus_rel_s"):
                 if record.get(field) is not None:
                     if delta:
@@ -192,8 +202,14 @@ def visit_series(parts):
                         record[field] += s * VISIT_GAP_S
             if s and record.get("series_number") is not None:
                 record["series_number"] += s * VISIT_NUMBER_GAP
-            merged[key] = record
+            merged[renamed.get(key, key)] = record
     return merged
+
+
+def series_ref(series, key, part):
+    """The key in visit_series's records of the series key of session part."""
+    renamed = f"{key}@{part}"
+    return renamed if renamed in series else key
 
 
 class SourceChanged(ValueError):
@@ -417,7 +433,8 @@ def merge_visit(parts):
     """(conversions, series, volume records, all from the cache) of a visit whose sessions are all ready."""
     conversions = [conversion for conversion, _, _, _ in parts]
     series = visit_series([s for _, s, _, _ in parts])
-    records = [r for _, _, volume_records, _ in parts for r in volume_records]
+    records = [dict(r, series_ref=series_ref(series, r["sidecar"].get("source_series_key"), k))
+               for k, (_, _, volume_records, _) in enumerate(parts) for r in volume_records]
     return conversions, series, records, all(hit for _, _, _, hit in parts)
 
 
@@ -425,7 +442,7 @@ def analyze_visit(series, records, profile):
     """The visit's identity.Session: its volumes, acquisitions, groups, roles and contrast phases (section 5)."""
     volumes = [identity.Volume(relpath=r["relpath"], sha256=r["sha256"], folder=r["folder"], token=r["token"],
                                companions=r["companions"], sidecar=r["sidecar"], dims=r["dims"],
-                               gradients=r["gradients"], series=series.get(r["sidecar"].get("source_series_key")),
+                               gradients=r["gradients"], series=series.get(r["series_ref"]),
                                json_sha256=r["json_sha256"])
                for r in records]
     return identity.analyze(series, volumes, profile["roles"]["DWI"].get("min_tensor_directions", 6),

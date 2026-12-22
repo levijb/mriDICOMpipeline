@@ -1011,6 +1011,14 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.29.3
+
+* **Run `prepare` first.** It forgets each failed session whose ZIP was
+  deleted (`Forgot failed session ...` in its log), so the date's other
+  uploads can be selected. A ZIP that failed with `UID is not a transfer
+  syntax` needs `prepare --retry-failed`. Then `convert` and `select`.
+* **`select --publish` republishes every visit once** (rules revision 10).
+
 ## Upgrading to 0.29.2
 
 * **`select --publish` republishes every visit once** (rules revision 9). The

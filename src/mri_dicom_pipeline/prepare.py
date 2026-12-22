@@ -649,7 +649,9 @@ def extract_archive(source, stage, stop=None, accept_multi_study=False):
                 try:
                     expected_pixels = int(ds.get("Rows", 0)) * int(ds.get("Columns", 0)) * int(ds.get("SamplesPerPixel", 1)) * int(ds.get("BitsAllocated", 16)) // 8 * int(ds.get("NumberOfFrames", 1))
                     syntax = getattr(ds.file_meta, "TransferSyntaxUID", None)
-                    if syntax and not syntax.is_compressed and not syntax.is_deflated and size < expected_pixels:
+                    # A private or unknown transfer syntax (GE's 1.2.840.113619.5.2) says nothing about compression,
+                    # and pydicom raises a ValueError when asked (0.29.3).
+                    if syntax and syntax.is_transfer_syntax and not syntax.is_compressed and not syntax.is_deflated and size < expected_pixels:
                         raise ValueError(f"Uncompressed DICOM is smaller than its declared pixel dimensions ({where})")
                 except (AttributeError, TypeError):
                     expected_pixels = 0
@@ -1091,6 +1093,43 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, st
         if stale or missing:
             state.checkpoint({"clear_issues": stale, "issues": missing})
     return tasks, counts
+
+
+def forget_failed(cfg, state, logger):
+    """Drops the state's record of each session whose only upload failed and is gone (0.29.3).
+
+    Such a session was never prepared: its record holds a status and no extraction or archive. Without its ZIP it could
+    never become ready, so select waited for it for good and its name stayed taken. A ZIP counts as there when the
+    state's source record still finds it, or a ZIP planning looks at (discover) has the session's name. In a dry run the
+    records are dropped in memory only."""
+    never = {key for key, e in state.data["sessions"].items() if e.get("status") in ("failed", "interrupted")
+             and not e.get("extraction") and not e.get("archive") and (cfg.sessions is None or key in cfg.sessions)}
+    if not never or not cfg.uploads.is_dir():
+        return
+    there, sources = set(), []
+    for path, source in state.data["sources"].items():
+        if source.get("key") in never:
+            sources.append(path)
+            if os.path.lexists(path):
+                there.add(source["key"])
+    for path in discover(cfg):
+        try:
+            sid, _, label = roster.parse_name(path.name)
+        except ValueError:
+            continue
+        there.add(f"{sid}/{label}")
+    gone = sorted(never - there)
+    if not gone:
+        return
+    event = {"drop_sessions": gone,
+             "drop_sources": [p for p in sources if state.data["sources"][p].get("key") in set(gone)]}
+    for key in gone:
+        logger.info("%s failed session %s: its ZIP is gone and nothing was prepared from it",
+                    "WOULD FORGET" if cfg.dry_run else "Forgot", key)
+    if cfg.dry_run:
+        state.apply(event)
+    else:
+        state.checkpoint(event)
 
 
 def dry_run_summary(tasks, counts, held, names, duplicates=(), tidy=None):

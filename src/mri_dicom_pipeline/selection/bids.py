@@ -19,7 +19,7 @@ import re
 import uuid
 
 from .. import __version__, fsutil, nifti, receipts
-from . import rules
+from . import identity, rules
 from .rules import selection_role, structural_image
 
 EXPORTER_REVISION = 2  # 2: a visit with nothing exportable is recorded too, by its hidden files only (R4-F-003)
@@ -276,7 +276,9 @@ def _fieldmap_problem(v, target, grid):
             return "missing_readout_metadata"
     fa, fb = v.s("for_hash"), dwi.s("for_hash")
     a, b = grid(v), grid(dwi)
-    if (fa and fb and fa != fb) or a is None or b is None or not same_grid(a, b):
+    # Two exports of one exam each rename its frame of reference (0.29.3), as for duplicates and links.
+    renamed = identity._other_session_of_sitting(v.series, dwi.series)
+    if (fa and fb and fa != fb and not renamed) or a is None or b is None or not same_grid(a, b):
         return "grid_mismatch"
     return ""
 
