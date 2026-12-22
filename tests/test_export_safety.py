@@ -14,6 +14,7 @@ import pytest
 pytest.importorskip('numpy')
 pytest.importorskip('nibabel')
 
+from mri_dicom_pipeline import export  # noqa: E402
 from mri_dicom_pipeline.export import leaks, release, tables  # noqa: E402
 from test_export import DEMOGRAPHICS, report_rows, reports, run_export, table, write_key  # noqa: E402
 from test_export_deface import published, root, standin  # noqa: E402
@@ -207,3 +208,119 @@ def test_the_public_files_say_how_the_90_rule_counts_test_days(root, tmp_path, s
     assert 'or at a test' in (waiting / 'README').read_text()
     described = json.loads(next(waiting.glob('sub-*/*_sessions.json')).read_text())['age']['Description']
     assert 'or at a test' in described
+
+
+# ---- from the review of these fixes ----------------------------------------------------------------------------------
+
+def visits_of(*scans):
+    """[(session, path, SHA-256)] of subject A as make_plan's visits."""
+    found = {}
+    for session, path, sha in scans:
+        found.setdefault(session, []).append({'path': path, 'hashes': {path: sha}})
+    return [{'code': 'A', 'session': s, 'data': data} for s, data in found.items()]
+
+
+T1W = 'sub-A/ses-20160415/anat/sub-A_ses-20160415_T1w.nii.gz'
+
+
+@pytest.mark.parametrize('sha, scans, left', [
+    ('x', [('20160415', 'anat/new.nii.gz', 'x')], {'sub-A/ses-20160415/anat/new.nii.gz'}),  # renamed
+    # Its visit has another date, and its content is known.
+    ('x', [('20160416', 'anat/new.nii.gz', 'x')], {'sub-A/ses-20160416/anat/new.nii.gz'}),
+    # Converted again under its old name, with a copy of the old file at another visit: both stay out.
+    ('x', [('20160415', T1W.split('/', 2)[2], 'y'), ('20170415', 'anat/copy.nii.gz', 'x')],
+     {T1W, 'sub-A/ses-20170415/anat/copy.nii.gz'}),
+    (None, [('20160415', T1W.split('/', 2)[2], 'y')], {T1W}),
+    # Converted again and renamed; the same with no content recorded; its visit has another date, no content recorded.
+    ('x', [('20160415', 'anat/new.nii.gz', 'y')], None),
+    (None, [('20160415', 'anat/new.nii.gz', 'x')], None),
+    (None, [('20160416', 'anat/new.nii.gz', 'x')], None),
+    # Converted again and renamed, with a copy of the old file at another visit.
+    ('x', [('20160415', 'anat/new.nii.gz', 'y'), ('20170415', 'anat/copy.nii.gz', 'x')], None),
+])
+def test_a_withheld_scan_is_found_or_the_export_is_refused(sha, scans, left):
+    """Never a silent release: a listed scan of an exported subject that can't be found stops the export."""
+    if left is None:
+        with pytest.raises(ValueError, match='1 scan of the --withhold file'):
+            export._still_there({T1W: sha}, visits_of(*scans))
+    else:
+        assert export._still_there({T1W: sha}, visits_of(*scans)) == left
+    assert export._still_there({T1W.replace('sub-A', 'sub-B'): sha}, visits_of(*scans)) == set()  # not exported
+
+
+def test_a_scan_withheld_in_the_named_run_stays_out(root, tmp_path, standin, capsys):
+    """Two builds, a scan rejected in each: the second list can only name the second build's scans, and the first
+    one's stays out without being listed."""
+    standin()
+    key, withheld = tmp_path / 'key.csv', tmp_path / 'withheld.csv'
+    sources = [f'{VISIT}/anat/sub-7702_ses-20160415_{kind}.nii.gz' for kind in ('T1w', 'FLAIR')]
+    more = []
+    for source in sources:
+        assert build(tmp_path, root, '--key', key, *more, mode='public') == 0, capsys.readouterr().err
+        run = run_id(tmp_path)
+        [name] = [r['export'] for r in report_rows(reports(tmp_path)[-1] / 'files.csv') if r['source'] == source]
+        withheld.write_text(f'export_name\n{name}\n')
+        assert call(tmp_path, '--discard', run) == 0
+        more = ['--withhold', withheld, '--withhold-run', run]
+    rename_scan(root, VISIT, 'T1w', 'run-1_T1w')  # and select renames the first one now
+    assert build(tmp_path, root, '--key', key, *more, mode='public') == 0, capsys.readouterr().err
+    out = {r['source'] for r in report_rows(reports(tmp_path)[-1] / 'omitted.csv') if r['reason'] == 'withheld_at_qc'}
+    assert out == {sources[0].replace('_T1w', '_run-1_T1w'), sources[1]}
+
+
+def test_numeric_codes_in_given_names_and_in_generated_text(tmp_path):
+    own = {'dataset_description.json', 'phenotype/SDMT.tsv'}
+
+    def hits(rel, text, given):
+        facts = leaks.facts('dua', ['365', '1'], ['01'], [], [], [], given)
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        found = sum(n for file, check, n in leaks.check(tmp_path, {rel}, facts, own)
+                    if check == 'study_code' and file == rel)
+        path.unlink()
+        return found
+    # A name that also holds a session number or a run index is still searched.
+    for name in ('Subject 365 ses-01', 'a_run-1_365', 'SUBJECT 365'):
+        assert hits('dataset_description.json', json.dumps({'Name': name}), [name]) == 1, name
+    assert hits('dataset_description.json', json.dumps({'Name': 'MRI T1, public release 1'}), [None]) == 0
+    # The header of a table the export writes is its own text; its cells are not.
+    assert hits('phenotype/SDMT.tsv', 'participant_id\tvalue_1\nsub-002\t45\n', ['SDMT']) == 0
+    assert hits('phenotype/SDMT.tsv', 'participant_id\tvalue_1\nsub-002\tseen by 365\n', ['SDMT']) == 1
+
+
+def test_the_default_name_and_the_test_columns_hold_no_study_code_1(tmp_path, monkeypatch, capsys):
+    """'collaborator release 1' and value_1 are the export's own. The scan's sidecar is searched as before: a 1 in its
+    text still stops the export."""
+    source_root = one_subject_root(tmp_path, monkeypatch, '1')
+    scores = tmp_path / 'scores.csv'
+    scores.write_text('subject_id,date,score\n1,2016-04-15,45\n')
+    call(tmp_path, '--mode', 'dua', '--bids-root', source_root, '--output', tmp_path / 'out', '--renumber', '--key',
+         tmp_path / 'key.csv', '--measure', scores, '--measure-column', 'score', '--measure-name', 'SDMT')
+    report = reports(tmp_path)[0]
+    assert 'collaborator release 1' in (report / 'export.log').read_text()
+    found = {r['file'] for r in report_rows(report / 'leaks.csv')} if (report / 'leaks.csv').exists() else set()
+    assert all(f.startswith('sub-002/ses-01/anat/') and f.endswith('.json') for f in found), found
+
+
+def test_a_discard_without_a_key_is_not_stopped_by_another_runs_release(root, tmp_path, standin, capsys):
+    """Without a key no labels can be lost, and a later run of the same data writes the same scans."""
+    standin()
+    assert build(tmp_path, root, '--deface') == 0
+    first = run_id(tmp_path)
+    shutil.rmtree(tmp_path / '.awaiting_qc_out')
+    assert build(tmp_path, root, '--deface') == 0
+    assert approve(tmp_path) == 0
+    (tmp_path / 'out/notes.txt').write_text('added later')
+    capsys.readouterr()
+    assert call(tmp_path, '--discard', first) == 0
+    assert (tmp_path / 'out/notes.txt').exists() and list((tmp_path / 'out').rglob('*.nii.gz'))
+
+
+def test_the_ages_line_is_in_the_private_log(root, tmp_path, standin, capsys):
+    standin()
+    people = tmp_path / 'people.csv'
+    people.write_text(DEMOGRAPHICS)
+    assert build(tmp_path, root, '--key', tmp_path / 'key.csv', '--demographics', people, '--sex-column', 'sex',
+                 '--birth-date-column', 'birth_date', mode='public') == 0, capsys.readouterr().err
+    assert 'Ages: 4 of 4 sessions' in (reports(tmp_path)[0] / 'export.log').read_text()

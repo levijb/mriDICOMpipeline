@@ -84,18 +84,24 @@ def facts(mode, codes, sessions, dates, births, paths, given=()):
             forms |= {text, text.replace("\\", "/"), text.replace("/", "\\")}
     return {"public": mode == "public", "codes": {c.lower() for c in codes},
             "sessions": {x.lower() for x in sessions}, "own": False,
-            "given": [g.lower() for g in given if g],
+            "given": [g for g in given if g],
             "dates": set(dates), "births": set(births), "paths": sorted(forms), "today": date.today().toordinal()}
+
+
+def _without_numbers(text, f):
+    """text in small letters, without the session numbers this export uses and without run and echo indices."""
+    text = SESSION.sub(lambda m: "ses-" if m[1] in f["sessions"] else m[0], text.lower())
+    return INDEX.sub(lambda m: f"_{m[1]}-", text)
 
 
 def _codes(text, f):
     if not f["codes"]:
         return 0
-    text = SESSION.sub(lambda m: "ses-" if m[1] in f["sessions"] else m[0], text.lower())
-    text = INDEX.sub(lambda m: f"_{m[1]}-", text)
+    text = _without_numbers(text, f)
     found = [token for token in TOKEN.findall(text) if token in f["codes"]]
     if f["own"]:
-        held = {token for g in f["given"] if g in text for token in TOKEN.findall(g)}
+        given = [_without_numbers(g, f) for g in f["given"]]
+        held = {token for g in given if g in text for token in TOKEN.findall(g)}
         found = [token for token in found if not token.isdigit() or token in held]
     return len(found)
 
@@ -141,7 +147,10 @@ def _json(value, f, hits, key=None):
 
 
 def _tsv(text, f, hits):
-    for line in text.splitlines():
+    """Every cell. Of a table the export wrote (own), only the header is its own text: value_1 is no study code 1."""
+    own = f
+    for i, line in enumerate(text.splitlines()):
+        f = own if i == 0 else dict(own, own=False)
         for cell in line.split("\t"):
             if cell_number(cell) is None:
                 _text(cell, f, hits)
