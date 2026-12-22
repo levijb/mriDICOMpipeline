@@ -1417,8 +1417,8 @@ exported subjects are used.
   refuses the run, with the number of rows. An age is the days since the
   birth date divided by 365.25, or the recorded age plus the days since it
   was recorded divided by 365.25, rounded down to one decimal. In public
-  mode, a subject who is 90 or older at any exported visit has every age
-  written as 90, as Safe Harbor requires: their earlier ages and the days
+  mode, a subject who is 90 or older at any exported visit or test has every
+  age written as 90, as Safe Harbor requires: their earlier ages and the days
   between visits would otherwise give the later ones away. Ask your privacy
   office whether it wants whole years instead.
 * `--measure` takes a row per test, as `summarize --measure` does, with
@@ -1472,7 +1472,10 @@ are checked for:
 
 * an absolute path, and the paths of the BIDS root, the project, the reports,
   the copy, the key and your home folder, in both modes;
-* a study code, with `--renumber` and in public mode;
+* a study code, with `--renumber` and in public mode. A code of digits only is
+  not searched for in the text `export` writes itself (the README divides by
+  365.25), except in the names you give with `--name` and `--measure-name`;
+  nor is the number of a `run-1` or `echo-1` in a file name (0.29.1);
 * a date of an exported subject, or any calendar date since 1900, in public
   mode; a birth date, in both modes;
 * header text, a header extension, bytes after an image's voxel data, a gzip
@@ -1496,7 +1499,8 @@ outcome: `export.log` (with each `flirt` call's output), `options.json` (the
 options, the versions, with defacing the tools' versions, the SHA-256 of
 pydeface's two files and the check numbers, the seconds of each phase, and
 the outcome), `files.csv` (each file's source in the root, its path in the
-copy and its SHA-256), `manifest.csv` (every file released, or waiting for
+copy, its SHA-256 and, for a scan, the SHA-256 of its source),
+`manifest.csv` (every file released, or waiting for
 approval, with its size and SHA-256; no row when nothing was released),
 `not_current.csv` and `omitted.csv` (each visit folder and each scan left
 out, with its reason), with defacing `defacing.csv`, `qc/` (the QC pages,
@@ -1779,7 +1783,9 @@ mri-dicom-pipeline export --discard 20270105_101500_1a2b3c4d --report-root /path
 * The console names a sheet by its number and never a session: in
   collaborator mode without `--renumber`, the labels are study codes.
 * **`--discard`** removes the waiting copy. Its labels are never written to the
-  key.
+  key. It refuses when an interrupted approval already put the release in
+  place, also when a file there has changed since: put the folder back as it
+  was and run `--approve` again, or delete the folder and discard (0.29.1).
 * **One waiting copy per key:** an export whose key has a copy waiting is
   refused, naming the run to settle first. Two waiting copies could give one
   new label to two subjects.
@@ -1791,6 +1797,11 @@ mri-dicom-pipeline export --discard 20270105_101500_1a2b3c4d --report-root /path
   because a discarded run writes no key: the next build draws new labels, and
   `sub-003` may then be another subject. `export` finds each scan through that
   run's private report, so keep the report until the release is approved.
+  Since 0.29.1 it finds the scan by its content, so a scan that `select` has
+  renamed since stays out. A run made before 0.29.1 did not record the
+  content: when a scan it lists is no longer there under its old name, the
+  export refuses. Take that name out of the CSV, build, look for the scan at
+  QC, and list it by its name in the new run.
 
 **Time:** grows with a grid's size: the registrations work on copies of
 about 1 mm, but the masking and the checks read every voxel of the scan's own

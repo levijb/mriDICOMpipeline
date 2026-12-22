@@ -293,7 +293,7 @@ def test_public_mode_writes_no_date_and_caps_ages(root, tmp_path, capsys, standi
     console = capsys.readouterr().out
     out = tmp_path / 'out'
     assert 'Export (public): 2 subjects, 4 sessions' in console and 'Defaced: 19 scans' in console
-    assert '1 subject is 90 or older at a visit, so every age of theirs is written as 90' in console
+    assert '1 subject is 90 or older at a visit or a test, so every age of theirs is written as 90' in console
     assert_no_identifiers(console.replace(str(tmp_path), ''))
     files = tree(out)
     assert sorted({f.split('/')[0] for f in files if f.startswith('sub-')}) == ['sub-001', 'sub-002']

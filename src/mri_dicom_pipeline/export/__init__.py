@@ -64,7 +64,7 @@ from .deface import Stopped
 from .release import key_lock, key_lock_path  # noqa: F401  (runner.main takes the key's lock)
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.export")
-FILE_FIELDS = ["source", "export", "kind", "defaced", "sha256"]
+FILE_FIELDS = ["source", "export", "kind", "defaced", "sha256", "source_sha256"]
 OMITTED_FIELDS = ["source", "export", "reason"]
 NOT_CURRENT_FIELDS = ["source", "reason", "detail"]
 LEAK_FIELDS = ["file", "check", "count"]
@@ -107,7 +107,7 @@ def make_plan(cfg, log):
     warning = release.key_folder_warning(cfg.key)
     if cfg.key is not None:
         release.check_waiting(cfg.key)
-    withheld = release.withheld(cfg) if cfg.withhold is not None else set()
+    withheld = release.withheld(cfg) if cfg.withhold is not None else {}
     root = source.read_root(cfg, log)
     visits, exported = root["visits"], root["exported"]
     key = labelling.read_key(cfg.key, root["codes"]) if cfg.renumbered else None
@@ -115,7 +115,9 @@ def make_plan(cfg, log):
     numbers = labelling.sessions(visits)
     people = tables.read_demographics(cfg, root["codes"], exported) if cfg.demographics is not None else None
     tests = tables.read_measure(cfg, root["codes"], exported) if cfg.measure is not None else None
-    ages, age_counts = tables.ages(people, visits, cfg.mode == "public") if people is not None else ({}, {})
+    ages, age_counts = tables.ages(people, visits, cfg.mode == "public",
+                                    tests["tests"] if tests is not None else None) if people is not None else ({}, {})
+    withheld = _still_there(withheld, visits, log)
     firsts = {}
     for v in visits:
         firsts[v["code"]] = min(firsts.get(v["code"], v["day"]), v["day"])
@@ -153,11 +155,48 @@ def default_name(cfg, plan):
     return f"MRI {modalities(plan)}, {kind} release {plan['release_number']}"
 
 
+def _source(v, d):
+    return f"sub-{v['code']}/ses-{v['session']}/{d['path']}"
+
+
+def _still_there(withheld, visits, log):
+    """The scans to leave out, by their names in the root now, from release.withheld's {source: SHA-256 or None}.
+
+    select can give a rejected scan another name (a second scan of its kind adds run-1), so since 0.29.1 a scan is
+    found by its content: on its date first, then at the subject's other visits. One whose content is gone is left out
+    by its old name (a conversion made again). A run before 0.29.1 recorded no content: a scan of an exported visit
+    that is not found by its name could be there under another one, so it refuses the export."""
+    here, contents = set(), {}
+    for v in visits:
+        for d in v["data"]:
+            here.add(_source(v, d))
+            contents.setdefault((f"sub-{v['code']}", d["hashes"][d["path"]]), []).append(_source(v, d))
+    folders = {source.rsplit("/", 2)[0] for source in here}
+    left, unknown, gone = set(), 0, 0
+    for source, sha in withheld.items():
+        same = contents.get((source.split("/")[0], sha), [])
+        day = source[:source.index("/ses-") + len("/ses-YYYYMMDD")]
+        found = [s for s in same if s.startswith(day)] or same or ([source] if source in here else [])
+        left.update(found)
+        if not found and source.rsplit("/", 2)[0] in folders:
+            unknown += sha is None
+            gone += sha is not None
+    if unknown:
+        raise ValueError(f"{_n(unknown, 'scan')} of the --withhold file {'is' if unknown == 1 else 'are'} no longer in "
+                         "the BIDS root under the name it had in that run, and a run before 0.29.1 did not record what "
+                         "it held, so it could be here under another name. Take the name out of the --withhold file, "
+                         "build, look for the scan at QC, and list it by its name in the new run")
+    if gone:
+        log.warning("%s of the --withhold file %s no longer in the BIDS root, under any name", _n(gone, "scan"),
+                    "is" if gone == 1 else "are")
+    return left
+
+
 def _withhold(planned, withheld, omitted):
     """Leaves out the scans the owner rejected at QC, and what goes with each (deface.cascade)."""
     v = planned["visit"]
     left = {f["export"]: "withheld_at_qc" for f in planned["files"]
-            if f"sub-{v['code']}/ses-{v['session']}/{f['data']['path']}" in withheld}
+            if _source(v, f["data"]) in withheld}
     if left:
         deface.cascade(planned, left)
     return _omit(planned, left, omitted)
@@ -240,7 +279,8 @@ def copy_visit(planned, building, stop, defacing=None):
                 if not nifti.same_image(result["signature"], nifti.image_signature(destination)):
                     raise ValueError("an exported image differs from its source")
             out["rows"].append({"source": origin + d["path"], "export": planned["folder"] + f["export"],
-                                "kind": "data", "defaced": done is not None, "sha256": result["sha256"]})
+                                "kind": "data", "defaced": done is not None, "sha256": result["sha256"],
+                                "source_sha256": d["hashes"][d["path"]]})
             sidecar = (json.dumps(f["sidecar"], sort_keys=True, indent=1, ensure_ascii=True, allow_nan=False) + "\n")
             out["rows"].append(_write(folder, f["export"][:-7] + ".json", sidecar.encode("utf-8"),
                                       origin + d["path"][:-7] + ".json", planned["folder"], "sidecar"))
@@ -283,7 +323,8 @@ def _write(folder, rel, data, origin, prefix, kind):
     path = folder / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
-    return {"source": origin, "export": prefix + rel, "kind": kind, "defaced": False, "sha256": _sha256(data)}
+    return {"source": origin, "export": prefix + rel, "kind": kind, "defaced": False, "sha256": _sha256(data),
+            "source_sha256": ""}
 
 
 def copy_all(cfg, plan, building, stop, defacing=None):
@@ -383,7 +424,8 @@ def leak_facts(cfg, plan):
                        {s["session_id"][4:] for rows in plan["sessions"].values() for s in rows}, days | births,
                        births, [cfg.bids_root, cfg.project_root, cfg.reports, cfg.output,
                                 fsutil.building_name(cfg.output), fsutil.waiting_name(cfg.output),
-                                *([cfg.key] if cfg.key else []), Path.home()])
+                                *([cfg.key] if cfg.key else []), Path.home()],
+                       [plan["name"], cfg.measure_name if plan["tests"] is not None else None])
 
 
 # ---- the console -------------------------------------------------------------------------------------------------
@@ -428,8 +470,8 @@ def console_lines(cfg, plan, written=True):
         line = f"Ages: {plan['age_counts']['with_age']:,} of {_n(sessions, 'session')}"
         if plan["age_counts"]["capped"]:
             capped = plan["age_counts"]["capped"]
-            line += (f"; {_n(capped, 'subject')} {'is' if capped == 1 else 'are'} 90 or older at a visit, so every "
-                     "age of theirs is written as 90")
+            line += (f"; {_n(capped, 'subject')} {'is' if capped == 1 else 'are'} 90 or older at a visit or a test, "
+                     "so every age of theirs is written as 90")
         lines.append(line)
         subjects = len(plan["names"])
         with_sex = sum((plan["people"].get(code) or {}).get("sex", "n/a") != "n/a" for code in plan["names"])
@@ -575,7 +617,8 @@ def _export(cfg, plan, stopper, report, final, record, umask):
             record["name"] = plan["name"]
             LOGGER.info("Name: %s (%s)", plan["name"], "--name" if cfg.name else "the default")
             started = time.monotonic()
-            written = planned_files(plan) | set(write_tables(cfg, plan, building, defaced_lines))
+            tables_written = set(write_tables(cfg, plan, building, defaced_lines))
+            written = planned_files(plan) | tables_written
             phases["tables"] = round(time.monotonic() - started, 2)
             reports.write_csv(report / "files.csv", [{k: fmt(r[k]) for k in FILE_FIELDS} for r in copied["rows"]],
                               FILE_FIELDS)
@@ -586,7 +629,8 @@ def _export(cfg, plan, stopper, report, final, record, umask):
             if not copied["rows"]:
                 raise NothingReleased
             started = time.monotonic()
-            leak_found = leaks.check(building, written, leak_facts(cfg, plan))
+            leak_found = leaks.check(building, written, leak_facts(cfg, plan),
+                                     {rel for rel in tables_written if not rel.endswith(".tsv")})
             manifest = release.inventory(building, {r["export"]: r["kind"] for r in copied["rows"]})
             sums = {r["export"]: r["sha256"] for r in manifest}
             leak_found += [(r["export"], "changed_file", 1) for r in copied["rows"]

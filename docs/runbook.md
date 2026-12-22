@@ -1011,6 +1011,19 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.29.1
+
+Only `export` changes; `select` republishes nothing.
+
+* **A public release made before 0.29.1 with both `--demographics` and
+  `--measure`** may hold the exact ages of a subject who is 90 or older at a
+  test but at no visit. Run the export again as a dry run: when its `Ages:`
+  line counts more subjects as 90 or older than the release's `export.log`
+  does, replace the release.
+* **`--withhold` with a run made before 0.29.1** refuses when a scan of the
+  list is no longer in the BIDS root under its old name. See
+  [The QC approval](guide.md#the-qc-approval) in the guide.
+
 ## Upgrading to 0.29.0
 
 `convert` now files scans that don't cover the whole brain in

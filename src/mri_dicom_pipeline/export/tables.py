@@ -7,8 +7,8 @@ subjects are never looked at again. A refusal gives counts and option names only
 
 Ages are exact fractions: from a birth date, floor(days x 40 / 1461) / 10 (days / 365.25, rounded down to one
 decimal); from an age and the date it was recorded on, floor(age x 10 + days x 40 / 1461) / 10. In public mode a
-subject who is 90 or older at any exported session has every age written as 90 (Safe Harbor's "90 or older"): their
-earlier ages and the days between sessions would otherwise give the later ones away. Ages go in the sessions files
+subject who is 90 or older at any exported session or test has every age written as 90 (Safe Harbor's "90 or older"):
+their earlier ages and the days between sessions would otherwise give the later ones away. Ages go in the sessions files
 only: bids-validator-deno 3.0.2 refuses an age of 89 or more in participants.tsv.
 """
 
@@ -130,9 +130,11 @@ def age_tenths(person, day):
     return None
 
 
-def ages(people, visits, public):
+def ages(people, visits, public, tests=None):
     """{(code, session): age text or "n/a"}, and the counts: sessions with an age, subjects written as 90. Refuses a
-    session before a subject's birth."""
+    session before a subject's birth. tests: the measure's {code: [(day, value)]}; since 0.29.1 a subject who reaches 90
+    at an exported test is written as 90 too, since a test's days since the first visit and an exact age give the age at
+    the test."""
     tenths, before = {}, 0
     for v in visits:
         t = age_tenths(people.get(v["code"]), v["day"])
@@ -142,7 +144,9 @@ def ages(people, visits, public):
     if before:
         raise ValueError(f"{_n(before, 'exported session')} {'comes' if before == 1 else 'come'} before the subject's "
                          "birth by the --demographics file: check its dates and --demographics-date-order")
-    capped = {code for (code, _), t in tenths.items() if public and t is not None and t >= PUBLIC_AGE_CAP}
+    reached = list(tenths.items()) + [((v["code"], None), age_tenths(people.get(v["code"]), day))
+                                      for v in visits for day, _ in (tests or {}).get(v["code"], ())]
+    capped = {code for (code, _), t in reached if public and t is not None and t >= PUBLIC_AGE_CAP}
     text = {}
     for (code, session), t in tenths.items():
         text[(code, session)] = "n/a" if t is None else "90" if code in capped else f"{t // 10}.{t % 10}"
@@ -243,7 +247,8 @@ def sessions_json(mode, with_age):
     if with_age:
         data["age"] = {"Description": "The subject's age at the session in years, rounded down to one decimal place"
                                       + ("; 90 means 90 or older, and a subject who is 90 or older at any session "
-                                         "has every age written as 90" if mode == "public" else ""), "Units": "year"}
+                                         "or at a test has every age written as 90" if mode == "public" else ""),
+                       "Units": "year"}
     mixed = "; mixed when the session's scans come from scanners that differ in it"
     data.update({"scanner_manufacturer": {"Description": "The scanner's manufacturer" + mixed},
                  "scanner_model": {"Description": "The scanner's model" + mixed},
@@ -387,8 +392,8 @@ def readme(mode, renumbered, people, measure_name, defaced=None, conventional=Tr
                   "session, in years, rounded down to one decimal place: the days since the birth date divided by "
                   "365.25, or an age the study recorded plus the days since it was recorded, divided by 365.25."]
         if not dua:
-            lines.append("An age of 90 means 90 or older: a subject who is 90 or older at any session has every age "
-                         "written as 90.")
+            lines.append("An age of 90 means 90 or older: a subject who is 90 or older at any session or at a "
+                         "test has every age written as 90.")
         lines.append("")
     if measure_name:
         lines += [f"## {measure_name}", "",
