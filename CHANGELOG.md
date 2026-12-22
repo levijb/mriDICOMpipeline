@@ -85,14 +85,20 @@ Four fixes to `export`, from a code review of 0.29.0. Nothing else changes, and 
   Every age of such a subject is now written as 90, and the README and the sessions files say so.
 - **`--withhold` finds a rejected scan by its content.** When `select` had renamed the scan since the rejected build
   (a second scan of its kind adds `run-1`), it was released again. `files.csv` has a new last column,
-  `source_sha256`. A build made before 0.29.1 has none: when a scan it lists is no longer in the BIDS root under its
-  name, the export refuses, with a count.
+  `source_sha256`. When a listed scan of an exported subject is found neither by its content nor by its name (it was
+  converted again and renamed, or the build was made before 0.29.1 and has no such column), the export refuses, with a
+  count. What the `--withhold-run` build itself withheld stays out too, without being listed again.
 - **`--discard` never drops the key's new rows of a release that is in place.** An approval that stopped between the
   rename and the key, followed by any change in the output folder, let `--discard` delete the only record of the new
   labels. It now refuses and says what to do, as `--approve` does.
-- **A study code of digits only no longer stops every export.** The README's own `365.25` counted as the code 365, and
-  `run-1` in a file name as the code 1. The files `export` writes itself are searched for such codes only in the
-  dataset's and the measure's names; the study's own text is searched as before.
+- **A study code of digits only is no longer found in the export's own text.** The README's own `365.25` counted as the code 365, and
+  `run-1` in a file name as the code 1. In the files `export` writes itself, such codes are searched for only
+  in the names given with `--name` and `--measure-name` and in the tables' cells; the study's own text is searched as
+  before.
+
+### Changed
+
+- **`export.log` holds the console's count lines** (subjects, ages, sex, tests, what was left out).
 
 ## 0.29.0
 

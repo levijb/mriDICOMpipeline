@@ -335,8 +335,11 @@ def _place(record):
     return waiting, output, not waiting.exists() and output.is_dir() and any(output.iterdir())
 
 
-def _holds(output, rows):
-    """Whether output holds this release, whatever else changed in it: one of its scans, byte for byte."""
+def _holds(output, rows, key):
+    """Whether output holds this release, whatever else changed in it, so that its new labels would be lost: a scan of
+    it, byte for byte. Without a key no label can be lost, and a later run of the same data writes the same scans."""
+    if key is None:
+        return False
     for r in rows:
         path = output / r["export"]
         if r["export"].endswith(".nii.gz") and path.is_file() and not path.is_symlink() \
@@ -355,7 +358,7 @@ def approve(cfg, report, record, key, umask, run_command):
     rows = _manifest(report, record)
     review, decided = decisions.gate(report, record, rows, run_command)
     differ = differences(output if moved else waiting, rows)
-    if moved and any(differ.values()) and _holds(output, rows):
+    if moved and any(differ.values()) and _holds(output, rows, key):
         raise ValueError(f"the release is already in place at {output}, but it is not what the final check passed ("
                          + ", ".join(f"{n} {what}" for what, n in differ.items() if n)
                          + "): put it back as it was (delete a file that was added) and run --approve again")
@@ -405,10 +408,10 @@ def discard(cfg, report, record, key, umask, run_command=None):
         if not any(differences(output, rows).values()):
             raise ValueError(f"an approval of run {record['run_id']} was interrupted after the release was put in "
                              "place: run --approve again to finish it")
-        if _holds(output, rows):  # 0.29.1: its key rows are only in key_pending.csv
+        if _holds(output, rows, key):  # 0.29.1: its key rows are only in key_pending.csv
             raise ValueError(f"the release of run {record['run_id']} is already in place at {output}, with files "
-                             "changed since: put it back as it was and run --approve again to finish it, or delete "
-                             "that folder and run --discard again")
+                             "changed since: put it back as it was and run --approve again to finish it. If it is "
+                             "another release, or not wanted, move that folder away and run --discard again")
     if waiting.exists():
         fsutil.remove_tree(waiting, waiting.parent)
     _close(report, record, key, DISCARDED)
@@ -443,6 +446,12 @@ def withheld(cfg):
     found = find(cfg.export_reports, cfg.withhold_run, "options.json")
     if found is None:
         raise ValueError(f"--withhold-run: no export run {cfg.withhold_run} under {cfg.export_reports}")
+    # What that run itself left out stays out: its names are not in files.csv, so the new list can't hold them.
+    kept_out = {}
+    if (found[0] / "omitted.csv").is_file():
+        with (found[0] / "omitted.csv").open(newline="", encoding="utf-8") as f:
+            kept_out = {r["source"]: r.get("source_sha256") or None for r in csv.DictReader(f)
+                        if r["reason"] == "withheld_at_qc"}
     with (found[0] / "files.csv").open(newline="", encoding="utf-8") as f:
         sources = {r["export"]: (r["source"], r.get("source_sha256") or None)
                    for r in csv.DictReader(f) if r["kind"] == "data"}
@@ -455,4 +464,4 @@ def withheld(cfg):
     if unknown:
         raise ValueError(f"{_n(unknown, 'name')} of the --withhold file {'is' if unknown == 1 else 'are'} not a scan "
                          "in that run's files.csv (the export column, with its folders)")
-    return dict(sources[name] for name in names)
+    return kept_out | dict(sources[name] for name in names)
