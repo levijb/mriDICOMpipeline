@@ -448,7 +448,29 @@ def _read_exam_dates(path, signature):
     return dict(exam_dates=[], dicom_files_read=0, no_date="", dates_signature=None)
 
 
-def _exam_columns(path, signature, entry, subject, pairs, prepared, reads):
+def _near(day, days, tolerance):
+    """Whether a YYYYMMDD day is within tolerance days of one of days."""
+    def number(text):
+        return datetime.strptime(text, "%Y%m%d").toordinal()
+    try:
+        return any(abs(number(day) - number(other)) <= tolerance for other in days)
+    except ValueError:
+        return False
+
+
+def _exam_state(day, listed, prepared, tolerance):
+    """What an exam date of a damaged ZIP needs, from its subject's listed and prepared dates. A session's date can
+    differ from its exam's by --date-tolerance days (0.29.4); the same day counts before a near one."""
+    if day in prepared:
+        return ALREADY_PREPARED
+    if day in listed:
+        return DOWNLOAD_AGAIN
+    if _near(day, prepared, tolerance):
+        return ALREADY_PREPARED
+    return DOWNLOAD_AGAIN if _near(day, listed, tolerance) else NOT_LISTED
+
+
+def _exam_columns(path, signature, entry, subject, pairs, prepared, reads, tolerance):
     if (signature is None or signature != entry.get("dates_signature")
             or not all(field in entry for field in DATE_FIELDS)):
         key = path, tuple(signature or ())
@@ -463,10 +485,9 @@ def _exam_columns(path, signature, entry, subject, pairs, prepared, reads):
         return displayed, f"no date ({reason})" if reason else "no date"
     if subject == UNKNOWN:
         return displayed, EXAM_NO_SUBJECT
-    missing = {(subject, day) for day in dates} - prepared
-    if not missing:
-        return displayed, ALREADY_PREPARED
-    return displayed, DOWNLOAD_AGAIN if missing & pairs else NOT_LISTED
+    listed, ready = ({day for sid, day in known if sid == subject} for known in (pairs, prepared))
+    states = {_exam_state(day, listed, ready, tolerance) for day in dates}
+    return displayed, next(s for s in (DOWNLOAD_AGAIN, NOT_LISTED, ALREADY_PREPARED) if s in states)
 
 
 def folder_rows(cfg, state, ids, pairs, prepared, folder, notes, reads):
@@ -512,7 +533,7 @@ def folder_rows(cfg, state, ids, pairs, prepared, folder, notes, reads):
                "reason": reason, "notes": note}
         if folder == CORRUPTED:
             row["exam_date"], row["exam_status"] = _exam_columns(
-                path, signature, entry, subject, pairs, prepared, reads)
+                path, signature, entry, subject, pairs, prepared, reads, cfg.date_tolerance)
         rows.append(row)
     rows.sort(key=lambda row: (row["subject_id"], row["file"]))
     gone = [root / file for file in sorted(known) if file not in present]

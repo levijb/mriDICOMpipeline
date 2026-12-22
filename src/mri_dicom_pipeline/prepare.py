@@ -798,6 +798,9 @@ def prepare_one(candidate, previous, cfg, stop=None):
     key, issue_key = f"{sid}/{label}", "prepare:" + str(source)
     active_source = source
     stage = Path(tempfile.mkdtemp(prefix="prepare_", dir=cfg.work))
+    # mkdtemp's folder is its owner's only (0700), and a rename keeps the mode: what is published is a folder made
+    # inside it with the ordinary umask, as convert does (0.29.4).
+    built = stage / "session"
     event = {"key": key, "clear_issues": [issue_key], "issues": [], "outcome": "prepared"}
     try:
         digest = fsutil.sha256(source, stop)
@@ -843,7 +846,7 @@ def prepare_one(candidate, previous, cfg, stop=None):
             accept = key in cfg.accept_multi_study or bool((previous or {}).get("accepted_multi_study"))
             try:
                 check_free_space(source, cfg.work, cfg.dicoms)
-                inventory = extract_archive(source, stage, stop, accept)
+                inventory = extract_archive(source, built, stop, accept)
             except NotImplementedError:
                 raise ValueError(UNSUPPORTED) from None  # a RuntimeError, but the ZIP is not damaged
             except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as e:
@@ -871,8 +874,8 @@ def prepare_one(candidate, previous, cfg, stop=None):
                     event["moved_from"] = str(source)
                 active_source = canonical
                 receipt_id = uuid.uuid4().hex
-                fsutil.atomic_json(stage / receipts.INVENTORY, inventory)
-                fsutil.atomic_json(stage / receipts.RECEIPT, {"version": config.SCHEMA_VERSION, "archive_sha256": digest,
+                fsutil.atomic_json(built / receipts.INVENTORY, inventory)
+                fsutil.atomic_json(built / receipts.RECEIPT, {"version": config.SCHEMA_VERSION, "archive_sha256": digest,
                                                              "receipt_id": receipt_id, "run_id": cfg.run_id})
                 incoming, aside = fsutil.swap_names(destination)
                 intent = recovery.write_intent(cfg.reports, stage="prepare", key=key, run_id=cfg.run_id,
@@ -880,7 +883,7 @@ def prepare_one(candidate, previous, cfg, stop=None):
                     previous=str(aside), ownership_root=str(cfg.dicoms), receipt_id=receipt_id,
                     expected_digest=digest, attempt=False, subject_id=sid, date=date, label=label,
                     archive=str(canonical))
-                cleaned = fsutil.publish_tree(stage, destination, cfg.dicoms, incoming, aside)
+                cleaned = fsutil.publish_tree(built, destination, cfg.dicoms, incoming, aside)
                 if not cleaned:
                     # Later runs only retry deleting the previous folder; they never roll it back (SB-16).
                     recovery.mark_cleanup_only(cfg.reports, intent)

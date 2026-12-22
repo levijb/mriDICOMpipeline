@@ -589,6 +589,7 @@ def test_access_denied_during_publish_is_retried(project, tmp_path, monkeypatch)
             raise PermissionError(13, 'Access is denied')
         return original(self, target)
 
+    monkeypatch.setattr(fsutil, 'MODES', False)  # as on Windows: elsewhere it is raised at once (0.29.4)
     monkeypatch.setattr(Path, 'rename', scanner_busy)
     assert call(project, 'prepare') == 0
     assert len(refused) == 2 and state(project)['sessions'][KEY]['status'] == 'ready'

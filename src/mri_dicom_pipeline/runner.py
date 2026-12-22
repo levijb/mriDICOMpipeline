@@ -190,7 +190,9 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         facts = naming.Facts(cfg)
         prepare.forget_failed(cfg, state, logger)  # before naming, so a new upload gets the name of a deleted one
         # First, every set-aside ZIP outside Subjects/ moves into it (0.20.0), so naming and planning see the layout.
-        tidy, tidied = prepare.move_into_subjects(cfg, state, facts, ids, logger, stopper.event)
+        # A --session run leaves the other uploads where they are (0.29.4).
+        if cfg.sessions is None:
+            tidy, tidied = prepare.move_into_subjects(cfg, state, facts, ids, logger, stopper.event)
         skip, held, names = naming.name_uploads(cfg, state, ids, pairs, logger, stopper.event, moves, facts)
         named_held = len(held)
         tasks, counts = prepare.plan_prepare(cfg, state, ids, pairs, logger, skip, held, stopper.event, moves,

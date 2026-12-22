@@ -145,6 +145,7 @@ def lock_index(monkeypatch, times):
 
 def test_briefly_locked_index_is_read_not_recovered(tmp_path, monkeypatch):
     two_flushes_then_journal(tmp_path)
+    monkeypatch.setattr(fsutil, 'MODES', False)  # as on Windows: elsewhere it is raised at once (0.29.4)
     refused = lock_index(monkeypatch, 2)
     loaded = State(tmp_path)
     assert len(refused) == 2 and not loaded.recovered_from_backup
@@ -425,6 +426,7 @@ def test_cross_device_publish_completes(project, tmp_path, converter, monkeypatc
 
 def test_retry_locked_retries_only_permission_errors(monkeypatch):
     """fsutil.retry_locked: Access denied is retried until the deadline; any other error is raised at once."""
+    monkeypatch.setattr(fsutil, 'MODES', False)  # as on Windows (0.29.4: elsewhere it is raised at once)
     monkeypatch.setattr(fsutil, 'LOCKED_RETRY_SECONDS', 0.5)
     calls = []
 

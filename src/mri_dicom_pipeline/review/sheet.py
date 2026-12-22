@@ -459,6 +459,8 @@ def build(cfg, stopper, rows, volumes_by_visit, folder):
             check_ids(r)
             if r["role"] in rules.FOLLOWING:
                 r["parent"] = tokens.get((subject, session, rules.FOLLOWING[r["role"]]), "")
+            elif r["role"] == "QSM" and "parent_review" in r["reasons"]:  # from an SWI or GRE acquisition (0.29.4)
+                r["parent"] = tokens.get((subject, session, "SWI")) or tokens.get((subject, session, "GRE")) or ""
             r["overrides"] = [dict(o, letter=r["by_id"].get(o["candidate_id"].lower(), ""))
                               for o in overrides.get((subject, session, r["role"]), [])]
             for c in r["candidates"]:

@@ -212,7 +212,7 @@ def test_damaged_zip_report_uses_content_and_current_state(project, tmp_path, mo
 
     truncate(upload(project, 'batch/S001_20260801.zip', objects(tmp_path)))
     damaged_zip(project, tmp_path, 'old/S001/listed.zip', '20260801')
-    damaged_zip(project, tmp_path, 'Subjects/S001/unlisted.zip', '20260802')
+    damaged_zip(project, tmp_path, 'Subjects/S001/unlisted.zip', '20260812')
     uploads(project, CORRUPTED, 'Subjects/S001/empty.zip').touch()
     plan_prepare = prepare.plan_prepare
 
@@ -232,7 +232,7 @@ def test_damaged_zip_report_uses_content_and_current_state(project, tmp_path, mo
     assert actual == {
         'Subjects/S001/S001_20260801.zip': ('2026-07-25', 'already prepared from another copy; delete this ZIP'),
         'Subjects/S001/listed.zip': ('2026-08-01', 'listed in sessions.csv, not prepared; download this exam again'),
-        'Subjects/S001/unlisted.zip': ('2026-08-02',
+        'Subjects/S001/unlisted.zip': ('2026-08-12',
                                        'not in sessions.csv; add it if it belongs, then download it again'),
         'Subjects/S001/empty.zip': ('', 'no date (empty file)'),
         'Subjects/UNKNOWN_SUBJECT/unknown.zip': ('2026-07-25', 'no subject: see the original_folder'),
@@ -248,11 +248,11 @@ def test_multiple_dates_use_only_unprepared_dates_for_roster_status(project, tmp
     upload(project, 'S001_20260725.zip', objects(tmp_path))
     assert call(project, 'prepare') == 0
     first = objects(tmp_path)[0]
-    second = objects(tmp_path, '20260802')[0]
+    second = objects(tmp_path, '20260812')[0]
     truncate(zip_at(uploads(project, CORRUPTED, 'Subjects/S001/two.zip'), [second, first] * 4))
     assert call(project, 'prepare') == 2
     [row] = rows(project, CORRUPTED)
-    assert row['exam_date'] == '2026-07-25; 2026-08-02' and row['exam_status'].startswith('not in sessions.csv;')
+    assert row['exam_date'] == '2026-07-25; 2026-08-12' and row['exam_status'].startswith('not in sessions.csv;')
 
 
 def test_damaged_zip_notes_survive_excel(project, tmp_path):

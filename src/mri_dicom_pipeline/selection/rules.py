@@ -33,7 +33,9 @@ from .identity import KEPT_ROLES, LABEL_FAMILIES, close, family_role, native_sam
 # 10: the sessions of one sitting once more (0.29.3): a series that is in two of them has a record in each
 # (command.visit_series), so its copies are ranked as duplicates, and a reverse b0 and its DWI from two of them are
 # compared by grid only, not by frame of reference (bids._fieldmap_problem). The rules in this file are unchanged.
-RULES_REVISION = 10
+# 11: a QSM map whose SWI or GRE source is in review waits for it (review_required, parent_review), as an ADC map does
+# for its DWI (0.29.4); it was no_eligible_candidate (source_not_selected).
+RULES_REVISION = 11
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
 REPORT_ROLES = ("LOCALIZER", "T1", "T1_POST", "T2", "FLAIR", "DWI", "ADC", "EADC", "SWI", "SWI_MINIP", "QSM", "GRE",
@@ -780,6 +782,14 @@ def follow(d, groups, parents, ov, parent_review, no_parent=None):
     return d
 
 
+def _source_in_review(groups, excluded, parents, decisions):
+    """Whether a QSM map waits for its source (0.29.4): no map is linked to a selected SWI or GRE acquisition, and one
+    is linked to an acquisition whose role is in review."""
+    sources = [g.parent for g in groups if g.id not in excluded and g.link_state == "linked"]
+    return not any(p in parents for p in sources) and any(
+        decisions[selection_role(p.role)]["outcome"] == "review_required" for p in sources)
+
+
 def decide_session(session, profile, overrides=None, accepted_partial=False, same_image=None):
     """Every role's decision and every volume's fate for one analyzed session (6.4-6.6).
 
@@ -848,7 +858,8 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
         # acquisition is no map, and would look like one that is gone.
         rows = set((overrides.get("QSM") or {}).get("exclude", ()))
         gone = {g.id for g in qsm_groups} & rows
-        fresh = follow(_decision("QSM"), qsm_groups, parents, {"exclude": gone} if gone else None, False)
+        fresh = follow(_decision("QSM"), qsm_groups, parents, {"exclude": gone} if gone else None,
+                       _source_in_review(qsm_groups, gone, parents, decisions))
         if len(gone) == len(qsm_groups):
             fresh["reasons"] = [f"excluded_by_reviewer({len(gone)})"]
         if rows:

@@ -282,6 +282,8 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=No
     moves: a list that collects (old path, new path) for each held ZIP set aside.
     facts: the run's Facts, shared with planning; the caller then saves it. Without it, the step uses its own
     and saves it.
+    With --session (0.29.4) only the ZIPs that get the name of a named session are renamed. Every other one is left as
+    it is, unread when its subject is not named, and never held.
     Returns (paths preparation must leave alone this run, held [(subject, path, reason, where)],
     names [(subject, path, new name, note)], renamed or in a dry run proposed).
     """
@@ -302,6 +304,10 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=No
     listed = {}
     for sid, date in pairs:
         listed.setdefault(sid, set()).add(date)
+    wanted = None if cfg.sessions is None else {key.split("/")[0] for key in cfg.sessions}
+    if wanted is not None:
+        skip.update(p for p in found if p.parent.name not in wanted)
+        found = [p for p in found if p.parent.name in wanted]
     progress = reports.Progress(logger, "Naming scan", len(found), "unnamed ZIPs read")
     for number, path in enumerate(found):
         if stopped():
@@ -336,7 +342,10 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=No
             resolved.append((sid, date, first_time, str(path), path, info, note))
         except (OSError, ValueError) as e:
             skip.add(path)
-            holds.append((sid, path, e, fingerprint))
+            if wanted is None:
+                holds.append((sid, path, e, fingerprint))
+            else:
+                logger.warning("Left an unnamed ZIP of %s as it is, since its session can't be told: %s", sid, e)
     assigned, renamed, extra_sessions = {}, 0, 0
     for sid, date, _, _, path, info, note in sorted(resolved, key=lambda r: r[:4]):
         if stopped():
@@ -356,6 +365,10 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=No
                 extra_sessions += 1
                 note = "; ".join(filter(None, [note, f"a second session on this date: named _{n} (a different study "
                                                      f"from {sid}_{date})"]))
+        if wanted is not None and f"{sid}/{label}" not in cfg.sessions:
+            skip.add(path)
+            assigned.setdefault((sid, date), {}).setdefault(label, set()).update(studies)  # its name is not another's
+            continue
         target = path.parent / f"{sid}_{label}.zip"
         if target.exists():
             skip.add(path)

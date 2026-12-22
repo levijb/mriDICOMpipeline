@@ -32,13 +32,16 @@ def plain_folder(path):
 
 
 def retry_locked(action):
-    """Return action(), retrying while it raises PermissionError, for up to LOCKED_RETRY_SECONDS."""
+    """Return action(), retrying while it raises PermissionError, for up to LOCKED_RETRY_SECONDS.
+
+    On Linux and macOS no scanner holds a file open against us: a PermissionError there is about modes and stays, so it
+    is raised at once (0.29.4)."""
     deadline, delay = time.monotonic() + LOCKED_RETRY_SECONDS, 0.05
     while True:
         try:
             return action()
         except PermissionError:
-            if time.monotonic() + delay > deadline:
+            if MODES or time.monotonic() + delay > deadline:
                 raise
             time.sleep(delay)
             delay = min(delay * 2, 1.0)
@@ -88,8 +91,12 @@ def owned(path, root):
 
 def remove_tree(path, root):
     path = owned(path, root)
+    entered = set()
 
-    def make_writable(function, failed, _):
+    def make_writable(function, failed, error):
+        error = error[1] if isinstance(error, tuple) else error  # onerror (3.11) gives sys.exc_info()
+        if isinstance(error, FileNotFoundError):
+            return  # already gone, for example removed by the second try below
         # A read-only folder (POSIX) or file (Windows) inside the tree, for example outputs someone
         # protected: the tree is the pipeline's own, so make it writable and retry. Nothing a link points
         # to is touched (SB-28): links are skipped, POSIX files never need it (deleting an entry needs
@@ -103,7 +110,15 @@ def remove_tree(path, root):
                     target.chmod(info.st_mode | stat.S_IWRITE)
             except OSError:
                 pass
-        function(failed)
+        if function in (os.unlink, os.remove, os.rmdir):
+            function(failed)
+        elif failed in entered:
+            raise error
+        else:
+            # The folder could not be opened or listed (os.open, os.scandir): those can't be called again with the
+            # path alone, so the folder is removed anew, once (0.29.4).
+            entered.add(failed)
+            shutil.rmtree(failed, **hook)
 
     hook = {"onexc": make_writable} if sys.version_info >= (3, 12) else {"onerror": make_writable}
     if path.exists():
