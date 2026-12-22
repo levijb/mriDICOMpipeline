@@ -167,10 +167,11 @@ jobs:
           python -m pip install --no-deps --require-hashes -r "$RUNNER_TEMP/pydeface.txt"
       - name: Install flirt from FSL's conda channel
         run: |
-          # GitHub's Ubuntu image no longer carries conda: a pinned micromamba, checked against its release's sum.
+          # GitHub's Ubuntu image no longer carries conda: a pinned micromamba, checked against its release's sum
+          # (2.9.0-0: the files of 2.10.0-0 were replaced on 2026-12-18, weeks after its release).
           curl -fsSL -o "$RUNNER_TEMP/micromamba" \
-              https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-linux-64
-          echo "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd  $RUNNER_TEMP/micromamba" \
+              https://github.com/mamba-org/micromamba-releases/releases/download/2.9.0-0/micromamba-linux-64
+          echo "366cd9cd8be14df1ab8ed50352a82111082a36686b2d389fdb79a92c3fafb3e3  $RUNNER_TEMP/micromamba" \
               | sha256sum --check
           chmod +x "$RUNNER_TEMP/micromamba"
           # FSL's server sometimes resets or times out: three tries, a minute apart; the package cache keeps what
