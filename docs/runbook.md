@@ -1011,6 +1011,14 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.29.2
+
+* **`select --publish` republishes every visit once** (rules revision 9). The
+  images change only in a visit with an `exclude` row for a QSM map or a
+  processed SWI image: the map now stays out, as the row says.
+* **`select --overrides FILE` stops when the file is not there.** A script that
+  names the default file before the first decision must drop the option.
+
 ## Upgrading to 0.29.1
 
 Only `export` changes; `select` republishes nothing.

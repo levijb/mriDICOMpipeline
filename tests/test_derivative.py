@@ -755,6 +755,7 @@ def test_the_publish_command_repeats_every_option_that_affects_a_decision(projec
     command = capsys.readouterr().out.rstrip().splitlines()[-1]
     assert '--profile PROFILE_FILE --overrides OVERRIDES_FILE --modalities T1 ' in command
     assert str(tmp_path) not in command and '--bids' not in command and '--subject-column' not in command
+    (project / 'selection_overrides.csv').write_text(decisions.read_text())  # select refuses a missing one
     six_study(project, '--overrides', project / 'selection_overrides.csv')
     assert summarize(project, *SIX_ARGS, '--no-plots') == 0
     assert '--overrides' not in capsys.readouterr().out

@@ -678,6 +678,14 @@ def _names(text, option, pattern):
     return items
 
 
+def _overrides_there(path):
+    """A file named with --overrides must exist (0.29.2): a typing error would otherwise drop every decision. The
+    default file may be absent: no decision was made yet. review --overrides may name one that --apply creates."""
+    if path is not None and not path.is_file():
+        raise ValueError(f"--overrides: {path} does not exist or is not a file; without --overrides, "
+                         "PROJECT_ROOT/selection_overrides.csv is used if it is there")
+
+
 def configure_review(args):
     """Roots and options of review. It takes no lock (lock_roots is empty): it only reads the project, and writes
     a new folder under the review root, or with --apply the overrides file."""
@@ -743,6 +751,7 @@ def configure(args, phase):
         if args.bids_contrast_agent is not None and not re.fullmatch(r"[a-z0-9]+", args.bids_contrast_agent):
             raise ValueError("--bids-contrast-agent must be letters and digits only, for example gadolinium")
         args.output = (args.output_root or args.project_root / ("BIDS" if args.bids else "Selected")).resolve()
+        _overrides_there(args.overrides)
         args.overrides = (args.overrides or args.project_root / "selection_overrides.csv").resolve()
         roots.append(args.output)
     for i, a in enumerate(roots):
