@@ -49,6 +49,7 @@ import logging
 import os
 from pathlib import Path
 import platform
+import re
 import signal
 from statistics import median
 import sys
@@ -65,7 +66,7 @@ from .release import key_lock, key_lock_path  # noqa: F401  (runner.main takes t
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.export")
 FILE_FIELDS = ["source", "export", "kind", "defaced", "sha256", "source_sha256"]
-OMITTED_FIELDS = ["source", "export", "reason"]
+OMITTED_FIELDS = ["source", "export", "reason", "source_sha256"]
 NOT_CURRENT_FIELDS = ["source", "reason", "detail"]
 LEAK_FIELDS = ["file", "check", "count"]
 DEFACING_FIELDS = ["export", "suffix", "group", "method", "image", "head_voxels", "removed_percent",
@@ -117,7 +118,7 @@ def make_plan(cfg, log):
     tests = tables.read_measure(cfg, root["codes"], exported) if cfg.measure is not None else None
     ages, age_counts = tables.ages(people, visits, cfg.mode == "public",
                                     tests["tests"] if tests is not None else None) if people is not None else ({}, {})
-    withheld = _still_there(withheld, visits, log)
+    withheld = _still_there(withheld, visits)
     firsts = {}
     for v in visits:
         firsts[v["code"]] = min(firsts.get(v["code"], v["day"]), v["day"])
@@ -159,36 +160,36 @@ def _source(v, d):
     return f"sub-{v['code']}/ses-{v['session']}/{d['path']}"
 
 
-def _still_there(withheld, visits, log):
+def _still_there(withheld, visits):
     """The scans to leave out, by their names in the root now, from release.withheld's {source: SHA-256 or None}.
 
-    select can give a rejected scan another name (a second scan of its kind adds run-1), so since 0.29.1 a scan is
-    found by its content: on its date first, then at the subject's other visits. One whose content is gone is left out
-    by its old name (a conversion made again). A run before 0.29.1 recorded no content: a scan of an exported visit
-    that is not found by its name could be there under another one, so it refuses the export."""
-    here, contents = set(), {}
+    select can give a rejected scan another name (a second scan of its kind adds run-1) or its visit another date, so
+    since 0.29.1 a scan is found by its content: on its date first, else at the subject's other visits. Its old name
+    counts when its date holds no such content (the scan was converted again). A listed scan of an exported subject
+    that is found in neither way could be there under a name nobody listed, so it refuses the export; so does one
+    whose visit is still there while only a copy at another visit has its content."""
+    here, contents, days = set(), {}, set()
     for v in visits:
+        days.add((v["code"], v["session"][:8]))
         for d in v["data"]:
             here.add(_source(v, d))
-            contents.setdefault((f"sub-{v['code']}", d["hashes"][d["path"]]), []).append(_source(v, d))
-    folders = {source.rsplit("/", 2)[0] for source in here}
-    left, unknown, gone = set(), 0, 0
+            contents.setdefault((v["code"], d["hashes"][d["path"]]), []).append((v["session"][:8], _source(v, d)))
+    codes = {code for code, _ in days}
+    left, lost = set(), 0
     for source, sha in withheld.items():
-        same = contents.get((source.split("/")[0], sha), [])
-        day = source[:source.index("/ses-") + len("/ses-YYYYMMDD")]
-        found = [s for s in same if s.startswith(day)] or same or ([source] if source in here else [])
-        left.update(found)
-        if not found and source.rsplit("/", 2)[0] in folders:
-            unknown += sha is None
-            gone += sha is not None
-    if unknown:
-        raise ValueError(f"{_n(unknown, 'scan')} of the --withhold file {'is' if unknown == 1 else 'are'} no longer in "
-                         "the BIDS root under the name it had in that run, and a run before 0.29.1 did not record what "
-                         "it held, so it could be here under another name. Take the name out of the --withhold file, "
-                         "build, look for the scan at QC, and list it by its name in the new run")
-    if gone:
-        log.warning("%s of the --withhold file %s no longer in the BIDS root, under any name", _n(gone, "scan"),
-                    "is" if gone == 1 else "are")
+        code, day = re.match(r"sub-([^/]+)/ses-([^/]{8})", source).groups()
+        same = contents.get((code, sha), [])
+        found = {s for d, s in same if d == day}
+        if not found:
+            found = {s for _, s in same} | ({source} & here)
+            lost += code in codes and (not found or ((code, day) in days and source not in here))
+        left |= found
+    if lost:
+        raise ValueError(f"{_n(lost, 'scan')} of the --withhold file {'was' if lost == 1 else 'were'} not found in the "
+                         "BIDS root, by content or by name, and could be there under another name (converted again and "
+                         "renamed, or rejected in a run before 0.29.1, which did not record the content). Take the "
+                         "name out of the --withhold file (or, when that run itself withheld the scan, build without "
+                         "--withhold), look for the scan at QC, and list it by its name in the new run")
     return left
 
 
@@ -219,7 +220,7 @@ def _plan_visit(v, label, number, omitted, public=False):
         sidecar, lost, missing, broken = source.sidecar(d["sidecar"], target, public)
         if missing:
             omitted.append({"source": f"sub-{v['code']}/ses-{v['session']}/{d['path']}", "export": new_prefix + new,
-                            "reason": "target_not_exported"})
+                            "reason": "target_not_exported", "source_sha256": d["hashes"][d["path"]]})
             continue
         dropped += lost
         values_dropped.update(broken)
@@ -233,7 +234,8 @@ def _omit(planned, left, omitted):
     """Moves the files left (export name: reason) from a planned visit's files to omitted; returns the rows added."""
     v = planned["visit"]
     added = [{"source": f"sub-{v['code']}/ses-{v['session']}/{f['data']['path']}",
-              "export": planned["folder"] + f["export"], "reason": left[f["export"]]}
+              "export": planned["folder"] + f["export"], "reason": left[f["export"]],
+              "source_sha256": f["data"]["hashes"][f["data"]["path"]]}
              for f in planned["files"] if f["export"] in left]
     omitted += added
     planned["files"] = [f for f in planned["files"] if f["export"] not in left]
@@ -425,7 +427,9 @@ def leak_facts(cfg, plan):
                        births, [cfg.bids_root, cfg.project_root, cfg.reports, cfg.output,
                                 fsutil.building_name(cfg.output), fsutil.waiting_name(cfg.output),
                                 *([cfg.key] if cfg.key else []), Path.home()],
-                       [plan["name"], cfg.measure_name if plan["tests"] is not None else None])
+                       # The default name's release number is no study code; the rest of it is searched as a given one.
+                       [cfg.name or re.sub(r" [0-9]+$", "", plan["name"]),
+                        cfg.measure_name if plan["tests"] is not None else None])
 
 
 # ---- the console -------------------------------------------------------------------------------------------------
@@ -629,8 +633,7 @@ def _export(cfg, plan, stopper, report, final, record, umask):
             if not copied["rows"]:
                 raise NothingReleased
             started = time.monotonic()
-            leak_found = leaks.check(building, written, leak_facts(cfg, plan),
-                                     {rel for rel in tables_written if not rel.endswith(".tsv")})
+            leak_found = leaks.check(building, written, leak_facts(cfg, plan), tables_written)
             manifest = release.inventory(building, {r["export"]: r["kind"] for r in copied["rows"]})
             sums = {r["export"]: r["sha256"] for r in manifest}
             leak_found += [(r["export"], "changed_file", 1) for r in copied["rows"]
@@ -697,7 +700,10 @@ def _export(cfg, plan, stopper, report, final, record, umask):
     stopped = False
     if cfg.defacing:
         review, stopped = _review(cfg, report, final, stop, record)
-    lines = console_lines(cfg, plan) + [f"Private report (study codes and dates): {final}"]
+    counted = console_lines(cfg, plan)
+    for line in counted:
+        LOGGER.info(line)  # so a release's counts can be read later (0.29.1)
+    lines = counted + [f"Private report (study codes and dates): {final}"]
     lines += [w for w in plan["warnings"] if w == release.NOT_SHARED]
     if cfg.defacing:
         lines += [f"Awaiting QC approval, not released: {waiting}", *review,

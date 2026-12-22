@@ -1785,7 +1785,7 @@ mri-dicom-pipeline export --discard 20270105_101500_1a2b3c4d --report-root /path
 * **`--discard`** removes the waiting copy. Its labels are never written to the
   key. It refuses when an interrupted approval already put the release in
   place, also when a file there has changed since: put the folder back as it
-  was and run `--approve` again, or delete the folder and discard (0.29.1).
+  was and run `--approve` again, or move that folder away and discard (0.29.1).
 * **One waiting copy per key:** an export whose key has a copy waiting is
   refused, naming the run to settle first. Two waiting copies could give one
   new label to two subjects.
@@ -1798,10 +1798,12 @@ mri-dicom-pipeline export --discard 20270105_101500_1a2b3c4d --report-root /path
   `sub-003` may then be another subject. `export` finds each scan through that
   run's private report, so keep the report until the release is approved.
   Since 0.29.1 it finds the scan by its content, so a scan that `select` has
-  renamed since stays out. A run made before 0.29.1 did not record the
-  content: when a scan it lists is no longer there under its old name, the
-  export refuses. Take that name out of the CSV, build, look for the scan at
-  QC, and list it by its name in the new run.
+  renamed since stays out. When it finds neither the content nor the name (the
+  scan was converted again and renamed, or the run was made before 0.29.1,
+  which did not record the content), the export refuses. Take that name out of
+  the CSV, build, look for the scan at QC, and list it by its name in the new
+  run. What a run withheld stays out of every build that names it with
+  `--withhold-run`, so each list holds only the scans you rejected in that run.
 
 **Time:** grows with a grid's size: the registrations work on copies of
 about 1 mm, but the masking and the checks read every voxel of the scan's own

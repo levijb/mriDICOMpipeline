@@ -1017,9 +1017,15 @@ Only `export` changes; `select` republishes nothing.
 
 * **A public release made before 0.29.1 with both `--demographics` and
   `--measure`** may hold the exact ages of a subject who is 90 or older at a
-  test but at no visit. Run the export again as a dry run: when its `Ages:`
-  line counts more subjects as 90 or older than the release's `export.log`
-  does, replace the release.
+  test but at no visit. Run the same export again with `--dry-run`: its
+  `Ages:` line counts the subjects who are 90 or older. Count the subjects of
+  the release whose sessions file gives an age of 90:
+
+  ```bash
+  awk -F'\t' 'FNR > 1 && $3 == "90" {print FILENAME}' /path/to/release/sub-*/sub-*_sessions.tsv | sort -u | wc -l
+  ```
+
+  When the dry run counts more, replace the release.
 * **`--withhold` with a run made before 0.29.1** refuses when a scan of the
   list is no longer in the BIDS root under its old name. See
   [The QC approval](guide.md#the-qc-approval) in the guide.
