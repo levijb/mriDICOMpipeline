@@ -433,8 +433,16 @@ def merge_visit(parts):
     """(conversions, series, volume records, all from the cache) of a visit whose sessions are all ready."""
     conversions = [conversion for conversion, _, _, _ in parts]
     series = visit_series([s for _, s, _, _ in parts])
-    records = [dict(r, series_ref=series_ref(series, r["sidecar"].get("source_series_key"), k))
-               for k, (_, _, volume_records, _) in enumerate(parts) for r in volume_records]
+    # The converter's token comes from the series, so a series in two sessions has it twice, and two files of one role
+    # would get one name (_new_name): a later one is named after its session too (0.29.3).
+    records, seen = [], set()
+    for k, (_, _, volume_records, _) in enumerate(parts):
+        own = [dict(r, series_ref=series_ref(series, r["sidecar"].get("source_series_key"), k)) for r in volume_records]
+        for r in own:
+            if r["token"] in seen:
+                r["token"] = hashlib.sha256(r["relpath"].encode()).hexdigest()[:len(r["token"])]
+        seen |= {r["token"] for r in own}
+        records += own
     return conversions, series, records, all(hit for _, _, _, hit in parts)
 
 

@@ -34,6 +34,10 @@ Sessions that waited for good, and scans that were left out, for a reason that h
   compared and one is selected (`duplicate_copy`).
 - **A reverse b0 downloaded apart from its DWI** was left out of the BIDS export as `grid_mismatch`, because each
   export of an exam renames its frame of reference. Between two uploads of one exam only the grids are compared now.
+- **Copies in two uploads of one exam count once** for the scans that go with a source too. An ADC, SWI or QSM map
+  follows either copy of its source; two copies of a map with equal images are one map; a reverse b0 in both uploads
+  is one field map; and both copies of a T1 are post-contrast when a reformat of either says so. In the default
+  layout, two such files no longer get one name.
 
 ## 0.29.2
 
