@@ -164,11 +164,11 @@ def uploaded(part, spec, folder, number=None, **fields):
     return v
 
 
-def analyzed(volumes, same=True, overrides=None):
+def analyzed(volumes, same=True, overrides=None, profile=None):
     series = {v.series['series_key']: v.series for v in volumes}
     session = identity.analyze(series, volumes)
-    decisions, fates, _ = rules.decide_session(session, rules.load_profile(), overrides,
-                                               same_image=lambda a, b: same)
+    decisions, fates, _ = rules.decide_session(session, rules.load_profile(profile), overrides,
+                                               same_image=same if callable(same) else lambda a, b: same)
     return session, decisions, {v.series['series_key']: fates[v]['fate'] for v in volumes}
 
 
@@ -202,6 +202,100 @@ def test_copies_of_one_map_are_one_map(dwi_parts, salt):
     assert sorted([fates['adc@0'], fates['adc@1']]) == ['alternative', 'selected_derived']
     _, decisions, _ = analyzed(volumes, same=False)  # two different maps, as before
     assert decisions['ADC']['outcome'] == 'review_required'
+
+
+def both_uploads():
+    """The DWI and its ADC in both uploads, each ADC with a reference to its own DWI."""
+    source = cases.dwi()
+    return [uploaded(part, r, folder) for part in (0, 1) for r, folder in ((source, 'DWI'), (adc_of(source[0]), 'ADC'))]
+
+
+def row(session, key, action='exclude'):
+    v = next(v for v in session.volumes if v.series['series_key'] == key)
+    found = {'choose': None, 'none': False, 'exclude': set(), 'seen': None}
+    found[action] = {(v.acq or v.group).id} if action == 'exclude' else (v.acq or v.group).id
+    return found
+
+
+def test_the_selected_sources_own_map_goes_before_another_map_of_its_copy():
+    """The copies of the DWI are equal, their ADC maps are not (made again by another export)."""
+    _, decisions, fates = analyzed(both_uploads(), same=lambda a, b: a.role == 'DWI')
+    assert decisions['ADC']['outcome'] == 'selected', decisions['ADC']['reasons']
+    part = '0' if fates['dwi@0'] == 'selected' else '1'
+    assert fates[f'adc@{part}'] == 'selected_derived'
+
+
+@pytest.mark.parametrize('key', ['adc@0', 'adc@1'])
+def test_an_excluded_map_stays_out_with_its_copy(key):
+    session = analyzed(both_uploads())[0]
+    _, decisions, fates = analyzed(both_uploads(), overrides={'ADC': row(session, key)})
+    assert decisions['ADC']['winner'] is None and 'selected_derived' not in fates.values()
+    # A map that isn't the same image is another candidate, as before.
+    _, decisions, _ = analyzed(both_uploads(), same=lambda a, b: a.role == 'DWI', overrides={'ADC': row(session, key)})
+    assert decisions['ADC']['outcome'] == 'selected'
+
+
+def test_an_excluded_processed_swi_image_stays_out_with_its_copy():
+    mag, _ = cases.swi_parts()
+    processed = dict(copy.deepcopy(mag), series_key='proc', series_number=12, ref_series_keys=['swi'],
+                     image_type=['DERIVED', 'PRIMARY', 'SWI'])
+    volumes = [uploaded(part, r, 'SWI') for part in (0, 1) for r in (mag, processed)]
+    session, _, fates = analyzed(volumes)
+    key = next(k for k, fate in fates.items() if fate == 'selected_derived')
+    assert 'selected_derived' not in analyzed(volumes, overrides={'SWI': row(session, key)})[2].values()
+
+
+def test_a_map_of_a_source_with_other_images_is_not_followed():
+    """The copies of the DWI differ and the reviewer chooses one: the other's ADC was not made from it."""
+    volumes = [v for v in both_uploads() if v.series['series_key'] != 'adc@0']
+    session, decisions, _ = analyzed(volumes, same=False)
+    assert decisions['DWI']['reasons'] == ['duplicate_copies_differ']
+    _, decisions, fates = analyzed(volumes, same=False, overrides={'DWI': row(session, 'dwi@0', 'choose')})
+    assert decisions['DWI']['outcome'] == 'selected'
+    assert (decisions['ADC']['outcome'], decisions['ADC']['reasons']) == ('no_eligible_candidate',
+                                                                          ['source_not_selected'])
+    _, decisions, _ = analyzed(volumes, same=False, overrides={'DWI': row(session, 'dwi@1', 'choose')})
+    assert decisions['ADC']['outcome'] == 'selected'
+
+
+def test_duplicate_policy_review_holds_for_maps():
+    volumes = [v for v in both_uploads() if v.series['series_key'] != 'dwi@0']
+    volumes[0].series['ref_series_keys'] = ['dwi@1']
+    assert analyzed(volumes)[1]['ADC']['outcome'] == 'selected'
+    d = analyzed(volumes, profile={'duplicate_policy': 'review'})[1]['ADC']
+    assert (d['outcome'], d['reasons']) == ('review_required', ['duplicate_series'])
+
+
+@pytest.mark.parametrize('salt', range(6))
+def test_a_map_of_the_other_copy_has_its_sources_bids_name(salt):
+    source = cases.dwi()
+    parts = [{'kind': 'bval', 'name': 'x.bval'}, {'kind': 'bvec', 'name': 'x.bvec'}]
+    volumes = [uploaded(0, source, 'DWI'), uploaded(1, source, 'DWI'), uploaded(0, adc_of(source[0]), 'ADC')]
+    for v in volumes[:2]:
+        v.companions = parts
+    volumes[0].relpath = volumes[0].relpath.replace('.nii.gz', f'{salt}.nii.gz')
+    series = {v.series['series_key']: v.series for v in volumes}
+    decisions, fates, _ = rules.decide_session(identity.analyze(series, volumes), rules.load_profile(),
+                                               same_image=lambda a, b: True)
+    chosen = [v for v in volumes if fates[v]['fate'] in ('selected', 'selected_derived')]
+    found = [e['path'] for e in bids.plan_visit('S001', '20260725', chosen, fates, decisions, 'none', lambda v: GRID)]
+    assert sorted(found) == ['dwi/sub-S001_ses-20260725_ADC.nii.gz', 'dwi/sub-S001_ses-20260725_dwi.nii.gz']
+
+
+def test_sessions_that_share_a_series_are_one_sitting_on_one_clock():
+    """One upload has no sitting (an object with another StudyTime), so only the shared series says it is one exam."""
+    whole = {**record('pre', acq_rel_s=100.0), **record('post', acq_rel_s=900.0, series_number=8)}
+    whole = {key: dict(r, sitting_key=None, t0_after_study_s=None) for key, r in whole.items()}
+    alone = record('pre', acq_rel_s=0.0, t0_after_study_s=160.0)
+    third = record('flair', acq_rel_s=0.0, t0_after_study_s=360.0, series_number=5)  # of alone's sitting key
+    for parts in ([whole, alone, third], [alone, whole, third], [alone, third, whole]):
+        merged = selection.visit_series(parts)
+        assert {r['visit_sitting'] for r in merged.values()} == {0}
+        times = {key.split('@')[0]: r['acq_rel_s'] for key, r in merged.items()}
+        assert times == {'pre': 100.0, 'post': 900.0, 'flair': 300.0}
+        assert len({r['acq_rel_s'] for key, r in merged.items() if key.split('@')[0] == 'pre'}) == 1
+    apart = selection.visit_series([whole, record('other')])  # nothing in common: two exams, as before
+    assert {r['visit_sitting'] for r in apart.values()} == {0, 1}
 
 
 def test_two_maps_of_one_upload_still_go_to_review():

@@ -37,7 +37,10 @@ Sessions that waited for good, and scans that were left out, for a reason that h
 - **Copies in two uploads of one exam count once** for the scans that go with a source too. An ADC, SWI or QSM map
   follows either copy of its source; two copies of a map with equal images are one map; a reverse b0 in both uploads
   is one field map; and both copies of a T1 are post-contrast when a reformat of either says so. In the default
-  layout, two such files no longer get one name.
+  layout, two such files no longer get one name. The selected source's own map goes first; a map whose source has
+  other images is not followed; excluding a map excludes its copy; and `"duplicate_policy": "review"` holds for maps.
+- **Two uploads that hold one series are one exam,** also when one of them has no usable StudyTime. The second copy of
+  a pre-contrast T1 could count as a scan of the next day and so as post-contrast.
 
 ## 0.29.2
 

@@ -80,6 +80,12 @@ def plan_visit(subject, label, chosen, fates, decisions, agent, grid):
         raise PlanError(f"subject ID {subject!r} is not a BIDS label (letters and digits only)")
     withheld = rules.withheld(decisions, fates)
     entries = [_entry(v, fates[v], agent, withheld.get(v, "")) for v in chosen]
+    # A map can follow a copy of its source from another upload of the exam (0.29.3): it runs with the selected one.
+    sources = [d["winner"] for d in decisions.values() if hasattr(d["winner"], "primary")]
+    for e in entries:
+        parent = e["volume"].group.parent if e["volume"].group is not None else None
+        if parent is not None and parent not in sources:
+            e["run_key"] = next((s.id for s in sources if identity.copy_in_other_upload(s, parent)), e["run_key"])
     _parts(entries)
     _echoes(entries)
     for e in _live(entries):
