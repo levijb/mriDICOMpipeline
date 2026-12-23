@@ -838,7 +838,8 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
                    parent["outcome"] == "review_required", profile["roles"][parent_role].get("require") or {})
         decisions[role] = d
     qsm = decisions["QSM"]
-    qsm_groups = groups_by_role.get("QSM", [])
+    # A reformat of a map is never copied (_fate), so it is no map to select (0.29.2), as for the other ranked roles.
+    qsm_groups = [g for g in groups_by_role.get("QSM", []) if g.kind != "reformat"]
     if reduces(profile, "QSM") and qsm["outcome"] in ("missing", "no_eligible_candidate") \
             and qsm["decided_by"] != "override" and qsm_groups:
         parents = {decisions[r]["winner"] for r in ("SWI", "GRE")

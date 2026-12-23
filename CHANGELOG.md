@@ -45,6 +45,8 @@ published.
 
 - **An excluded QSM map** that followed its SWI or GRE source was selected again, as if there were no row. It is now
   left out, with `excluded_by_reviewer(n)` when no map is left, and the role has the warning `override_applied`.
+- **A reformat of a QSM map** counted as a map: beside the map it sent the role to review, and alone it was reported as
+  the selected QSM, with nothing copied. It is no candidate now.
 - **An excluded processed map of a selected acquisition** (the scanner's SWI image, a map of a native QSM scan) was
   still copied beside it. It is now `excluded`, in `OTHER/` in the reports.
 - **`select --overrides FILE`** with a file that doesn't exist ran without any decision and could republish visits
