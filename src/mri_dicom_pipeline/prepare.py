@@ -992,15 +992,18 @@ def plan_prepare(cfg, state, ids, pairs, logger, skip=frozenset(), held=None, st
         sid = label = ""
         fingerprint = None
         try:
-            if source.is_symlink():
-                raise ValueError("Symbolic-link ZIPs are not accepted")
             try:
                 sid, date, label = roster.parse_name(source.name)
             except ValueError as e:
-                raise HoldError(str(e)) from None
+                if cfg.sessions is not None:
+                    continue  # no named session's ZIP: --session leaves it alone (0.29.4)
+                if not source.is_symlink():
+                    raise HoldError(str(e)) from None
             key = f"{sid}/{label}"
             if cfg.sessions is not None and key not in cfg.sessions:
                 continue
+            if source.is_symlink():
+                raise ValueError("Symbolic-link ZIPs are not accepted")
             fingerprint = fsutil.signature(source)
             prior = state.data["sessions"].get(key, {})
             cached = state.data["sources"].get(str(source), {})

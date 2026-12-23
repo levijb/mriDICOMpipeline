@@ -31,7 +31,9 @@ Running on a shared Linux project, `prepare --session`, and reports that said th
 - **A QSM map whose SWI or GRE source is in review** was `no_eligible_candidate` (`source_not_selected`), so nobody was
   told to look. It is now `review_required` (`parent_review`), as an ADC map is for its DWI.
 - **A damaged ZIP's `exam_status`** compared dates exactly, so an exam prepared under a date a day apart read `not in
-  sessions.csv` or `download again`. `--date-tolerance` now counts here too; the same day goes before a near one.
+  sessions.csv` or `download again`. `--date-tolerance` now counts here too. An exam is `already prepared`
+  only when a session has its date, or a near session's own DICOM headers do: another exam a day later is never `delete
+  this ZIP`.
 - **ADC maps of a BIDS folder had no protocol name** in `summarize --output-root`: their file name ends as the default
   layout's companions do. They are read now.
 - **Deleting a folder that can't be opened** (POSIX) ended in a `TypeError` that stopped the run. It is made readable
@@ -57,6 +59,10 @@ Sessions that waited for good, and scans that were left out, for a reason that h
   compared and one is selected (`duplicate_copy`).
 - **A reverse b0 downloaded apart from its DWI** was left out of the BIDS export as `grid_mismatch`, because each
   export of an exam renames its frame of reference. Between two uploads of one exam only the grids are compared now.
+- **Copies in two uploads of one exam count once** for the scans that go with a source too. An ADC, SWI or QSM map
+  follows either copy of its source; two copies of a map with equal images are one map; a reverse b0 in both uploads
+  is one field map; and both copies of a T1 are post-contrast when a reformat of either says so. In the default
+  layout, two such files no longer get one name.
 
 ## 0.29.2
 
@@ -68,6 +74,8 @@ published.
 
 - **An excluded QSM map** that followed its SWI or GRE source was selected again, as if there were no row. It is now
   left out, with `excluded_by_reviewer(n)` when no map is left, and the role has the warning `override_applied`.
+- **A reformat of a QSM map** counted as a map: beside the map it sent the role to review, and alone it was reported as
+  the selected QSM, with nothing copied. It is no candidate now.
 - **An excluded processed map of a selected acquisition** (the scanner's SWI image, a map of a native QSM scan) was
   still copied beside it. It is now `excluded`, in `OTHER/` in the reports.
 - **`select --overrides FILE`** with a file that doesn't exist ran without any decision and could republish visits

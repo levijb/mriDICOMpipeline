@@ -458,16 +458,27 @@ def _near(day, days, tolerance):
         return False
 
 
+def _study_dates(session):
+    """The StudyDates of a prepared session's own DICOM headers, which can differ from the session's date."""
+    try:
+        return set(fsutil.read_json(session["extraction"]["inventory"]).get("header_dates") or ())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+
+
 def _exam_state(day, listed, prepared, tolerance):
-    """What an exam date of a damaged ZIP needs, from its subject's listed and prepared dates. A session's date can
-    differ from its exam's by --date-tolerance days (0.29.4); the same day counts before a near one."""
+    """What an exam date of a damaged ZIP needs, from its subject's listed dates and prepared sessions ({date:
+    [session]}). A session's date can differ from its exam's by --date-tolerance days (0.29.4): a prepared session
+    near this day is this exam only when its own headers have the day (ALREADY_PREPARED tells the user to delete the
+    ZIP), and a listed date near it only when it is not prepared."""
     if day in prepared:
         return ALREADY_PREPARED
     if day in listed:
         return DOWNLOAD_AGAIN
-    if _near(day, prepared, tolerance):
+    if any(day in _study_dates(session) for date, sessions in prepared.items() if _near(day, [date], tolerance)
+           for session in sessions):
         return ALREADY_PREPARED
-    return DOWNLOAD_AGAIN if _near(day, listed, tolerance) else NOT_LISTED
+    return DOWNLOAD_AGAIN if _near(day, listed - set(prepared), tolerance) else NOT_LISTED
 
 
 def _exam_columns(path, signature, entry, subject, pairs, prepared, reads, tolerance):
@@ -485,7 +496,7 @@ def _exam_columns(path, signature, entry, subject, pairs, prepared, reads, toler
         return displayed, f"no date ({reason})" if reason else "no date"
     if subject == UNKNOWN:
         return displayed, EXAM_NO_SUBJECT
-    listed, ready = ({day for sid, day in known if sid == subject} for known in (pairs, prepared))
+    listed, ready = {day for sid, day in pairs if sid == subject}, prepared.get(subject, {})
     states = {_exam_state(day, listed, ready, tolerance) for day in dates}
     return displayed, next(s for s in (DOWNLOAD_AGAIN, NOT_LISTED, ALREADY_PREPARED) if s in states)
 
@@ -545,10 +556,11 @@ def _write_folder(cfg, state, ids, pairs, folder, path, logger):
     warning, when it is left as it is. The CSV's signature from when its notes were read is compared just before the
     replace: a CSV saved meanwhile (a note typed in a spreadsheet) is read again and its rows rebuilt, once; saved
     again, it is left as saved, and the next run writes it."""
-    prepared, reads = set(), {}
+    prepared, reads = {}, {}  # prepared: {subject: {date: [session]}}
     if folder == CORRUPTED:
-        prepared = {(session["subject_id"], session["date"]) for session in state.data["sessions"].values()
-                    if session.get("status") == "ready"}
+        for session in state.data["sessions"].values():
+            if session.get("status") == "ready":
+                prepared.setdefault(session["subject_id"], {}).setdefault(session["date"], []).append(session)
     for _ in range(2):
         try:
             seen = csv_signature(path)

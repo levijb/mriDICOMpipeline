@@ -1021,6 +1021,17 @@ failing disk) needs fixing first, as for any file in `Reports/`.
   find /path/to/study/DicomExtracted/Subjects -mindepth 2 -maxdepth 2 -type d ! -perm -g+rx -exec chmod g+rx {} +
   ```
 
+* **New session folders have the mode your umask gives.** With the usual
+  `umask 022` every account that can reach the project can read the raw
+  DICOM files, dates and head images included; 0.29.3 kept them to the
+  person who ran `prepare`. To keep them to the project's group, put
+  `umask 027` in the job script before `prepare`, or close the project's top
+  folder to others:
+
+  ```bash
+  chmod o-rwx /path/to/study
+  ```
+
 * **`select --publish` republishes every visit once** (rules revision 11). A
   QSM map whose source is in review now asks for a review too.
 

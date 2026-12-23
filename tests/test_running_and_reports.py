@@ -116,6 +116,20 @@ def test_prepare_session_leaves_every_other_upload_alone(project, tmp_path):
     assert not other.exists() and not unlisted.exists() and not later.exists()
 
 
+def test_prepare_session_leaves_a_badly_named_zip_and_a_link_alone(project, tmp_path):
+    upload(project, 'S001_20260725.zip', small_exam(tmp_path))
+    loose = upload(project, 'what.zip', small_exam(tmp_path))  # directly in Uploads: never named from its headers
+    link = loose.with_name('S002_20260725.zip')
+    try:
+        link.symlink_to(loose)
+    except OSError:
+        link = None  # Windows without the right to make links
+    assert call(project, 'prepare', '--session', 'S001/20260725') == 0
+    assert loose.exists() and not state(project)['issues'] and (link is None or link.is_symlink())
+    assert set(state(project)['sessions']) == {'S001/20260725'}
+    assert call(project, 'prepare') == 2 and not loose.exists()
+
+
 # ---- a QSM map whose source waits for review ---------------------------------------------------------------------------
 
 def test_a_qsm_map_waits_for_its_source_in_review():
@@ -146,6 +160,27 @@ def test_a_damaged_zip_dated_within_the_tolerance_is_already_prepared(project, t
     call(project, 'prepare', '--date-tolerance', '0')
     found = {r['file'].rsplit('/', 1)[1]: r['exam_status'] for r in rows(project, CORRUPTED)}
     assert found['copy.zip'].startswith('not in sessions.csv')
+
+
+@pytest.mark.parametrize('dates, status', [
+    (['20260726'], 'not in sessions.csv'),  # a repeat exam a day after the one that is prepared
+    (['20260725', '20260726'], 'not in sessions.csv'),  # one ZIP with both
+    (['20260725'], 'already prepared'),
+    (['20260731'], 'listed in sessions.csv'),  # near 2026-08-01, listed and not prepared
+])
+def test_another_exam_near_a_prepared_one_is_never_to_be_deleted(project, tmp_path, dates, status):
+    """The tolerance says that dates may differ, not that two exams are one: the prepared session's own StudyDate
+    decides."""
+    from test_set_aside_folders import CORRUPTED, rows, uploads, zip_at
+    archive_objects(project, 'S001_20260725.zip', small_exam(tmp_path))
+    assert call(project, 'prepare') == 0
+    path = zip_at(uploads(project, CORRUPTED, 'Subjects/S001/copy.zip'),
+                  [small_exam(tmp_path, date=day)[0] for day in dates])
+    path.write_bytes(path.read_bytes()[:-60])  # its directory is damaged, its members are whole
+    call(project, 'prepare')
+    [row] = rows(project, CORRUPTED)
+    assert row['exam_date'] == '; '.join(f'{d[:4]}-{d[4:6]}-{d[6:]}' for d in dates)
+    assert row['exam_status'].startswith(status)
 
 
 def test_an_adc_map_in_a_bids_root_has_its_name(project, tmp_path, converter):

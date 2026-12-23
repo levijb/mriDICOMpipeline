@@ -11,9 +11,10 @@ import pydicom
 from pydicom.uid import generate_uid
 import pytest
 
-from mri_dicom_pipeline.selection import bids, command as selection
+from mri_dicom_pipeline.selection import bids, command as selection, identity, rules
 from support import archive_objects, call, mr_series, state
 from test_bids import GRID, dwi, dwi_volume, reverse_b0
+import test_selection_rules as cases
 from test_naming import exam as small_exam, sorted_zip, upload
 from test_selection import (COMMON, FLAIR, LOCALIZER, STUDY, T1, convert_sessions, exam_export, roles, select)
 
@@ -148,3 +149,114 @@ def test_a_reverse_b0_from_another_zip_of_the_exam_is_a_field_map():
     assert field_map(for_hash='F2', visit_part=0, visit_sitting=0) == 'grid_mismatch'  # one session, two frames
     assert field_map(for_hash='F2', visit_part=1, visit_sitting=1) == 'grid_mismatch'  # two exams
     assert json.dumps(GRID)
+
+
+# ---- two uploads of one exam that share more than one series ----------------------------------------------------------
+
+def uploaded(part, spec, folder, number=None, **fields):
+    """A volume of upload part of one sitting. Its file differs in each upload; same() says the images are equal."""
+    r, grads, pe = spec if isinstance(spec, tuple) else (spec, None, None)
+    r = dict(copy.deepcopy(r), visit_part=part, visit_sitting=0, for_hash=f'F{part}', **fields)
+    r['ref_series_keys'] = [f'{key}@{part}' for key in r.get('ref_series_keys') or ()]
+    r['series_key'] = f"{r['series_key']}@{part}"
+    v = cases.vol(r, folder, grads=grads, pe=pe)
+    v.relpath = v.relpath.replace('20260725/', f'20260725_{part + 1}/', 1)
+    return v
+
+
+def analyzed(volumes, same=True, overrides=None):
+    series = {v.series['series_key']: v.series for v in volumes}
+    session = identity.analyze(series, volumes)
+    decisions, fates, _ = rules.decide_session(session, rules.load_profile(), overrides,
+                                               same_image=lambda a, b: same)
+    return session, decisions, {v.series['series_key']: fates[v]['fate'] for v in volumes}
+
+
+def adc_of(source, key='adc', number=11):
+    return dict(copy.deepcopy(source), series_key=key, series_number=number, ref_series_keys=[source['series_key']],
+                image_type=['DERIVED', 'PRIMARY', 'ADC'])
+
+
+@pytest.mark.parametrize('salt', range(6))
+def test_a_map_follows_its_source_whichever_copy_is_selected(salt):
+    """The DWI alone, then the whole exam: the pick between the copies is by a hash, the map is in one upload."""
+    source = cases.dwi()
+    volumes = [uploaded(0, source, 'DWI'), uploaded(1, source, 'DWI'), uploaded(1, adc_of(source[0]), 'ADC')]
+    volumes[0].relpath = volumes[0].relpath.replace('.nii.gz', f'{salt}.nii.gz')
+    _, decisions, fates = analyzed(volumes)
+    assert decisions['DWI']['decided_by'] == 'duplicate_copy'
+    assert (decisions['ADC']['outcome'], decisions['ADC']['decided_by']) == ('selected', 'follows_source')
+    assert fates['adc@1'] == 'selected_derived'
+
+
+@pytest.mark.parametrize('salt', range(4))
+@pytest.mark.parametrize('dwi_parts', [(1,), (0, 1)])
+def test_copies_of_one_map_are_one_map(dwi_parts, salt):
+    source = cases.dwi()
+    volumes = [uploaded(part, source, 'DWI') for part in dwi_parts]
+    volumes += [uploaded(part, adc_of(source[0]), 'ADC') for part in (0, 1)]
+    volumes[-2].series['ref_series_keys'] = [volumes[0].series['series_key']]
+    volumes[-1].relpath = volumes[-1].relpath.replace('.nii.gz', f'{salt}.nii.gz')
+    _, decisions, fates = analyzed(volumes)
+    assert decisions['ADC']['outcome'] == 'selected', decisions['ADC']['reasons']
+    assert sorted([fates['adc@0'], fates['adc@1']]) == ['alternative', 'selected_derived']
+    _, decisions, _ = analyzed(volumes, same=False)  # two different maps, as before
+    assert decisions['ADC']['outcome'] == 'review_required'
+
+
+def test_two_maps_of_one_upload_still_go_to_review():
+    source = cases.dwi()
+    volumes = [uploaded(0, source, 'DWI'), uploaded(0, adc_of(source[0]), 'ADC'),
+               uploaded(0, adc_of(source[0], 'adc2', 12), 'ADC')]
+    assert analyzed(volumes)[1]['ADC']['reasons'] == ['multiple_derived_for_source']
+
+
+def test_a_processed_swi_image_is_copied_once():
+    mag, _ = cases.swi_parts()
+    processed = dict(copy.deepcopy(mag), series_key='proc', series_number=12, ref_series_keys=['swi'],
+                     image_type=['DERIVED', 'PRIMARY', 'SWI'])
+    both = [uploaded(part, r, 'SWI') for part in (0, 1) for r in (mag, processed)]
+    _, decisions, fates = analyzed(both)
+    assert decisions['SWI']['decided_by'] == 'duplicate_copy'
+    assert sorted([fates['proc@0'], fates['proc@1']]) == ['alternative', 'selected_derived']
+    for alone in (0, 1):  # in one upload only, whichever copy of the SWI is selected
+        kept = [v for v in both if v.series['series_key'] != f'proc@{1 - alone}']
+        assert analyzed(kept)[2][f'proc@{alone}'] == 'selected_derived'
+
+
+def test_a_reverse_b0_in_both_uploads_is_one_field_map():
+    main = cases.dwi()
+    b0 = cases.dwi('b0', 8, dirs=0, b=0, pe='j')
+    volumes = [uploaded(0, main, 'DWI'), uploaded(0, b0, 'DWI'), uploaded(1, b0, 'DWI')]
+    _, decisions, fates = analyzed(volumes)
+    assert decisions['DWI']['outcome'] == 'selected'
+    assert (fates['b0@0'], fates['b0@1']) == ('companion', 'excluded')  # the one of the DWI's own upload
+    volumes = [uploaded(1, main, 'DWI'), uploaded(0, b0, 'DWI')]
+    assert analyzed(volumes)[2]['b0@0'] == 'companion'  # the only one
+
+
+def test_both_copies_of_a_post_contrast_t1_are_post():
+    """The only evidence is a reformat's description, and the reformat is in one upload."""
+    post = cases.ge_t1('post', 8, acq_rel_s=900.0)
+    reformat = cases.reformat_of(post, 'mpr', 9, desc_phase='post', ref_series_keys=['post'])
+    volumes = [uploaded(0, post, 'T1'), uploaded(1, cases.ge_t1('pre', 3), 'T1'), uploaded(1, post, 'T1'),
+               uploaded(1, reformat, 'T1')]
+    session, decisions, fates = analyzed(volumes)
+    assert {a.primary.series['series_key']: a.role for a in session.acquisitions} == {
+        'post@0': 'T1_POST', 'post@1': 'T1_POST', 'pre@1': 'T1'}
+    assert decisions['T1']['outcome'] == 'selected' and fates['pre@1'] == 'selected'
+    assert decisions['T1_POST']['decided_by'] == 'duplicate_copy'
+
+
+def test_two_uploads_never_share_a_file_name():
+    """The converter names a file after its series, so the same series in two uploads has one token."""
+    def part(k):
+        volumes = [{'relpath': f'Subjects/S001/{k}/LOCALIZER/x_{token}.nii.gz', 'token': token,
+                    'sidecar': {'source_series_key': 'loc'}} for token in ('aa', f'b{k}')]
+        return {'c': k}, record('loc'), volumes, True
+    parts = [part(0), part(1)]
+    _, _, records, _ = selection.merge_visit(parts)
+    tokens = [r['token'] for r in records]
+    assert len(set(tokens)) == 4 and tokens[:2] == ['aa', 'b0'] and tokens[3] == 'b1'
+    assert selection.merge_visit(parts)[2] == records and parts[1][2][0]['token'] == 'aa'  # the cache is unchanged
+    assert [r['token'] for r in selection.merge_visit(parts[:1])[2]] == ['aa', 'b0']

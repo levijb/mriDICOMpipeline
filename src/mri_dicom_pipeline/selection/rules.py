@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 
-from .identity import KEPT_ROLES, LABEL_FAMILIES, close, family_role, native_sampling, native_text
+from .identity import KEPT_ROLES, LABEL_FAMILIES, close, copy_in_other_upload, family_role, native_sampling, native_text
 
 # 2: rotated 3D slice counts, vendor sequence conventions (2026-11-19). 3: round 4 phase 4 (2026-11-25): the SWI
 # token is derived, acquisition join order, duplicates need one role, no SWI_PHASE candidates, the no-parent
@@ -32,7 +32,9 @@ from .identity import KEPT_ROLES, LABEL_FAMILIES, close, family_role, native_sam
 # source, and an excluded map of a selected acquisition is not selected with it.
 # 10: the sessions of one sitting once more (0.29.3): a series that is in two of them has a record in each
 # (command.visit_series), so its copies are ranked as duplicates, and a reverse b0 and its DWI from two of them are
-# compared by grid only, not by frame of reference (bids._fieldmap_problem). The rules in this file are unchanged.
+# compared by grid only, not by frame of reference (bids._fieldmap_problem). A copy in another upload is the same scan:
+# a map follows either copy of its source, copies of a map or of a reverse b0 count once, and copies share their
+# contrast evidence (identity.copy_in_other_upload).
 # 11: a QSM map whose SWI or GRE source is in review waits for it (review_required, parent_review), as an ADC map does
 # for its DWI (0.29.4); it was no_eligible_candidate (source_not_selected).
 RULES_REVISION = 11
@@ -558,7 +560,7 @@ def _paired(a, b):
 
 
 def copies_match(pick, other, same_image):
-    """True when two duplicate acquisitions hold the same images (6.4 step 4, rules revision 4).
+    """True when two duplicate acquisitions (or maps) hold the same images (6.4 step 4, rules revision 4).
 
     Their members pair one-to-one by part and echo time, and each pair is the same file (equal sha256) or
     same_image(a, b) confirms the same image. Members that do not pair never match, and nothing is read.
@@ -716,9 +718,9 @@ def _pe(v):
 
 def dwi_partners(winner, candidates, info):
     """Reverse phase-encode b0 partners of the selected DWI source (6.4, step 7)."""
-    found = set()
     if winner is None or _pe(winner.primary) is None:
-        return found
+        return set()
+    found = []
     axis, negative = _pe(winner.primary)
     w = winner.primary
     for acq in candidates:
@@ -728,8 +730,10 @@ def dwi_partners(winner, candidates, info):
         if (p.s("orientation"), p.s("rows"), p.s("cols")) != (w.s("orientation"), w.s("rows"), w.s("cols")):
             continue
         if _pe(p) == (axis, not negative):
-            found.add(acq.id)
-    return found
+            found.append(acq)
+    # Of the copies in two uploads of the exam, the one from the DWI's own upload (revision 10).
+    found.sort(key=lambda a: (a.primary.s("visit_part") != w.s("visit_part"), a.primary.s("series_number") or 0, a.id))
+    return {a.id for i, a in enumerate(found) if not any(copy_in_other_upload(a, b) for b in found[:i])}
 
 
 def _no_parent(d, live, require):
@@ -748,7 +752,21 @@ def _no_parent(d, live, require):
         d.update(outcome="selected_fallback", decided_by="no_parent", winner=live[0], n_eligible=1)
 
 
-def follow(d, groups, parents, ov, parent_review, no_parent=None):
+def _follows(group, parents):
+    """Whether a map is linked to one of parents, or to its copy in another upload of the exam (revision 10)."""
+    return group.parent is not None and any(group.parent is p or copy_in_other_upload(p, group.parent) for p in parents)
+
+
+def _one_of_each(groups, parents, same_image):
+    """groups without the copies from another upload that hold the same images; a selected source's own map stays."""
+    kept = []
+    for g in sorted(groups, key=lambda g: (g.parent not in parents, g.id)):
+        if not any(copy_in_other_upload(k, g) and copies_match(k, g, same_image) for k in kept):
+            kept.append(g)
+    return kept
+
+
+def follow(d, groups, parents, ov, parent_review, no_parent=None, same_image=None):
     """Outcome of a role whose groups follow selected parent acquisitions (6.5).
 
     no_parent: the requirements of the role the groups stand in for (DWI for ADC), when a map with no possible
@@ -757,15 +775,18 @@ def follow(d, groups, parents, ov, parent_review, no_parent=None):
     d["n_candidates"] = len(groups)
     excluded = set((ov or {}).get("exclude", ()))
     live = [g for g in groups if g.id not in excluded]
-    linked = [g for g in live if g.link_state == "linked" and g.parent in parents]
+    linked = [g for g in live if g.link_state == "linked" and _follows(g, parents)]
+    maps = _one_of_each(linked, parents, same_image) if len(linked) > 1 and not parent_review else linked
     d["n_eligible"] = len(linked)
     if not groups:
         d["outcome"] = "missing"
     elif parent_review:
         d.update(outcome="review_required", reasons=["parent_review"])
-    elif len(linked) == 1:
-        d.update(outcome="selected", decided_by="follows_source", winner=linked[0])
-    elif len(linked) > 1:
+    elif len(maps) == 1:
+        d.update(outcome="selected", decided_by="follows_source", winner=maps[0])
+        if len(linked) > 1:
+            d["warnings"].append("duplicate_copy_tiebreak")
+    elif len(maps) > 1:
         d.update(outcome="review_required", reasons=["multiple_derived_for_source"])
     elif no_parent is not None and live and all(g.link_state == "no_parent" for g in live):
         _no_parent(d, live, no_parent)
@@ -845,10 +866,12 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
         else:
             winners = {parent["winner"]} if parent["outcome"] in ("selected", "selected_fallback") else set()
             follow(d, groups_by_role.get(role, []), winners, overrides.get(role),
-                   parent["outcome"] == "review_required", profile["roles"][parent_role].get("require") or {})
+                   parent["outcome"] == "review_required", profile["roles"][parent_role].get("require") or {},
+                   same_image)
         decisions[role] = d
     qsm = decisions["QSM"]
-    qsm_groups = groups_by_role.get("QSM", [])
+    # A reformat of a map is never copied (_fate), so it is no map to select (0.29.2), as for the other ranked roles.
+    qsm_groups = [g for g in groups_by_role.get("QSM", []) if g.kind != "reformat"]
     if reduces(profile, "QSM") and qsm["outcome"] in ("missing", "no_eligible_candidate") \
             and qsm["decided_by"] != "override" and qsm_groups:
         parents = {decisions[r]["winner"] for r in ("SWI", "GRE")
@@ -859,11 +882,11 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
         rows = set((overrides.get("QSM") or {}).get("exclude", ()))
         gone = {g.id for g in qsm_groups} & rows
         fresh = follow(_decision("QSM"), qsm_groups, parents, {"exclude": gone} if gone else None,
-                       _source_in_review(qsm_groups, gone, parents, decisions))
+                       _source_in_review(qsm_groups, gone, parents, decisions), same_image=same_image)
         if len(gone) == len(qsm_groups):
             fresh["reasons"] = [f"excluded_by_reviewer({len(gone)})"]
         if rows:
-            fresh["warnings"] = ["override_applied"]
+            fresh["warnings"] = sorted({*fresh["warnings"], "override_applied"})
         if fresh["outcome"] != "no_eligible_candidate" or not native:
             fresh["n_candidates"] += native
             decisions["QSM"] = fresh
@@ -883,12 +906,12 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
             continue
         if role in FOLLOWING or (role == "QSM" and d["decided_by"] == "follows_source") or not hasattr(winner, "primary"):
             selected_groups.add(winner.id)
-    for g in session.groups:
-        r = selection_role(g.role)
-        d = decisions.get(r)
-        if r in RANKED and d and d["winner"] is not None and g.parent is d["winner"] and g.kind != "reformat" \
-                and g.id not in excluded_groups:  # 0.29.2: a map the reviewer excluded isn't copied with its parent
-            selected_groups.add(g.id)
+    for r in RANKED:
+        winner = {decisions[r]["winner"]} - {None}
+        # 0.29.2: a map the reviewer excluded isn't copied with its parent.
+        maps = [g for g in groups_by_role.get(r, []) if g.kind != "reformat" and g.id not in excluded_groups
+                and _follows(g, winner)]
+        selected_groups |= {g.id for g in _one_of_each(maps, winner, same_image)}
     for role, d in decisions.items():
         if accepted_partial:
             d["warnings"].append("accepted_partial_session")
