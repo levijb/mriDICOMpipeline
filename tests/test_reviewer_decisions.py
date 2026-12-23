@@ -56,6 +56,20 @@ def test_excluding_one_of_two_qsm_maps_leaves_the_other():
     assert fate_of(session, fates, 'q2')[0] == {'selected_derived'} and fate_of(session, fates, 'q1')[0] == {'excluded'}
 
 
+def test_a_reformat_of_a_qsm_map_is_no_qsm_map():
+    """A reformat is never copied, so it must not be the selected QSM when the map itself is excluded."""
+    mag, parts = swi_parts()
+    volumes = parts + [derived(mag, 'q', 12, 'QSM', 'QSM'), derived(mag, 'mpr', 13, 'QSM', 'QSM', 'MPR')]
+    session, decisions, fates, _ = decide(volumes)
+    assert decisions['QSM']['outcome'] == 'selected' and fate_of(session, fates, 'q')[0] == {'selected_derived'}
+    session, decisions, fates, _ = decide(volumes, overrides=exclude('QSM', group_id(session, 'q')))
+    qsm = decisions['QSM']
+    assert (qsm['outcome'], qsm['reasons']) == ('no_eligible_candidate', ['excluded_by_reviewer(1)'])
+    assert fate_of(session, fates, 'mpr') == ({'reformat'}, {'OTHER/QSM'})
+    _, decisions, _, _ = decide(parts + volumes[-1:])  # only the reformat was sent
+    assert decisions['QSM']['outcome'] == 'missing'
+
+
 def test_an_excluded_map_that_no_longer_exists_is_stale_for_qsm_as_for_any_role():
     mag, parts = swi_parts()
     _, decisions, _, _ = decide(parts + [derived(mag, 'q', 12, 'QSM', 'QSM')], overrides=exclude('QSM', '0' * 12))
