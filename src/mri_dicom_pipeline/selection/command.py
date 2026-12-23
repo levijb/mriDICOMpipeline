@@ -131,20 +131,48 @@ def visit_sittings(parts):
     8): each session joins the first earlier sitting with its key that shares at least one of its scanner tuples
     (session_scanners), or the first one with its key when either side has no such tuple (as 0.19.0 joined them all).
     A session that shares no tuple with any sitting of its key starts a sitting of its own, as a different exam does.
-    A session without a sitting is a sitting of its own. Sittings are numbered in session order, by first appearance
+    Before that, a session that holds a series of an earlier one (the archive kept its SeriesInstanceUID) is of that
+    one's sitting, whatever its key and scanner (0.29.3): the same series is the same scan.
+    Any other session without a sitting is a sitting of its own.
+    Sittings are numbered in session order, by first appearance
     ([a, b, a] gives 0, 1, 0).
     """
-    found, sittings = [], []  # found: [key, the scanner tuples of its sessions] per sitting number
+    found, sittings = [], []  # found: [keys, the scanner tuples of its sessions] per sitting number
     for k, series in enumerate(parts):
         sitting, scanners = session_sitting(series), session_scanners(series)
-        number = next((n for n, (key, tuples) in enumerate(found)
-                       if sitting and key == sitting[0] and (not tuples or not scanners or tuples & scanners)), None)
+        number = next((sittings[j] for j in range(k) if series.keys() & parts[j].keys()), None)
+        if number is None:
+            number = next((n for n, (keys, tuples) in enumerate(found) if sitting and sitting[0] in keys
+                           and (not tuples or not scanners or tuples & scanners)), None)
         if number is None:
             number = len(found)
-            found.append((sitting[0] if sitting else ("session", k), set()))
+            found.append((set(), set()))
+        if sitting:
+            found[number][0].add(sitting[0])
         found[number][1].update(scanners)
         sittings.append(number)
     return sittings
+
+
+def _clock_shifts(parts, sittings):
+    """The seconds to add to each session's times, so that a sitting's sessions share one clock from its first series:
+    by their t0_after_study_s when two sessions have one sitting key, else by a series that both hold (0.29.3)."""
+    own, shifts = [session_sitting(series) for series in parts], []
+    for k, series in enumerate(parts):
+        shift = 0
+        earlier = [j for j in range(k) if sittings[j] == sittings[k]]
+        keyed = next((j for j in earlier if own[k] and own[j] and own[j][0] == own[k][0]), None)
+        if keyed is not None:
+            shift = shifts[keyed] + own[k][1] - own[keyed][1]
+        else:
+            both = [(j, key) for j in earlier for key in sorted(series.keys() & parts[j].keys())
+                    if None not in (series[key].get("acq_rel_s"), parts[j][key].get("acq_rel_s"))]
+            if both:
+                j, key = both[0]
+                shift = shifts[j] + parts[j][key]["acq_rel_s"] - series[key]["acq_rel_s"]
+        shifts.append(shift)
+    first = {s: min(x for x, sitting in zip(shifts, sittings) if sitting == s) for s in sittings}
+    return [round(shift - first[s], 3) for shift, s in zip(shifts, sittings)]
 
 
 def one_sitting(series):
@@ -163,8 +191,8 @@ def visit_series(parts):
 
     A sitting is one exam on the scanner. Separate exports of one exam (scans downloaded one at a time) are separate
     studies to the archive, so preparation makes each a session, but they keep the exam's StudyDate and StudyTime:
-    sessions whose records share one sitting_key and a scanner are one sitting (visit_sittings). A session without a
-    sitting is a sitting of its own.
+    sessions whose records share one sitting_key and a scanner, or a series, are one sitting (visit_sittings). Any
+    other session without a sitting is a sitting of its own.
 
     Each record of a multi-session visit names its session's position as visit_part and its sitting's as
     visit_sitting. Session k in sitting s gets s x VISIT_GAP_S added to its times, plus its t0_after_study_s minus
@@ -178,16 +206,12 @@ def visit_series(parts):
     """
     if len(parts) == 1:
         return parts[0]
-    own = [session_sitting(series) for series in parts]
     sittings = visit_sittings(parts)
-    start = {}
-    for s, found in zip(sittings, own):
-        if found:
-            start[s] = min(start.get(s, found[1]), found[1])
+    shifts = _clock_shifts(parts, sittings)
     merged = {}
     for k, series in enumerate(parts):
         s = sittings[k]
-        delta = own[k][1] - start[s] if own[k] else 0
+        delta = shifts[k]
         renamed = {key: f"{key}@{k}" for key in series if key in merged}
         for key, record in series.items():
             record = dict(record, visit_part=k, visit_sitting=s)

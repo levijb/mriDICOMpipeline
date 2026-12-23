@@ -752,21 +752,32 @@ def _no_parent(d, live, require):
         d.update(outcome="selected_fallback", decided_by="no_parent", winner=live[0], n_eligible=1)
 
 
-def _follows(group, parents):
-    """Whether a map is linked to one of parents, or to its copy in another upload of the exam (revision 10)."""
-    return group.parent is not None and any(group.parent is p or copy_in_other_upload(p, group.parent) for p in parents)
+def _maps_of(groups, parents, excluded, same_image):
+    """(live, linked, maps) of the maps that can follow the selected sources in parents (revision 10).
+
+    live: not excluded by the reviewer, nor a copy of an excluded map with the same images. linked: the live maps of
+    parents; only when there are none, those of a parent's copy in another upload of the exam that has the parent's
+    images. maps: linked without the copies that hold the same images.
+    """
+    def same(a, b):
+        return copy_in_other_upload(a, b) and copies_match(a, b, same_image)
+
+    if not parents:
+        return [g for g in groups if g.id not in excluded], [], []
+    gone = [g for g in groups if g.id in excluded]
+    live = [g for g in groups if g.id not in excluded and not any(same(x, g) for x in gone)]
+    linked = [g for g in live if g.link_state == "linked" and g.parent in parents]
+    if not linked:
+        linked = [g for g in live if g.link_state == "linked" and any(same(p, g.parent) for p in parents)]
+    maps = []
+    for g in sorted(linked, key=lambda g: g.id):
+        if not any(same(kept, g) for kept in maps):
+            maps.append(g)
+    return live, linked, maps
 
 
-def _one_of_each(groups, parents, same_image):
-    """groups without the copies from another upload that hold the same images; a selected source's own map stays."""
-    kept = []
-    for g in sorted(groups, key=lambda g: (g.parent not in parents, g.id)):
-        if not any(copy_in_other_upload(k, g) and copies_match(k, g, same_image) for k in kept):
-            kept.append(g)
-    return kept
-
-
-def follow(d, groups, parents, ov, parent_review, no_parent=None, same_image=None):
+def follow(d, groups, parents, ov, parent_review, no_parent=None, same_image=None,
+           duplicate_policy="lower_series"):
     """Outcome of a role whose groups follow selected parent acquisitions (6.5).
 
     no_parent: the requirements of the role the groups stand in for (DWI for ADC), when a map with no possible
@@ -774,14 +785,14 @@ def follow(d, groups, parents, ov, parent_review, no_parent=None, same_image=Non
     """
     d["n_candidates"] = len(groups)
     excluded = set((ov or {}).get("exclude", ()))
-    live = [g for g in groups if g.id not in excluded]
-    linked = [g for g in live if g.link_state == "linked" and _follows(g, parents)]
-    maps = _one_of_each(linked, parents, same_image) if len(linked) > 1 and not parent_review else linked
+    live, linked, maps = _maps_of(groups, parents, excluded, same_image)
     d["n_eligible"] = len(linked)
     if not groups:
         d["outcome"] = "missing"
     elif parent_review:
         d.update(outcome="review_required", reasons=["parent_review"])
+    elif len(maps) == 1 and len(linked) > 1 and duplicate_policy == "review":
+        d.update(outcome="review_required", reasons=["duplicate_series"])
     elif len(maps) == 1:
         d.update(outcome="selected", decided_by="follows_source", winner=maps[0])
         if len(linked) > 1:
@@ -867,7 +878,7 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
             winners = {parent["winner"]} if parent["outcome"] in ("selected", "selected_fallback") else set()
             follow(d, groups_by_role.get(role, []), winners, overrides.get(role),
                    parent["outcome"] == "review_required", profile["roles"][parent_role].get("require") or {},
-                   same_image)
+                   same_image, profile["duplicate_policy"])
         decisions[role] = d
     qsm = decisions["QSM"]
     # A reformat of a map is never copied (_fate), so it is no map to select (0.29.2), as for the other ranked roles.
@@ -882,7 +893,8 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
         rows = set((overrides.get("QSM") or {}).get("exclude", ()))
         gone = {g.id for g in qsm_groups} & rows
         fresh = follow(_decision("QSM"), qsm_groups, parents, {"exclude": gone} if gone else None,
-                       _source_in_review(qsm_groups, gone, parents, decisions), same_image=same_image)
+                       _source_in_review(qsm_groups, gone, parents, decisions), same_image=same_image,
+                       duplicate_policy=profile["duplicate_policy"])
         if len(gone) == len(qsm_groups):
             fresh["reasons"] = [f"excluded_by_reviewer({len(gone)})"]
         if rows:
@@ -907,11 +919,10 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
         if role in FOLLOWING or (role == "QSM" and d["decided_by"] == "follows_source") or not hasattr(winner, "primary"):
             selected_groups.add(winner.id)
     for r in RANKED:
-        winner = {decisions[r]["winner"]} - {None}
         # 0.29.2: a map the reviewer excluded isn't copied with its parent.
-        maps = [g for g in groups_by_role.get(r, []) if g.kind != "reformat" and g.id not in excluded_groups
-                and _follows(g, winner)]
-        selected_groups |= {g.id for g in _one_of_each(maps, winner, same_image)}
+        maps = [g for g in groups_by_role.get(r, []) if g.kind != "reformat"]
+        selected_groups |= {g.id for g in _maps_of(maps, {decisions[r]["winner"]} - {None}, excluded_groups,
+                                                   same_image)[2]}
     for role, d in decisions.items():
         if accepted_partial:
             d["warnings"].append("accepted_partial_session")
