@@ -5,104 +5,19 @@
 [![Linux and Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey)](docs/guide.md#development-and-validation)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**Turn an MRI study's DICOM ZIP exports into one analysis-ready NIfTI scan per modality per visit, with a written
+**Turn an MRI study's DICOM ZIP exports into one analysis-ready NIfTI scan per scan type per visit, with a written
 reason for every choice.**
 
-mriDICOMpipeline is a command-line tool for studies whose scans arrive in batches. Put the ZIPs in one folder and
-run four commands in order. Each one records its work on disk, so when new uploads arrive you run the same commands
-again, even on a study of hundreds of sessions: finished work is skipped, and an interrupted run picks up where it
-stopped.
-
-[Quick start](#quick-start) · [User guide](docs/guide.md) · [Runbook](docs/runbook.md) ·
-[MRI protocols](docs/mri-protocols.md) · [Checklist](docs/readme-checklist.md) · [Tests](tests/README.md)
-
-## How it works
-
-```mermaid
-%%{init: {"flowchart": {"rankSpacing": 36, "nodeSpacing": 50}}}%%
-flowchart TD
-    U[("Uploads/<br>ZIP exports + sessions.csv")]
-    U ~~~ G0["&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"]
-    U --> P("1 · prepare")
-    P -. "needs attention" .-> H[("HELD_FOR_REVIEW/<br>CORRUPTED_FILE/<br>DUPLICATES/")]
-    P -->|"SubjectsSorted/<br>DicomExtracted/"| C("2 · convert")
-    C ~~~ G1["&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"]
-    C -->|"Niftis/"| S("3 · select")
-    S -. "open choices" .-> R("4 · review")
-    S -->|"--publish"| F[("Selected/ or BIDS/<br>one scan per modality<br>per visit")]
-    R -. "answers" .-> S
-
-    classDef step fill:#dbeafe,stroke:#2563eb,color:#1e3a8a,font-weight:bold
-    classDef data fill:#f1f5f9,stroke:#64748b,color:#0f172a
-    classDef aside fill:#f8fafc,stroke:#94a3b8,color:#475569,stroke-dasharray:4 3
-    classDef ghost fill:none,stroke:none
-    class P,C,S,R step
-    class U,F data
-    class H aside
-    class G0,G1 ghost
-```
-
-<sub>Read from the top left. Solid arrows are the main path, labelled with the folders each step writes. Dashed
-arrows are the paths that wait for a person.</sub>
-
-## The four steps
-
-### 1 · `prepare`: check, name and unpack each ZIP
-
-> **Reads** `DicomUploads/Uploads/` · **writes** `SubjectsSorted/` and `DicomExtracted/`
-
-Each ZIP's subject and date are checked against `sessions.csv`, your list of visits. A ZIP without its final name,
-put in a folder named after its subject, is named from that folder and its DICOM StudyDate. Accepted ZIPs are moved
-into `SubjectsSorted/` and unpacked. The rest are set aside: `HELD_FOR_REVIEW/` for a person to look at,
-`CORRUPTED_FILE/` if damaged, `DUPLICATES/` if it repeats a prepared session. Held and damaged ZIPs are checked
-again at every run, so fixing `sessions.csv` releases a held ZIP. See [Unnamed ZIPs](docs/guide.md#unnamed-zips-in-subject-folders) and
-[Held ZIPs](docs/guide.md#held-zips).
-
-### 2 · `convert`: turn DICOM into NIfTI
-
-> **Reads** `DicomExtracted/` · **writes** `Niftis/`
-
-`convert` runs `dcm2niix` on each prepared session. A session counts as `converted` only when every series holding
-MR images has a valid volume. A complete session is never converted again automatically: if its folder changes, it
-is flagged and left as it is. See [What "converted" means](docs/guide.md#what-converted-means).
-
-### 3 · `select`: choose one scan per modality per visit
-
-> **Reads** `Niftis/` · **writes** `Selected/selection.csv`, and with `--publish`, the chosen scans
-
-`select` follows the policies in a JSON profile, and `selection.csv` explains every choice: the deciding rule, the
-runner-up and the winner's facts. When the rules cannot decide, for example between repeats of one scan, the choice
-is left open for review instead of guessed. `--publish` copies the chosen scans into plain folders, or with `--bids`
-into a BIDS dataset; `Niftis/` is never changed. See [Scan selection](docs/guide.md#scan-selection) and
-[BIDS output](docs/guide.md#bids-output).
-
-Before any `select`, right after `convert`, the optional `summarize` command describes the whole study with plots:
-its modalities, scan quality, protocols, years and scanners. Every summary and plot opens with its Included line, such
-as `Included: All data; 127 subjects with 1043 sessions`; a session is one subject's scans on one date. See
-[Summarizing the study](docs/guide.md#summarizing-the-study).
-After a `select` run without `--publish`, `summarize --output-root` describes the scans it chose, and with criteria
-counts the subjects with enough qualifying sessions across time, for example two 3D T1 sessions about a year apart. It
-reads `select`'s reports, never an image, and writes the subject list that `select --publish --subjects` takes. See
-[Criteria across sessions](docs/guide.md#criteria-across-sessions).
-
-After `select --bids --publish`, `export` writes a copy to share: for a collaborator under a data use agreement, or
-de-identified and defaced for the public. See
-[Exporting a copy to share](docs/guide.md#exporting-a-copy-to-share).
-
-### 4 · `review`: decide the open choices
-
-> **Reads** the choices `select` left open · **writes** a review sheet in `Reports/review/`
-
-Each open choice becomes an offline page showing the candidates side by side, with their facts and the middle slice
-in each plane. The reviewer writes a letter per row in `decisions.csv`; `review --apply` checks every line before it
-records anything, and the next `select` uses the answers.
-See [Deciding the open choices](docs/guide.md#deciding-the-open-choices).
+A command-line tool for studies whose scans arrive in batches. Put the ZIPs in one folder and run four commands in
+order. When new uploads arrive, run the same commands again: finished work is skipped, and an interrupted run picks up
+where it stopped.
 
 <p align="center">
-  <img src="docs/images/review-row.png" width="860" alt="A review sheet page for one T1 choice: three repeats of one 3D T1 protocol, A, B and C, in three columns, with their series, ranking, sequence and voxel facts, and the middle sagittal, coronal and axial slice of each, showing a T1-weighted head; C is marked as the recommendation.">
-  <br><sub>A review page for one T1 choice; the rules recommend C. The head is synthetic, computed by
-  <code>tools/docs/screenshots.py</code>.</sub>
+  <img src="docs/images/pipeline-overview.svg" width="1000" alt="The pipeline from left to right: DICOM ZIPs, prepare, convert, select, and one scan per type per visit in Selected or BIDS. Below: ZIPs set aside by prepare, summarize for the whole study, review for the close calls, and export for a copy to share.">
 </p>
+
+[Quick start](#quick-start) · [Commands](#the-commands) · [How a scan is chosen](#how-a-scan-is-chosen) ·
+[Sharing](#sharing-a-copy) · [User guide](docs/guide.md) · [Runbook](docs/runbook.md)
 
 ## Quick start
 
@@ -117,33 +32,32 @@ cd mriDICOMpipeline
 python -m pip install .
 ```
 
-**2. Set up a study folder** outside the checkout, with a `sessions.csv` like
-[`examples/sessions.csv`](examples/sessions.csv) and the ZIPs in `DicomUploads/Uploads/`. Keep a copy of every ZIP
+**2. Set up a study folder** outside the checkout, with your list of visits in `sessions.csv` (like
+[`examples/sessions.csv`](examples/sessions.csv)) and the ZIPs in `DicomUploads/Uploads/`. Keep a copy of every ZIP
 outside the project before the first run.
 
-**3. Run a pilot** from the study folder (on a cluster, inside one compute allocation), then check
-`Reports/pipeline.log` and the NIfTI files in `Niftis/`:
+**3. Try one session** from the study folder, then check `Reports/pipeline.log` and the images in `Niftis/`:
 
 ```bash
 mri-dicom-pipeline prepare --dry-run   # report what would happen; changes nothing
-mri-dicom-pipeline prepare --limit 1   # --limit 1: work on one new or changed session only;
-mri-dicom-pipeline convert --limit 1   #   sessions already finished are skipped and don't count
+mri-dicom-pipeline prepare --limit 1
+mri-dicom-pipeline convert --limit 1
 ```
 
-**4. Process the rest**, then record the review answers and choose again:
+**4. Run the rest**, answer the open choices, and choose again:
 
 ```bash
 mri-dicom-pipeline prepare
 mri-dicom-pipeline convert
-mri-dicom-pipeline select --publish    # Selected/selection.csv and Selected/Subjects/
+mri-dicom-pipeline select --publish    # the chosen scans, in Selected/Subjects/
 mri-dicom-pipeline review              # a page for each choice left open, in Reports/review/
 mri-dicom-pipeline review --apply Reports/review/<date_time>/decisions.csv
 mri-dicom-pipeline select --publish
 ```
 
 When something needs attention, start with `Reports/pipeline.log`, then `Reports/issues.csv`. See
-[Installation and first pilot](docs/guide.md#installation-and-first-pilot) for the options and the
-[runbook](docs/runbook.md) for the first production run.
+[Installation and first pilot](docs/guide.md#installation-and-first-pilot) for the options, and the
+[runbook](docs/runbook.md) for the first production run and Slurm.
 
 <details>
 <summary><b>Example dry-run summary</b></summary>
@@ -194,81 +108,89 @@ study/
 
 </details>
 
-## Why it's built this way
+## The commands
 
-- **Rerun whenever new data arrives.** All state is kept on disk, so the same commands pick up only what is new.
-  → [Fast repeated runs](docs/guide.md#fast-repeated-runs)
-- **Problems collect in one place.** Set-aside ZIPs get their own folders, and unresolved problems are listed in
-  `Reports/issues.csv`. → [Held ZIPs](docs/guide.md#held-zips)
-- **Every choice can be traced.** `selection.csv` explains each choice; `selection_overrides.csv` records each
-  decision a person made. → [Scan selection](docs/guide.md#scan-selection)
-- **People make the hard calls.** Repeats, scanner maps without a clear source and missing evidence go to review
-  unless the profile says otherwise. → [Deciding the open choices](docs/guide.md#deciding-the-open-choices)
-- **The conversion stays whole.** Selection only copies from `Niftis/`, which is never changed.
-  → [BIDS output](docs/guide.md#bids-output)
+| Command | What it does | Writes |
+|---|---|---|
+| **1 · `prepare`** | Checks each ZIP's subject and date against `sessions.csv`, names it and unpacks it. Held, damaged and duplicate ZIPs are [set aside](docs/guide.md#held-zips). | `DicomExtracted/` |
+| **2 · `convert`** | Runs `dcm2niix` on each prepared session and checks that [every image series converted](docs/guide.md#what-converted-means). | `Niftis/` |
+| **3 · `select`** | [Chooses one scan per type per visit](docs/guide.md#scan-selection). `--publish` copies the chosen scans; `--bids` makes the copy a [BIDS dataset](docs/guide.md#bids-output). | `Selected/` or `BIDS/` |
+| **4 · `review`** | Shows each choice `select` left open on an offline page, and [records your answers](docs/guide.md#deciding-the-open-choices). | `Reports/review/` |
+| `summarize` | Optional. [Describes the study](docs/guide.md#summarizing-the-study) in tables and plots, and lists the subjects who [meet your criteria](docs/guide.md#criteria-across-sessions). | a summary folder |
+| `export` | Optional. Writes a [checked copy to share](docs/guide.md#exporting-a-copy-to-share) from a BIDS dataset. | a new folder |
 
-## Built for real studies
+`mri-dicom-pipeline COMMAND --help` lists the options of each.
 
-<table>
-<tr><td width="170"><b>Fast repeated runs</b></td><td>After the first run, <code>prepare</code> reads only new or changed ZIPs; no old DICOM file is opened. <a href="docs/guide.md#fast-repeated-runs">More</a></td></tr>
-<tr><td><b>Safe to interrupt</b></td><td>Ctrl+C, a Slurm time limit or a killed run leaves nothing half-published; the next run carries on. <a href="docs/guide.md#parallel-work-and-recovery">More</a></td></tr>
-<tr><td><b>Cluster-friendly</b></td><td>Runs in one compute allocation; no command submits jobs or hardcodes an account or partition. See the <a href="docs/runbook.md">runbook</a>. <a href="docs/guide.md#installation-and-first-pilot">More</a></td></tr>
-<tr><td><b>No overlapping runs</b></td><td>Each command locks the folders it uses. <a href="docs/guide.md#parallel-work-and-recovery">More</a></td></tr>
-</table>
+## How a scan is chosen
 
-## What makes it dependable
+<p align="center">
+  <img src="docs/images/select-decision.svg" width="1000" alt="Every candidate of one scan type in a visit is first ruled out or kept, then ranked. A clear winner is selected, one of several identical copies is selected, and repeats or scans with missing facts are left for review.">
+</p>
 
-<table>
-<tr>
-<td width="50%" valign="top">
+`select` reads the scan parameters in the DICOM headers, not only the series names, and applies the rules in a JSON
+profile. `selection.csv` gives the deciding rule, the runner-up and the winner's facts for each choice. What the rules
+cannot settle goes to a review page: you write a letter per row in `decisions.csv`, `review --apply` checks every line,
+and the next `select` uses your answers. What each scan type is: [MRI protocols](docs/mri-protocols.md).
 
-**Your ZIPs are never changed**<br>
-`prepare` moves ZIPs; it never modifies or deletes one. <a href="docs/guide.md#held-zips">Held ZIPs →</a>
+<p align="center">
+  <img src="docs/images/review-row.png" width="860" alt="A review sheet page for one T1 choice: three repeats of one 3D T1 protocol, A, B and C, in three columns, with their series, ranking, sequence and voxel facts, and the middle sagittal, coronal and axial slice of each, showing a T1-weighted head; C is marked as the recommendation.">
+  <br><sub>A review page for one T1 choice; the rules recommend C. The head is synthetic, computed by
+  <code>tools/docs/screenshots.py</code>.</sub>
+</p>
 
-</td>
-<td width="50%" valign="top">
+## Seeing the whole study
 
-**Complete or flagged**<br>
-A converted session whose folder changes is flagged, not reconverted.
-<a href="docs/guide.md#what-converted-means">What "converted" means →</a>
+`summarize` shows what a study holds before you choose anything: scan types, quality, protocols, scanners and follow-up.
+Run on `select`'s output with criteria, such as two 3D T1 sessions about a year apart, it writes the subject list that
+`select --publish --subjects` takes. The plots need the `plots` extra: `python -m pip install ".[plots]"`.
 
-</td>
-</tr>
-<tr>
-<td valign="top">
+<p align="center">
+  <img src="docs/images/scan-quality.png" width="760" alt="A summarize plot of made-up data: for T1, T2, FLAIR, DWI and SWI, the share of sessions whose best scan is 3D at 1.0 mm or finer, 3D at 1.3 mm or finer, or 2D.">
+  <br><sub>One of the plots, from made-up data drawn by <code>tools/docs/study_plots.py</code>.</sub>
+</p>
 
-**Answers are checked first**<br>
-`review --apply` checks every line before it records anything.
-<a href="docs/guide.md#deciding-the-open-choices">Deciding the open choices →</a>
+## Sharing a copy
 
-</td>
-<td valign="top">
+The pipeline's own outputs are **not** de-identified. `export` writes a separate copy for a collaborator under a data
+use agreement, or a de-identified and defaced one for the public:
 
-**Clear about privacy**<br>
-The outputs are not de-identified; the guide lists where subject IDs and dates appear.
-<a href="docs/guide.md#privacy">Privacy →</a>
+```mermaid
+flowchart LR
+    B[("BIDS/")] --> M("export")
+    M -->|"collaborator,<br>not defaced"| O[("Copy to share")]
+    M -->|"defaced"| Q("You check the<br>face-removal images")
+    Q -->|"--approve"| O
+    Q -->|"--discard"| X["Not released"]
 
-</td>
-</tr>
-<tr>
-<td colspan="2" valign="top">
+    classDef step fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef person fill:#fef3c7,stroke:#b45309,color:#78350f
+    classDef data fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class M step
+    class Q person
+    class B,O,X data
+```
 
-**Tested on every change**<br>
-CI on Linux and Windows with Python 3.11 to 3.15, a pinned `dcm2niix` release and the BIDS validator. The
-[checklist](docs/readme-checklist.md) maps each guarantee to its test or check.
-<a href="docs/guide.md#development-and-validation">Development and validation →</a>
+Defacing needs FSL and runs on Linux or macOS. Read [Exporting a copy to share](docs/guide.md#exporting-a-copy-to-share)
+and [Privacy](docs/guide.md#privacy) before anything leaves the project; your IRB or privacy office decides what may.
 
-</td>
-</tr>
-</table>
+## What you can rely on
+
+| | |
+|---|---|
+| **Originals stay whole** | `prepare` moves ZIPs but never modifies or deletes one, and `select` only copies from `Niftis/`. |
+| **Complete or flagged** | A finished session whose folder changes is [flagged, not reconverted](docs/guide.md#what-converted-means). |
+| **Fast reruns** | After the first run, `prepare` reads [only new or changed ZIPs](docs/guide.md#fast-repeated-runs). |
+| **Safe to interrupt** | Ctrl+C, a Slurm time limit or a killed run [leaves nothing half-published](docs/guide.md#parallel-work-and-recovery), and each command locks the folders it uses. |
+| **Traceable choices** | `selection.csv` explains each choice; `selection_overrides.csv` records each decision a person made. |
+| **Tested on every change** | On Linux and Windows with Python 3.11 to 3.15, a pinned `dcm2niix` and the BIDS validator. The [checklist](docs/readme-checklist.md) maps each guarantee to its test. |
 
 ## Documentation
 
-- [User guide](docs/guide.md): input rules, holds, recovery, scan selection, review, BIDS, privacy and report files.
-- [Operator runbook](docs/runbook.md): the first production run, resolving holds, crash recovery and Slurm settings.
-- [MRI protocols](docs/mri-protocols.md): what each scan type the pipeline labels is and shows, and where it is published.
-- [Checklist](docs/readme-checklist.md): each guarantee in the README and the guide, and the test or check behind it.
-- [Tests](tests/README.md): the two test suites and how to run them.
+- [User guide](docs/guide.md): every rule, option and report file, including [unnamed ZIPs](docs/guide.md#unnamed-zips-in-subject-folders).
+- [Operator runbook](docs/runbook.md): the first production run, resolving holds, crash recovery, upgrades and Slurm.
+- [MRI protocols](docs/mri-protocols.md): what each scan type the pipeline labels is and shows, with sources.
+- [Checklist](docs/readme-checklist.md): each guarantee, and the test or check behind it.
+- [Tests](tests/README.md) and [development](docs/guide.md#development-and-validation): the test suites and how to run them.
 
 ## License
 

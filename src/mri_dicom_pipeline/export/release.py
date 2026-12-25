@@ -343,14 +343,19 @@ def _in_place(output, why):
                       "folder away and run --discard")
 
 
-def _another_runs(report, record):
-    """Whether another run of this report root was approved into the same output folder: a run of the same data without
-    a key writes the same scans."""
+def _another_runs(report, record, output):
+    """Whether output holds the release of another run of this report root, approved into it: a run of the same data
+    without a key writes the same scans. Files added to it since don't count. A run approved before this one started is
+    not it: an export starts only when its output folder is empty."""
+    started = record["run_id"][:15]
     for path in report.parent.glob(f"*/{RECORD}"):
         try:
             other = fsutil.read_json(path)
-            if (other["state"], other["output"]) == (APPROVED, record["output"]) and other["run_id"] != record["run_id"]:
-                return True
+            settled = other["settled"][:19].replace("-", "").replace(":", "").replace("T", "_")
+            if (other["state"], other["output"]) == (APPROVED, record["output"]) and settled > started:
+                found = differences(output, _manifest(path.parent, other))
+                if not found["removed"] and not found["changed"]:
+                    return True
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return False
@@ -429,7 +434,7 @@ def approve(cfg, report, record, key, umask, run_command):
 
 def discard(cfg, report, record, key, umask, run_command=None):
     waiting, output, moved = _place(record)
-    if moved and not (key is None and _another_runs(report, record)):
+    if moved and not (key is None and _another_runs(report, record, output)):
         try:
             rows = _manifest(report, record)
         except ValueError:

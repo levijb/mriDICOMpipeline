@@ -95,7 +95,17 @@ def copy_in_other_upload(a, b):
     if isinstance(a, Acquisition):
         return b.id in a.duplicate_of
     return (a.role, a.kind) == (b.role, b.kind) and (
-        _same_series(first, second) or first.image_type == second.image_type and close(first.te, second.te) and _identity_match(first, second))
+        _same_series(first, second) or first.image_type == second.image_type and close(first.te, second.te)
+        and _identity_match(first, second))
+
+
+def seconds_between(a, b):
+    """The seconds from series record a's acquisition to b's, or None. Two series of an upload whose clock can't be
+    compared with its exam's (command.visit_series) are compared on their own upload's clock."""
+    field = "acq_rel_s"
+    if a.get(field) is None and b.get(field) is None and a.get("visit_part") == b.get("visit_part"):
+        field = "own_rel_s"
+    return None if a.get(field) is None or b.get(field) is None else b[field] - a[field]
 
 
 def bolus_phase(s):
@@ -489,8 +499,8 @@ def _identity_match(a, b):
     if not other_upload and (a.s("for_hash") is None or a.s("for_hash") != b.s("for_hash")):
         return False
     if not (other_upload and _same_series(a, b)):
-        ta, tb = a.s("acq_rel_s"), b.s("acq_rel_s")
-        if ta is None or tb is None or abs(ta - tb) > 1:
+        apart = seconds_between(a.series, b.series)
+        if apart is None or abs(apart) > 1:
             return False
     if a.s("orientation") is None or a.s("orientation") != b.s("orientation"):
         return False
@@ -651,9 +661,12 @@ def _rung_filter(rung, s, candidates):
             return True
         return [a for a in candidates if matches(a)]
     if rung == "acquisition_time":
-        if s.get("acq_rel_s") is None:
+        if s.get("acq_rel_s") is None and s.get("own_rel_s") is None:
             return None
-        return [a for a in candidates if p(a, "acq_rel_s") is not None and abs(p(a, "acq_rel_s") - s["acq_rel_s"]) <= 1]
+        apart = [(a, seconds_between(s, a.primary.series)) for a in candidates]
+        if s.get("acq_rel_s") is None and all(t is None for _, t in apart):
+            return None
+        return [a for a, t in apart if t is not None and abs(t) <= 1]
     if rung == "series_order":
         if s.get("series_number") is None:
             return None
@@ -680,9 +693,10 @@ def link_group(group, acquisitions):
             group.link_state, group.link_rung, group.parent = "linked", rung, candidates[0]
             group.candidates = [candidates[0].id]
             return
-    # The copies of one scan in two uploads of the exam: the map goes with the one of its own (revision 12).
+    # The copies of one scan in two uploads of the exam: the map goes with the one of its own (revision 12). One
+    # candidate alone is no such pair: a map that nothing links to it stays ambiguous.
     own = [a for a in candidates if a.primary.s("visit_part") == group.series.get("visit_part")]
-    if len(own) == 1 and all(copy_in_other_upload(own[0], a) for a in candidates if a is not own[0]):
+    if len(own) == 1 < len(candidates) and all(copy_in_other_upload(own[0], a) for a in candidates if a is not own[0]):
         group.link_state, group.link_rung, group.parent = "linked", "own_upload", own[0]
         group.candidates = [own[0].id]
         return

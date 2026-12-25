@@ -226,7 +226,8 @@ def visit_series(parts):
     the smallest among that sitting's sessions, so a sitting's sessions share one clock from its first series; and
     s x VISIT_NUMBER_GAP added to its series numbers, so they keep the scanner's numbers within the sitting. When
     every session is its own sitting, s is k and every number is 0.18.0's. A session whose clock can't be aligned with
-    its sitting's (_clock_shifts) has no times; what its bolus times say is kept as bolus_phase.
+    its sitting's (_clock_shifts) has no times; what its bolus times say is kept as bolus_phase, and its acquisition
+    times as own_rel_s, for comparing its series with one another (identity.seconds_between).
 
     A series can be in two sessions (0.29.3): a scan downloaded alone, then again with the whole exam, where the
     archive kept its SeriesInstanceUID. Each keeps a record, the later ones under KEY@<part> (series_ref), so the rules
@@ -249,6 +250,8 @@ def visit_series(parts):
                     record["ref_series_keys"] = [renamed.get(ref, ref) for ref in record["ref_series_keys"]]
             if delta is None and None not in (record.get("bolus_rel_s"), record.get("acq_rel_s")):
                 record["bolus_phase"] = identity.bolus_phase(record)
+            if delta is None:
+                record["own_rel_s"] = record.get("acq_rel_s")
             for field in ("acq_rel_s", "series_rel_s", "bolus_rel_s"):
                 if delta is None:
                     record[field] = None

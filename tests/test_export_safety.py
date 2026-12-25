@@ -391,3 +391,28 @@ def test_a_release_without_a_key_that_is_in_place_is_not_called_unreleased(root,
     assert call(tmp_path, '--discard', run) == 2 and 'already in place' in capsys.readouterr().err
     (tmp_path / 'out/notes.txt').unlink()
     assert approve(tmp_path) == 0
+
+
+def test_withheld_scans_that_are_all_still_named_stay_out():
+    """Every scan of the kind is on the list, or is a part of the listed one: no other scan can have its name."""
+    sources = [f'sub-A/ses-20160415/{r}' for r in RUN]
+    visits = visits_of(('20160415', RUN[0], 'y'), ('20160415', RUN[1], 'z'))
+    assert export._still_there(dict(zip(sources, 'ab')), visits) == set(sources)
+    # run-2's content is run-1 now, so the new scan with the name run-2 may be the rejected run-1.
+    with pytest.raises(ValueError, match='1 scan of the --withhold file'):
+        export._still_there(dict(zip(sources, 'ay')), visits)
+    echoes = [f'anat/sub-A_ses-20160415_echo-{n}_GRE.nii.gz' for n in (1, 2)]
+    source = f'sub-A/ses-20160415/{echoes[0]}'
+    assert export._still_there({source: 'x'}, visits_of(*(('20160415', e, 'y') for e in echoes))) == {source}
+
+
+def test_a_discard_finds_its_own_release_after_another_run_was_approved(root, tmp_path, standin, monkeypatch, capsys):
+    """Another run's approval into the same folder says nothing once that release was moved away."""
+    standin()
+    assert build(tmp_path, root, '--deface') == 0
+    assert approve(tmp_path) == 0
+    (tmp_path / 'out').rename(tmp_path / 'first')
+    run = interrupted(root, tmp_path, monkeypatch, '--deface')
+    capsys.readouterr()
+    assert call(tmp_path, '--discard', run) == 2
+    assert 'was interrupted after the release was put in place' in capsys.readouterr().err

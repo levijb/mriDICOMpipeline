@@ -6,6 +6,12 @@ This file starts with 0.24.0. Earlier releases are described in `docs/runbook.md
 
 Documentation only: no command, output or version changes.
 
+### Changed
+
+- **The README** is shorter and starts with a chart of the pipeline and the quick start. Two more charts show how
+  `select` chooses a scan and how `export` shares one, and an example shows a `summarize` plot. `tools/docs/diagrams.py`
+  draws the charts and `tools/docs/study_plots.py` the plot, from made-up data.
+
 ### Added
 
 - **`docs/mri-protocols.md`**: a primer on the scan types the pipeline sorts DICOMs into (T1, T1_POST, T2, FLAIR,
@@ -29,8 +35,8 @@ approval. Rules revision 12: `select --publish` republishes every visit once.
 - **Three uploads of one exam could count as two exams,** which put a pre-contrast T1 a day after the contrast. An
   upload that belongs to two earlier ones now joins them.
 - **Uploads whose clocks can't be aligned** were compared as if they had started together. The series time is tried
-  when there is no acquisition time; when nothing aligns them, the smaller upload has no times, so the contrast phase
-  is never timed from a wrong clock.
+  when there is no acquisition time; when nothing aligns them, the smaller upload's times are compared only
+  with one another, so the contrast phase is never timed from a wrong clock.
 - **One map in two uploads, with no source scan,** went to review as two maps. It is one map again.
 - **A map that names no source** went to review when its exam was uploaded twice. It goes with the scan of its own
   upload.

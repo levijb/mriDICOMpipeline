@@ -167,3 +167,50 @@ def test_a_map_of_a_selected_sources_copy_does_not_wait_for_another_source():
     assert decisions['GRE']['outcome'] == 'review_required'
     assert decisions['QSM']['decided_by'] == 'follows_source'
     assert 'selected_derived' in {fate for key, fate in fates.items() if key.startswith('q1')}
+
+
+# ---- from the review of these fixes ------------------------------------------------------------------------------------
+
+def unaligned(*records):
+    """A visit of two uploads of one exam that nothing aligns, records in the smaller one: its merged records."""
+    lost = dict(acq_rel_s=None, series_rel_s=None)
+    whole = {**record('flair', **lost), **record('a', acq_rel_s=10.0), **record('b', acq_rel_s=20.0),
+             **record('c', acq_rel_s=30.0), **record('d', acq_rel_s=40.0)}
+    alone = {k: dict(r, sitting_key=None, t0_after_study_s=None)
+             for k, r in {**record('flair', **lost), **{r['series_key']: r for r in records}}.items()}
+    return selection.visit_series([whole, alone])
+
+
+def test_an_upload_without_a_shared_clock_keeps_its_own_order():
+    """Its series are compared with one another by their own times, never with the other upload's."""
+    mag, _ = cases.swi_parts()
+    phase = dict(copy.deepcopy(mag), series_key='swip', series_number=11, parts={'phase': 60})
+    merged = unaligned(mag, phase)
+    volumes = [cases.vol(merged['swi'], 'SWI'),
+               cases.vol(merged['swip'], 'SWI_PHASE', image_type=['ORIGINAL', 'PRIMARY', 'P', 'ND'])]
+    session, decisions, _ = analyzed(volumes)
+    assert len(session.acquisitions) == 1 and decisions['SWI']['outcome'] == 'selected'
+
+
+def test_repeats_in_an_upload_without_a_shared_clock_have_an_order():
+    merged = unaligned(cases.ge_flair('r1', 5, acq_rel_s=600.0), cases.ge_flair('r2', 9, acq_rel_s=1200.0))
+    _, decisions, fates = analyzed([cases.vol(merged[k], 'FLAIR') for k in ('r1', 'r2')],
+                                   profile={'repeat_policy': 'later'})
+    assert decisions['FLAIR']['decided_by'] == 'repeat_order' and fates['r2'] == 'selected'
+
+
+@pytest.mark.parametrize('uploads', [1, 2])
+def test_a_map_with_nothing_that_links_it_goes_to_review(uploads):
+    """One candidate source is no evidence: it isn't linked as the source of its own upload."""
+    source = cases.dwi()
+    lost = dict.fromkeys(['orientation', 'pos_min', 'pos_max', 'tr_ms', 'te_ms', 'ti_ms', 'flip_deg',
+                          'acq_rel_s', 'series_number'])
+    lone = dict(adc_of(source[0]), ref_series_keys=[], **lost)
+    volumes = [uploaded(0, source, 'DWI'), uploaded(0, lone, 'ADC')]
+    volumes[1].series['for_hash'] = None
+    if uploads == 1:
+        for v in volumes:
+            v.series.pop('visit_part'), v.series.pop('visit_sitting')
+    session, decisions, _ = analyzed(volumes)
+    assert [g.link_state for g in session.groups] == ['ambiguous']
+    assert decisions['ADC']['outcome'] == 'review_required'

@@ -166,11 +166,15 @@ def _still_there(withheld, visits):
     select can give a rejected scan another name (a second scan of its kind adds run-1) or its visit another date, so
     since 0.29.1 a scan is found by its content: on its date first, else at the subject's other visits. Its old name
     counts when its date holds no such content (the scan was converted again), unless the visit has another scan of
-    its kind, which could be the rejected one now (0.29.5). A listed scan of an exported subject that is found in
+    its kind that is exported, which could be the rejected one now (0.29.5); an echo or a part of the same scan goes
+    with it (deface.cascade). A listed scan of an exported subject that is found in
     neither way could be there under a name nobody listed, so it refuses the export; so does one whose visit is still
     there while only a copy at another visit has its content."""
     def kind(source):
         return source.rsplit("/", 1)[0], source.rsplit("_", 1)[-1]
+
+    def exported_too(source):
+        return any(kind(s) == kind(source) and deface.set_key(s) != deface.set_key(source) for s in here - left)
     here, contents, days = set(), {}, set()
     for v in visits:
         days.add((v["code"], v["session"][:8]))
@@ -178,21 +182,25 @@ def _still_there(withheld, visits):
             here.add(_source(v, d))
             contents.setdefault((v["code"], d["hashes"][d["path"]]), []).append((v["session"][:8], _source(v, d)))
     codes = {code for code, _ in days}
-    left, lost = set(), 0
+    left, by_name, lost = set(), [], 0
     for source, sha in withheld.items():
         code, day = re.match(r"sub-([^/]+)/ses-([^/]{8})", source).groups()
         same = contents.get((code, sha), [])
         found = {s for d, s in same if d == day}
         if not found:
             found = {s for _, s in same} | ({source} & here)
-            named = source in here and not any(s != source and kind(s) == kind(source) for s in here)
-            lost += code in codes and (not found or ((code, day) in days and not named))
+            if source in here:
+                by_name.append(source)
+            else:
+                lost += code in codes and (not found or (code, day) in days)
         left |= found
+    lost += sum(map(exported_too, by_name))
     if lost:
         raise ValueError(f"{_n(lost, 'scan')} of the --withhold file {'was' if lost == 1 else 'were'} not found in the "
                          "BIDS root, by content or by name, and could be there under another name (converted again and "
-                         "renamed, so that another scan may have its name now, or rejected in a run before 0.29.1, which did not record the content). Take the "
-                         "name out of the --withhold file (or, when that run itself withheld the scan, build without "
+                         "renamed, so that another scan may have its name now, or rejected in a run before 0.29.1, "
+                         "which did not record the content). Take the name out of the --withhold file (or, when that "
+                         "run itself withheld the scan, build without "
                          "--withhold), look for the scan at QC, and list it by its name in the new run")
     return left
 

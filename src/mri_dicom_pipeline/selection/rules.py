@@ -11,7 +11,8 @@ import hashlib
 import json
 import re
 
-from .identity import KEPT_ROLES, LABEL_FAMILIES, close, copy_in_other_upload, family_role, native_sampling, native_text
+from .identity import (KEPT_ROLES, LABEL_FAMILIES, close, copy_in_other_upload, family_role, native_sampling,
+                       native_text, seconds_between)
 
 # 2: rotated 3D slice counts, vendor sequence conventions (2026-11-19). 3: round 4 phase 4 (2026-11-25): the SWI
 # token is derived, acquisition join order, duplicates need one role, no SWI_PHASE candidates, the no-parent
@@ -540,11 +541,11 @@ def _repeat_pair(a, b):
 
 
 def _order_reliable(a, b):
-    ta, tb = a.primary.s("acq_rel_s"), b.primary.s("acq_rel_s")
+    apart = seconds_between(a.primary.series or {}, b.primary.series or {})
     na, nb = a.primary.s("series_number"), b.primary.s("series_number")
-    if None in (ta, tb, na, nb) or abs(ta - tb) < 1 or na == nb:
+    if None in (apart, na, nb) or abs(apart) < 1 or na == nb:
         return False
-    return (ta < tb) == (na < nb)
+    return (apart > 0) == (na < nb)
 
 
 def _paired(a, b):
@@ -694,7 +695,7 @@ def decide_ranked(role, candidates, rp, profile, ov, info, extra=(), loose_phase
             if not all(_order_reliable(a, b) for i, a in enumerate(top) for b in top[i + 1:]):
                 d.update(outcome="review_required", reasons=["order_unreliable"])
             else:
-                timed = sorted(top, key=lambda a: a.primary.s("acq_rel_s"))
+                timed = sorted(top, key=lambda a: a.primary.s("series_number"))  # in the order of their times
                 policy = profile["repeat_policy"]
                 pick = timed[-1] if (policy if policy != "review" else profile["repeat_recommendation"]) == "later" \
                     else timed[0]
