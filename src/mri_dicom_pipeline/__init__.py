@@ -1,3 +1,3 @@
 """Study-agnostic MRI DICOM intake and conversion."""
 
-__version__ = "0.29.4"
+__version__ = "0.29.5"

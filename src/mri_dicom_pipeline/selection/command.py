@@ -69,7 +69,8 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # reviewer's exclude row holds for derived maps), so every visit is republished once. 0.29.3: rules
 # revision 10 (a series in two sessions of a visit, and a field map from another session), the same.
 # 0.29.4: rules revision 11 (a QSM map waits for its source's review), the same.
-SELECTION_RELEASE = "0.29.4"
+# 0.29.5: rules revision 12 (more on exams in several uploads), the same.
+SELECTION_RELEASE = "0.29.5"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",
@@ -132,7 +133,8 @@ def visit_sittings(parts):
     (session_scanners), or the first one with its key when either side has no such tuple (as 0.19.0 joined them all).
     A session that shares no tuple with any sitting of its key starts a sitting of its own, as a different exam does.
     Before that, a session that holds a series of an earlier one (the archive kept its SeriesInstanceUID) is of that
-    one's sitting, whatever its key and scanner (0.29.3): the same series is the same scan.
+    one's sitting, whatever its key and scanner (0.29.3): the same series is the same scan. A session that belongs to
+    two earlier sittings, by its series or by its key, shows that they are one, and joins them (0.29.5).
     Any other session without a sitting is a sitting of its own.
     Sittings are numbered in session order, by first appearance
     ([a, b, a] gives 0, 1, 0).
@@ -140,39 +142,64 @@ def visit_sittings(parts):
     found, sittings = [], []  # found: [keys, the scanner tuples of its sessions] per sitting number
     for k, series in enumerate(parts):
         sitting, scanners = session_sitting(series), session_scanners(series)
-        number = next((sittings[j] for j in range(k) if series.keys() & parts[j].keys()), None)
-        if number is None:
-            number = next((n for n, (keys, tuples) in enumerate(found) if sitting and sitting[0] in keys
-                           and (not tuples or not scanners or tuples & scanners)), None)
-        if number is None:
-            number = len(found)
+        same = {sittings[j] for j in range(k) if series.keys() & parts[j].keys()}
+        if sitting and not any(sitting[0] in found[n][0] for n in same):
+            same.update([n for n, (keys, tuples) in enumerate(found) if sitting[0] in keys
+                         and (not tuples or not scanners or tuples & scanners)][:1])
+        number = min(same, default=len(found))
+        if not same:
             found.append((set(), set()))
+        for n in same - {number}:
+            for mine, theirs in zip(found[number], found[n]):
+                mine |= theirs
+                theirs.clear()
+            sittings = [number if s == n else s for s in sittings]
         if sitting:
             found[number][0].add(sitting[0])
         found[number][1].update(scanners)
         sittings.append(number)
-    return sittings
+    order = list(dict.fromkeys(sittings))
+    return [order.index(s) for s in sittings]
+
+
+def _offset(a, b):
+    """The seconds to add to session b's times to have them on session a's clock, by the time field of a series that
+    both hold (the acquisition time, else the series time), or None."""
+    for field in ("acq_rel_s", "series_rel_s"):
+        for key in sorted(a.keys() & b.keys()):
+            if None not in (a[key].get(field), b[key].get(field)):
+                return a[key][field] - b[key][field]
+    return None
 
 
 def _clock_shifts(parts, sittings):
     """The seconds to add to each session's times, so that a sitting's sessions share one clock from its first series:
-    by their t0_after_study_s when two sessions have one sitting key, else by a series that both hold (0.29.3)."""
-    own, shifts = [session_sitting(series) for series in parts], []
-    for k, series in enumerate(parts):
-        shift = 0
-        earlier = [j for j in range(k) if sittings[j] == sittings[k]]
-        keyed = next((j for j in earlier if own[k] and own[j] and own[j][0] == own[k][0]), None)
-        if keyed is not None:
-            shift = shifts[keyed] + own[k][1] - own[keyed][1]
-        else:
-            both = [(j, key) for j in earlier for key in sorted(series.keys() & parts[j].keys())
-                    if None not in (series[key].get("acq_rel_s"), parts[j][key].get("acq_rel_s"))]
-            if both:
-                j, key = both[0]
-                shift = shifts[j] + parts[j][key]["acq_rel_s"] - series[key]["acq_rel_s"]
-        shifts.append(shift)
-    first = {s: min(x for x, sitting in zip(shifts, sittings) if sitting == s) for s in sittings}
-    return [round(shift - first[s], 3) for shift, s in zip(shifts, sittings)]
+    by their t0_after_study_s when two sessions have one sitting key, else by a series that both hold (0.29.3).
+
+    None for a session that nothing aligns with the others of its sitting (0.29.5): its times can't be compared with
+    theirs. The sessions that keep their times are the aligned ones with the most series."""
+    own = [session_sitting(series) for series in parts]
+    result = [None] * len(parts)
+    for number in dict.fromkeys(sittings):
+        waiting = [k for k, s in enumerate(sittings) if s == number]
+        clocks = []  # {session: its shift} per group of sessions that align with one another
+        while waiting:
+            clock = {waiting.pop(0): 0}
+            while True:
+                by_key = ((k, clock[j] + own[k][1] - own[j][1]) for k in waiting for j in clock
+                          if own[k] and own[j] and own[k][0] == own[j][0])
+                by_series = ((k, clock[j] + offset) for k in waiting for j in clock
+                             if (offset := _offset(parts[j], parts[k])) is not None)
+                k, shift = next(by_key, None) or next(by_series, (None, None))
+                if k is None:
+                    break
+                clock[k] = shift
+                waiting.remove(k)
+            clocks.append(clock)
+        kept = max(clocks, key=lambda clock: sum(len(parts[k]) for k in clock))
+        for k, shift in kept.items():
+            result[k] = round(shift - min(kept.values()), 3)
+    return result
 
 
 def one_sitting(series):
@@ -198,7 +225,8 @@ def visit_series(parts):
     visit_sitting. Session k in sitting s gets s x VISIT_GAP_S added to its times, plus its t0_after_study_s minus
     the smallest among that sitting's sessions, so a sitting's sessions share one clock from its first series; and
     s x VISIT_NUMBER_GAP added to its series numbers, so they keep the scanner's numbers within the sitting. When
-    every session is its own sitting, s is k and every number is 0.18.0's.
+    every session is its own sitting, s is k and every number is 0.18.0's. A session whose clock can't be aligned with
+    its sitting's (_clock_shifts) has no times; what its bolus times say is kept as bolus_phase.
 
     A series can be in two sessions (0.29.3): a scan downloaded alone, then again with the whole exam, where the
     archive kept its SeriesInstanceUID. Each keeps a record, the later ones under KEY@<part> (series_ref), so the rules
@@ -219,8 +247,12 @@ def visit_series(parts):
                 record["series_key"] = renamed.get(key, record.get("series_key"))
                 if record.get("ref_series_keys"):
                     record["ref_series_keys"] = [renamed.get(ref, ref) for ref in record["ref_series_keys"]]
+            if delta is None and None not in (record.get("bolus_rel_s"), record.get("acq_rel_s")):
+                record["bolus_phase"] = identity.bolus_phase(record)
             for field in ("acq_rel_s", "series_rel_s", "bolus_rel_s"):
-                if record.get(field) is not None:
+                if delta is None:
+                    record[field] = None
+                elif record.get(field) is not None:
                     if delta:
                         record[field] = round(record[field] + delta, 3)
                     if s:

@@ -199,7 +199,8 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
                                              facts, duplicates)
         counts["held"] += named_held
         if not cfg.dry_run:
-            facts.save(prune=not stopper.event.is_set())  # after a stop, the ZIPs not reached keep their entries
+            # After a stop, and in a --session run, the ZIPs not looked at keep their entries.
+            facts.save(prune=not stopper.event.is_set() and cfg.sessions is None)
     else:
         tasks, counts = convert.plan_convert(cfg, state, ids, pairs, logger)
     if cfg.limit:

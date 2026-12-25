@@ -1011,6 +1011,16 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.29.5
+
+* **`select --publish` republishes every visit once** (rules revision 12).
+  Going straight from an older release to this one republishes once, not once
+  per release. Only visits whose exam is in two or more uploads can change
+  their scans or outcomes.
+* **An `exclude` row now also holds for the same image in another upload** of
+  the exam. If you excluded one copy only because the other was the one to
+  keep, add a `choose` row for that one.
+
 ## Upgrading to 0.29.4
 
 * **Session folders prepared before 0.29.4 on Linux** can be opened only by

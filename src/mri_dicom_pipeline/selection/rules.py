@@ -37,7 +37,11 @@ from .identity import KEPT_ROLES, LABEL_FAMILIES, close, copy_in_other_upload, f
 # contrast evidence (identity.copy_in_other_upload).
 # 11: a QSM map whose SWI or GRE source is in review waits for it (review_required, parent_review), as an ADC map does
 # for its DWI (0.29.4); it was no_eligible_candidate (source_not_selected).
-RULES_REVISION = 11
+# 12: more on the sessions of one sitting (0.29.5): excluding a scan or a map excludes its copy in another upload, also
+# without a source; a map without a source that is in two uploads is one map; each selected source counts the map of
+# its copy; a series in two uploads is a copy without an acquisition time too; a map that names no source goes with
+# the copy of its own upload; and a session joins every sitting it belongs to (command.visit_sittings).
+RULES_REVISION = 12
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
 REPORT_ROLES = ("LOCALIZER", "T1", "T1_POST", "T2", "FLAIR", "DWI", "ADC", "EADC", "SWI", "SWI_MINIP", "QSM", "GRE",
@@ -571,6 +575,27 @@ def copies_match(pick, other, same_image):
                                      for a, b in pairs)
 
 
+def _same_copy(a, b, same_image):
+    """True when b is a's copy in another upload of the exam, with the same images."""
+    return copy_in_other_upload(a, b) and copies_match(a, b, same_image)
+
+
+def _with_copies(items, excluded, same_image):
+    """The excluded ids with those of the copies of an excluded scan or map in items: the image a reviewer rejected
+    stays out whichever upload it is in (revision 12)."""
+    gone = [x for x in items if x.id in excluded]
+    return set(excluded) | {x.id for x in items if any(_same_copy(g, x, same_image) for g in gone)}
+
+
+def _one_of_each(groups, same_image):
+    """The groups by id, without a later copy of one that is there already."""
+    kept = []
+    for g in sorted(groups, key=lambda g: g.id):
+        if not any(_same_copy(k, g, same_image) for k in kept):
+            kept.append(g)
+    return kept
+
+
 def _decision(role):
     return {"role": role, "outcome": "missing", "decided_by": "", "winner": None, "candidate_id": "",
             "rule_recommendation": "", "runner_up": "", "n_candidates": 0, "n_eligible": 0, "reasons": [],
@@ -615,7 +640,7 @@ def decide_ranked(role, candidates, rp, profile, ov, info, extra=(), loose_phase
     """
     d = _decision(role)
     d["n_candidates"] = len(candidates)
-    excluded = set((ov or {}).get("exclude", ()))
+    excluded = _with_copies(candidates, (ov or {}).get("exclude", ()), same_image) - {(ov or {}).get("choose")}
     for acq in candidates:
         reasons, tier = gate(acq, role, rp, profile, excluded)
         info[acq.id] = {"reasons": reasons, "tier": tier, "eligible": not reasons, "rank": ""}
@@ -752,28 +777,32 @@ def _no_parent(d, live, require):
         d.update(outcome="selected_fallback", decided_by="no_parent", winner=live[0], n_eligible=1)
 
 
+def _fallback_map(d, live, require, same_image, duplicate_policy):
+    """_no_parent for the maps in live, where the copies of one map count once (revision 12)."""
+    maps = _one_of_each(live, same_image)
+    _no_parent(d, maps, require)
+    if d["winner"] is not None and len(live) > 1:
+        if duplicate_policy == "review":
+            d.update(outcome="review_required", decided_by="", winner=None, reasons=["duplicate_series"])
+        else:
+            d["warnings"].append("duplicate_copy_tiebreak")
+
+
 def _maps_of(groups, parents, excluded, same_image):
     """(live, linked, maps) of the maps that can follow the selected sources in parents (revision 10).
 
     live: not excluded by the reviewer, nor a copy of an excluded map with the same images. linked: the live maps of
-    parents; only when there are none, those of a parent's copy in another upload of the exam that has the parent's
-    images. maps: linked without the copies that hold the same images.
+    each parent; only when it has none, those of its copy in another upload of the exam that has the parent's images.
+    maps: linked without the copies that hold the same images.
     """
-    def same(a, b):
-        return copy_in_other_upload(a, b) and copies_match(a, b, same_image)
-
-    if not parents:
-        return [g for g in groups if g.id not in excluded], [], []
-    gone = [g for g in groups if g.id in excluded]
-    live = [g for g in groups if g.id not in excluded and not any(same(x, g) for x in gone)]
-    linked = [g for g in live if g.link_state == "linked" and g.parent in parents]
-    if not linked:
-        linked = [g for g in live if g.link_state == "linked" and any(same(p, g.parent) for p in parents)]
-    maps = []
-    for g in sorted(linked, key=lambda g: g.id):
-        if not any(same(kept, g) for kept in maps):
-            maps.append(g)
-    return live, linked, maps
+    out = _with_copies(groups, excluded, same_image)
+    live = [g for g in groups if g.id not in out]
+    found = [g for g in live if g.link_state == "linked"]
+    linked = []
+    for p in parents:
+        linked += [g for g in found if g.parent is p] or [g for g in found if _same_copy(p, g.parent, same_image)]
+    linked = list(dict.fromkeys(linked))
+    return live, linked, _one_of_each(linked, same_image)
 
 
 def follow(d, groups, parents, ov, parent_review, no_parent=None, same_image=None,
@@ -800,7 +829,7 @@ def follow(d, groups, parents, ov, parent_review, no_parent=None, same_image=Non
     elif len(maps) > 1:
         d.update(outcome="review_required", reasons=["multiple_derived_for_source"])
     elif no_parent is not None and live and all(g.link_state == "no_parent" for g in live):
-        _no_parent(d, live, no_parent)
+        _fallback_map(d, live, no_parent, same_image, duplicate_policy)
     elif any(g.link_state != "linked" for g in live):
         d.update(outcome="review_required", reasons=["derived_unlinked"])
     else:
@@ -814,12 +843,12 @@ def follow(d, groups, parents, ov, parent_review, no_parent=None, same_image=Non
     return d
 
 
-def _source_in_review(groups, excluded, parents, decisions):
-    """Whether a QSM map waits for its source (0.29.4): no map is linked to a selected SWI or GRE acquisition, and one
-    is linked to an acquisition whose role is in review."""
-    sources = [g.parent for g in groups if g.id not in excluded and g.link_state == "linked"]
-    return not any(p in parents for p in sources) and any(
-        decisions[selection_role(p.role)]["outcome"] == "review_required" for p in sources)
+def _source_in_review(groups, excluded, parents, decisions, same_image):
+    """Whether a QSM map waits for its source (0.29.4): no map is linked to a selected SWI or GRE acquisition or to its
+    copy, and one is linked to an acquisition whose role is in review."""
+    live, linked, _ = _maps_of(groups, parents, excluded, same_image)
+    return not linked and any(decisions[selection_role(g.parent.role)]["outcome"] == "review_required"
+                              for g in live if g.link_state == "linked")
 
 
 def decide_session(session, profile, overrides=None, accepted_partial=False, same_image=None):
@@ -858,12 +887,12 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
     if reduces(profile, "SWI") and swi["outcome"] == "missing" and swi_maps:
         # No SWI acquisition in the session, so no processed SWI image can have a parent (owner, 2026-11-25).
         excluded = set((overrides.get("SWI") or {}).get("exclude", ()))
-        live = [g for g in swi_maps if g.id not in excluded]
+        live = _maps_of(swi_maps, (), excluded, same_image)[0]
         swi["n_candidates"] = len(swi_maps)
         if not live:
             swi.update(outcome="no_eligible_candidate", reasons=[f"excluded_by_reviewer({len(swi_maps)})"])
         elif all(g.link_state == "no_parent" for g in live):
-            _no_parent(swi, live, profile["roles"]["SWI"].get("require"))
+            _fallback_map(swi, live, profile["roles"]["SWI"].get("require"), same_image, profile["duplicate_policy"])
             if swi["winner"] is not None:
                 swi["rule_recommendation"] = swi["candidate_id"] = swi["winner"].id
     dwi = decisions["DWI"]
@@ -893,7 +922,7 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
         rows = set((overrides.get("QSM") or {}).get("exclude", ()))
         gone = {g.id for g in qsm_groups} & rows
         fresh = follow(_decision("QSM"), qsm_groups, parents, {"exclude": gone} if gone else None,
-                       _source_in_review(qsm_groups, gone, parents, decisions), same_image=same_image,
+                       _source_in_review(qsm_groups, gone, parents, decisions, same_image), same_image=same_image,
                        duplicate_policy=profile["duplicate_policy"])
         if len(gone) == len(qsm_groups):
             fresh["reasons"] = [f"excluded_by_reviewer({len(gone)})"]

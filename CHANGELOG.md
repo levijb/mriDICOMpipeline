@@ -16,6 +16,37 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.29.5
+
+From a second review of the whole package: exams that were uploaded twice or in parts, and ways out of an interrupted
+approval. Rules revision 12: `select --publish` republishes every visit once.
+
+### Fixed
+
+- **An excluded scan came back through its copy.** With an exam in two uploads, a reviewer's `exclude` of one copy let
+  the next `select` publish the identical other one. It now holds for every copy with the same images, for scans,
+  reverse b0 images and maps without a source too. A copy the reviewer chose stays chosen.
+- **Three uploads of one exam could count as two exams,** which put a pre-contrast T1 a day after the contrast. An
+  upload that belongs to two earlier ones now joins them.
+- **Uploads whose clocks can't be aligned** were compared as if they had started together. The series time is tried
+  when there is no acquisition time; when nothing aligns them, the smaller upload has no times, so the contrast phase
+  is never timed from a wrong clock.
+- **One map in two uploads, with no source scan,** went to review as two maps. It is one map again.
+- **A map that names no source** went to review when its exam was uploaded twice. It goes with the scan of its own
+  upload.
+- **A series in two uploads without an acquisition time** is recognised as a copy.
+- **Two QSM maps, one from the SWI and one from the GRE,** always ask for a review, also when the SWI is in two uploads
+  and its map in only one.
+- **`export --withhold`** refuses when the visit was converted again and another scan of the same kind could have the
+  rejected scan's name now. It withheld whatever had the name.
+- **An interrupted approval can always be settled.** `--approve` and `--discard` could each send you to the other. Both
+  now say that the release is in place, and that moving its folder away frees the run. A release without a key is no
+  longer called "not released" when it is in the output folder.
+- **`corrupted_file.csv` never says "delete this ZIP" for another exam** that has the date of a prepared session whose
+  own DICOM headers have a different one.
+- **`prepare --session` keeps the header facts of the other waiting ZIPs,** so the next full run doesn't open them all
+  again.
+
 ## 0.29.4
 
 Running on a shared Linux project, `prepare --session`, and reports that said the wrong thing. Rules revision 11:

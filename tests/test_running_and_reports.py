@@ -1,6 +1,7 @@
 """Running on a shared Linux project, and reports that said the wrong thing (0.29.4)."""
 import copy
 import errno
+import json
 import os
 from pathlib import Path
 import stat
@@ -198,3 +199,30 @@ def test_an_adc_map_in_a_bids_root_has_its_name(project, tmp_path, converter):
     assert select(project, tmp_path, '--publish') == 0
     _, scans = names._manifest_scans(project / 'Selected', 'S001', '20260725')
     assert len([p for p, _, role in scans if role == 'ADC']) == 1
+
+
+# ---- from the second review of the package (0.29.5) --------------------------------------------------------------------
+
+def test_prepare_session_keeps_the_header_facts_of_the_other_uploads(project, tmp_path):
+    """The next full prepare would open every waiting ZIP again."""
+    from mri_dicom_pipeline import naming
+    upload(project, 'S002/waits.zip', small_exam(tmp_path, date='20260910'))
+    call(project, 'prepare')
+    cache = project / 'Reports' / naming.CACHE
+    before = json.loads(cache.read_text())
+    assert before
+    upload(project, 'S001_20260725.zip', small_exam(tmp_path))
+    assert call(project, 'prepare', '--session', 'S001/20260725') in (0, 2)
+    assert before.items() <= json.loads(cache.read_text()).items()
+
+
+def test_a_damaged_zip_of_another_exam_on_the_sessions_date_is_not_to_be_deleted(project, tmp_path):
+    """The session's date is sessions.csv's; its exam was a day later, so a ZIP of the date itself is another exam."""
+    from test_set_aside_folders import CORRUPTED, damaged_zip, rows
+    archive_objects(project, 'S001_20260725.zip', small_exam(tmp_path, date='20260726'))
+    call(project, 'prepare')
+    assert state(project)['sessions']['S001/20260725']['status'] == 'ready'
+    damaged_zip(project, tmp_path, 'Subjects/S001/other.zip', '20260725')
+    call(project, 'prepare')
+    [row] = rows(project, CORRUPTED)
+    assert row['exam_status'].startswith('listed in sessions.csv')

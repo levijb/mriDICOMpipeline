@@ -95,8 +95,12 @@ def copy_in_other_upload(a, b):
     if isinstance(a, Acquisition):
         return b.id in a.duplicate_of
     return (a.role, a.kind) == (b.role, b.kind) and (
-        first.series["series_key"].split("@")[0] == second.series["series_key"].split("@")[0]
-        or first.image_type == second.image_type and close(first.te, second.te) and _identity_match(first, second))
+        _same_series(first, second) or first.image_type == second.image_type and close(first.te, second.te) and _identity_match(first, second))
+
+
+def bolus_phase(s):
+    """'post' when the contrast was given before the series was acquired, else 'pre' (5.7, rule 1)."""
+    return "post" if s["bolus_rel_s"] < s["acq_rel_s"] else "pre"
 
 
 def _tokens(text):
@@ -469,18 +473,25 @@ def setup_volume(v, min_tensor_directions):
                   "projection" if tokens & PROJECTION_TOKENS or v.role == "SWI_MINIP" else "map")
 
 
+def _same_series(a, b):
+    """True for two volumes of one series, also when it is in two uploads (command.visit_series: KEY and KEY@k)."""
+    return a.series["series_key"].split("@")[0] == b.series["series_key"].split("@")[0]
+
+
 def _identity_match(a, b):
     """True when two native volumes of different series share one acquisition's identity (5.5, rule 2).
 
     The frames of reference must match, except between volumes from different sessions of one sitting, whose
-    exports rename them (rules revision 7).
+    exports rename them (rules revision 7). One series in two such sessions was acquired once, so it needs no time
+    (revision 12).
     """
-    if not _other_session_of_sitting(a.series, b.series) and (
-            a.s("for_hash") is None or a.s("for_hash") != b.s("for_hash")):
+    other_upload = _other_session_of_sitting(a.series, b.series)
+    if not other_upload and (a.s("for_hash") is None or a.s("for_hash") != b.s("for_hash")):
         return False
-    ta, tb = a.s("acq_rel_s"), b.s("acq_rel_s")
-    if ta is None or tb is None or abs(ta - tb) > 1:
-        return False
+    if not (other_upload and _same_series(a, b)):
+        ta, tb = a.s("acq_rel_s"), b.s("acq_rel_s")
+        if ta is None or tb is None or abs(ta - tb) > 1:
+            return False
     if a.s("orientation") is None or a.s("orientation") != b.s("orientation"):
         return False
     if (a.s("rows"), a.s("cols"), a.s("n_positions")) != (b.s("rows"), b.s("cols"), b.s("n_positions")):
@@ -669,6 +680,12 @@ def link_group(group, acquisitions):
             group.link_state, group.link_rung, group.parent = "linked", rung, candidates[0]
             group.candidates = [candidates[0].id]
             return
+    # The copies of one scan in two uploads of the exam: the map goes with the one of its own (revision 12).
+    own = [a for a in candidates if a.primary.s("visit_part") == group.series.get("visit_part")]
+    if len(own) == 1 and all(copy_in_other_upload(own[0], a) for a in candidates if a is not own[0]):
+        group.link_state, group.link_rung, group.parent = "linked", "own_upload", own[0]
+        group.candidates = [own[0].id]
+        return
     group.link_state, group.candidates = "ambiguous", sorted(a.id for a in candidates)
 
 
@@ -684,7 +701,9 @@ def series_phases(series_records):
     phases = {}
     for s in records:
         if s.get("bolus_rel_s") is not None and s.get("acq_rel_s") is not None:
-            phases[s["series_key"]] = ("post" if s["bolus_rel_s"] < s["acq_rel_s"] else "pre", "bolus_time")
+            phases[s["series_key"]] = (bolus_phase(s), "bolus_time")
+        elif s.get("bolus_phase"):  # its upload's clock can't be compared with the exam's (command.visit_series)
+            phases[s["series_key"]] = (s["bolus_phase"], "bolus_time")
         elif s.get("contrast_agent"):
             phases[s["series_key"]] = (("unknown", "agent_tag_exam_wide") if exam_wide[sitting_of(s)]
                                        else ("post", "agent_tag"))

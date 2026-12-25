@@ -324,3 +324,70 @@ def test_the_ages_line_is_in_the_private_log(root, tmp_path, standin, capsys):
     assert build(tmp_path, root, '--key', tmp_path / 'key.csv', '--demographics', people, '--sex-column', 'sex',
                  '--birth-date-column', 'birth_date', mode='public') == 0, capsys.readouterr().err
     assert 'Ages: 4 of 4 sessions' in (reports(tmp_path)[0] / 'export.log').read_text()
+
+
+# ---- from the second review of the package (0.29.5) --------------------------------------------------------------------
+
+RUN = [T1W.replace('_T1w', f'_run-{n}_T1w').split('/', 2)[2] for n in (1, 2)]
+
+
+@pytest.mark.parametrize('sha', ['x', None])
+def test_a_withheld_name_that_another_scan_may_have_now_refuses_the_export(sha):
+    """run-1 was rejected; the visit was converted again and a new scan took the name, so run-2 may be the rejected."""
+    source = f'sub-A/ses-20160415/{RUN[0]}'
+    with pytest.raises(ValueError, match='1 scan of the --withhold file'):
+        export._still_there({source: sha}, visits_of(('20160415', RUN[0], 'y'), ('20160415', RUN[1], 'z')))
+    # The only scan of its kind there: its name can't have gone to another one.
+    others = [('20160415', 'anat/sub-A_ses-20160415_FLAIR.nii.gz', 'z'), ('20170415', RUN[1], 'w')]
+    assert export._still_there({source: sha}, visits_of(('20160415', RUN[0], 'y'), *others)) == {source}
+
+
+def interrupted(root, tmp_path, monkeypatch, *options, **kw):
+    """A run whose approval was killed right after the release was renamed into the output folder: its ID."""
+    assert build(tmp_path, root, *options, **kw) == 0
+
+    def killed(*args, **kwargs):
+        raise KeyboardInterrupt
+    with monkeypatch.context() as patch:
+        patch.setattr(release.fsutil, 'ordinary_folder', killed)
+        if '--key' in options:
+            patch.setattr(release, 'write_key_last', killed)
+        with pytest.raises(KeyboardInterrupt):
+            approve(tmp_path)
+    assert (tmp_path / 'out').is_dir()
+    return run_id(tmp_path)
+
+
+@pytest.mark.parametrize('changed', ['key', 'pending', 'manifest'])
+def test_an_interrupted_approval_can_always_be_settled(root, tmp_path, standin, monkeypatch, capsys, changed):
+    """--approve and --discard never send the user to each other."""
+    standin()
+    key = tmp_path / 'key.csv'
+    write_key(key, OLD)
+    run = interrupted(root, tmp_path, monkeypatch, '--key', key, mode='public')
+    path = {'key': key, 'pending': reports(tmp_path)[0] / release.PENDING_KEY,
+            'manifest': reports(tmp_path)[0] / release.MANIFEST}[changed]
+    path.write_text(path.read_text() + '7799,sub-099\n')
+    capsys.readouterr()
+    assert approve(tmp_path) == 2
+    err = capsys.readouterr().err
+    assert 'already in place' in err and 'move that folder away' in err and '--discard' in err
+    assert call(tmp_path, '--discard', run) == 2
+    assert 'move that folder away' in capsys.readouterr().err
+    (tmp_path / 'out').rename(tmp_path / 'moved')
+    assert call(tmp_path, '--discard', run) == 0
+    assert not release.marker_path(key).exists()
+
+
+def test_a_release_without_a_key_that_is_in_place_is_not_called_unreleased(root, tmp_path, standin, monkeypatch,
+                                                                           capsys):
+    standin()
+    run = interrupted(root, tmp_path, monkeypatch, '--deface')
+    (tmp_path / 'out/notes.txt').write_text('x')
+    capsys.readouterr()
+    assert approve(tmp_path) == 2
+    err = capsys.readouterr().err
+    assert 'already in place' in err and 'nothing was released' not in err
+    assert call(tmp_path, '--discard', run) == 2 and 'already in place' in capsys.readouterr().err
+    (tmp_path / 'out/notes.txt').unlink()
+    assert approve(tmp_path) == 0

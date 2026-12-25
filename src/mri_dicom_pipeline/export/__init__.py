@@ -165,9 +165,12 @@ def _still_there(withheld, visits):
 
     select can give a rejected scan another name (a second scan of its kind adds run-1) or its visit another date, so
     since 0.29.1 a scan is found by its content: on its date first, else at the subject's other visits. Its old name
-    counts when its date holds no such content (the scan was converted again). A listed scan of an exported subject
-    that is found in neither way could be there under a name nobody listed, so it refuses the export; so does one
-    whose visit is still there while only a copy at another visit has its content."""
+    counts when its date holds no such content (the scan was converted again), unless the visit has another scan of
+    its kind, which could be the rejected one now (0.29.5). A listed scan of an exported subject that is found in
+    neither way could be there under a name nobody listed, so it refuses the export; so does one whose visit is still
+    there while only a copy at another visit has its content."""
+    def kind(source):
+        return source.rsplit("/", 1)[0], source.rsplit("_", 1)[-1]
     here, contents, days = set(), {}, set()
     for v in visits:
         days.add((v["code"], v["session"][:8]))
@@ -182,12 +185,13 @@ def _still_there(withheld, visits):
         found = {s for d, s in same if d == day}
         if not found:
             found = {s for _, s in same} | ({source} & here)
-            lost += code in codes and (not found or ((code, day) in days and source not in here))
+            named = source in here and not any(s != source and kind(s) == kind(source) for s in here)
+            lost += code in codes and (not found or ((code, day) in days and not named))
         left |= found
     if lost:
         raise ValueError(f"{_n(lost, 'scan')} of the --withhold file {'was' if lost == 1 else 'were'} not found in the "
                          "BIDS root, by content or by name, and could be there under another name (converted again and "
-                         "renamed, or rejected in a run before 0.29.1, which did not record the content). Take the "
+                         "renamed, so that another scan may have its name now, or rejected in a run before 0.29.1, which did not record the content). Take the "
                          "name out of the --withhold file (or, when that run itself withheld the scan, build without "
                          "--withhold), look for the scan at QC, and list it by its name in the new run")
     return left
