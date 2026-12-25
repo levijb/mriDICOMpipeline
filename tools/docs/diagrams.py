@@ -1,4 +1,4 @@
-"""Draw the README's two charts, docs/images/pipeline-overview.svg and docs/images/select-decision.svg.
+"""Draw the README's charts in docs/images/: pipeline-overview.svg, select-decision.svg and export-release.svg.
 
 Standard library only. Run from the repository root after a change to what a command reads, writes or decides:
 
@@ -101,8 +101,28 @@ def decision():
                "copies is selected; repeats and scans with missing facts are left for review.", parts)
 
 
+def release():
+    parts = [card(25, 112, 170, 86, GREY, "BIDS dataset", ["the chosen scans"]),
+             card(240, 112, 190, 86, BLUE, "export", ["new names, cleaned", "headers, final check"], mono=True),
+             card(500, 182, 215, 86, AMBER, "You check the images", ["is every face", "removed?"], dashed=True),
+             card(815, 42, 185, 86, GREEN, "Copy to share", ["in its own folder"]),
+             card(815, 182, 185, 86, GREY, "Not released", ["the copy is removed"]),
+             arrow([(198, 155), (237, 155)]), arrow([(433, 140), (465, 140), (465, 70), (812, 70)]),
+             arrow([(433, 170), (465, 170), (465, 225), (497, 225)]),
+             arrow([(718, 210), (745, 210), (745, 100), (812, 100)], dashed=True),
+             arrow([(718, 240), (812, 240)], dashed=True),
+             text(607, 62, "collaborator copy, not defaced", 13, fill=SOFT),
+             text(458, 212, "defaced", 13, fill=SOFT, anchor="end"),
+             text(751, 150, "approve", 13, fill=SOFT, anchor="start"), text(765, 260, "discard", 13, fill=SOFT)]
+    return svg(1025, 300, "How export releases a copy",
+               "export writes a copy of the BIDS dataset. A collaborator's copy that is not defaced is ready. A "
+               "defaced copy waits until a person has checked the images: approved, it is released; discarded, it is "
+               "removed.", parts)
+
+
 if __name__ == "__main__":
     folder = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / "docs" / "images")
-    for name, drawing in (("pipeline-overview.svg", overview()), ("select-decision.svg", decision())):
+    for name, drawing in (("pipeline-overview.svg", overview()), ("select-decision.svg", decision()),
+                          ("export-release.svg", release())):
         (folder / name).write_text(drawing, encoding="utf-8", newline="\n")
         print(folder / name)

@@ -154,21 +154,9 @@ Run on `select`'s output with criteria, such as two 3D T1 sessions about a year 
 The pipeline's own outputs are **not** de-identified. `export` writes a separate copy for a collaborator under a data
 use agreement, or a de-identified and defaced one for the public:
 
-```mermaid
-flowchart LR
-    B[("BIDS/")] --> M("export")
-    M -->|"collaborator,<br>not defaced"| O[("Copy to share")]
-    M -->|"defaced"| Q("You check the<br>face-removal images")
-    Q -->|"--approve"| O
-    Q -->|"--discard"| X["Not released"]
-
-    classDef step fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-    classDef person fill:#fef3c7,stroke:#b45309,color:#78350f
-    classDef data fill:#f1f5f9,stroke:#64748b,color:#0f172a
-    class M step
-    class Q person
-    class B,O,X data
-```
+<p align="center">
+  <img src="docs/images/export-release.svg" width="1000" alt="export writes a copy of the BIDS dataset. A collaborator's copy that is not defaced is ready to share. A defaced copy waits for you to check its images: approve releases it, discard removes it.">
+</p>
 
 Defacing needs FSL and runs on Linux or macOS. Read [Exporting a copy to share](docs/guide.md#exporting-a-copy-to-share)
 and [Privacy](docs/guide.md#privacy) before anything leaves the project; your IRB or privacy office decides what may.
