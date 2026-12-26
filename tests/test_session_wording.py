@@ -258,11 +258,13 @@ def test_the_renamed_files_and_columns(written):
     master, derived = written['master'].folder, written['derivative'].folder
     assert sorted(p.name for p in (master / 'data').iterdir()) == [  # 0.26.0: listed_sessions.csv joins
         'listed_sessions.csv', 'measure_subjects.csv', 'measure_tests.csv', 'pipeline_uploads.csv',
-        'protocol_names.csv', 'protocol_names.txt', 'qualifying_subjects.csv', 'scans.csv', 'sessions.csv',
-        'shared_sittings.csv', 'subjects.csv']  # 0.28.0: protocol_names.csv and .txt on both data sets
+        'protocol_names.csv', 'protocol_names.txt', 'protocol_odd_scans.csv', 'protocol_settings.csv',
+        'qualifying_subjects.csv', 'scans.csv', 'sessions.csv', 'shared_sittings.csv',
+        'subjects.csv']  # 0.28.0: protocol_names.csv and .txt on both data sets; 0.30.0: the protocol check's two
     assert sorted(p.name for p in (derived / 'data').iterdir()) == [
         'measure_subjects.csv', 'measure_tests.csv', 'protocol_names.csv', 'protocol_names.txt',
-        'qualifying_subjects.csv', 'scans.csv', 'sessions.csv', 'subjects.csv']
+        'protocol_odd_scans.csv', 'protocol_settings.csv', 'qualifying_subjects.csv', 'scans.csv', 'sessions.csv',
+        'subjects.csv']
     for folder in (master, derived):
         names = {p.name for p in (folder / 'tables').iterdir()}
         assert 'sessions_follow_up.csv' in names and not [n for n in names if 'visit' in n]

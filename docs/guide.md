@@ -36,6 +36,7 @@ resolving holds, crash recovery, Slurm settings) are in
     - [Defacing (public mode and `--deface`)](#defacing-public-mode-and---deface)
   - [Summarizing the study](#summarizing-the-study)
     - [The protocol names](#the-protocol-names)
+    - [The protocol check](#the-protocol-check)
     - [Criteria across sessions](#criteria-across-sessions)
 - [Privacy](#privacy)
 - [Where to look](#where-to-look)
@@ -1061,6 +1062,19 @@ nothing needs attention and 2 when a role needs review, a session could not
 be evaluated (other than not yet converted), or a publication was refused.
 It never writes to `DicomExtracted/`, `Niftis/` or the pipeline state, and
 it runs only while no `prepare` or `convert` holds those folders.
+
+**`protocol_change`** in `selection.csv` names what differs between a
+modality's selected scan and the selected scan of the same subject's
+previous session that has one: `manufacturer`, `model`, `field_t`, `family`,
+`mr_acq`, `native_max_mm` (the voxel's largest side, by more than 0.2 mm)
+and, since 0.30.0, `tr_ms`, `te_ms`, `ti_ms` and `flip_deg` (TR, the first
+echo's TE, the inversion time and the flip angle: by more than 5% of the
+larger value, or recorded in one of the two scans only). The names are
+joined by `;`, and the values are in the scans' rows of
+`selection_volumes.csv`. The cell is empty for a subject's first session and
+where nothing differs. It informs only: no decision reads it. For the scans
+whose settings are unusual across the whole study, see `summarize`'s
+["protocol check"](#the-protocol-check).
 
 **When a session is not ready.** A visit is evaluated once every session of
 it is ready: converted, its folders unchanged, and not held. Since 0.21.0 a
@@ -2093,9 +2107,10 @@ its reason, for example
 With `--no-data`, `plots/` holds no timeline and says so, and the timelines
 are counted with `plots/deidentified/`:
 `Plots: 9 written in plots/ (no subject IDs or dates: --no-data), 27 in plots/deidentified/ to share (timelines: 9 PDFs, 38 pages), with their tables in tables/; ...`.
-The `Data:` line counts the files in `data/`, its CSV files and (0.28.0)
+The `Data:` line counts the files in `data/`, its CSV files (the protocol
+check's two among them since 0.30.0) and (0.28.0)
 the text table `protocol_names.txt`, and reads
-`Data: 8 files in data/ (subject IDs and session dates; share summary.txt, tables/ and plots/deidentified/ only)`
+`Data: 10 files in data/ (subject IDs and session dates; share summary.txt, tables/ and plots/deidentified/ only)`
 on the master data, or `Data: not written (--no-data)`; from 0.17.0 to
 0.26.0, when `data/` held CSV files only, it read `CSV files`. A `select` folder's
 says that it writes no `pipeline_uploads.csv`, and why `scans.csv` lacks the
@@ -2714,6 +2729,80 @@ no name, it reads `Protocol names: not read (dry run)`.
 * `summary.txt` and the console name no protocol: their Protocol names block
   counts the names, and the Plots line counts the figures.
 
+#### The protocol check
+
+Since 0.30.0 `summarize` points at the scans whose **TR, TE, inversion time
+or flip angle** is the odd one out among the scans of their type, on both data
+sets. It only points: nothing is rated, left out or changed, no header or
+file is read for it, and `select` reads none of it. The scans are listed in
+one sheet, `data/protocol_odd_scans.csv`, for someone to look at.
+
+**What is compared.** The scans the summary counts, of the listed
+modalities: on the master data each acquisition's first-echo magnitude volume
+and each volume of a derived map or kept role, on a `select` folder each
+chosen scan. A **scan type** is a modality and a sequence family, such as
+`T1` and `T1_3D_IRGRE` (`scans.csv`'s `role` and `family`): two families
+differ by design. Within a type, each of the four settings is looked at
+alone, over the scans that record it:
+
+1. **Values within 5% of each other are one value** (5% of the larger). The
+   values are sorted, and each joins the one below it when the two are that
+   close, so a run of values with no gap is one value, however wide: a TR that
+   follows the slice count has no odd one out.
+2. **A value is odd** when at most 1 in 20 of the type's scans have it, or
+   only one scan has it.
+3. **Nothing is odd** in a type with fewer than 10 scans that record the
+   setting (`too_few_scans`), or where more than 1 in 5 of them would be odd
+   (`no_usual_value`): where every scanner had its own settings, there is no
+   usual value to be the odd one out of.
+
+A scan that does not record a setting (some scanners write no inversion
+time) is counted as `not_recorded` and is never odd for it.
+
+**The files**, in `data/` (with subject IDs, dates and paths, like the rest
+of `data/`; left out with `--no-data`):
+
+| File | One row per | Columns |
+|---|---|---|
+| `protocol_odd_scans.csv` | Scan with an odd setting, by subject, session and modality (the header alone when there is none) | `subject_id`, `session`, `date`; `modality` and `family` (its scan type); `series_number`; `source` (the NIfTI file, as in `scans.csv`: join on it); `odd_settings` (which of `tr_ms`, `te_ms`, `ti_ms` and `flip_deg` are odd, joined by `;`); then each setting beside its type's usual values: `tr_ms`, `usual_tr_ms`, `te_ms`, `usual_te_ms`, `ti_ms`, `usual_ti_ms`, `flip_deg`, `usual_flip_deg` (the most common first, joined by `;` when the type has two or more usual values; empty when the setting was not compared); `scans_of_type`; `manufacturer`, `model`, `field_t` |
+| `protocol_settings.csv` | Scan type, setting and value, by modality, family, setting and value, so the rule can be checked | `modality`, `family`, `setting`; `value` (what most scans of the value have), `lowest` and `highest` (its range, when several values within 5% are one); `scans`, `sessions`, `subjects`; `status`: `usual`, `odd`, `too_few_scans`, `no_usual_value`, or `not_recorded` (the scans without the setting, with an empty `value`) |
+
+**The summary's block** (`summary.txt` and the console) counts and names no
+scan: per listed modality its scans and scan types, how many scans have an
+odd setting and for which setting, and what was not compared, after the
+`Protocol names` block:
+
+```text
+Protocol check, scans with an odd TR, TE, TI or flip angle for their scan type (listed in data/protocol_odd_scans.csv)
+  T1              812 acquisitions of 3 types; 9 with an odd setting (TR 4, TE 2, TI 5, flip angle 1); not compared: 1
+                  type with fewer than 10
+  FLAIR           701 acquisitions of 2 types; no odd setting; no usual TE in 1 type
+  SWI             none
+```
+
+A scan with two odd settings counts once in `9 with an odd setting` and once
+under each setting. `not compared` counts the types with fewer than 10
+scans, and `no usual` the types where a setting has no usual value. With
+`--no-data` or on a dry run the heading ends at `scan type`.
+
+**On a `select` folder** the four settings come from
+`selection_volumes.csv`. Without one that matches `selection.csv` the block
+reads
+`Protocol check: not done (no selection_volumes.csv that matches selection.csv: it holds the settings)`,
+and the two files hold their headers only.
+
+`criteria.json`'s `protocol_check` records the rule:
+
+```json
+{"settings": ["tr_ms", "te_ms", "ti_ms", "flip_deg"], "scan_type": ["modality", "family"],
+ "one_value_within": 0.05, "min_scans": 10, "odd_at_most_one_in": 20, "no_usual_value_above_one_in": 5}
+```
+
+**Between one subject's sessions,** `select` writes the same four settings in
+`selection.csv`'s `protocol_change` when a modality's selected scan differs
+from the one of the subject's previous session (["Scan
+selection"](#scan-selection)), by the same 5%.
+
 #### The files
 
 In `summary/<date_time>/`:
@@ -2721,7 +2810,7 @@ In `summary/<date_time>/`:
 | File | Content |
 |---|---|
 | `summary.txt` | The printed summary |
-| `criteria.json` | The data set; the options as given (path options only as given or not) and as resolved; on the master data the identity settings; on a `select` folder the SHA-256 of `selection.csv`, whether `selection_volumes.csv` was read and matched, the run record's scope and profile hash, and the warnings; the criteria; whether plots were drawn and with which matplotlib, and which `data/` files were written; the protocol names' rule (0.28.0) |
+| `criteria.json` | The data set; the options as given (path options only as given or not) and as resolved; on the master data the identity settings; on a `select` folder the SHA-256 of `selection.csv`, whether `selection_volumes.csv` was read and matched, the run record's scope and profile hash, and the warnings; the criteria; whether plots were drawn and with which matplotlib, and which `data/` files were written; the protocol names' rule (0.28.0) and the protocol check's (0.30.0) |
 | `tables/*.csv` | One table per plot, with exactly the numbers the plot draws; written also with `--no-plots` or without matplotlib (below) |
 | `plots/*.png` | The plots but the timelines, for the team; each copied into `plots/deidentified/`, but the protocol names |
 | `plots/protocol_names_<modality>.png` | Each listed modality's protocol names (0.28.0), every name of the top 20 shown; `plots/deidentified/` holds its copy with the names of fewer than 5 subjects folded, drawn again; left out of `plots/` with `--no-data` |
@@ -2774,6 +2863,7 @@ names").
 | `listed_sessions.csv` | Session of the reference CSV inside the dates (master data only, 0.26.0; the header alone when the reference CSV is missing or unreadable), by subject and date | `subject_id`, `date` (`YYYY-MM-DD`), `status` (`processed`, `uploaded_not_processed` or `not_uploaded`), `cause` (for `uploaded_not_processed`, the cause of each stuck upload of the date, as `pipeline_status` words it, such as `conversion failed` or `damaged or cut short`, joined by `; `; else empty) |
 | `protocol_names.csv` | Listed modality and raw protocol name (0.28.0, both data sets; the header alone on a `select` folder with no session folder), by modality, final name, cleaned name and raw name | `modality`; `raw_name` (the sidecar's `SeriesDescription`, else its `ProtocolName`; empty for `(no name)` and `(unreadable)`); `cleaned_name`; `final_name` (the name the figures and `tables/` count); `acquisitions` (its units, as the summary counts them; chosen scans on a `select` folder); `sessions` and `subjects` (each counted once) |
 | `protocol_names.txt` | Not a CSV file: the same names as a text table to read (0.28.0, both data sets; "The protocol names" above) | Per listed modality its totals, then each final name, its cleaned names and their raw names, indented, each with its acquisitions, sessions and subjects; on a `select` folder with no session folder, why no name was read |
+| `protocol_settings.csv`, `protocol_odd_scans.csv` | Scan type, setting and value; scan with an odd setting (0.30.0, both data sets; their headers alone on a `select` folder without the volume facts) | ["The protocol check"](#the-protocol-check) above |
 | `qualifying_subjects.csv` | Subject who qualifies now (with criteria only) | One column, the one `select --publish --subjects` reads: the run record's `--subject-column` in a `select` folder, else `subject_id` |
 
 `subjects.csv`'s `row` is the label of each lane in
@@ -3166,7 +3256,7 @@ page). It has no copy in `plots/deidentified/`.
 The `Plots:` line then gives its pages, for example
 `Plots: 31 written in plots/ (subject IDs and session dates; timelines: 8 PDFs, 30 pages; measure timeline: 1 page), 29 in plots/deidentified/ to share, with their tables in tables/`,
 and the `Data:` line reads, for example,
-`Data: 10 files in data/ (subject IDs, dates and measure values; share summary.txt, tables/ and plots/deidentified/ only)`.
+`Data: 12 files in data/ (subject IDs, dates and measure values; share summary.txt, tables/ and plots/deidentified/ only)`.
 
 **`criteria.json`** records the measure options as given and as resolved,
 the column names, and the file's SHA-256, encoding, separator and counts:
@@ -3253,7 +3343,9 @@ away is for your IRB or privacy office to decide.
   `listed_sessions.csv` (0.26.0) lists the reference CSV's subject IDs and
   dates, with each session's status, and on both data sets
   `protocol_names.csv` and `protocol_names.txt` (0.28.0) list the scanner's
-  protocol names, raw, cleaned and final. The `cohort/<date_time>/`
+  protocol names, raw, cleaned and final, and `protocol_odd_scans.csv`
+  (0.30.0) lists the scans with an unusual setting by subject ID, date and
+  path. The `cohort/<date_time>/`
   folders that 0.9.0 to 0.11.0 wrote hold subject IDs and visit dates in
   their CSVs; delete the ones you no longer need. With
   `summarize --measure`, it also holds the measure's tests (subject IDs,
