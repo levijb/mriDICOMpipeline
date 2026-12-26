@@ -555,7 +555,7 @@ def read_records(tmp_path, objects, name='extraction'):
 
 
 HASHED = {'series_key', 'for_hash', 'sitting_key', 'ref_series_keys', 'source_series_key', 'sha256', 'json_sha256',
-          'extraction_content_sha256', 'conversion_receipt_id'}
+          'extraction_content_sha256', 'conversion_receipt_id', 'extraction_receipt_id'}
 
 
 def plain_values(data):
