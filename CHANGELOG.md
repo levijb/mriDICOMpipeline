@@ -25,7 +25,7 @@ Documentation only: no command, output or version changes.
 ## 0.30.0
 
 The protocol check: scans whose TR, TE, inversion time or flip angle is unusual. Nothing is republished (the selector
-version stays `0.29.5+rules12`), and no decision changes.
+version stays `0.29.6+rules13`), and no decision changes.
 
 ### Added
 
@@ -43,6 +43,25 @@ version stays `0.29.5+rules12`), and no decision changes.
   `flip_deg`) with the subject's previous session, by the same 5%; a setting recorded in one of the two scans only is
   a change. The column is now described in the guide and tested.
 - `criteria.json` has a `protocol_check` key and lists the two new files; the `Data:` line counts them.
+## 0.29.6
+
+What a series name says about contrast. Rules revision 13: `select --publish` republishes every visit once, and the
+first run reads every session's DICOM headers again.
+
+### Fixed
+
+- **T1 scans named "without contrast" were taken as post-contrast.** `W/O CONTRAST`, `WITHOUT CONTRAST`, `NO CONTRAST`,
+  `NON-CONTRAST`, `PRE CONTRAST` and `PRE GAD` give `T1` now.
+- **An exam's protocol name decided the contrast of all its scans.** `BRAIN WITH CONTRAST` no longer makes a plain T1
+  post-contrast. The series description decides; a protocol name counts only when the description says nothing about
+  contrast and the protocol names a T1 sequence (`t1_mprage_sag_post`).
+- **"With and without" (`W/WO`, `PRE/POST`) says nothing about one scan,** so its timing decides.
+- **`T1+CUBE` and `SAG+COR T1` were post-contrast,** because of the `+C`. Only `+C` or `C+` as a word counts.
+- **`GD`, `CE`, `C+`, `+ C` and `GADAVIST` are post-contrast words now.**
+- **`select` no longer trusts an older `T1_POST/` folder:** a scan there is a T1 unless its phase is post. The contrast
+  fixes need no reconversion.
+- **Siemens SWI scans of a `t2_swi3d` protocol were labelled T2.** `Mag_Images`, `Pha_Images`, `mIP_Images(SW)` and
+  `SWI_Images` are `SWI`, `SWI_PHASE`, `SWI_MINIP` and `SWI`. Sessions converted before need a reconversion for this.
 
 ## 0.29.5
 

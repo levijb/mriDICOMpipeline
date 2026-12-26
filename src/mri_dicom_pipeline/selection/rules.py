@@ -42,7 +42,10 @@ from .identity import (KEPT_ROLES, LABEL_FAMILIES, close, copy_in_other_upload, 
 # without a source; a map without a source that is in two uploads is one map; each selected source counts the map of
 # its copy; a series in two uploads is a copy without an acquisition time too; a map that names no source goes with
 # the copy of its own upload; and a session joins every sitting it belongs to (command.visit_sittings).
-RULES_REVISION = 12
+# 13: what the names say about contrast (0.29.6, classify.contrast_words): "without" is pre, "with and without" says
+# nothing, the exam's protocol name no longer decides for each series, and a scan whose folder label is T1_POST is a T1
+# unless its phase is post (identity.split_t1).
+RULES_REVISION = 13
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
 REPORT_ROLES = ("LOCALIZER", "T1", "T1_POST", "T2", "FLAIR", "DWI", "ADC", "EADC", "SWI", "SWI_MINIP", "QSM", "GRE",

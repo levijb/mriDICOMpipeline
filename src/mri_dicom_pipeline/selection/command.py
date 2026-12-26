@@ -70,10 +70,11 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # revision 10 (a series in two sessions of a visit, and a field map from another session), the same.
 # 0.29.4: rules revision 11 (a QSM map waits for its source's review), the same.
 # 0.29.5: rules revision 12 (more on exams in several uploads), the same.
+# 0.29.6: rules revision 13 (contrast words in series names), the same.
 # 0.30.0 keeps it: protocol_change also compares TR, TE, TI and the flip angle. The column is worked out after the
 # visits are published, from the rows of one run, and is in no manifest, receipt or "unchanged" check; and summarize's
 # protocol check only reads.
-SELECTION_RELEASE = "0.29.5"
+SELECTION_RELEASE = "0.29.6"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",

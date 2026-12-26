@@ -1014,7 +1014,7 @@ failing disk) needs fixing first, as for any file in `Reports/`.
 ## Upgrading to 0.30.0
 
 Nothing needs running, and nothing is republished: the selector version
-stays `0.29.5+rules12`.
+stays `0.29.6+rules13`.
 
 * **`select`'s `protocol_change` names four more things:** `tr_ms`, `te_ms`,
   `ti_ms` and `flip_deg`, when a modality's selected scan differs from the
@@ -1034,6 +1034,23 @@ stays `0.29.5+rules12`.
   and lists the two files in `data.files` after the protocol names, and
   `summary.txt` gains the Protocol check block after Protocol names. Every
   other file is as before.
+## Upgrading to 0.29.6
+
+* **The first `select` or `summarize` reads every session's DICOM headers
+  again.** What a series name says about contrast is read from the headers,
+  and the names themselves are never kept. This can take hours on a large
+  project; later runs use the cache as before. A run that is stopped keeps
+  the sessions it has read.
+* **`select --publish` republishes every visit once** (rules revision 13).
+  Scans can move between `T1` and `T1_POST`, and a scan whose name no longer
+  decides can go to review as `contrast_unknown`. Compare the two roles in
+  `selection.csv` before and after.
+* **A T1 needs no reconversion:** `select` decides its contrast itself, also
+  when the scan is in the wrong one of `Niftis/.../T1/` and `T1_POST/`.
+* **Siemens SWI scans of a `t2_swi3d` or `t2_swi2d` protocol** were filed in
+  `T2/`. Convert those sessions again
+  ([Explicit reconversion](#explicit-reconversion)) to have them in `SWI/`,
+  `SWI_PHASE/` and `SWI_MINIP/`.
 
 ## Upgrading to 0.29.5
 
