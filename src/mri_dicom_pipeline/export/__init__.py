@@ -49,6 +49,7 @@ import logging
 import os
 from pathlib import Path
 import platform
+import re
 import signal
 from statistics import median
 import sys
@@ -64,8 +65,8 @@ from .deface import Stopped
 from .release import key_lock, key_lock_path  # noqa: F401  (runner.main takes the key's lock)
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.export")
-FILE_FIELDS = ["source", "export", "kind", "defaced", "sha256"]
-OMITTED_FIELDS = ["source", "export", "reason"]
+FILE_FIELDS = ["source", "export", "kind", "defaced", "sha256", "source_sha256"]
+OMITTED_FIELDS = ["source", "export", "reason", "source_sha256"]
 NOT_CURRENT_FIELDS = ["source", "reason", "detail"]
 LEAK_FIELDS = ["file", "check", "count"]
 DEFACING_FIELDS = ["export", "suffix", "group", "method", "image", "head_voxels", "removed_percent",
@@ -107,7 +108,7 @@ def make_plan(cfg, log):
     warning = release.key_folder_warning(cfg.key)
     if cfg.key is not None:
         release.check_waiting(cfg.key)
-    withheld = release.withheld(cfg) if cfg.withhold is not None else set()
+    withheld = release.withheld(cfg) if cfg.withhold is not None else {}
     root = source.read_root(cfg, log)
     visits, exported = root["visits"], root["exported"]
     key = labelling.read_key(cfg.key, root["codes"]) if cfg.renumbered else None
@@ -115,7 +116,9 @@ def make_plan(cfg, log):
     numbers = labelling.sessions(visits)
     people = tables.read_demographics(cfg, root["codes"], exported) if cfg.demographics is not None else None
     tests = tables.read_measure(cfg, root["codes"], exported) if cfg.measure is not None else None
-    ages, age_counts = tables.ages(people, visits, cfg.mode == "public") if people is not None else ({}, {})
+    ages, age_counts = tables.ages(people, visits, cfg.mode == "public",
+                                    tests["tests"] if tests is not None else None) if people is not None else ({}, {})
+    withheld = _still_there(withheld, visits)
     firsts = {}
     for v in visits:
         firsts[v["code"]] = min(firsts.get(v["code"], v["day"]), v["day"])
@@ -153,11 +156,48 @@ def default_name(cfg, plan):
     return f"MRI {modalities(plan)}, {kind} release {plan['release_number']}"
 
 
+def _source(v, d):
+    return f"sub-{v['code']}/ses-{v['session']}/{d['path']}"
+
+
+def _still_there(withheld, visits):
+    """The scans to leave out, by their names in the root now, from release.withheld's {source: SHA-256 or None}.
+
+    select can give a rejected scan another name (a second scan of its kind adds run-1) or its visit another date, so
+    since 0.29.1 a scan is found by its content: on its date first, else at the subject's other visits. Its old name
+    counts when its date holds no such content (the scan was converted again). A listed scan of an exported subject
+    that is found in neither way could be there under a name nobody listed, so it refuses the export; so does one
+    whose visit is still there while only a copy at another visit has its content."""
+    here, contents, days = set(), {}, set()
+    for v in visits:
+        days.add((v["code"], v["session"][:8]))
+        for d in v["data"]:
+            here.add(_source(v, d))
+            contents.setdefault((v["code"], d["hashes"][d["path"]]), []).append((v["session"][:8], _source(v, d)))
+    codes = {code for code, _ in days}
+    left, lost = set(), 0
+    for source, sha in withheld.items():
+        code, day = re.match(r"sub-([^/]+)/ses-([^/]{8})", source).groups()
+        same = contents.get((code, sha), [])
+        found = {s for d, s in same if d == day}
+        if not found:
+            found = {s for _, s in same} | ({source} & here)
+            lost += code in codes and (not found or ((code, day) in days and source not in here))
+        left |= found
+    if lost:
+        raise ValueError(f"{_n(lost, 'scan')} of the --withhold file {'was' if lost == 1 else 'were'} not found in the "
+                         "BIDS root, by content or by name, and could be there under another name (converted again and "
+                         "renamed, or rejected in a run before 0.29.1, which did not record the content). Take the "
+                         "name out of the --withhold file (or, when that run itself withheld the scan, build without "
+                         "--withhold), look for the scan at QC, and list it by its name in the new run")
+    return left
+
+
 def _withhold(planned, withheld, omitted):
     """Leaves out the scans the owner rejected at QC, and what goes with each (deface.cascade)."""
     v = planned["visit"]
     left = {f["export"]: "withheld_at_qc" for f in planned["files"]
-            if f"sub-{v['code']}/ses-{v['session']}/{f['data']['path']}" in withheld}
+            if _source(v, f["data"]) in withheld}
     if left:
         deface.cascade(planned, left)
     return _omit(planned, left, omitted)
@@ -180,7 +220,7 @@ def _plan_visit(v, label, number, omitted, public=False):
         sidecar, lost, missing, broken = source.sidecar(d["sidecar"], target, public)
         if missing:
             omitted.append({"source": f"sub-{v['code']}/ses-{v['session']}/{d['path']}", "export": new_prefix + new,
-                            "reason": "target_not_exported"})
+                            "reason": "target_not_exported", "source_sha256": d["hashes"][d["path"]]})
             continue
         dropped += lost
         values_dropped.update(broken)
@@ -194,7 +234,8 @@ def _omit(planned, left, omitted):
     """Moves the files left (export name: reason) from a planned visit's files to omitted; returns the rows added."""
     v = planned["visit"]
     added = [{"source": f"sub-{v['code']}/ses-{v['session']}/{f['data']['path']}",
-              "export": planned["folder"] + f["export"], "reason": left[f["export"]]}
+              "export": planned["folder"] + f["export"], "reason": left[f["export"]],
+              "source_sha256": f["data"]["hashes"][f["data"]["path"]]}
              for f in planned["files"] if f["export"] in left]
     omitted += added
     planned["files"] = [f for f in planned["files"] if f["export"] not in left]
@@ -240,7 +281,8 @@ def copy_visit(planned, building, stop, defacing=None):
                 if not nifti.same_image(result["signature"], nifti.image_signature(destination)):
                     raise ValueError("an exported image differs from its source")
             out["rows"].append({"source": origin + d["path"], "export": planned["folder"] + f["export"],
-                                "kind": "data", "defaced": done is not None, "sha256": result["sha256"]})
+                                "kind": "data", "defaced": done is not None, "sha256": result["sha256"],
+                                "source_sha256": d["hashes"][d["path"]]})
             sidecar = (json.dumps(f["sidecar"], sort_keys=True, indent=1, ensure_ascii=True, allow_nan=False) + "\n")
             out["rows"].append(_write(folder, f["export"][:-7] + ".json", sidecar.encode("utf-8"),
                                       origin + d["path"][:-7] + ".json", planned["folder"], "sidecar"))
@@ -283,7 +325,8 @@ def _write(folder, rel, data, origin, prefix, kind):
     path = folder / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
-    return {"source": origin, "export": prefix + rel, "kind": kind, "defaced": False, "sha256": _sha256(data)}
+    return {"source": origin, "export": prefix + rel, "kind": kind, "defaced": False, "sha256": _sha256(data),
+            "source_sha256": ""}
 
 
 def copy_all(cfg, plan, building, stop, defacing=None):
@@ -383,7 +426,10 @@ def leak_facts(cfg, plan):
                        {s["session_id"][4:] for rows in plan["sessions"].values() for s in rows}, days | births,
                        births, [cfg.bids_root, cfg.project_root, cfg.reports, cfg.output,
                                 fsutil.building_name(cfg.output), fsutil.waiting_name(cfg.output),
-                                *([cfg.key] if cfg.key else []), Path.home()])
+                                *([cfg.key] if cfg.key else []), Path.home()],
+                       # The default name's release number is no study code; the rest of it is searched as a given one.
+                       [cfg.name or re.sub(r" [0-9]+$", "", plan["name"]),
+                        cfg.measure_name if plan["tests"] is not None else None])
 
 
 # ---- the console -------------------------------------------------------------------------------------------------
@@ -428,8 +474,8 @@ def console_lines(cfg, plan, written=True):
         line = f"Ages: {plan['age_counts']['with_age']:,} of {_n(sessions, 'session')}"
         if plan["age_counts"]["capped"]:
             capped = plan["age_counts"]["capped"]
-            line += (f"; {_n(capped, 'subject')} {'is' if capped == 1 else 'are'} 90 or older at a visit, so every "
-                     "age of theirs is written as 90")
+            line += (f"; {_n(capped, 'subject')} {'is' if capped == 1 else 'are'} 90 or older at a visit or a test, "
+                     "so every age of theirs is written as 90")
         lines.append(line)
         subjects = len(plan["names"])
         with_sex = sum((plan["people"].get(code) or {}).get("sex", "n/a") != "n/a" for code in plan["names"])
@@ -575,7 +621,8 @@ def _export(cfg, plan, stopper, report, final, record, umask):
             record["name"] = plan["name"]
             LOGGER.info("Name: %s (%s)", plan["name"], "--name" if cfg.name else "the default")
             started = time.monotonic()
-            written = planned_files(plan) | set(write_tables(cfg, plan, building, defaced_lines))
+            tables_written = set(write_tables(cfg, plan, building, defaced_lines))
+            written = planned_files(plan) | tables_written
             phases["tables"] = round(time.monotonic() - started, 2)
             reports.write_csv(report / "files.csv", [{k: fmt(r[k]) for k in FILE_FIELDS} for r in copied["rows"]],
                               FILE_FIELDS)
@@ -586,7 +633,7 @@ def _export(cfg, plan, stopper, report, final, record, umask):
             if not copied["rows"]:
                 raise NothingReleased
             started = time.monotonic()
-            leak_found = leaks.check(building, written, leak_facts(cfg, plan))
+            leak_found = leaks.check(building, written, leak_facts(cfg, plan), tables_written)
             manifest = release.inventory(building, {r["export"]: r["kind"] for r in copied["rows"]})
             sums = {r["export"]: r["sha256"] for r in manifest}
             leak_found += [(r["export"], "changed_file", 1) for r in copied["rows"]
@@ -653,7 +700,10 @@ def _export(cfg, plan, stopper, report, final, record, umask):
     stopped = False
     if cfg.defacing:
         review, stopped = _review(cfg, report, final, stop, record)
-    lines = console_lines(cfg, plan) + [f"Private report (study codes and dates): {final}"]
+    counted = console_lines(cfg, plan)
+    for line in counted:
+        LOGGER.info(line)  # so a release's counts can be read later (0.29.1)
+    lines = counted + [f"Private report (study codes and dates): {final}"]
     lines += [w for w in plan["warnings"] if w == release.NOT_SHARED]
     if cfg.defacing:
         lines += [f"Awaiting QC approval, not released: {waiting}", *review,

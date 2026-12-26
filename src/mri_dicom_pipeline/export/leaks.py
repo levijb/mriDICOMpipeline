@@ -12,13 +12,15 @@ It is a safety net: the writing code should never trip it. It looks at:
   after the voxel data the header declares (0.25.0); and its gzip header: method 8, no flag (no file name, comment or
   extra field), an mtime of 0, and one member.
 
-A study code is a whole token, a token being a run of letters and digits, so sub-S001 holds S001. A session number this
-export uses, right after ses-, is no study code; a subject's label has no such exemption since 0.25.0, as no label
-equals a code (labels.assign). JSON numbers and TSV cells that are plain numbers are
-not searched for study codes: the export fills them from numbers (days, ages, values, technical fields), and a numeric
-study code would otherwise match an age or a b-value. A TSV cell of exactly eight digits is still searched for dates.
-ConversionSoftwareVersion's value skips the any-date search, since dcm2niix's version looks like a date
-(v1.0.20261029); it is still searched for the subjects' own dates.
+A study code is a whole token, a token being a run of letters and digits, so sub-S001 holds S001. A session number
+this export uses, right after ses-, is no study code; a subject's label has no such exemption since 0.25.0, as no
+label equals a code (labels.assign). Since 0.29.1 a BIDS run or echo index (_run-1_) is no study code either, and a
+code of digits only is not searched for in the files the export writes itself (own: the README divides by 365.25),
+whose only text from the user is the dataset's and the measure's names: those are searched in full (facts' given).
+JSON numbers and TSV cells that are plain numbers are not searched for study codes: the export fills them from numbers
+(days, ages, values, technical fields), and a numeric study code would otherwise match an age or a b-value. A TSV cell
+of exactly eight digits is still searched for dates. ConversionSoftwareVersion's value skips the any-date search,
+since dcm2niix's version looks like a date (v1.0.20261029); it is still searched for the subjects' own dates.
 
 check returns the findings as (file, check, count): counts only, never the text found.
 """
@@ -59,6 +61,7 @@ WORDS = {
 }
 TOKEN = re.compile(r"[a-z0-9]+")
 SESSION = re.compile(r"ses-([a-z0-9]+)")
+INDEX = re.compile(r"_(run|echo)-[0-9]{1,2}(?=_)")
 DATES = re.compile(r"(?<![0-9])([0-9]{4})([-/]?)([0-9]{2})\2([0-9]{2})(?![0-9])")
 # A drive letter and a slash, a UNC prefix, or a POSIX path of two or more segments after a space, a quote, a bracket
 # or the start of the text.
@@ -68,26 +71,39 @@ NO_ANY_DATE = frozenset({"ConversionSoftwareVersion"})
 GZIP_TRAILER = 8
 
 
-def facts(mode, codes, sessions, dates, births, paths):
+def facts(mode, codes, sessions, dates, births, paths, given=()):
     """What check looks for. codes: the study codes to find (empty without --renumber in collaborator mode);
     sessions: the session numbers this export uses; dates: the exported subjects' visit, test and
     birth days (searched in public mode); births: their birth days (searched in both modes); paths: the absolute paths
-    to find in any letter case and either slash."""
+    to find in any letter case and either slash; given: the names the user typed, searched in full in the export's own
+    files."""
     forms = set()
     for p in paths:
         text = str(p).lower()
         if len(text) >= 4:
             forms |= {text, text.replace("\\", "/"), text.replace("/", "\\")}
     return {"public": mode == "public", "codes": {c.lower() for c in codes},
-            "sessions": {x.lower() for x in sessions},
+            "sessions": {x.lower() for x in sessions}, "own": False,
+            "given": [g for g in given if g],
             "dates": set(dates), "births": set(births), "paths": sorted(forms), "today": date.today().toordinal()}
+
+
+def _without_numbers(text, f):
+    """text in small letters, without the session numbers this export uses and without run and echo indices."""
+    text = SESSION.sub(lambda m: "ses-" if m[1] in f["sessions"] else m[0], text.lower())
+    return INDEX.sub(lambda m: f"_{m[1]}-", text)
 
 
 def _codes(text, f):
     if not f["codes"]:
         return 0
-    text = SESSION.sub(lambda m: "ses-" if m[1] in f["sessions"] else m[0], text.lower())
-    return sum(token in f["codes"] for token in TOKEN.findall(text))
+    text = _without_numbers(text, f)
+    found = [token for token in TOKEN.findall(text) if token in f["codes"]]
+    if f["own"]:
+        given = [_without_numbers(g, f) for g in f["given"]]
+        held = {token for g in given if g in text for token in TOKEN.findall(g)}
+        found = [token for token in found if not token.isdigit() or token in held]
+    return len(found)
 
 
 def _dates(text, f, any_date=True):
@@ -131,7 +147,10 @@ def _json(value, f, hits, key=None):
 
 
 def _tsv(text, f, hits):
-    for line in text.splitlines():
+    """Every cell. Of a table the export wrote (own), only the header is its own text: value_1 is no study code 1."""
+    own = f
+    for i, line in enumerate(text.splitlines()):
+        f = own if i == 0 else dict(own, own=False)
         for cell in line.split("\t"):
             if cell_number(cell) is None:
                 _text(cell, f, hits)
@@ -197,9 +216,10 @@ def _names(rel, f, hits):
             hits[check] += n
 
 
-def check(folder, planned, f):
+def check(folder, planned, f, own=frozenset()):
     """The findings in folder: [(file, check, count)], file relative to folder (posix). planned: the relative paths
-    of the files the export planned; each must be there, and nothing else."""
+    of the files the export planned; each must be there, and nothing else. own: those whose text the export wrote
+    itself."""
     folder = Path(folder)
     findings = []
     seen = set()
@@ -233,13 +253,13 @@ def check(folder, planned, f):
                 except ValueError:
                     hits["companion_values"] += 1
             else:
-                text = path.read_bytes().decode("utf-8")
+                text, g = path.read_bytes().decode("utf-8"), dict(f, own=rel in own)
                 if rel.endswith(".json"):
-                    _json(json.loads(text), f, hits)
+                    _json(json.loads(text), g, hits)
                 elif rel.endswith(".tsv"):
-                    _tsv(text, f, hits)
+                    _tsv(text, g, hits)
                 else:
-                    _text(text, f, hits)
+                    _text(text, g, hits)
         except (OSError, ValueError):
             hits["unreadable"] += 1
         findings += [(rel, check_, n) for check_, n in hits.items() if n]

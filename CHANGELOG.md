@@ -16,6 +16,32 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.29.1
+
+Four fixes to `export`, from a code review of 0.29.0. Nothing else changes, and `select` republishes nothing.
+
+### Fixed
+
+- **Ages of 90 or more, by a test's date.** In public mode, a subject who is 90 or older at a test of `--measure`, but
+  at no session, kept their exact ages; with the test's days since the first visit, those gave the age at the test.
+  Every age of such a subject is now written as 90, and the README and the sessions files say so.
+- **`--withhold` finds a rejected scan by its content.** When `select` had renamed the scan since the rejected build
+  (a second scan of its kind adds `run-1`), it was released again. `files.csv` has a new last column,
+  `source_sha256`. When a listed scan of an exported subject is found neither by its content nor by its name (it was
+  converted again and renamed, or the build was made before 0.29.1 and has no such column), the export refuses, with a
+  count. What the `--withhold-run` build itself withheld stays out too, without being listed again.
+- **`--discard` never drops the key's new rows of a release that is in place.** An approval that stopped between the
+  rename and the key, followed by any change in the output folder, let `--discard` delete the only record of the new
+  labels. It now refuses and says what to do, as `--approve` does.
+- **A study code of digits only is no longer found in the export's own text.** The README's own `365.25` counted as the code 365, and
+  `run-1` in a file name as the code 1. In the files `export` writes itself, such codes are searched for only
+  in the names given with `--name` and `--measure-name` and in the tables' cells; the study's own text is searched as
+  before.
+
+### Changed
+
+- **`export.log` holds the console's count lines** (subjects, ages, sex, tests, what was left out).
+
 ## 0.29.0
 
 `convert` files scans that don't cover the whole brain in a folder of their own, as the owner designed it on
