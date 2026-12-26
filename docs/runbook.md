@@ -1054,6 +1054,24 @@ needs running.
 * **`Reports/` has a new folder,** `.image_check_cache/`. It can be deleted at
   any time; the next `summarize` measures again.
 
+## Upgrading to 0.29.6
+
+* **The first `select` or `summarize` reads every session's DICOM headers
+  again.** What a series name says about contrast is read from the headers,
+  and the names themselves are never kept. This can take hours on a large
+  project; later runs use the cache as before. A run that is stopped keeps
+  the sessions it has read.
+* **`select --publish` republishes every visit once** (rules revision 13).
+  Scans can move between `T1` and `T1_POST`, and a scan whose name no longer
+  decides can go to review as `contrast_unknown`. Compare the two roles in
+  `selection.csv` before and after.
+* **A T1 needs no reconversion:** `select` decides its contrast itself, also
+  when the scan is in the wrong one of `Niftis/.../T1/` and `T1_POST/`.
+* **Siemens SWI scans of a `t2_swi3d` or `t2_swi2d` protocol** were filed in
+  `T2/`. Convert those sessions again
+  ([Explicit reconversion](#explicit-reconversion)) to have them in `SWI/`,
+  `SWI_PHASE/` and `SWI_MINIP/`.
+
 ## Upgrading to 0.29.5
 
 * **`select --publish` republishes every visit once** (rules revision 12).

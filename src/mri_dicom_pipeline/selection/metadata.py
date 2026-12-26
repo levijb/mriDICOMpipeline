@@ -30,7 +30,9 @@ from .identity import PART_TOKENS, description_phase, description_tokens, gradie
 # again only when its visit has more than one session (session_metadata). 0.21.0 keeps it too (a full header read on
 # the cluster takes hours): an entry gains a top-level "clock" field (CLOCK), and one without it is read again only
 # when its times are more than 12 h apart (session_metadata), the only entries the midnight clock changes.
-CACHE_VERSION = 2
+# 3 (0.29.6): desc_phase by the new contrast words. The descriptions themselves are never kept, so every session's
+# headers are read once more.
+CACHE_VERSION = 3
 SITTING_FIELDS = ("sitting_key", "t0_after_study_s")
 # The revision of the session clock (session_clock) a cache entry was written with (0.21.0).
 CLOCK = 1

@@ -158,8 +158,9 @@ anywhere it collects becomes bright.
 vessels. Where the barrier is broken it leaks into tissue, so enhancement marks active MS
 lesions, tumours, abscesses and inflammation. Vessels, dura and choroid plexus enhance normally.
 
-**In the pipeline.** Label `T1_POST` when a T1 name also has the word `POST` or `GAD`, a word
-containing `GADO` or `CONTRAST`, or `+C`. For `select` the contrast phase decides, not the
+**In the pipeline.** Label `T1_POST` when a T1 name also says the agent was given: `POST`, `+C`,
+`WITH CONTRAST`, `GAD`, `GD` or `CE`, but not `W/O CONTRAST` or `W/WO CONTRAST` (the user guide's
+[Scan selection](guide.md#scan-selection) lists the words). For `select` the contrast phase decides, not the
 label: a T1 is `T1_POST` when its phase is post, from a bolus time, the contrast agent tag, a
 post or pre word in the description, or its timing against the exam's post-contrast series. A
 session with no contrast evidence at all is taken as precontrast; otherwise a T1 that nothing
@@ -329,7 +330,7 @@ sites.
 matter, calcification; the central vein sign in MS; cerebral amyloid angiopathy; traumatic
 axonal injury.
 
-**In the pipeline.** Label `SWI` for the word `SWI` or `SWAN` (Philips' `SWIp` is one word
+**In the pipeline.** Label `SWI` for the word `SWI`, `SWI3D`, `SWI2D` or `SWAN` (Philips' `SWIp` is one word
 and stays `OTHER`); `SWI_PHASE` when the name also has the word `PHA` or `PHASE`, or the
 `ImageType` has `P` or `PHASE`. The native magnitude and phase images go to BIDS
 `anat/..._acq-swi_part-mag_T2starw.nii.gz` and `..._acq-swi_part-phase_T2starw.nii.gz`;
