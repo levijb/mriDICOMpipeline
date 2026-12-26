@@ -1320,9 +1320,9 @@ selected or kept as that map and exported with it.
   `omitted`, `export_reason` `burned_in_text`), whatever it was selected or
   kept as, and the visit's manifest lists it with its marks. The default
   layout copies it as before, so look for the warning there.
-* **`export` shares none.** It reads only a BIDS root, which holds none, and
-  it refuses a root, or a root with a visit, that a `select` older than
-  0.32.0 published. It prints how many scans were left out and lists them in
+* **`export` shares none,** with or without defacing. It reads only a BIDS
+  root, which holds none, and it refuses a root, or a root with a visit, that
+  a `select` older than 0.32.0 published. It prints how many scans were left out and lists them in
   the private report's `burned_in.csv`.
 * **No pixel is read.** There is no text recognition, so a picture that no
   header fact marks is not found. Look at what you share.

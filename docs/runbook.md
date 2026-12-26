@@ -1034,7 +1034,12 @@ exam whose pixels can show a name, an ID or a date (guide,
 
   It prints counts, ending with `Exported files that came from a marked
   volume: N`, and exits 3 when N is not 0. `burned_in_exported.csv` then
-  names each file, the export report it is in, and why its source was marked.
+  names each file, the export report it is in, what became of that export
+  (`release`: `ok` for an export without defacing; `approved`, `awaiting_qc`
+  or `discarded` for a defaced one, of which only an approved one was
+  released), and why its source was marked. Defaced exports are covered:
+  defacing blanks the face region only, and a picture passed it as a scan
+  with `no face in view`, on a QC page flagged for that.
   Open those files in the shared copy and look at them. Add `--report
   <folder>` for a report kept outside `Reports/export/`. Add
   `--read-headers` to also read the `BurnedInAnnotation` tag from the

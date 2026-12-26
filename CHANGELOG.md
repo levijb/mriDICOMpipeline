@@ -32,9 +32,10 @@ visit once (the rules are unchanged), and `export` needs a BIDS root published b
 - **A picture stored in an exam could be exported as a map.** A screen save or a secondary capture described like a
   map (`ADC`, `eADC`, `SWI`, `SWI MinIP`, `QSM`, `TOF MRA`, `MRV`) was labelled, selected or kept as that map,
   published in the BIDS root and copied by `export`. Such a picture can show a name, an ID or a date in its pixels,
-  which cleaning headers does not remove. An export made without defacing by an earlier release can hold one: see
-  "Upgrading to 0.32.0" in `docs/runbook.md` for a read-only check of the exports a project already made. Exports
-  made with defacing were not tested for this.
+  which cleaning headers and defacing do not remove. An export made by an earlier release can hold one, with or
+  without defacing: a picture on a grid of its own passed defacing as a scan with `no face in view`, and its session
+  was released once someone approved its flagged QC page (tested with the tests' stand-in for FSL, not with FSL
+  itself). See "Upgrading to 0.32.0" in `docs/runbook.md` for a read-only check of the exports a project already made.
 
 ### Added
 

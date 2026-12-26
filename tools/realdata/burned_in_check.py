@@ -28,8 +28,15 @@ Written to --private, which holds subject IDs and dates as Reports/ does:
 
 *   burned_in_marked.csv: each converted volume that is marked (subject, session, file, reasons, tag_read: whether
     BurnedInAnnotation was read for its session).
-*   burned_in_exported.csv: each exported file that came from a marked volume (report folder, the file in the
-    export, whether it was defaced, its name in the BIDS root, the converted file, reasons). Empty when there is none.
+*   burned_in_exported.csv: each exported file that came from a marked volume (report folder, what became of that
+    export, the file in the export, whether it was defaced, its name in the BIDS root, the converted file, reasons).
+    Empty when there is none.
+
+Defaced exports are covered: their reports record each file's source hash in the same way. Defacing blanks the face
+region and nothing else, so a picture that went through it still shows its text; until 0.32.0 a picture on its own
+grid could pass as a scan with no face in view. The release column says what became of a defaced export
+(awaiting_qc, approved, discarded): only an approved one was released. For an export without defacing it is the run's
+outcome (ok).
 
 Printed: counts only, and the names of the export report folders. Exit code 0 when no exported file came from a
 marked volume, 3 when one did, 2 for a folder that can't be read.
@@ -55,7 +62,7 @@ import common  # noqa: E402
 from mri_dicom_pipeline import burned_in  # noqa: E402
 
 MARKED_FIELDS = ["subject_id", "session", "file", "reasons", "tag_read"]
-EXPORTED_FIELDS = ["report", "export", "defaced", "source", "subject_id", "session", "file", "reasons"]
+EXPORTED_FIELDS = ["report", "release", "export", "defaced", "source", "subject_id", "session", "file", "reasons"]
 HEADER_TAGS = ["SOPClassUID", "SeriesInstanceUID", "BurnedInAnnotation", "ImageType", "ConversionType", "Modality"]
 
 
@@ -141,13 +148,28 @@ def export_reports(project, extra=()):
     return out
 
 
+def release_state(folder):
+    """What became of a report's export: a defaced one's release.json state (awaiting_qc, approved or discarded: only
+    an approved one was released), else the outcome options.json records (ok for an export that was written), else
+    "unknown"."""
+    for name, field in (("release.json", "state"), ("options.json", "outcome")):
+        try:
+            value = read_json(os.path.join(folder, name)).get(field)
+        except (OSError, ValueError, AttributeError):
+            continue
+        if value:
+            return str(value)
+    return "unknown"
+
+
 def exported_from(marked, reports, known):
-    """(rows of burned_in_exported.csv, {report folder: (image files, from a marked volume, not matched)}). known: the
-    SHA-256 of every converted image of the project now."""
+    """(rows of burned_in_exported.csv, {report folder: (image files, from a marked volume, not matched, release)}).
+    known: the SHA-256 of every converted image of the project now."""
     by_hash = {row["sha256"]: row for row in marked if row["sha256"]}
     rows, per_report = [], {}
     for folder in reports:
         images = hits = unmatched = 0
+        release = release_state(folder)
         for row in common.read_csv(os.path.join(folder, "files.csv")):
             if not (row.get("source") or "").endswith(".nii.gz"):
                 continue
@@ -156,13 +178,13 @@ def exported_from(marked, reports, known):
             if digest in by_hash:
                 hits += 1
                 origin = by_hash[digest]
-                rows.append({"report": os.path.basename(folder), "export": row.get("export", ""),
+                rows.append({"report": os.path.basename(folder), "release": release, "export": row.get("export", ""),
                              "defaced": row.get("defaced", ""), "source": row.get("source", ""),
                              "subject_id": origin["subject_id"], "session": origin["session"], "file": origin["file"],
                              "reasons": origin["reasons"]})
             elif digest not in known:
                 unmatched += 1
-        per_report[folder] = (images, hits, unmatched)
+        per_report[folder] = (images, hits, unmatched, release)
     return rows, per_report
 
 
@@ -214,9 +236,9 @@ def main(argv=None):
             print(f"  {reason}: {counts['reason:' + reason]}")
     print(f"Export reports read: {len(reports)}")
     for folder in reports:
-        images, hits, unmatched = per_report[folder]
-        print(f"  {os.path.basename(folder)}: {images} image files, {hits} from a marked volume, {unmatched} not "
-              f"matched to a converted file")
+        images, hits, unmatched, release = per_report[folder]
+        print(f"  {os.path.basename(folder)} ({release}): {images} image files, {hits} from a marked volume, "
+              f"{unmatched} not matched to a converted file")
     print(f"Exported files that came from a marked volume: {len(exported)}")
     print(f"Written: {os.path.join(private, 'burned_in_marked.csv')} and "
           f"{os.path.join(private, 'burned_in_exported.csv')}")

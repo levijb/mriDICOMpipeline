@@ -5,6 +5,7 @@ BIDS root, and export refuses a root that was published before that check. The p
 objects with made-up header values, described like maps ("ADC", "SWI", "TOF MRA") as real screen saves can be; no
 pixel is read anywhere, and every code and date is made up.
 """
+import contextlib
 import gzip
 import json
 from pathlib import Path
@@ -513,6 +514,17 @@ def realdata_tool(name):
     return module
 
 
+@contextlib.contextmanager
+def unmarked():
+    """The releases before 0.32.0 marked nothing: no reason from a header, an inventory or a converted volume."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(burned_in, 'object_reasons', lambda *args, **kwargs: set())
+        mp.setattr(burned_in, 'inventory_marks',
+                   lambda inventory, header_marks=None: ({row['series_key']: [] for row in inventory['series']}, True))
+        mp.setattr(burned_in, 'volume_reasons', lambda *args, **kwargs: [])
+        yield mp
+
+
 @pytest.fixture
 def shared_before(tmp_path, monkeypatch):
     """A project as 0.29.6 left it after an export: nothing was marked, so the pictures of 7821 named ADC (a secondary
@@ -525,12 +537,7 @@ def shared_before(tmp_path, monkeypatch):
                + picture(tmp_path, study, 92, 'TOF MRA', sop_class=MRImageStorage, size=20,
                          image_type=('DERIVED', 'PRIMARY', 'MIP'), BurnedInAnnotation='YES'))
     project = new_project(tmp_path, ['7821'])
-    with pytest.MonkeyPatch.context() as mp:
-        # The releases before 0.32.0 marked nothing: no reason from a header, an inventory or a converted volume.
-        mp.setattr(burned_in, 'object_reasons', lambda *args, **kwargs: set())
-        mp.setattr(burned_in, 'inventory_marks',
-                   lambda inventory, header_marks=None: ({row['series_key']: [] for row in inventory['series']}, True))
-        mp.setattr(burned_in, 'volume_reasons', lambda *args, **kwargs: [])
+    with unmarked():
         convert_sessions(project, tmp_path, fake_converter_script(tmp_path / 'fake_converter.py'),
                          {f'7821_{DAY}.zip': objects})
         assert select(project, tmp_path, '--bids', '--publish') == 0
@@ -557,7 +564,7 @@ def test_the_check_of_past_exports_finds_the_pictures_that_were_shared(shared_be
     assert 'Prepared before 0.32.0 (BurnedInAnnotation not read by prepare): 1' in out
     assert '--read-headers reads the tag from their DICOM headers' in out
     assert 'Converted volumes: 3; marked as a screenshot, secondary capture or scanned document: 1' in out
-    assert f'{report.name}: 3 image files, 1 from a marked volume, 0 not matched to a converted file' in out
+    assert f'{report.name} (ok): 3 image files, 1 from a marked volume, 0 not matched to a converted file' in out
     assert 'Exported files that came from a marked volume: 1' in out
     assert '7821' not in out.replace(str(tmp_path), '').replace(str(home), '') and 'ADC' not in out
     assert [(r['report'], r['export'], r['defaced'], r['subject_id'], r['session'], r['reasons'])
@@ -597,29 +604,3 @@ def test_the_check_of_past_exports_finds_nothing_in_a_clean_project(screened, tm
         tool.main([*arguments, '--private', str(screened / 'Reports/check')])
     assert not (screened / 'Reports/check').exists()
 
-
-# ---- the real converter ---------------------------------------------------------------------------------------------
-
-def test_real_dcm2niix_converts_a_picture_and_no_bids_root_holds_it(tmp_path, real_dcm2niix):
-    """dcm2niix converts a secondary capture and a one-image screen save like any series, so the pictures reach
-    Niftis/ under the name their description gives them. select marks both and a BIDS root holds neither."""
-    study, frame = generate_uid(), generate_uid()
-    objects = (scans(tmp_path, study, frame, dwi=True) + picture(tmp_path, study, 90, 'ADC', BurnedInAnnotation='YES')
-               + picture(tmp_path, study, 92, 'TOF MRA', sop_class=MRImageStorage, size=20,
-                         image_type=('DERIVED', 'PRIMARY', 'MIP'), BurnedInAnnotation='YES'))
-    project = new_project(tmp_path, ['7831'])
-    convert_sessions(project, tmp_path, real_dcm2niix, {f'7831_{DAY}.zip': objects})
-    assert marks(project, '7831') == {'3': [], '9': [], '90': ['burned_in_annotation', 'secondary_capture',
-                                                                 'screen_save'], '92': ['burned_in_annotation']}
-    assert select(project, tmp_path, '--bids', '--publish') in (0, 2)
-    found = volumes(project / 'BIDS', '7831')
-    assert {'90', '92'} <= set(found)  # both were converted
-    for number in ('90', '92'):
-        assert 'burned_in_text' in found[number]['warnings'] and found[number]['selected_path'] == ''
-    assert all('burned_in_text' not in found[n]['warnings'] for n in set(found) - {'90', '92'})
-    pictures = {found[n]['source'] for n in ('90', '92')}
-    for path in (project / 'BIDS').glob(f'sub-*/ses-*/{bids.MANIFEST}'):
-        manifest = json.loads(path.read_text())
-        assert not pictures & {f['source'] for f in manifest['files']}
-        assert {o['source'] for o in manifest['omitted'] if o['reason'] == 'burned_in_text'} <= pictures
-    assert all(slices(p) > 1 for p in (project / 'BIDS').rglob('*.nii.gz'))

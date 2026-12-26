@@ -364,6 +364,8 @@ whenever either of them changes.
 | `select`'s header pass reads `BurnedInAnnotation` and keeps each series' marks in the cache entry; `prepare --force-reextract` reads it too, and converts nothing | `test_burned_in_text.py::test_selects_header_pass_reads_the_tag_of_a_session_prepared_before`, `test_preparing_again_reads_the_tag` |
 | A cached session gets its marks from the inventory: no DICOM header and no NIfTI is read again | `test_burned_in_text.py::test_a_cached_session_gets_its_marks_without_a_header_read` |
 | The read-only check of past exports lists the exported files that came from a marked scan, with `--read-headers` also by the tag, changes nothing in the project and refuses to write into it | `test_burned_in_text.py::test_the_check_of_past_exports_finds_the_pictures_that_were_shared`, `test_the_check_of_past_exports_finds_nothing_in_a_clean_project` |
+| A defaced export, collaborator or public, holds no marked scan either; one made before held those that passed defacing with no face in view, and the check of past exports finds them (FSL replaced by the tests' stand-in) | `test_burned_in_text_defaced.py::test_a_defaced_export_holds_no_picture`, `test_a_defaced_export_made_before_held_pictures_and_the_check_finds_them` |
+| dcm2niix converts a secondary capture like a scan, and no BIDS root holds it (real converter) | `test_real_converter.py::test_real_converter_converts_a_picture_and_no_bids_root_holds_it` |
 
 [scans]: ../tests/test_scan_descriptions.py
 [scan-privacy]: ../tests/acceptance/test_privacy.py
