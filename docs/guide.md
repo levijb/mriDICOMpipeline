@@ -93,7 +93,9 @@ commands do not submit job arrays. One optional single-node sbatch launcher
 can run the same commands, using your cluster's normal resource settings.
 
 `--session SUBJECT/SESSION` (repeatable, both commands) limits a run to the
-named sessions, for example `--session S001/20260725`.
+named sessions, for example `--session S001/20260725`. `prepare` then leaves
+every other upload where it is, under its name (0.29.4); an unnamed ZIP in a
+named subject's folder is read, and renamed only when it is a named session.
 
 ## Input and identity
 

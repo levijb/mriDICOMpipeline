@@ -16,6 +16,31 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.29.4
+
+Running on a shared Linux project, `prepare --session`, and reports that said the wrong thing. Rules revision 11:
+`select --publish` republishes every visit once.
+
+### Fixed
+
+- **Prepared session folders were readable by their owner only** (mode 0700, whatever the umask). `prepare` now makes
+  them with the ordinary umask, as `convert` does. Folders already prepared keep their mode: `docs/runbook.md` has the
+  command.
+- **`prepare --session` left no other upload alone:** it renamed, set aside and held every subject's ZIPs. It now
+  touches only the ZIPs of the named sessions.
+- **A QSM map whose SWI or GRE source is in review** was `no_eligible_candidate` (`source_not_selected`), so nobody was
+  told to look. It is now `review_required` (`parent_review`), as an ADC map is for its DWI.
+- **A damaged ZIP's `exam_status`** compared dates exactly, so an exam prepared under a date a day apart read `not in
+  sessions.csv` or `download again`. `--date-tolerance` now counts here too. An exam is `already prepared`
+  only when a session has its date, or a near session's own DICOM headers do: another exam a day later is never `delete
+  this ZIP`.
+- **ADC maps of a BIDS folder had no protocol name** in `summarize --output-root`: their file name ends as the default
+  layout's companions do. They are read now.
+- **Deleting a folder that can't be opened** (POSIX) ended in a `TypeError` that stopped the run. It is made readable
+  and removed, or the real error is reported.
+- **On Linux and macOS a refused file operation is reported at once.** It was retried for 30 seconds, which helps only
+  against a Windows virus scanner.
+
 ## 0.29.3
 
 Sessions that waited for good, and scans that were left out, for a reason that had gone. Rules revision 10:

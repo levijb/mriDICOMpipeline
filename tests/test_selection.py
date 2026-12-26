@@ -1030,7 +1030,7 @@ def test_select_writes_a_run_record_that_nothing_reads(project, tmp_path, conver
     assert record['selection_csv'] == {'file': 'selection.csv', 'rows': 2,
                                        'sha256': hashlib.sha256((out / 'selection.csv').read_bytes()).hexdigest()}
     assert (record['format'], record['kind'], record['package_version'], record['selector_version']) == \
-        (1, 'select_run', __version__, '0.29.3+rules10')
+        (1, 'select_run', __version__, '0.29.4+rules11')
     assert record['not_current'] == {'file': 'not_current.csv', 'rows': 0,
                                      'sha256': hashlib.sha256((out / 'not_current.csv').read_bytes()).hexdigest()}
     assert (record['complete'], record['publish'], record['layout']) == (True, True, 'selected')
@@ -1159,10 +1159,11 @@ def test_selector_version_does_not_follow_the_package_version():
     partial_coverage/<TYPE>/ at conversion; select reads the type from the folder after it, so no label, role or
     decision changes, and it keeps the selector version. 0.29.1 fixes export only.
     0.29.2 brings rules revision 9 (a reviewer's exclude holds for derived maps): every visit is republished once.
-    0.29.3 brings revision 10 (a series in two sessions of a visit; a field map from another session): the same."""
-    assert __version__ == '0.29.3'
-    assert selection.SELECTION_RELEASE == '0.29.3'
-    assert selection.SELECTOR_VERSION == '0.29.3+rules10'
+    0.29.3 brings revision 10 (a series in two sessions of a visit; a field map from another session): the same.
+    0.29.4 brings revision 11 (a QSM map waits for the review of its source): the same."""
+    assert __version__ == '0.29.4'
+    assert selection.SELECTION_RELEASE == '0.29.4'
+    assert selection.SELECTOR_VERSION == '0.29.4+rules11'
 
 
 def old_release(tmp_path, commit, release):
@@ -1265,7 +1266,7 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
                if p.rsplit('/', 1)[-1] not in rewritten}
         assert now == kept
     manifest = json.loads((project / 'Selected/Subjects/S001/20260725/selection.json').read_text())
-    assert manifest['selector_version'] == '0.29.3+rules10'
+    assert manifest['selector_version'] == '0.29.4+rules11'
     seen = len(log_path.read_text(encoding='utf-8'))
     for layout in ((), ('--bids',)):
         assert select(project, tmp_path, *layout, '--publish') == 0
@@ -1280,7 +1281,7 @@ def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(pro
     objects in another archive. 0.8.0 sets both aside in DUPLICATES/ from its cache, reading no ZIP, and converts
     nothing (from 0.20.0 into DUPLICATES/Subjects/<ID>/). 0.8.0 to 0.13.1 republished nothing (SELECTOR_VERSION
     0.6.0+rules5); 0.14.0 (0.14.0+rules6) republished each visit once, and so do 0.19.0 (0.19.0+rules7) and 0.21.0
-    (0.29.3+rules10), with the same images, and then nothing."""
+    (0.29.4+rules11), with the same images, and then nothing."""
     env = old_release(tmp_path, RELEASE_0_7_0, '0.7.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -1330,7 +1331,7 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
                                                                         monkeypatch, capsys):
     """After 0.8.0 prepared, converted and published (both layouts), summarize --output-root (cohort in 0.9.0 to
     0.11.0) reads the selection.csv that 0.8.0 wrote, warning that it has no run record and requiring nothing. The
-    new release then hashes and extracts no ZIP and converts nothing, and republishes each visit once (0.29.3+rules10):
+    new release then hashes and extracts no ZIP and converts nothing, and republishes each visit once (0.29.4+rules11):
     each root keeps every image, technical sidecar field and dataset file, apart from the new run record,
     not_current.csv and the three lines .bidsignore gains. The next run republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_8_0, '0.8.0')
@@ -1387,7 +1388,7 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
     reads 0.9.0's selection.csv and run record, warns only that convert did work after that select (the
     description update), and writes its plots. 0.10.0 to 0.13.1 republished
     nothing; 0.14.0 (0.14.0+rules6) republished each visit once, and so do 0.19.0 (0.19.0+rules7) and 0.21.0
-    (0.29.3+rules10). The description update refreshes the cached volumes while retaining the older series records.
+    (0.29.4+rules11). The description update refreshes the cached volumes while retaining the older series records.
     Published sidecars gain descriptions while image files are unchanged. The next run republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_9_0, '0.9.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):

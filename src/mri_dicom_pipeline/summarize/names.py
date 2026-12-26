@@ -240,6 +240,7 @@ def read_master(niftis, visits, listed, stop=None):
 
 def _manifest_scans(output, subject, session):
     """[(NIfTI path in the session folder, source, role)] of a select session folder's manifest, companions left out;
+    a BIDS manifest gives each scan a status, so its ADC maps, named as the default layout's companions, stay (0.29.4).
     None when the folder has no readable manifest."""
     for folder in (output / "Subjects" / subject / session, output / f"sub-{subject}" / f"ses-{session}"):
         for name in MANIFESTS:
@@ -249,7 +250,8 @@ def _manifest_scans(output, subject, session):
             try:
                 files = fsutil.read_json(path)["files"]
                 return folder, [(f["path"], f.get("source") or "", f.get("role") or "") for f in files
-                                if str(f["path"]).endswith(".nii.gz") and not COMPANION.search(str(f["path"]))]
+                                if str(f["path"]).endswith(".nii.gz") 
+                                and (f.get("status") or not COMPANION.search(str(f["path"])))]
             except (OSError, ValueError, KeyError, TypeError):
                 return folder, None
     return None, None

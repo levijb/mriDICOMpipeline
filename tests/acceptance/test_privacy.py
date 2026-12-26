@@ -627,7 +627,7 @@ def test_damaged_zip_dates_stay_in_the_private_csv_and_record(tmp_path):
     from pydicom.dataset import Dataset
 
     project = TempProject(tmp_path / "project")
-    project.write_roster([("7701", "20310410")])
+    project.write_roster([("7701", "20310420")])
     folder = Path(project.root) / "DicomUploads" / "CORRUPTED_FILE"
     source = folder / "Subjects" / "7701" / "damaged.zip"
     source.parent.mkdir(parents=True)
