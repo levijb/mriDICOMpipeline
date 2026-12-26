@@ -928,7 +928,7 @@ Selected/Subjects/S001/20260725/
   | with and without, pre and post | `W/WO CONTRAST`, `PRE/POST` | nothing: this describes the exam |
   | `POST`, or `+C` or `C+` as a word | `AX T1 POST`, `AX T1 +C` | post |
   | `PRE`, `NONCONTRAST` | `T1 PRE GAD` | pre |
-  | without, unless a technique follows | `T1 W/O CONTRAST`; not `T1 W/O FS` | pre |
+  | without, unless it is about a technique | `T1 W/O CONTRAST`; not `T1 W/O FS` or `T1 GAD W/O FS` | pre |
   | another word for the agent | `T1 WITH CONTRAST`, `T1 GAD`, `T1 GD`, `T1 CE` | post |
 
   The protocol name is read the same way, but only when the description says

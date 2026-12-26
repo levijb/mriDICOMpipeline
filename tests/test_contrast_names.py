@@ -6,18 +6,24 @@ from mri_dicom_pipeline.selection import identity
 from test_selection_rules import decide, ge_t1, vol
 
 PRE = [
-    'AX T1 MPRAGE W/O CONTRAST', 'AX T1 WITHOUT CONTRAST', 'SAG T1 NO CONTRAST', 'T1 NON-CONTRAST', 'T1 NONCON', 'T1 PRE',
-    'T1 PRE GAD', 'SAG T1 SPACE PRE CONTRAST', 'T1 W/O', 'AX T1 WO', 'AX_T1_WO_CONTRAST', 'T1 W-O GAD', 'T1 W/OUT CONTRAST',
-    'T1 NO GD', 'T1 W/O C', 'T1 PRE GD', 'T1 NON CE', 't1_mprage_pre']
+    'AX T1 MPRAGE W/O CONTRAST', 'AX T1 WITHOUT CONTRAST', 'SAG T1 NO CONTRAST', 'T1 NON-CONTRAST', 'T1 NONCON',
+    'T1 PRE', 'T1 PRE GAD', 'SAG T1 SPACE PRE CONTRAST', 'T1 W/O', 'AX T1 WO', 'AX_T1_WO_CONTRAST', 'T1 W-O GAD',
+    'T1 W/OUT CONTRAST', 'T1 NO GD', 'T1 W/O C', 'T1 PRE GD', 'T1 NON CE', 't1_mprage_pre', 'T1 PREGADOLINIUM',
+    'T1 W/O CONTRAST, W/ FS', 'T1 W/O CONTRAST AND WITH FS', 'AX T1 W/O W/FS', 'T1-W WO CONTRAST', 'T1 W/O AX',
+    'T1 CONTRAST W/O', 'T1 W/O IV CONTRAST']
 POST = [
-    'AX T1 POST', 'T1_MPRAGE_POST_GAD', 'AX T1 +C', 'AX T1 + C FS', 'T1+C', 'T1_+C', 'AX T1 WITH CONTRAST', 'AX T1 W CONTRAST',
-    'AX T1 W/ GAD', 'T1 GADAVIST', 'T1 NON FS GAD', 'AX T1 W/O FS +C', 'AX T1 WITH CONTRAST WITHOUT FS',
-    'AX T1 GD', 'AX T1 CE', 'AX T1 C+', 'AX T1 C+ FS', 'T1+GD']
+    'AX T1 POST', 'T1_MPRAGE_POST_GAD', 'AX T1 +C', 'AX T1 + C FS', 'T1+C', 'T1_+C', 'AX T1 WITH CONTRAST',
+    'AX T1 W CONTRAST', 'AX T1 W/ GAD', 'T1 GADAVIST', 'T1 NON FS GAD', 'AX T1 W/O FS +C',
+    'AX T1 WITH CONTRAST WITHOUT FS', 'AX T1 GD', 'AX T1 CE', 'AX T1 C+', 'AX T1 C+ FS', 'T1+GD', 'T1 POSTGADOLINIUM',
+    'T1 POSTGADOVIST', 'T1 WGADO', 'T1_MPRAGEGADO', 'AX T1+C+FS', 'SAG T1 FS+C+MT', 'T1 GAD W/O FATSUP',
+    'T1 GAD WO IPAT', 'T1 SPACE NON SEL GAD', 'T1 POST PRE SAT', 'T1 GAD PRE-SAT', 'T1-W/ GAD',
+    'T1 C+ T SPINE', 'T1 +C T-SPINE']
 SILENT = [
-    'AX T1', 'T1+CUBE', 'SAG+COR T1', 'T1 AX+COR FS', 'AX T1 W/O FS', 'T1 WO FS', 'T1 NON FAT SAT', 'AX T1 W/WO CONTRAST',
-    'AX T1 WITH AND WITHOUT CONTRAST', 'AX T1 W & W/O CONTRAST', 'AX T1 W AND WO', 'AX T1 WWO GAD', 'AX T1 WO/W CONTRAST',
-    'AX T1 W/O & W/ CONTRAST', 'AX T1 WITHOUT AND WITH CONTRAST', 'AX T1 WITH CONTRAST AND WITHOUT CONTRAST',
-    'AX T1 PRE/POST', 'AX T1 PRE AND POST CONTRAST', 'T1_PRE_POST', 'T1 PRESAT', 'T1 POSTERIOR FOSSA', 'T1 SAG T+C SPINE',
+    'AX T1', 'T1+CUBE', 'SAG+COR T1', 'T1 AX+COR FS', 'AX T1 W/O FS', 'T1 WO FS', 'T1 NON FAT SAT',
+    'AX T1 W/WO CONTRAST', 'AX T1 WITH AND WITHOUT CONTRAST', 'AX T1 W & W/O CONTRAST', 'AX T1 W AND WO',
+    'AX T1 WWO GAD', 'AX T1 WO/W CONTRAST', 'AX T1 W/O & W/ CONTRAST', 'AX T1 WITHOUT AND WITH CONTRAST',
+    'AX T1 WITH CONTRAST AND WITHOUT CONTRAST', 'AX T1 PRE/POST', 'AX T1 PRE AND POST CONTRAST', 'T1_PRE_POST',
+    'T1 PRESAT', 'T1 PRE SAT', 'T1-W', 'T1 POSTERIOR FOSSA', 'T1 SAG T+C SPINE', 'SAG T1 T + C SPINE',
     'T1 SAG C+T SPINE']
 
 
@@ -35,6 +41,7 @@ def test_a_series_description(name, phase):
     ('SAG T1 MPRAGE PRE', 'BRAIN WITH CONTRAST', 'pre'),
     # A protocol that names the sequence is the series' own.
     ('SAG MPR', 't1_mprage_sag_post', 'post'), ('SAG', 't1_mprage_sag_pre', 'pre'), (None, 'T1 +C', 'post'),
+    ('T1 3D', 'SAG FSPGR POST', 'post'), ('T1 AX', 'ax_vibe_post', 'post'),
     ('T1 PRE', 't1_mprage_sag_post', 'pre')])
 def test_a_protocol_name(name, protocol, phase):
     assert identity.description_phase(name, protocol) == phase
@@ -64,6 +71,19 @@ def test_an_older_folder_label_does_not_decide_the_contrast(folder, phase, role)
     _, decisions, _, _ = decide([vol(space(desc_phase=phase), folder)])
     other = {'T1': 'T1_POST', 'T1_POST': 'T1'}[role]
     assert decisions[role]['outcome'].startswith('selected') and decisions[other]['winner'] is None
+
+
+def test_an_agent_tag_on_every_series_leaves_a_named_post_scan_a_t1_post():
+    """The tag then says nothing about one scan, so the phase is unknown; the scan still isn't the plain T1."""
+    _, decisions, _, _ = decide([vol(space(desc_phase='post', contrast_agent=True), 'T1_POST')])
+    assert decisions['T1_POST']['reasons'] == ['contrast_unknown'] and decisions['T1']['winner'] is None
+    assert decisions['T1']['outcome'] == 'missing'
+
+
+def test_the_word_c_is_the_descriptions_own():
+    assert 'C' in identity.description_tokens('T1 C', 'BRAIN')[0]
+    for name, protocol in (('SAG T1', 'BRAIN W/WO C'), ('T1 W/WO C', '')):
+        assert 'C' not in identity.description_tokens(name, protocol)[0]
 
 
 def test_a_name_without_contrast_is_not_a_post_word():

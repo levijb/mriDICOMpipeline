@@ -812,7 +812,7 @@ def test_review_leaves_every_published_visit_unchanged(project, tmp_path, conver
     assert 'unchanged=1' in capsys.readouterr().out
     assert digest(project / 'Selected/Subjects') == published
     receipt = json.loads((project / 'Selected/Subjects/S001/20260725/.pipeline_complete.json').read_text())
-    assert receipt['provenance']['selector_version'] == f'{selection.SELECTION_RELEASE}+rules12'
+    assert receipt['provenance']['selector_version'] == f'{selection.SELECTION_RELEASE}+rules13'
 
 
 def test_review_reads_the_select_folder_named_by_selection_root(project, tmp_path, converter, capsys):

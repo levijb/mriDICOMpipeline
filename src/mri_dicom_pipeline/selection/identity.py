@@ -14,7 +14,7 @@ import hashlib
 import math
 import re
 
-from ..classify import contrast_phase
+from ..classify import contrast_phase, says_c
 
 # Description tokens kept in reports; every other word is dropped (D6).
 VOCABULARY = frozenset(
@@ -120,9 +120,11 @@ def _tokens(text):
 
 
 def description_tokens(description, protocol):
-    """(sorted vocabulary tokens, count of dropped words) of a series description and protocol name."""
+    """(sorted vocabulary tokens, count of dropped words) of a series description and protocol name. The token C is
+    the description's own (post_word): a protocol is often the whole exam's."""
     tokens = _tokens(f"{description or ''} {protocol or ''}")
-    return sorted({t for t in tokens if t in VOCABULARY}), sum(t not in VOCABULARY for t in tokens)
+    kept = {t for t in tokens if t in VOCABULARY and (t != "C" or says_c(description))}
+    return sorted(kept), sum(t not in VOCABULARY for t in tokens)
 
 
 def description_phase(description, protocol):
@@ -861,9 +863,15 @@ def assign_phases(acquisitions, groups, series_records, contrast_unknown):
 
 
 def split_t1(acquisitions, groups):
-    """T1-family acquisitions with a post phase become T1_POST; linked groups take their parent's role."""
+    """T1-family acquisitions with a post phase become T1_POST; linked groups take their parent's role. So does a scan
+    that only its label names a T1, when its description says post and nothing settles its phase (an agent tag on
+    every series of the exam): it goes to review as a T1_POST."""
+    def named_post(acq):
+        return acq.phase == "unknown" and all(
+            m.role_rule == 5 and m.folder == "T1_POST" and m.s("desc_phase") == "post" for m in acq.members)
+
     for acq in acquisitions:
-        if acq.role == "T1" and acq.phase == "post" and all(m.t1_family for m in acq.members):
+        if acq.role == "T1" and all(m.t1_family for m in acq.members) and (acq.phase == "post" or named_post(acq)):
             acq.role = "T1_POST"
             for m in acq.members:
                 m.role = "T1_POST"
