@@ -9,7 +9,8 @@ pipeline_status plot words them), and the master data's Result block how many mo
 problem session did ("once fixed", only when there are any). Since 0.26.0 the Pipeline status block ends with the
 reference CSV's sessions by status ("listed", summarize.listed), or why there are none. Since 0.28.0 the Protocol
 names block follows Scanners: per listed modality, how many distinct raw, cleaned and final protocol names it has
-(summarize.names), never a name.
+(summarize.names), never a name. Since 0.30.0 the Protocol check block follows it: per listed modality, how many of its
+scans have a TR, TE, inversion time or flip angle that is the odd one out in its scan type (summarize.settings).
 
 0.24.0, the owner's words: a session is one subject's scans on one date (a "visit" until 0.23.0), and one prepared
 upload of the pipeline (a "session" until 0.23.0) is an upload. The header's second line is the Included line
@@ -24,6 +25,7 @@ import textwrap
 from ..describe import (FOLLOW_LABELS, LABEL, MODALITY_ORDER, QUALITY_BINS, SPAN_STEPS, VISIT_BINS, bins_items,
                         bins_text, join_words, line, number, plural, ranked_items, share_text, wrap_items)
 from ..plots.tables import SCAN_SETS, SET_NAMES, measure_rule, units_text
+from . import settings
 from .names import counts_text
 
 # What was counted, the line after the Included line in summary.txt and the console (0.24.0; until 0.23.0 these words
@@ -257,6 +259,20 @@ def _names(n):
     return out
 
 
+def _settings(s):
+    """The Protocol check block (0.30.0), after Protocol names: per listed modality its scans and scan types (a
+    modality and a family), how many scans have an odd TR, TE, TI or flip angle, and what was not compared
+    (summarize.settings.counts_text), counts only; the scans themselves are in data/. On a select folder without the
+    volume facts, why nothing was compared."""
+    if s["skip"]:
+        return ["", *textwrap.wrap(f"Protocol check: not done ({s['skip']})", WIDTH)]
+    where = f" (listed in {s['file']})" if s["file"] else ""
+    out = ["", f"Protocol check, scans with an odd TR, TE, TI or flip angle for their scan type{where}"]
+    for m, c in s["counts"]:
+        out += _prose(m, settings.counts_text(c, m, s["chosen"]))
+    return out
+
+
 def render(f):
     """The summary text from what summarize counted (summarize.run). f["kind"] is master (the default) or derivative."""
     c = f["counts"]
@@ -288,6 +304,8 @@ def render(f):
     out += ["", "Scanners", *_wrapped("sessions", ranked_items(c["scanners"]))]
     if "names" in f:
         out += _names(f["names"])
+    if "settings" in f:
+        out += _settings(f["settings"])
     if f.get("result"):
         out += _result(f["result"], master)
     out += [""] + f["ending"]

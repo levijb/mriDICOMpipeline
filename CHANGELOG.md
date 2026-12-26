@@ -22,6 +22,28 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.30.0
+
+The protocol check: scans whose TR, TE, inversion time or flip angle is unusual. Nothing is republished (the selector
+version stays `0.29.5+rules12`), and no decision changes.
+
+### Added
+
+- **`summarize` lists the scans with an odd setting.** Within each scan type (a modality and a sequence family), a
+  scan whose TR, TE, inversion time or flip angle only a few scans share (at most 1 in 20, or one scan) is written to
+  `data/protocol_odd_scans.csv`, beside the type's usual values, for someone to look at. Values within 5% are one
+  value; a type needs 10 scans, and one where more than 1 in 5 scans would be odd has no usual value and no odd scan.
+  `data/protocol_settings.csv` holds every value of every type with its scans, sessions and subjects, and
+  `summary.txt` gains a Protocol check block of counts. Both data sets; on a `select` folder the settings come from
+  `selection_volumes.csv`. Guide: "The protocol check".
+
+### Changed
+
+- **`select`'s `protocol_change` also compares TR, TE, inversion time and flip angle** (`tr_ms`, `te_ms`, `ti_ms`,
+  `flip_deg`) with the subject's previous session, by the same 5%; a setting recorded in one of the two scans only is
+  a change. The column is now described in the guide and tested.
+- `criteria.json` has a `protocol_check` key and lists the two new files; the `Data:` line counts them.
+
 ## 0.29.5
 
 From a second review of the whole package: exams that were uploaded twice or in parts, and ways out of an interrupted

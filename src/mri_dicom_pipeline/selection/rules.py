@@ -1091,4 +1091,7 @@ def role_facts(d):
             "n_echoes": echoes, "has_phase": has_phase, "n_dirs": g.get("n_dirs", ""), "b_max": g.get("b_max") or "",
             "link_rung": rung, "manufacturer": p.s("manufacturer") or "", "model": p.s("model") or "",
             "field_t": p.s("field_t") or "", "software": p.s("software") or "",
-            "native_max_mm": sampling["max"]}
+            "native_max_mm": sampling["max"],
+            # 0.30.0, for protocol_change only (command.CHANGE_SETTINGS): the settings selection_volumes.csv writes
+            # in the winner's row, the echo time its first echo's.
+            "tr_ms": p.s("tr_ms"), "te_ms": p.te, "ti_ms": p.s("ti_ms"), "flip_deg": p.s("flip_deg")}

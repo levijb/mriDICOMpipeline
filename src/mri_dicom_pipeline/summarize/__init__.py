@@ -53,6 +53,12 @@ protocol_names figure per listed modality with a session, after the plots of wha
 data/protocol_names.csv and .txt, each name raw, cleaned and final (its synonyms in one spelling, its words in any
 order). The names stay out of summary.txt and the console, whose Protocol names block counts them only, and out of
 the header cache; the copy to share folds the rare ones (plots.tables.protocol_names).
+
+Since 0.30.0 both data sets end with the protocol check (summarize.settings): the scans whose TR, TE, inversion time
+or flip angle is the odd one out among the scans of their modality and family, from the scan rows already built (no
+header and no file is read for it): data/protocol_odd_scans.csv, the scans to look at, data/protocol_settings.csv,
+every value of every scan type, and the summary's Protocol check block, counts only. On a select folder the settings
+come from selection_volumes.csv; without one that matches, the block says so and the files hold their headers.
 """
 
 from __future__ import annotations
@@ -69,7 +75,7 @@ from ..describe import MODALITY_ORDER, join_words, plural
 from ..plots import tables
 from ..selection import command, rules
 from ..state import State, refuse_moved_project
-from . import criteria, data, derivative, health, longitudinal, measure, names, study, summary
+from . import criteria, data, derivative, health, longitudinal, measure, names, settings, study, summary
 from . import listed as reference  # 0.26.0; listed is the modalities' name in _finish
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.summarize")
@@ -249,12 +255,13 @@ def _data_line(cfg, measured=False, kind="master", on=False, note=""):
     scans.csv lacks the volume facts. Since 0.17.0 the line ends 'share summary.txt, tables/ and plots/deidentified/
     only'; from 0.12.1 to 0.16.1 it also named the timelines drawn into data/ with their pages, or why they were not
     drawn. From 0.17.0 to 0.26.0 data/ held CSV files only, and the line counted 'CSV files'; since 0.28.0 it holds
-    protocol_names.txt too, and the line counts 'files'."""
+    protocol_names.txt too, and the line counts 'files'; since 0.30.0 the protocol check's two files are among
+    them."""
     if cfg.dry_run:
         return "Data: not written (dry run)"
     if cfg.no_data:
         return "Data: not written (--no-data)"
-    n = len(data.files(kind, on)) + (len(measure.FILES) if measured else 0)
+    n = len(data.files(kind, on)) + len(settings.FILES) + (len(measure.FILES) if measured else 0)
     tail = f"; {data.UPLOADS} is written for the master data only" if kind == "derivative" else ""
     tail += f"; {note}" if note else ""
     held = "subject IDs, dates and measure values" if measured else "subject IDs and session dates"
@@ -352,7 +359,10 @@ def _run_derivative(cfg, stopper):
                               "not_ready": sum(v["status"] == "not_ready" for v in records),
                               "roles": [(role, Counter(r["outcome"] for v in counted for r in v["rows"]
                                                        if r["role"] == role)) for role in sel["listed"]]},
-             "volume_note": sel["volume_note"], "not_current": sel["not_current"]}
+             "volume_note": sel["volume_note"], "not_current": sel["not_current"],
+             # 0.30.0: the protocol check compares the settings selection_volumes.csv holds
+             "settings_skip": "" if sel["volumes"]["matches"] else
+             "no selection_volumes.csv that matches selection.csv: it holds the settings"}
     keys = {"selection_csv": {"file": derivative.SELECTION, "sha256": sel["digest"], "rows": len(sel["rows"]),
                               "written": sel["when"], "time_from": sel["time_from"]},
             "selection_volumes_csv": dict(sel["volumes"]),
@@ -409,6 +419,10 @@ def _finish(cfg, stopper, ds, extra, keys, row):
     if not cfg.dry_run:  # 0.28.0: the protocol names, a figure per listed modality with a session
         found_names, names_skip = names.read(cfg, kind, counted, listed, stopper.event)
         found_plots += tables.protocol_names(found_names, counted, listed, head, chosen=not master, skip=names_skip)
+    # 0.30.0: the protocol check, from the scan rows already built; a select folder without the volume facts has no
+    # settings to compare
+    check_skip = extra.get("settings_skip", "")
+    checked = settings.check([] if check_skip else settings.scans(counted, listed))
     match = m = None
     if cfg.measure_settings:
         match = measure.match(cfg.measure_settings, cfg.measure_file, counted)
@@ -426,7 +440,11 @@ def _finish(cfg, stopper, ds, extra, keys, row):
              "has_family": ds["has_family"], "skipped_sets": skipped, "result": result, **extra,
              # 0.28.0: the Protocol names block, counts only
              "names": {"counts": names.counts(found_names, listed), "skip": names_skip, "chosen": not master,
-                       "file": f"{data.FOLDER}/{data.NAMES_TEXT}" if not cfg.no_data else ""}}
+                       "file": f"{data.FOLDER}/{data.NAMES_TEXT}" if not cfg.no_data else ""},
+             # 0.30.0: the Protocol check block, counts only
+             "settings": {"counts": settings.counts(checked, listed), "skip": check_skip, "chosen": not master,
+                          "file": f"{data.FOLDER}/{settings.ODD_FILE}" if not cfg.no_data and not cfg.dry_run
+                          else ""}}
     if match:
         facts["measure"] = {"read": measure.read_counts(match), "counts": m}
     notes = [f"timeline cells: the first {longitudinal.MOST} modalities ({join_words(cells[:longitudinal.MOST])})"] \
@@ -438,7 +456,9 @@ def _finish(cfg, stopper, ds, extra, keys, row):
                            "Dry run: nothing was written; run without --dry-run to write the folder."]
         print(summary.render(facts), flush=True)
         return 0
-    files = [f"{data.FOLDER}/{name}" for name in data.files(kind, on)]
+    # 0.30.0: the protocol check's two files follow the protocol names, before the subject list of the criteria
+    plain = data.files(kind, False)
+    files = [f"{data.FOLDER}/{name}" for name in (*plain, *settings.FILES, *data.files(kind, on)[len(plain):])]
     record = {"package_version": __version__, "run_id": cfg.run_id, "data_set": kind,
               "given": {"modalities": cfg.modalities, "visits_from": cfg.visits_from, "visits_to": cfg.visits_to,
                         "no_plots": cfg.no_plots, "no_data": cfg.no_data, "roots_given": cfg.given_roots,
@@ -450,7 +470,8 @@ def _finish(cfg, stopper, ds, extra, keys, row):
         record.update(keys)
     record.update(plots={"how": how, "matplotlib": plots.matplotlib_version() if how == "draw" else None},
                   data={"written": not cfg.no_data, "files": [] if cfg.no_data else files},
-                  protocol_names=names.criteria())  # 0.28.0
+                  protocol_names=names.criteria(),  # 0.28.0
+                  protocol_check=settings.criteria())  # 0.30.0
     if not master:
         record.update(keys)
     record["criteria"] = {"given": criteria.given(cfg), "resolved": criteria.resolved(cfg, required,
@@ -475,6 +496,7 @@ def _finish(cfg, stopper, ds, extra, keys, row):
                            (ds.get("health") or {}).get("shared"), (ds.get("health") or {}).get("listed"),
                            names.rows(found_names, listed),
                            names.text(found_names, listed, chosen=not master, skip=names_skip))
+                settings.write_data(building / data.FOLDER, checked, listed)
                 if match:
                     measure.write_data(building / data.FOLDER, match)
             if stopper.event.is_set():
