@@ -470,8 +470,9 @@ def _exam_state(day, listed, prepared, tolerance):
     """What an exam date of a damaged ZIP needs, from its subject's listed dates and prepared sessions ({date:
     [session]}). A session's date can differ from its exam's by --date-tolerance days (0.29.4): a prepared session
     near this day is this exam only when its own headers have the day (ALREADY_PREPARED tells the user to delete the
-    ZIP), and a listed date near it only when it is not prepared."""
-    if day in prepared:
+    ZIP), and a listed date near it only when it is not prepared. A session of this very date is this exam unless its
+    headers are known to have other days only (0.29.5)."""
+    if any(day in dates or not dates for dates in map(_study_dates, prepared.get(day, ()))):
         return ALREADY_PREPARED
     if day in listed:
         return DOWNLOAD_AGAIN

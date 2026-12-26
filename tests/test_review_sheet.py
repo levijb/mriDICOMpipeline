@@ -812,4 +812,20 @@ def test_review_leaves_every_published_visit_unchanged(project, tmp_path, conver
     assert 'unchanged=1' in capsys.readouterr().out
     assert digest(project / 'Selected/Subjects') == published
     receipt = json.loads((project / 'Selected/Subjects/S001/20260725/.pipeline_complete.json').read_text())
-    assert receipt['provenance']['selector_version'] == f'{selection.SELECTION_RELEASE}+rules11'
+    assert receipt['provenance']['selector_version'] == f'{selection.SELECTION_RELEASE}+rules12'
+
+
+def test_review_reads_the_select_folder_named_by_selection_root(project, tmp_path, converter, capsys):
+    """After select --output-root, review needs --selection-root; its answers are checked against that folder."""
+    convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': exam(tmp_path, extra=REPEAT)})
+    other = tmp_path / 'other_selection'
+    assert select(project, tmp_path, '--output-root', str(other)) == 2
+    capsys.readouterr()
+    assert review(project) == 2 and not sheets(project)
+    assert '--selection-root' in capsys.readouterr().err
+    assert review(project, '--selection-root', other) == 0
+    folder = only_sheet(project)
+    assert [d['role'] for d in decisions(folder)] == ['T1']
+    fill(folder, action='choose', candidate_id='A')
+    assert apply(folder / 'decisions.csv') == 0
+    assert select(project, tmp_path, '--output-root', str(other)) == 0

@@ -477,6 +477,16 @@ def test_ambiguous_subject_cells_are_refused():
             tables.read_measure(cfg, subjects, ['07701'])
 
 
+def test_recorded_ages_with_named_columns(root, tmp_path, capsys):
+    people = tmp_path / 'people.csv'
+    people.write_text('code,gender,years,seen\n7701,F,40,2016-01-15\n7702,M,50,2016-01-15\n')
+    assert run_export(tmp_path, root, '--demographics', people, '--demographics-subject-column', 'code',
+                      '--sex-column', 'gender', '--age-column', 'years', '--age-date-column', 'seen') == 0, \
+        capsys.readouterr().err
+    ages = {row['age'] for path in (tmp_path / 'out').glob('sub-*/*_sessions.tsv') for row in table(path)}
+    assert ages and 'n/a' not in ages and all(38 < float(age) < 53 for age in ages)
+
+
 # ---- ages ----------------------------------------------------------------------------------------------------------
 
 def test_ages_from_a_birth_date_or_an_age_and_the_public_rule():

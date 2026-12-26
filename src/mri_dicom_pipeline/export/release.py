@@ -335,11 +335,34 @@ def _place(record):
     return waiting, output, not waiting.exists() and output.is_dir() and any(output.iterdir())
 
 
-def _holds(output, rows, key):
-    """Whether output holds this release, whatever else changed in it, so that its new labels would be lost: a scan of
-    it, byte for byte. Without a key no label can be lost, and a later run of the same data writes the same scans."""
-    if key is None:
-        return False
+def _in_place(output, why):
+    """The refusal of --approve and --discard when an interrupted approval already moved the release (0.29.5): both name
+    the way out that always works, never each other alone."""
+    return ValueError(f"the release is already in place at {output}, but {why}: put that back as it was and run --approve "
+                      "again to finish it. If that can't be done, or it is another release or not wanted, move that "
+                      "folder away and run --discard")
+
+
+def _another_runs(report, record, output):
+    """Whether output holds the release of another run of this report root, approved into it: a run of the same data
+    without a key writes the same scans. Files added to it since don't count. A run approved before this one started is
+    not it: an export starts only when its output folder is empty."""
+    started = record["run_id"][:15]
+    for path in report.parent.glob(f"*/{RECORD}"):
+        try:
+            other = fsutil.read_json(path)
+            settled = other["settled"][:19].replace("-", "").replace(":", "").replace("T", "_")
+            if (other["state"], other["output"]) == (APPROVED, record["output"]) and settled > started:
+                found = differences(output, _manifest(path.parent, other))
+                if not found["removed"] and not found["changed"]:
+                    return True
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return False
+
+
+def _holds(output, rows):
+    """Whether output holds this release, whatever else changed in it: a scan of it, byte for byte."""
     for r in rows:
         path = output / r["export"]
         if r["export"].endswith(".nii.gz") and path.is_file() and not path.is_symlink() \
@@ -355,13 +378,17 @@ def approve(cfg, report, record, key, umask, run_command):
         raise ValueError(f"the waiting release is gone from {waiting}: discard the run and export again")
     if not moved and output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError(f"{output} exists and is not an empty folder")
-    rows = _manifest(report, record)
+    try:
+        rows = _manifest(report, record)
+    except ValueError:
+        if moved:
+            raise _in_place(output, "manifest.csv in the run's report has changed") from None
+        raise
     review, decided = decisions.gate(report, record, rows, run_command)
     differ = differences(output if moved else waiting, rows)
-    if moved and any(differ.values()) and _holds(output, rows, key):
-        raise ValueError(f"the release is already in place at {output}, but it is not what the final check passed ("
-                         + ", ".join(f"{n} {what}" for what, n in differ.items() if n)
-                         + "): put it back as it was (delete a file that was added) and run --approve again")
+    if moved and any(differ.values()) and _holds(output, rows):
+        raise _in_place(output, "it is not what the final check passed ("
+                        + ", ".join(f"{n} {what}" for what, n in differ.items() if n) + ")")
     if any(differ.values()):
         raise ValueError("the waiting release is not what the final check passed ("
                          + ", ".join(f"{n} {what}" for what, n in differ.items() if n)
@@ -370,10 +397,14 @@ def approve(cfg, report, record, key, umask, run_command):
     if key is not None:
         pending = (report / PENDING_KEY).read_bytes()
         if hashlib.sha256(pending).hexdigest() != record["pending_key_sha256"]:
+            if moved:
+                raise _in_place(output, "key_pending.csv in the run's report has changed")
             raise ValueError("key_pending.csv has changed since the export: discard the run and export again")
         now = _digest(key)
         written = now == record["pending_key_sha256"]
         if not written and now != record["key_sha256"]:
+            if moved:
+                raise _in_place(output, "the --key file has changed since the export")
             raise ValueError("the --key file has changed since the export: discard the run and export again")
     if not moved:
         fsutil.ordinary_contents(waiting, umask)
@@ -403,15 +434,17 @@ def approve(cfg, report, record, key, umask, run_command):
 
 def discard(cfg, report, record, key, umask, run_command=None):
     waiting, output, moved = _place(record)
-    if moved:
-        rows = _manifest(report, record)
+    if moved and not (key is None and _another_runs(report, record, output)):
+        try:
+            rows = _manifest(report, record)
+        except ValueError:
+            raise _in_place(output, "manifest.csv in the run's report has changed") from None
         if not any(differences(output, rows).values()):
             raise ValueError(f"an approval of run {record['run_id']} was interrupted after the release was put in "
-                             "place: run --approve again to finish it")
-        if _holds(output, rows, key):  # 0.29.1: its key rows are only in key_pending.csv
-            raise ValueError(f"the release of run {record['run_id']} is already in place at {output}, with files "
-                             "changed since: put it back as it was and run --approve again to finish it. If it is "
-                             "another release, or not wanted, move that folder away and run --discard again")
+                             f"place at {output}: run --approve again to finish it. If that is refused, or the "
+                             "release is not wanted, move that folder away and run --discard again")
+        if _holds(output, rows):  # 0.29.1: its key rows are only in key_pending.csv
+            raise _in_place(output, "files in it have changed since")
     if waiting.exists():
         fsutil.remove_tree(waiting, waiting.parent)
     _close(report, record, key, DISCARDED)

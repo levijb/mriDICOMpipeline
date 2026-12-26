@@ -93,7 +93,9 @@ commands do not submit job arrays. One optional single-node sbatch launcher
 can run the same commands, using your cluster's normal resource settings.
 
 `--session SUBJECT/SESSION` (repeatable, both commands) limits a run to the
-named sessions, for example `--session S001/20260725`. `prepare` then leaves
+named sessions, for example `--session S001/20260725`. `prepare --input-root`
+and `--output-root` name other places for `DicomUploads/` and
+`DicomExtracted/`. With `--session`, `prepare` leaves
 every other upload where it is, under its name (0.29.4); an unnamed ZIP in a
 named subject's folder is read, and renamed only when it is a named session.
 
@@ -826,7 +828,8 @@ read, ZIPs already set aside stay where they are, and no work starts. A
 stopped `--dry-run` ends without its summary. While naming and planning,
 `prepare` logs its progress every 30 seconds.
 
-A nonzero converter exit, timeout, no valid volumes or unresolved artifacts
+A session's conversion may take 4 hours; `convert --timeout SECONDS` changes
+that. A nonzero converter exit, timeout, no valid volumes or unresolved artifacts
 cannot become a successful cache entry. Valid partial output goes under
 `Niftis/.pending/<id>/<session>/...`; original converter working files are kept
 and their path is written to issues.csv. These exceptional directories need
@@ -1412,7 +1415,8 @@ by digit, however long they are (0.25.0). `--subjects` and the key match the
 same way. An ID that matches two subjects refuses the run. Only the rows of
 exported subjects are used.
 
-* `--demographics` takes a row per subject: `--sex-column`, and either
+* `--demographics` takes a row per subject, whose ID is in the `subject_id`
+  column or the one `--demographics-subject-column` names: `--sex-column`, and either
   `--birth-date-column`, or `--age-column` with `--age-date-column` (the date
   the age was recorded). Sex is `male`, `female`, `other` or `unknown`, or
   `M`, `F`, `O`, `U`, `n/a` or blank, in any letter case; any other value
