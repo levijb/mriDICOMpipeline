@@ -36,6 +36,7 @@ resolving holds, crash recovery, Slurm settings) are in
     - [Defacing (public mode and `--deface`)](#defacing-public-mode-and---deface)
   - [Summarizing the study](#summarizing-the-study)
     - [The protocol names](#the-protocol-names)
+    - [The image check](#the-image-check)
     - [Criteria across sessions](#criteria-across-sessions)
 - [Privacy](#privacy)
 - [Where to look](#where-to-look)
@@ -1861,7 +1862,7 @@ mri-dicom-pipeline summarize --output-root /data/explore_t1_3d --min-sessions 2 
 
 | | The master data (default) | A `select` folder (`--output-root DIR`) |
 |---|---|---|
-| Reads | The pipeline state and `select`'s header cache; for the protocol names (0.28.0), the NIfTI sidecar of each scan counted | `DIR/selection.csv`, the run record `DIR/selection_run.json`, and `DIR/selection_volumes.csv` when it is there; for the protocol names (0.28.0), the chosen scans' sidecars in `DIR`, through each session folder's manifest |
+| Reads | The pipeline state and `select`'s header cache; for the protocol names (0.28.0), the NIfTI sidecar of each scan counted; for the image check (0.31.0), the image of each counted scan of a magnitude type not measured before | `DIR/selection.csv`, the run record `DIR/selection_run.json`, and `DIR/selection_volumes.csv` when it is there; for the protocol names (0.28.0), the chosen scans' sidecars in `DIR`, through each session folder's manifest |
 | A session has a modality when | it has at least one acquisition of it | `select` chose or kept a scan of it (`selected`, `selected_fallback`, `kept_all`) |
 | Pending review | does not exist | counted apart |
 | Writes | `REPORT_ROOT/summary/<date_time>/` (`--summary-root`) | `DIR/summary/<date_time>/` (`--summary-root`) |
@@ -1990,6 +1991,8 @@ file is outside the project.
 | `--reference-csv CSV` | The study's list of MRI sessions, read as `prepare` reads it, for the `listed` line, `data/listed_sessions.csv` and the not-processed timeline (0.26.0, below); default `PROJECT_ROOT/sessions.csv`. The master data only (refused with `--output-root`). A missing or unreadable file never stops the run: the plot is skipped and the `listed` line says why |
 | `--reference-subject-column COL`, `--reference-date-column COL` | Its subject ID and date columns, as `prepare`'s `--subject-column` and `--date-column` (default `subject_id` and `scan_date`). `prepare` records neither the file nor the columns it used, so give the same ones as to `prepare` |
 | `--require`, `--min-sessions`, `--min-interval`, `--max-interval`, `--min-span` | The criteria across sessions (below) |
+| `--no-image-check` | Skip the image check (0.31.0, "The image check" below): no image is read, and `data/flagged_scans.csv` and `data/image_measures.csv` have their header only. The master data only (refused with `--output-root`) |
+| `--workers N` | Uploads whose images the image check reads at once; default `min(4, SLURM_CPUS_PER_TASK)`, or 1 outside Slurm. The master data only (refused with `--output-root`) |
 | `--no-plots` | Write the text and the tables; draw nothing |
 | `--no-data` | Leave out everything with subject IDs or dates: `data/`, the CSV files with subject IDs and session dates (below), the subject list included, and from `plots/` the timelines labelled with subject IDs and the measure timeline. `plots/` then holds the other plots, and `plots/deidentified/` is complete as always; the folder holds counts only |
 | `--measure CSV` and its options | Match an outside test to the sessions (see "Matching an outside measure" below) |
@@ -2701,6 +2704,102 @@ no name, it reads `Protocol names: not read (dry run)`.
 * `summary.txt` and the console name no protocol: their Protocol names block
   counts the names, and the Plots line counts the figures.
 
+#### The image check
+
+Since 0.31.0 `summarize` on the master data also looks at the images. It
+measures four numbers on each scan, compares each scan with the other scans
+of its kind, and writes the unusual ones to `data/flagged_scans.csv`, a sheet
+for someone to look through. Nobody rates anything, and nothing has to be set
+up.
+
+**A flag is a warning only.** No command reads the sheet: `select` chooses the
+same scans, `export` shares the same scans, and `summarize` counts the same
+scans whether they are flagged or not. A flagged scan can be perfectly good,
+and a scan with a problem can go unflagged.
+
+**Which scans.** Every scan the summary counts of `T1`, `T1_POST`, `T2`,
+`FLAIR`, `DWI`, `SWI` and `GRE`, whatever `--modalities` lists: the
+first-echo magnitude volume of each acquisition. Phase images, the derived
+maps (`QSM`, `ADC`, `EADC`, `SWI_MINIP`), localizers, angiograms and perfusion
+scans are not checked. A `select` folder (`--output-root`) is not checked:
+its scans were checked in the master data.
+
+**The four numbers,** each from the image alone:
+
+| Number | What it is | A problem looks like |
+|---|---|---|
+| `snr` | The head's mean signal over the noise of the air around it | low: a noisy image |
+| `air_signal_pct` | What the air holds beyond noise, in percent of the head's signal. Ghosts, motion ripples and wrap-around put signal in the air | high; about 0 on a clean image |
+| `edge_pct`, `edge_side` | The largest share of an outer face of the image that the head covers, in percent, and that face (`L`, `R`, `A`, `P`, `S`; the face toward the feet is left out, as the neck always crosses it) | high: the head is cut off by the image's edge, or wrapped around it |
+| `dark_slice_pct`, `dark_slice` | The darkest slice's mean signal in percent of its darker neighbour's, and that slice, counted from 1 (`volume:slice` in a 4D scan). Every volume of a diffusion scan is read | low: a slice that lost its signal |
+
+The head is every part of the image brighter than a threshold the image
+itself gives (Otsu's), found on the image averaged in blocks of about 4 mm;
+the air is everything outside the head's filled outline, two blocks away from
+it. The noise is the air's median, so a ghost in part of the air does not
+count as noise. Slices run along the axis with the largest voxels. An image
+whose air the scanner blanked has no `snr`; without an orientation in the
+header every face counts and `edge_side` names an axis (`z-`).
+
+**What "unusual" means.** Scans are compared within their **group** only: the
+scan type, 2D or 3D, and the field strength, such as `T1 3D 3 T`. In a group
+with at least 10 measured scans, a number is flagged when it lies on its bad
+side of the group's median by more than 3.5 robust standard deviations of the
+group, and by more than the number's least difference:
+
+| Flag | Number | Bad side | Least difference from the group's median |
+|---|---|---|---|
+| `noise` | `snr` | low | 25% lower |
+| `ghosting_or_motion` | `air_signal_pct` | high | 0.3 points higher |
+| `head_at_edge` | `edge_pct` | high | 10 points higher |
+| `dark_slice` | `dark_slice_pct` | low | 10 points lower |
+
+The robust standard deviation is the median absolute deviation over 0.6745
+(the mean absolute deviation times 1.2533 when the median one is 0), and
+`snr` is compared on a log scale. The least difference keeps a group whose
+scans all agree from flagging a difference nobody would see. A group of
+fewer than 10 scans is measured and listed, never flagged. The limits are
+fixed and written to `criteria.json`, so the same data gives the same sheet;
+they were chosen on computed images, not tuned on a study, so expect to
+look at more scans than have a real problem.
+
+**The two files** in `data/` (with subject IDs, dates and NIfTI paths, like
+the rest of `data/`):
+
+| File | One row per | Columns |
+|---|---|---|
+| `flagged_scans.csv` | Flagged scan, by subject, date and path | `subject_id`, `session`, `date`; `scan_type`; `flags` (joined by `;`); `why` (each flag's reason in words, with the scan's number and the group's typical one, such as `signal to noise 12.7 (typical 51.1)`); `most_unusual` (how far the scan is from its group on its worst number; the limit is 3.5, so sort by it to see the most unusual first); `group` and `group_scans`; `source` (the NIfTI file, relative to `Niftis/`) |
+| `image_measures.csv` | Scan checked | `subject_id`, `session`, `date`; `scan_type`, `mr_acq`, `field_t`; `group`, `group_scans` (its measured scans) and `compared`; the numbers above; `flags`; `most_unusual`; `not_measured` (why a scan has no numbers: `too_small`, `not_an_intensity_image`, `too_large`, `blank`, `unreadable` or `missing`); `source` |
+
+`summary.txt` and the console have an Image check block after the protocol
+names, with counts only:
+
+```text
+Image check, 6204 scans measured
+  flagged         41 scans to look at: noise 9, ghosting or motion 14, head at the image edge 11, dark slice 8; a flag is
+                  a warning only: nothing is chosen or left out
+  compared        14 groups of scan type, 2D or 3D and field strength; 23 scans in 4 groups of fewer than 10 not compared
+  not measured    3 scans: 2 too small, 1 unreadable
+  files           the flagged scans in data/flagged_scans.csv, every scan's numbers in data/image_measures.csv
+```
+
+**Cost.** The first run reads every checked image: about a third of a second
+for a 1 mm 3D scan on a laptop, so about ten minutes for 2,000 scans on one
+CPU (longer on a cluster's shared storage: an estimate). `--workers N` reads
+N uploads at once (default `min(4, SLURM_CPUS_PER_TASK)`, or 1 outside
+Slurm); 4 workers take about a third of the time. A line on stderr every
+30 s says how far it is. The numbers are kept in
+`Reports/.image_check_cache/`, one small file per upload, so a later run
+reads only the scans converted since. The cache holds numbers and NIfTI
+paths, no date and no description, and can be deleted at any time. A stop
+(Ctrl+C) keeps what was measured.
+
+**Without numpy** the check is skipped, the block says
+`Image check: not run (numpy is not installed: install mri-dicom-pipeline[image-check])`,
+and the two files have their header only. numpy comes with the `plots` extra,
+so a summary with plots has it. `--no-image-check` skips the check the same
+way, and a dry run reads no image.
+
 #### The files
 
 In `summary/<date_time>/`:
@@ -2708,7 +2807,7 @@ In `summary/<date_time>/`:
 | File | Content |
 |---|---|
 | `summary.txt` | The printed summary |
-| `criteria.json` | The data set; the options as given (path options only as given or not) and as resolved; on the master data the identity settings; on a `select` folder the SHA-256 of `selection.csv`, whether `selection_volumes.csv` was read and matched, the run record's scope and profile hash, and the warnings; the criteria; whether plots were drawn and with which matplotlib, and which `data/` files were written; the protocol names' rule (0.28.0) |
+| `criteria.json` | The data set; the options as given (path options only as given or not) and as resolved; on the master data the identity settings; on a `select` folder the SHA-256 of `selection.csv`, whether `selection_volumes.csv` was read and matched, the run record's scope and profile hash, and the warnings; the criteria; whether plots were drawn and with which matplotlib, and which `data/` files were written; the protocol names' rule (0.28.0); the image check's limits and whether it ran (0.31.0) |
 | `tables/*.csv` | One table per plot, with exactly the numbers the plot draws; written also with `--no-plots` or without matplotlib (below) |
 | `plots/*.png` | The plots but the timelines, for the team; each copied into `plots/deidentified/`, but the protocol names |
 | `plots/protocol_names_<modality>.png` | Each listed modality's protocol names (0.28.0), every name of the top 20 shown; `plots/deidentified/` holds its copy with the names of fewer than 5 subjects folded, drawn again; left out of `plots/` with `--no-data` |
@@ -2759,6 +2858,7 @@ names").
 | `subjects.csv` | Subject in scope | `row` (each lane's `row N` in `plots/deidentified/timelines.pdf`, the seven-modality timeline and the scan sets' timelines), `subject_id`, `sessions` (counted), `first_session`, `last_session`, `span_days`, `span_years`; per scan set (seven) `<set>_sessions` and `<set>_span_days` (from its first session with the set to its last; empty without one, or for a set a `select` folder can't see); on a `select` folder `sessions_not_ready` and `sessions_excluded`; with criteria the subject's result (below) |
 | `shared_sittings.csv` | Pair of uploads under different subjects with one sitting key (master data only, 0.21.0; the header alone when there is none) | `sitting` (a number for each shared key, from 1; the key itself is not written), `subject_id`, `upload`, `other_subject_id`, `other_upload` |
 | `listed_sessions.csv` | Session of the reference CSV inside the dates (master data only, 0.26.0; the header alone when the reference CSV is missing or unreadable), by subject and date | `subject_id`, `date` (`YYYY-MM-DD`), `status` (`processed`, `uploaded_not_processed` or `not_uploaded`), `cause` (for `uploaded_not_processed`, the cause of each stuck upload of the date, as `pipeline_status` words it, such as `conversion failed` or `damaged or cut short`, joined by `; `; else empty) |
+| `flagged_scans.csv`, `image_measures.csv` | Flagged scan, and scan checked (master data only, 0.31.0; the header alone when the image check did not run) | See "The image check" above |
 | `protocol_names.csv` | Listed modality and raw protocol name (0.28.0, both data sets; the header alone on a `select` folder with no session folder), by modality, final name, cleaned name and raw name | `modality`; `raw_name` (the sidecar's `SeriesDescription`, else its `ProtocolName`; empty for `(no name)` and `(unreadable)`); `cleaned_name`; `final_name` (the name the figures and `tables/` count); `acquisitions` (its units, as the summary counts them; chosen scans on a `select` folder); `sessions` and `subjects` (each counted once) |
 | `protocol_names.txt` | Not a CSV file: the same names as a text table to read (0.28.0, both data sets; "The protocol names" above) | Per listed modality its totals, then each final name, its cleaned names and their raw names, indented, each with its acquisitions, sessions and subjects; on a `select` folder with no session folder, why no name was read |
 | `qualifying_subjects.csv` | Subject who qualifies now (with criteria only) | One column, the one `select --publish --subjects` reads: the run record's `--subject-column` in a `select` folder, else `subject_id` |
@@ -2903,7 +3003,8 @@ leave out their sessions that lack a listed modality.
 
 **The master data.** `summarize` takes `select`'s lock on `DicomExtracted/`,
 `Niftis/` and `Reports/`, so it is refused (exit 2, naming the holder) while
-`prepare`, `convert` or `select` runs. It writes header cache entries, one
+`prepare`, `convert` or `select` runs. It writes header cache entries, the
+image check's cache entries (0.31.0), one
 `run_history.csv` row (stage `summarize`) and its new folder, and nothing
 else: no log, no state, no `Selected/` file. The first run on a cold cache
 reads every converted upload's DICOM headers, about as long as a first
@@ -2911,7 +3012,10 @@ reads every converted upload's DICOM headers, about as long as a first
 `select` or an earlier `summarize`, it takes under a minute, and reads only
 the uploads converted since. Since 0.28.0 it also reads the sidecar of each
 scan it counts, for its protocol name: about a second for 17,000 sidecars on
-a laptop, and under a minute expected on a cluster. The identity step uses the
+a laptop, and under a minute expected on a cluster. Since 0.31.0 it also
+reads the image of each scan it checks, once: about ten minutes for 2,000
+scans on one CPU, kept in `Reports/.image_check_cache/` ("The image check";
+`--no-image-check` skips it). The identity step uses the
 built-in profile. A
 project profile that changes `min_tensor_directions` can make `select` name a
 DWI family differently from `summarize`; the contrast phase never depends on
@@ -3238,9 +3342,13 @@ away is for your IRB or privacy office to decide.
   `qualifying_subjects.csv` lists subject IDs, and on the master data
   `shared_sittings.csv` (0.21.0) pairs subject IDs and upload labels,
   `listed_sessions.csv` (0.26.0) lists the reference CSV's subject IDs and
-  dates, with each session's status, and on both data sets
+  dates, with each session's status, `flagged_scans.csv` and
+  `image_measures.csv` (0.31.0) list the scans the image check flagged and
+  measured, by subject ID, date and NIfTI path, and on both data sets
   `protocol_names.csv` and `protocol_names.txt` (0.28.0) list the scanner's
-  protocol names, raw, cleaned and final. The `cohort/<date_time>/`
+  protocol names, raw, cleaned and final. The image check's cache,
+  `Reports/.image_check_cache/`, has a folder per subject ID and a file per
+  upload label, with NIfTI paths and numbers. The `cohort/<date_time>/`
   folders that 0.9.0 to 0.11.0 wrote hold subject IDs and visit dates in
   their CSVs; delete the ones you no longer need. With
   `summarize --measure`, it also holds the measure's tests (subject IDs,
@@ -3312,6 +3420,7 @@ No timestamped report folder is created, apart from the review sheets that
 | Selected/summary/<date_time>/ | A `summarize --output-root` run on that folder: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds the CSV files with subject IDs and session dates, with criteria `qualifying_subjects.csv`; `plots/` the timelines labelled with the IDs on calendar years; `plots/deidentified/` is the copy to share; the rest holds counts only |
 | Reports/summary/<date_time>/ | A `summarize` run on the master data: `summary.txt`, `criteria.json`, `tables/`, `plots/` and `data/`; `data/` holds the CSV files with subject IDs and session dates, with criteria `qualifying_subjects.csv`, and with `--measure` the measure's tests; `plots/` the timelines labelled with the IDs on calendar years, and with `--measure` the measure timeline; `plots/deidentified/` is the copy to share; the rest holds counts only |
 | Reports/.selection_cache | Series and volume facts for `select` and `summarize`, including the sitting key |
+| Reports/.image_check_cache | The image check's numbers of each scan, by upload (0.31.0); can be deleted at any time |
 | Niftis/sessions_scan_info.csv | Combined private inventory of published scans |
 | Niftis/Subjects/<ID>/<session>/partial_coverage/<TYPE>/ | Scans that don't cover the whole brain (0.29.0) |
 | Niftis/Subjects/<ID>/sessions_scan_info.csv | Private inventory of one subject's published scans |

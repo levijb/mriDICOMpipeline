@@ -57,15 +57,17 @@ def units(session):
     SWI_PHASE acquisition holds phase images only and is not an SWI), and the volumes of the roles that never get
     acquisitions. The T1 against T1_POST split is identity.analyze's (assign_phases, split_t1). Since 0.28.0 each unit
     also has its volume's NIfTI path in the NIfTI root (relpath; an acquisition's primary volume), for its protocol
-    name (summarize.names); nothing else reads it."""
+    name (summarize.names), and since 0.31.0 that file's SHA-256 of the conversion's inventory (sha256), the key of
+    its numbers in the image check's cache (summarize.image_check); nothing else reads them."""
     found = {}
     for acq in session.acquisitions:
         if acq.role in RANKED:
             found.setdefault(acq.role, []).append(dict(unit(acq.primary.series, acq.family),
-                                                       relpath=acq.primary.relpath))
+                                                       relpath=acq.primary.relpath, sha256=acq.primary.sha256))
     for v in session.volumes:
         if v.role in VOLUME_ROLES:
-            found.setdefault(v.role, []).append(dict(unit(v.series, v.family), relpath=v.relpath))
+            found.setdefault(v.role, []).append(dict(unit(v.series, v.family), relpath=v.relpath,
+                                                     sha256=v.sha256))
     return found
 
 

@@ -22,6 +22,37 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.31.0
+
+`summarize` checks the images and lists the unusual scans for someone to look at. No count changes; `select`,
+`export` and the selector version are unchanged.
+
+### Added
+
+- **The image check.** `summarize` on the master data measures four numbers on each counted scan of T1, T1_POST, T2,
+  FLAIR, DWI, SWI and GRE: the signal over the noise of the air (`snr`), the signal in the air beyond noise
+  (`air_signal_pct`: ghosts, motion and wrap-around), the share of an outer face of the image the head covers
+  (`edge_pct`: a head cut off by the edge) and the darkest slice against its neighbours (`dark_slice_pct`, over every
+  volume of a 4D scan). Each scan is compared with the scans of its type, 2D or 3D, and field strength: in a group of
+  10 or more, a number more than 3.5 robust standard deviations on its bad side of the group's median, and past a least
+  difference, is flagged `noise`, `ghosting_or_motion`, `head_at_edge` or `dark_slice`.
+- **`data/flagged_scans.csv`**, the sheet of the flagged scans, with each flag's reason in words, how unusual the scan
+  is and its NIfTI path, and **`data/image_measures.csv`**, every checked scan's numbers. `summary.txt` has an Image
+  check block of counts, and `criteria.json` an `image_check` key with the limits.
+- **A flag is a warning only.** Nothing reads the sheet: no scan is chosen, ranked, left out or moved because of it.
+  The limits are fixed, so the same data gives the same sheet. They were chosen on computed images, not on a study.
+- **`summarize --no-image-check`** skips the check, and **`--workers N`** reads N uploads' images at once (default
+  `min(4, SLURM_CPUS_PER_TASK)`, or 1 outside Slurm).
+- **`Reports/.image_check_cache/`** keeps each scan's numbers, a file per upload, so a later run reads only new
+  scans. The first run reads every checked image: about ten minutes for 2,000 scans on one CPU.
+- **The `image-check` extra** (numpy, which the `plots` extra brings too). Without numpy the check is skipped, the
+  summary says so, and the two files have their header only.
+
+### Changed
+
+- On the master data `data/` has two more files, and the `Data:` line counts them. A `select` folder's summary is
+  unchanged.
+
 ## 0.29.5
 
 From a second review of the whole package: exams that were uploaded twice or in parts, and ways out of an interrupted

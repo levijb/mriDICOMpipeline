@@ -22,6 +22,9 @@ The comments by the column lists below name each column's old name.
 - listed_sessions.csv (0.26.0, summarize.listed): every session of the reference CSV inside the dates, with its
   status (processed, uploaded_not_processed or not_uploaded) and the cause of a stuck upload; its header only when the
   reference CSV is missing or unreadable.
+- flagged_scans.csv and image_measures.csv (0.31.0, summarize.image_check; the master data): the image check's sheet
+  of the scans whose image is unusual for their group, to look at, and every checked scan's numbers. Their header
+  only when the check did not run (--no-image-check, or numpy is not installed).
 - protocol_names.csv (0.28.0, summarize.names, both data sets): per listed modality, every raw protocol name (the
   sidecar's SeriesDescription, else ProtocolName) with its cleaned and final names and its acquisitions (chosen scans
   on a select folder), sessions and subjects, so the cleaning can be checked. No subject ID or date, but the names are
@@ -60,7 +63,7 @@ from .. import reports
 from ..describe import MODALITY_ORDER, best_quality
 from ..plots.tables import SCAN_SETS, scan_set_days, visit_sets, years
 from ..selection.command import fmt, session_order, volume_facts
-from . import study
+from . import image_check, study
 
 FOLDER = "data"
 # The reason of a ready upload whose session waits for another of its uploads: the session is described only when
@@ -81,6 +84,9 @@ NAMES = "protocol_names.csv"  # 0.28.0: the protocol names, raw, cleaned and fin
 NAMES_FIELDS = ["modality", "raw_name", "cleaned_name", "final_name", "acquisitions", "sessions",
                 "subjects"]  # names.FIELDS
 NAMES_TEXT = "protocol_names.txt"  # 0.28.0: the same as a text table, raw -> cleaned -> final (names.TEXT_FILE)
+# 0.31.0: the image check's sheet of flagged scans and every checked scan's numbers (summarize.image_check)
+FLAGGED = image_check.FLAGGED  # flagged_scans.csv
+IMAGE_MEASURES = image_check.MEASURES  # image_measures.csv
 
 
 def set_column(name):
@@ -139,10 +145,10 @@ def subject_fields(kind, criteria):
 
 def files(kind, criteria):
     """The data/ files a run writes, in order. The master data's shared_sittings.csv (0.21.0) and
-    listed_sessions.csv (0.26.0) follow its others, then on both data sets protocol_names.csv and protocol_names.txt
-    (0.28.0), the one file of data/ that is no CSV."""
+    listed_sessions.csv (0.26.0) follow its others, then its flagged_scans.csv and image_measures.csv (0.31.0), then
+    on both data sets protocol_names.csv and protocol_names.txt (0.28.0), the one file of data/ that is no CSV."""
     names = ([UPLOADS] if kind == "master" else []) + [SESSIONS, "scans.csv", "subjects.csv"]
-    return names + ([SHARED, LISTED] if kind == "master" else []) + [NAMES, NAMES_TEXT] + \
+    return names + ([SHARED, LISTED, FLAGGED, IMAGE_MEASURES] if kind == "master" else []) + [NAMES, NAMES_TEXT] + \
         ([QUALIFYING] if criteria else [])
 
 
@@ -271,10 +277,11 @@ def qualifying_rows(scope, column):
 
 
 def write(folder, state, seen, visits, kind="master", scope=None, criteria=False, column="subject_id",
-          skipped=None, shared=None, listed=None, names=None, names_text=""):
+          skipped=None, shared=None, listed=None, names=None, names_text="", checked=None):
     """data/ in the summary folder being built. visits: every visit record of the data set; scope: the subjects in
     scope ({subject_id, visits}), by subject; shared: health.shared_sittings and listed: summarize.listed.statuses
-    (the master data); names: summarize.names.rows and names_text summarize.names.text (0.28.0). Returns the names
+    (the master data); names: summarize.names.rows and names_text summarize.names.text (0.28.0); checked: the
+    scans of summarize.image_check.run (0.31.0, the master data; none when it did not run). Returns the names
     written."""
     out = folder / FOLDER
     out.mkdir()
@@ -289,6 +296,8 @@ def write(folder, state, seen, visits, kind="master", scope=None, criteria=False
         built[UPLOADS] = (session_rows(state, seen), SESSION_FIELDS)
         built[SHARED] = ([_text(r, SHARED_FIELDS) for r in (shared or {}).get("rows", [])], SHARED_FIELDS)
         built[LISTED] = ([_text(r, LISTED_FIELDS) for r in (listed or {}).get("rows", [])], LISTED_FIELDS)
+        built[FLAGGED] = (image_check.flagged_rows(checked or [], _day), image_check.FLAGGED_FIELDS)
+        built[IMAGE_MEASURES] = (image_check.measure_rows(checked or [], _day), image_check.MEASURE_FIELDS)
     if criteria:
         built[QUALIFYING] = (qualifying_rows(scope, column), [column])
     written = files(kind, criteria)

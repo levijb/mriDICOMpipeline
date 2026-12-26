@@ -24,6 +24,7 @@ import textwrap
 from ..describe import (FOLLOW_LABELS, LABEL, MODALITY_ORDER, QUALITY_BINS, SPAN_STEPS, VISIT_BINS, bins_items,
                         bins_text, join_words, line, number, plural, ranked_items, share_text, wrap_items)
 from ..plots.tables import SCAN_SETS, SET_NAMES, measure_rule, units_text
+from . import image_check
 from .names import counts_text
 
 # What was counted, the line after the Included line in summary.txt and the console (0.24.0; until 0.23.0 these words
@@ -288,6 +289,8 @@ def render(f):
     out += ["", "Scanners", *_wrapped("sessions", ranked_items(c["scanners"]))]
     if "names" in f:
         out += _names(f["names"])
+    if "image_check" in f:  # 0.31.0, the master data: counts only (summarize.image_check.summary_lines)
+        out += image_check.summary_lines(f["image_check"]["check"], _prose, f["image_check"]["data"])
     if f.get("result"):
         out += _result(f["result"], master)
     out += [""] + f["ending"]

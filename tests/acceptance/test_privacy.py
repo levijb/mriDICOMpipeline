@@ -395,9 +395,12 @@ def test_plots_and_tables_hold_no_identifier(sentinel_run, monkeypatch, capsys):
         assert listed == sorted(name.split("/", 1)[1] for name in json.load(f)["data"]["files"])
     # shared_sittings.csv (0.21.0): the pairs of sessions under two subjects with one sitting key; listed_sessions.csv
     # (0.26.0): the reference CSV's sessions and their status, with subject IDs and dates; protocol_names.csv and .txt
-    # (0.28.0): the scanner's protocol names, raw, cleaned and final (test_protocol_names_reach_only_data_and_plots).
-    assert listed == ["listed_sessions.csv", "pipeline_uploads.csv", "protocol_names.csv", "protocol_names.txt",
-                      "scans.csv", "sessions.csv", "shared_sittings.csv", "subjects.csv"]
+    # (0.28.0): the scanner's protocol names, raw, cleaned and final (test_protocol_names_reach_only_data_and_plots);
+    # flagged_scans.csv and image_measures.csv (0.31.0): the image check's sheet and numbers, with subject IDs, dates
+    # and NIfTI paths.
+    assert listed == ["flagged_scans.csv", "image_measures.csv", "listed_sessions.csv", "pipeline_uploads.csv",
+                      "protocol_names.csv", "protocol_names.txt", "scans.csv", "sessions.csv", "shared_sittings.csv",
+                      "subjects.csv"]
     figures = [n for n in os.listdir(os.path.join(summary, "plots")) if n.startswith("timelines")]
     assert {"timelines.pdf", "timelines_p1.png", "timelines_modalities.pdf", "timelines_modalities_p1.png"} <= \
         set(figures)

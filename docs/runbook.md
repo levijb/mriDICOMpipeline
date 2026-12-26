@@ -328,6 +328,19 @@ cd /path/to/clone && git pull --ff-only && "/path/to/venv/bin/python" -m pip ins
 Without it, `summarize` writes its text and tables and says
 `plots skipped: install mri-dicom-pipeline[plots]`.
 
+**The flagged scans (0.31.0).** Each run also checks the images and writes
+`data/flagged_scans.csv`: the scans whose noise, signal in the air, head
+position at the image's edge or darkest slice is unusual among the scans of
+the same type, 2D or 3D, and field strength (guide,
+["The image check"](guide.md#the-image-check)). Open the sheet, sort by
+`most_unusual`, and look at the scans it names (`source` is the path below
+`Niftis/`; `why` says what was measured). A flag is a warning only: nothing
+is left out because of it, so a scan you find unusable still needs an
+`exclude` in the overrides file. The first run reads every image, about ten
+minutes for 2,000 scans on one CPU; give the job `--cpus-per-task 4` and it
+reads four uploads at once. Later runs read only new scans.
+`--no-image-check` skips it. It needs numpy, which the `plots` extra brings.
+
 Chain it after the `convert` job as a light one-CPU job. `sbatch --wrap`
 runs under `/bin/sh`, which has no `source`, so call the program by its path
 in the environment. `convert` exits 2 while any held ZIP waits, so
@@ -725,7 +738,7 @@ their derived images and companions.
 
 If a `--publish` run is killed, the next `--publish` run finishes or undoes
 the interrupted publication before it starts and logs `RECONCILED` when it
-restores a folder. `Reports/.selection_cache/` can be deleted at any time;
+restores a folder. `Reports/.selection_cache/` and `Reports/.image_check_cache/` (0.31.0) can be deleted at any time;
 the next run reads the DICOM headers again.
 
 **Folders that are not current (0.21.0).** `select` never moves or deletes a
@@ -1010,6 +1023,36 @@ record and the state are as they were. Choose one:
 
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
+
+## Upgrading to 0.31.0
+
+Only `summarize` changes, and no count changes (see `CHANGELOG.md`). Nothing
+needs running.
+
+* **The image check.** `summarize` on the master data now measures four
+  numbers on each counted scan of `T1`, `T1_POST`, `T2`, `FLAIR`, `DWI`, `SWI`
+  and `GRE`, and lists the scans unusual for their type, 2D or 3D, and field
+  strength in `data/flagged_scans.csv` (guide,
+  ["The image check"](guide.md#the-image-check)). A flag is a warning only:
+  no command reads it.
+* **The first `summarize` takes longer,** once: it reads every checked image,
+  about ten minutes for 2,000 scans on one CPU (an estimate; a cluster's
+  shared storage can be slower), with a progress line every 30 s, under
+  `select`'s lock as before. `--workers N` reads N uploads at once (default
+  `min(4, SLURM_CPUS_PER_TASK)`). The numbers are kept in
+  `Reports/.image_check_cache/`, so later runs read only new scans. To keep
+  a run short, give `--no-image-check`.
+* **It needs numpy,** which the `plots` extra brings. Without it the check is
+  skipped and the summary says so.
+* **Scripts that read a summary folder:** on the master data `data/` has two
+  more files, `flagged_scans.csv` and `image_measures.csv` (their header only
+  when the check did not run), listed in `criteria.json`'s `data.files` after
+  `listed_sessions.csv` and counted in the `Data:` line; `criteria.json` has an
+  `image_check` key after `protocol_names`; `summary.txt` gains the Image
+  check block after the protocol names. A `select` folder's summary is
+  unchanged.
+* **`Reports/` has a new folder,** `.image_check_cache/`. It can be deleted at
+  any time; the next `summarize` measures again.
 
 ## Upgrading to 0.29.5
 

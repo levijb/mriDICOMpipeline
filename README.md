@@ -144,6 +144,10 @@ and the next `select` uses your answers. What each scan type is: [MRI protocols]
 Run on `select`'s output with criteria, such as two 3D T1 sessions about a year apart, it writes the subject list that
 `select --publish --subjects` takes. The plots need the `plots` extra: `python -m pip install ".[plots]"`.
 
+It also checks the images: `data/flagged_scans.csv` lists the scans whose noise, ghosting, position at the image's
+edge or darkest slice is unusual for their scan type, for someone to look at. A flag is a warning only, and nothing is
+left out because of it.
+
 <p align="center">
   <img src="docs/images/scan-quality.png" width="760" alt="A summarize plot of made-up data: for T1, T2, FLAIR, DWI and SWI, the share of sessions whose best scan is 3D at 1.0 mm or finer, 3D at 1.3 mm or finer, or 2D.">
   <br><sub>One of the plots, from made-up data drawn by <code>tools/docs/study_plots.py</code>.</sub>

@@ -5,6 +5,7 @@ visit dates lie in 2015-2018, so none can collide with the run time a summary pr
 """
 import csv
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -194,14 +195,15 @@ DRAWN = f'Plots: 27 written in plots/ (subject IDs and session dates; timelines:
 # 0.12.1 to 0.16.1 named the copy of the subject timelines in data/, or said why it was not drawn.
 SHARE = 'share summary.txt, tables/ and plots/deidentified/ only'
 # 0.21.0: the master data's shared_sittings.csv makes five; 0.26.0: listed_sessions.csv six; 0.28.0:
-# protocol_names.csv and protocol_names.txt eight, and data/ is no longer CSV files only: the line says "files".
-DATA_LINE = f'Data: 8 files in data/ (subject IDs and session dates; {SHARE})'
+# protocol_names.csv and protocol_names.txt eight, and data/ is no longer CSV files only: the line says "files";
+# 0.31.0: the image check's flagged_scans.csv and image_measures.csv ten.
+DATA_LINE = f'Data: 10 files in data/ (subject IDs and session dates; {SHARE})'
 # The figures of the timelines as text_artists names them: plots/'s, labelled by subject ID, and plots/deidentified/'s.
 TIMELINE_FIGURES = [name for pdf, png in zip(TIMELINE_FILES[::2], TIMELINE_FILES[1::2])
                     for name in (f'{pdf} page 1', png, f'deidentified/{pdf} page 1', f'deidentified/{png}')]
 DATA_ORDER = ['pipeline_uploads.csv', 'sessions.csv', 'scans.csv', 'subjects.csv',
-              'shared_sittings.csv', 'listed_sessions.csv', 'protocol_names.csv',
-              'protocol_names.txt']  # criteria.json's order
+              'shared_sittings.csv', 'listed_sessions.csv', 'flagged_scans.csv', 'image_measures.csv',
+              'protocol_names.csv', 'protocol_names.txt']  # criteria.json's order
 
 
 def plot_folders(folder):
@@ -323,10 +325,23 @@ Protocol names, distinct per modality (each raw -> cleaned -> final in data/prot
   SWI             0 raw names, 0 cleaned, 0 final
   QSM             0 raw names, 0 cleaned, 0 final
 
+<image check>
+
 {plots}
 {data}
 Wrote Reports/summary/<name>/ in the project.
 """
+# 0.31.0: the Image check block. The study's volumes are 10 x 10 x 10 voxels, too small to measure: each scan checked
+# (the acquisitions of T1, T1_POST, FLAIR and DWI) is listed as not measured, and nothing is compared. Without numpy
+# (CI's no-plots job) the check does not run, and says so.
+IMAGE_CHECK = """\
+Image check, 0 scans measured
+  flagged         0 scans to look at; a flag is a warning only: nothing is chosen or left out
+  compared        0 groups of scan type, 2D or 3D and field strength
+  not measured    8 scans: 8 too small
+  files           the flagged scans in data/flagged_scans.csv, every scan's numbers in data/image_measures.csv"""
+NO_NUMPY = 'Image check: not run (numpy is not installed: install mri-dicom-pipeline[image-check])'
+SUMMARY = SUMMARY.replace('<image check>', IMAGE_CHECK if importlib.util.find_spec('numpy') else NO_NUMPY)
 
 
 # ---- the command --------------------------------------------------------------------------------------------------
@@ -409,8 +424,11 @@ def test_summarize_a_project_where_select_never_ran(project, tmp_path, converter
     assert len(rows) == rows_before + 1
     assert {k: rows[-1][k] for k in ('stage', 'outcome', 'completed', 'cached', 'held')} == {
         'stage': 'summarize', 'outcome': 'ok', 'completed': '4', 'cached': '0', 'held': '1'}
-    # Its only other writes: the header cache (select never ran, so it is new) and the summary folder.
-    assert {p.name for p in (project / 'Reports').iterdir()} - names_before == {'.selection_cache', 'summary'}
+    # Its only other writes: the header cache (select never ran, so it is new), the summary folder and, with numpy
+    # (0.31.0), the image check's cache.
+    from mri_dicom_pipeline.summarize import image_check
+    assert {p.name for p in (project / 'Reports').iterdir()} - names_before == {'.selection_cache', 'summary'} | (
+        {'.image_check_cache'} if image_check.available() else set())
     assert {name: (project / 'Reports' / name).read_bytes() for name in logs} == logs
 
 
@@ -914,8 +932,9 @@ def test_scan_sets_need_every_scan_at_one_visit(tmp_path, converter, monkeypatch
 
 # ---- step 3 of 0.10.1: the rows behind the counts, in data/ -------------------------------------------------------
 
-DATA_FILES = ['listed_sessions.csv', 'pipeline_uploads.csv', 'protocol_names.csv', 'protocol_names.txt', 'scans.csv',
-              'sessions.csv', 'shared_sittings.csv', 'subjects.csv']  # sorted
+DATA_FILES = ['flagged_scans.csv', 'image_measures.csv', 'listed_sessions.csv', 'pipeline_uploads.csv',
+              'protocol_names.csv', 'protocol_names.txt', 'scans.csv', 'sessions.csv', 'shared_sittings.csv',
+              'subjects.csv']  # sorted
 
 
 def data_rows(folder):
@@ -953,6 +972,7 @@ def test_the_data_files_hold_every_session_visit_scan_and_subject(project, tmp_p
     assert criteria['data'] == {'written': True, 'files': ['data/pipeline_uploads.csv', 'data/sessions.csv',
                                                           'data/scans.csv', 'data/subjects.csv',
                                                           'data/shared_sittings.csv', 'data/listed_sessions.csv',
+                                                          'data/flagged_scans.csv', 'data/image_measures.csv',
                                                           'data/protocol_names.csv', 'data/protocol_names.txt']}
     assert found_shared(folder) == []  # 0.21.0: no sitting key is found under two subjects in this study
     found = data_rows(folder)
@@ -1119,7 +1139,7 @@ def test_no_data_leaves_data_out_and_the_date_window_limits_the_rows(shared_stud
     assert summarize(project, '--no-plots') == 0
     first, second = folders(project)[-2:]
     assert first != folder and second != folder
-    assert digest(first / 'data') == digest(second / 'data') and len(digest(first / 'data')) == 8
+    assert digest(first / 'data') == digest(second / 'data') and len(digest(first / 'data')) == 10
     before = set(folders(project))
     assert summarize(project, '--no-plots', '--sessions-from', '2016-01-01', '--sessions-to', '20171231') == 0
     (window,) = set(folders(project)) - before
@@ -1210,7 +1230,7 @@ def test_criteria_on_the_master_data(shared_study, monkeypatch, capsys):
     assert '\n\n' + MASTER_RESULT + plots_line('Plots: 35 written in plots/ (subject IDs and session dates; '
                                                 'timelines: 7 PDFs, 7 pages), 35 in plots/deidentified/ to share, '
                                                 f'with their tables in tables/{SKIPS}') in out
-    assert f'\nData: 9 files in data/ (subject IDs and session dates; {SHARE})\n' in out
+    assert f'\nData: 11 files in data/ (subject IDs and session dates; {SHARE})\n' in out
     assert 'after review' not in out
     assert out.rstrip().endswith('To publish: mri-dicom-pipeline select --publish with your select options and '
                                  '--subjects REPORT_ROOT/summary/' + out.rstrip().split('REPORT_ROOT/summary/')[1])
@@ -1419,7 +1439,7 @@ def test_a_timeline_per_scan_set_on_the_master_data(shared_study, monkeypatch, c
     folder = new_folder(project, before)
     assert 'Plots: 35 written in plots/ (subject IDs and session dates; timelines: 7 PDFs, 7 pages), 35 in ' \
            f'plots/deidentified/ to share, with their tables in tables/{SKIPS}\n' in out  # 0.28.0: + 4 names
-    assert f'\nData: 9 files in data/ (subject IDs and session dates; {SHARE})\n' in out
+    assert f'\nData: 11 files in data/ (subject IDs and session dates; {SHARE})\n' in out
     for names in plot_folders(folder):
         assert sorted(name for name in names if name.startswith('timelines')) == sorted(TIMELINE_FILES)
     assert [name for name in json.loads((folder / 'criteria.json').read_text())['data']['files']
