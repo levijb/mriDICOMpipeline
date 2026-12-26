@@ -812,7 +812,7 @@ the same way. A Siemens physiological log (`…_PhysioLog`) becomes two
 `_physio` files and no image; they are not published (the DICOM object stays
 in DicomExtracted). All converted series/components are retained in `Niftis/`;
 the separate `select` command chooses among them (see "Scan selection"). Classification is a heuristic that matches
-whole words in the series description (revision 2: for example `AX T2* GRE`
+whole words in the series description (revision 3: for example `AX T2* GRE`
 is GRE, `SWI mIP` is SWI_MINIP, `HEADCOIL T1` is T1); review before analysis.
 [MRI protocols](mri-protocols.md) describes each label's scan type and the
 words that give it.
@@ -921,6 +921,19 @@ Selected/Subjects/S001/20260725/
   evidence at all is presumed precontrast. A pre-by-timing scan in an exam
   that does not name its post series is marked `contrast_timing_unconfirmed`
   for a spot check (see the runbook).
+* **Contrast words in a series name** (0.29.6) are read in this order:
+
+  | The description has | For example | It says |
+  |---|---|---|
+  | with and without, pre and post | `W/WO CONTRAST`, `PRE/POST` | nothing: this describes the exam |
+  | `POST`, or `+C` or `C+` as a word | `AX T1 POST`, `AX T1 +C` | post |
+  | `PRE`, `NONCONTRAST` | `T1 PRE GAD` | pre |
+  | without, unless a technique follows | `T1 W/O CONTRAST`; not `T1 W/O FS` | pre |
+  | another word for the agent | `T1 WITH CONTRAST`, `T1 GAD`, `T1 GD`, `T1 CE` | post |
+
+  The protocol name is read the same way, but only when the description says
+  nothing about contrast and the protocol names a T1 sequence
+  (`t1_mprage_sag_post`): a name such as `BRAIN WITH CONTRAST` is the exam's.
 * **"Best" means the best protocol fit,** not image quality: 3D before 2D,
   native resolution (from the acquisition matrix, not the reconstructed
   grid), diffusion directions and b-value, phase images and echo count.

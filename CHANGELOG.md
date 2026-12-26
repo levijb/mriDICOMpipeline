@@ -22,6 +22,26 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.29.6
+
+What a series name says about contrast. Rules revision 13: `select --publish` republishes every visit once, and the
+first run reads every session's DICOM headers again.
+
+### Fixed
+
+- **T1 scans named "without contrast" were taken as post-contrast.** `W/O CONTRAST`, `WITHOUT CONTRAST`, `NO CONTRAST`,
+  `NON-CONTRAST`, `PRE CONTRAST` and `PRE GAD` give `T1` now.
+- **An exam's protocol name decided the contrast of all its scans.** `BRAIN WITH CONTRAST` no longer makes a plain T1
+  post-contrast. The series description decides; a protocol name counts only when the description says nothing about
+  contrast and the protocol names a T1 sequence (`t1_mprage_sag_post`).
+- **"With and without" (`W/WO`, `PRE/POST`) says nothing about one scan,** so its timing decides.
+- **`T1+CUBE` and `SAG+COR T1` were post-contrast,** because of the `+C`. Only `+C` or `C+` as a word counts.
+- **`GD`, `CE`, `C+`, `+ C` and `GADAVIST` are post-contrast words now.**
+- **`select` no longer trusts an older `T1_POST/` folder:** a scan there is a T1 unless its phase is post. The contrast
+  fixes need no reconversion.
+- **Siemens SWI scans of a `t2_swi3d` protocol were labelled T2.** `Mag_Images`, `Pha_Images`, `mIP_Images(SW)` and
+  `SWI_Images` are `SWI`, `SWI_PHASE`, `SWI_MINIP` and `SWI`. Sessions converted before need a reconversion for this.
+
 ## 0.29.5
 
 From a second review of the whole package: exams that were uploaded twice or in parts, and ways out of an interrupted
