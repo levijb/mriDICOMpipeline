@@ -16,6 +16,32 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.29.3
+
+Sessions that waited for good, and scans that were left out, for a reason that had gone. Rules revision 10:
+`select --publish` republishes every visit once.
+
+### Fixed
+
+- **A deleted failed upload no longer blocks its date.** When the only ZIP of a session failed and was then deleted,
+  the session stayed in the state as `failed`: `select` waited for it (`source_not_ready`), and a new upload of the
+  exam was named as a further session. The next `prepare` forgets such a session, and says so in its log. A session
+  that was ever prepared is never forgotten.
+- **A DICOM object with a private transfer syntax** (GE's `1.2.840.113619.5.2`) failed its whole ZIP with `UID is not
+  a transfer syntax`. Only the check of its pixel data's size is skipped now.
+- **A series in two uploads of one exam,** where the archive kept its UID, was seen as one series with several
+  outputs, and its role went to review or stayed empty. Each session now has its own record of it, so the copies are
+  compared and one is selected (`duplicate_copy`).
+- **A reverse b0 downloaded apart from its DWI** was left out of the BIDS export as `grid_mismatch`, because each
+  export of an exam renames its frame of reference. Between two uploads of one exam only the grids are compared now.
+- **Copies in two uploads of one exam count once** for the scans that go with a source too. An ADC, SWI or QSM map
+  follows either copy of its source; two copies of a map with equal images are one map; a reverse b0 in both uploads
+  is one field map; and both copies of a T1 are post-contrast when a reformat of either says so. In the default
+  layout, two such files no longer get one name. The selected source's own map goes first; a map whose source has
+  other images is not followed; excluding a map excludes its copy; and `"duplicate_policy": "review"` holds for maps.
+- **Two uploads that hold one series are one exam,** also when one of them has no usable StudyTime. The second copy of
+  a pre-contrast T1 could count as a scan of the next day and so as post-contrast.
+
 ## 0.29.2
 
 A reviewer's `exclude` row now holds for a derived map, and a mistyped `--overrides` file stops `select`. Rules

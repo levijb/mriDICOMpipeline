@@ -240,11 +240,11 @@ class Visit:
         self.sitting = {r.get("visit_part", 0): identity.sitting_of(r) for r in self.records.values()}
         self.sidecars = {}
         self.series_of = {}  # NIfTI relpath -> series key
-        for p in self.parts:
+        for k, p in enumerate(self.parts):
             for v in (p["cache"] or {}).get("volumes", []):
                 key = (v.get("sidecar") or {}).get("source_series_key")
                 if key:
-                    self.series_of[v["relpath"]] = key
+                    self.series_of[v["relpath"]] = command.series_ref(self.records, key, k)
 
     def series_key(self, cfg, relpath):
         """The series a volume was converted from: from the cache, else from its sidecar in Niftis/."""

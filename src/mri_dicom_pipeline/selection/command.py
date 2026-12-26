@@ -66,8 +66,9 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # sessions_one_sitting and new_candidates_since_review), so every visit is republished once.
 # 0.22.0 adds recovered exam dates to prepare's damaged ZIP report, which select never reads, and keeps it.
 # 0.23.0 republishes descriptions through changed conversion receipts and keeps it. 0.29.2: rules revision 9 (a
-# reviewer's exclude row holds for derived maps), so every visit is republished once.
-SELECTION_RELEASE = "0.29.2"
+# reviewer's exclude row holds for derived maps), so every visit is republished once. 0.29.3: rules
+# revision 10 (a series in two sessions of a visit, and a field map from another session), the same.
+SELECTION_RELEASE = "0.29.3"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",
@@ -129,20 +130,48 @@ def visit_sittings(parts):
     8): each session joins the first earlier sitting with its key that shares at least one of its scanner tuples
     (session_scanners), or the first one with its key when either side has no such tuple (as 0.19.0 joined them all).
     A session that shares no tuple with any sitting of its key starts a sitting of its own, as a different exam does.
-    A session without a sitting is a sitting of its own. Sittings are numbered in session order, by first appearance
+    Before that, a session that holds a series of an earlier one (the archive kept its SeriesInstanceUID) is of that
+    one's sitting, whatever its key and scanner (0.29.3): the same series is the same scan.
+    Any other session without a sitting is a sitting of its own.
+    Sittings are numbered in session order, by first appearance
     ([a, b, a] gives 0, 1, 0).
     """
-    found, sittings = [], []  # found: [key, the scanner tuples of its sessions] per sitting number
+    found, sittings = [], []  # found: [keys, the scanner tuples of its sessions] per sitting number
     for k, series in enumerate(parts):
         sitting, scanners = session_sitting(series), session_scanners(series)
-        number = next((n for n, (key, tuples) in enumerate(found)
-                       if sitting and key == sitting[0] and (not tuples or not scanners or tuples & scanners)), None)
+        number = next((sittings[j] for j in range(k) if series.keys() & parts[j].keys()), None)
+        if number is None:
+            number = next((n for n, (keys, tuples) in enumerate(found) if sitting and sitting[0] in keys
+                           and (not tuples or not scanners or tuples & scanners)), None)
         if number is None:
             number = len(found)
-            found.append((sitting[0] if sitting else ("session", k), set()))
+            found.append((set(), set()))
+        if sitting:
+            found[number][0].add(sitting[0])
         found[number][1].update(scanners)
         sittings.append(number)
     return sittings
+
+
+def _clock_shifts(parts, sittings):
+    """The seconds to add to each session's times, so that a sitting's sessions share one clock from its first series:
+    by their t0_after_study_s when two sessions have one sitting key, else by a series that both hold (0.29.3)."""
+    own, shifts = [session_sitting(series) for series in parts], []
+    for k, series in enumerate(parts):
+        shift = 0
+        earlier = [j for j in range(k) if sittings[j] == sittings[k]]
+        keyed = next((j for j in earlier if own[k] and own[j] and own[j][0] == own[k][0]), None)
+        if keyed is not None:
+            shift = shifts[keyed] + own[k][1] - own[keyed][1]
+        else:
+            both = [(j, key) for j in earlier for key in sorted(series.keys() & parts[j].keys())
+                    if None not in (series[key].get("acq_rel_s"), parts[j][key].get("acq_rel_s"))]
+            if both:
+                j, key = both[0]
+                shift = shifts[j] + parts[j][key]["acq_rel_s"] - series[key]["acq_rel_s"]
+        shifts.append(shift)
+    first = {s: min(x for x, sitting in zip(shifts, sittings) if sitting == s) for s in sittings}
+    return [round(shift - first[s], 3) for shift, s in zip(shifts, sittings)]
 
 
 def one_sitting(series):
@@ -161,29 +190,34 @@ def visit_series(parts):
 
     A sitting is one exam on the scanner. Separate exports of one exam (scans downloaded one at a time) are separate
     studies to the archive, so preparation makes each a session, but they keep the exam's StudyDate and StudyTime:
-    sessions whose records share one sitting_key and a scanner are one sitting (visit_sittings). A session without a
-    sitting is a sitting of its own.
+    sessions whose records share one sitting_key and a scanner, or a series, are one sitting (visit_sittings). Any
+    other session without a sitting is a sitting of its own.
 
     Each record of a multi-session visit names its session's position as visit_part and its sitting's as
     visit_sitting. Session k in sitting s gets s x VISIT_GAP_S added to its times, plus its t0_after_study_s minus
     the smallest among that sitting's sessions, so a sitting's sessions share one clock from its first series; and
     s x VISIT_NUMBER_GAP added to its series numbers, so they keep the scanner's numbers within the sitting. When
     every session is its own sitting, s is k and every number is 0.18.0's.
+
+    A series can be in two sessions (0.29.3): a scan downloaded alone, then again with the whole exam, where the
+    archive kept its SeriesInstanceUID. Each keeps a record, the later ones under KEY@<part> (series_ref), so the rules
+    for duplicate copies see two acquisitions; a session's references (ref_series_keys) are to its own records.
     """
     if len(parts) == 1:
         return parts[0]
-    own = [session_sitting(series) for series in parts]
     sittings = visit_sittings(parts)
-    start = {}
-    for s, found in zip(sittings, own):
-        if found:
-            start[s] = min(start.get(s, found[1]), found[1])
+    shifts = _clock_shifts(parts, sittings)
     merged = {}
     for k, series in enumerate(parts):
         s = sittings[k]
-        delta = own[k][1] - start[s] if own[k] else 0
+        delta = shifts[k]
+        renamed = {key: f"{key}@{k}" for key in series if key in merged}
         for key, record in series.items():
             record = dict(record, visit_part=k, visit_sitting=s)
+            if renamed:
+                record["series_key"] = renamed.get(key, record.get("series_key"))
+                if record.get("ref_series_keys"):
+                    record["ref_series_keys"] = [renamed.get(ref, ref) for ref in record["ref_series_keys"]]
             for field in ("acq_rel_s", "series_rel_s", "bolus_rel_s"):
                 if record.get(field) is not None:
                     if delta:
@@ -192,8 +226,14 @@ def visit_series(parts):
                         record[field] += s * VISIT_GAP_S
             if s and record.get("series_number") is not None:
                 record["series_number"] += s * VISIT_NUMBER_GAP
-            merged[key] = record
+            merged[renamed.get(key, key)] = record
     return merged
+
+
+def series_ref(series, key, part):
+    """The key in visit_series's records of the series key of session part."""
+    renamed = f"{key}@{part}"
+    return renamed if renamed in series else key
 
 
 class SourceChanged(ValueError):
@@ -417,7 +457,16 @@ def merge_visit(parts):
     """(conversions, series, volume records, all from the cache) of a visit whose sessions are all ready."""
     conversions = [conversion for conversion, _, _, _ in parts]
     series = visit_series([s for _, s, _, _ in parts])
-    records = [r for _, _, volume_records, _ in parts for r in volume_records]
+    # The converter's token comes from the series, so a series in two sessions has it twice, and two files of one role
+    # would get one name (_new_name): a later one is named after its session too (0.29.3).
+    records, seen = [], set()
+    for k, (_, _, volume_records, _) in enumerate(parts):
+        own = [dict(r, series_ref=series_ref(series, r["sidecar"].get("source_series_key"), k)) for r in volume_records]
+        for r in own:
+            if r["token"] in seen:
+                r["token"] = hashlib.sha256(r["relpath"].encode()).hexdigest()[:len(r["token"])]
+        seen |= {r["token"] for r in own}
+        records += own
     return conversions, series, records, all(hit for _, _, _, hit in parts)
 
 
@@ -425,7 +474,7 @@ def analyze_visit(series, records, profile):
     """The visit's identity.Session: its volumes, acquisitions, groups, roles and contrast phases (section 5)."""
     volumes = [identity.Volume(relpath=r["relpath"], sha256=r["sha256"], folder=r["folder"], token=r["token"],
                                companions=r["companions"], sidecar=r["sidecar"], dims=r["dims"],
-                               gradients=r["gradients"], series=series.get(r["sidecar"].get("source_series_key")),
+                               gradients=r["gradients"], series=series.get(r["series_ref"]),
                                json_sha256=r["json_sha256"])
                for r in records]
     return identity.analyze(series, volumes, profile["roles"]["DWI"].get("min_tensor_directions", 6),

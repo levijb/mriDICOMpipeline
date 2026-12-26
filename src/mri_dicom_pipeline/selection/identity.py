@@ -82,6 +82,23 @@ def _other_session_of_sitting(a, b):
     return a["visit_sitting"] == b["visit_sitting"] and a["visit_part"] != b["visit_part"]
 
 
+def copy_in_other_upload(a, b):
+    """True when b is a copy of a, two acquisitions or two derived groups, from another session of the same sitting
+    (rules revision 10). Acquisitions are copies by build_acquisitions; groups when they are one series or their
+    headers agree as an acquisition's copies do. Two maps can agree so (two ADC maps of one DWI), so a rule that drops
+    a copy compares the images first (rules.copies_match)."""
+    if isinstance(a, Acquisition) != isinstance(b, Acquisition):
+        return False
+    first, second = (a.primary, b.primary) if isinstance(a, Acquisition) else (a.members[0], b.members[0])
+    if a is b or not _other_session_of_sitting(first.series, second.series):
+        return False
+    if isinstance(a, Acquisition):
+        return b.id in a.duplicate_of
+    return (a.role, a.kind) == (b.role, b.kind) and (
+        first.series["series_key"].split("@")[0] == second.series["series_key"].split("@")[0]
+        or first.image_type == second.image_type and close(first.te, second.te) and _identity_match(first, second))
+
+
 def _tokens(text):
     return [t for t in re.split(r"[^A-Z0-9*]+", f" {text or ''} ".upper()) if t]
 
@@ -728,6 +745,12 @@ def assign_phases(acquisitions, groups, series_records, contrast_unknown):
                                and g.series and g.series.get("desc_phase")})
             if len(reformat) == 1:
                 acq.phase, acq.evidence = reformat[0], "reformat_description"
+    # A copy in another upload of the exam is the same scan, though the reformat is in one upload (revision 10).
+    known = [acq for acq in acquisitions if acq.phase != "unknown"]
+    for acq in acquisitions:
+        same = {(a.phase, a.evidence) for a in known if copy_in_other_upload(acq, a)}
+        if acq.evidence == "none" and len({phase for phase, _ in same}) == 1:
+            acq.phase, acq.evidence = sorted(same)[0]
     # Rule 5 times against the series with post evidence from rules 1-4 (rules revision 5): only those acquired on
     # the scanner, by their time and their usable series number.
     every = [(s.get("acq_rel_s"), s.get("series_number"), s["series_key"], acquired_series(s), post_word(s))

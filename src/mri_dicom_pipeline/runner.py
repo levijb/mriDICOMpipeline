@@ -188,6 +188,7 @@ def _run(cfg, phase, ids, pairs, roster_warnings, stopper, logger, started, summ
         # Both steps stop between ZIPs at a stop signal (both can read many ZIPs before any work starts).
         # One header-sample cache for both, saved once: it keeps only the ZIPs this run looked at.
         facts = naming.Facts(cfg)
+        prepare.forget_failed(cfg, state, logger)  # before naming, so a new upload gets the name of a deleted one
         # First, every set-aside ZIP outside Subjects/ moves into it (0.20.0), so naming and planning see the layout.
         tidy, tidied = prepare.move_into_subjects(cfg, state, facts, ids, logger, stopper.event)
         skip, held, names = naming.name_uploads(cfg, state, ids, pairs, logger, stopper.event, moves, facts)

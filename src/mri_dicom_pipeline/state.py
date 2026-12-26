@@ -104,6 +104,8 @@ class State:
     def apply(self, event):
         if event.get("session") is not None:
             self.data["sessions"][event["key"]] = event["session"]
+        for key in event.get("drop_sessions", []):  # a failed upload that is gone (0.29.3; additive)
+            self.data["sessions"].pop(key, None)
         # A held ZIP set aside in another folder: its cached entry moves to the new path (0.4.0; additive).
         for path in event.get("drop_sources", []):
             self.data["sources"].pop(path, None)
