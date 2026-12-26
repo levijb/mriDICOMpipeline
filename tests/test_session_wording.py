@@ -257,10 +257,11 @@ def test_the_renamed_files_and_columns(written):
     """data/'s and tables/' 0.24.0 names, and the columns that said visit, or session for an upload."""
     master, derived = written['master'].folder, written['derivative'].folder
     assert sorted(p.name for p in (master / 'data').iterdir()) == [  # 0.26.0: listed_sessions.csv joins
-        'listed_sessions.csv', 'measure_subjects.csv', 'measure_tests.csv', 'pipeline_uploads.csv',
-        'protocol_names.csv', 'protocol_names.txt', 'protocol_odd_scans.csv', 'protocol_settings.csv',
-        'qualifying_subjects.csv', 'scans.csv', 'sessions.csv', 'shared_sittings.csv',
-        'subjects.csv']  # 0.28.0: protocol_names.csv and .txt on both data sets; 0.30.0: the protocol check's two
+        'flagged_scans.csv', 'image_measures.csv', 'listed_sessions.csv', 'measure_subjects.csv',
+        'measure_tests.csv', 'pipeline_uploads.csv', 'protocol_names.csv', 'protocol_names.txt',
+        'protocol_odd_scans.csv', 'protocol_settings.csv', 'qualifying_subjects.csv', 'scans.csv', 'sessions.csv',
+        'shared_sittings.csv', 'subjects.csv']  # 0.28.0: protocol_names.csv and .txt on both data sets; 0.30.0: the
+    # protocol check's two; 0.31.0: the image check's two, on the master data
     assert sorted(p.name for p in (derived / 'data').iterdir()) == [
         'measure_subjects.csv', 'measure_tests.csv', 'protocol_names.csv', 'protocol_names.txt',
         'protocol_odd_scans.csv', 'protocol_settings.csv', 'qualifying_subjects.csv', 'scans.csv', 'sessions.csv',

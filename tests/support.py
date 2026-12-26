@@ -277,6 +277,11 @@ Switches (environment variables):
                           ImagePositionPatient and its PixelSpacing (LPS turned to RAS, millimetres), so the NIfTI's
                           grid is the DICOM's, and ImageOrientationPatientDICOM in the sidecar, as dcm2niix writes
                           it: the brain-coverage tests (0.29.0) measure real-looking stacks
+  FAKE_CONVERTER_HEAD     with FAKE_CONVERTER_DIMS, an image for the image check (0.31.0) instead of zeros: a ball
+                          (the head, 1000) in the middle of noisy air (sigma 20), the noise seeded by the StudyDate
+                          and the SeriesNumber. A series whose ImageComments is JSON with "image" has a fault:
+                          "noisy" (four times the noise), "ghost" (a copy at 0.3, half the image along y),
+                          "top" (the ball's middle on the last slice) or "dark_slice" (the middle slice at a fifth)
 """
 import json, os, pathlib, shutil, struct, subprocess, sys, time
 import pydicom
@@ -320,6 +325,27 @@ for uid, ds in series.items():
         nx, ny, nz = shape[:3]
         data = struct.pack('<%dh' % voxels, *[(i % nx) + 10 * (i // nx % ny) + 100 * (i // (nx * ny) % nz)
                                               + 1000 * (i // (nx * ny * nz)) for i in range(voxels)])
+    if dims_mode and os.environ.get('FAKE_CONVERTER_HEAD'):
+        import math, random
+        rng = random.Random('%s %s' % (ds.get('StudyDate', ''), ds.get('SeriesNumber', 1)))
+        nx, ny, nz = shape[:3]
+        fault = extra.get('image', '')
+        sigma = 80 if fault == 'noisy' else 20
+        radius = 0.35 * min(nx, ny, nz)
+        centre = ((nx - 1) / 2, (ny - 1) / 2, nz - 1 if fault == 'top' else (nz - 1) / 2)
+
+        def ball(x, y, z):
+            return 1000.0 if math.dist((x, y, z), centre) <= radius else 0.0
+
+        values = []
+        for z in range(nz):
+            for y in range(ny):
+                for x in range(nx):
+                    signal = ball(x, y, z) + (0.3 * ball(x, (y + ny // 2) % ny, z) if fault == 'ghost' else 0)
+                    if fault == 'dark_slice' and z == nz // 2:
+                        signal *= 0.2
+                    values.append(min(32767, round(math.hypot(signal + rng.gauss(0, sigma), rng.gauss(0, sigma)))))
+        data = struct.pack('<%dh' % len(values), *values) * (voxels // len(values))
     mark = os.environ.get('FAKE_CONVERTER_COPY_MARK')
     if mark == 'header':
         h[328:344] = ('S%d' % int(ds.get('SeriesNumber', 1))).encode().ljust(16, b'\\0')

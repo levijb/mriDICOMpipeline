@@ -307,7 +307,7 @@ def test_summarize_lists_the_odd_scan_of_the_master_data(study, capsys):
     assert runner.main('summarize', ['--project-root', str(study), '--no-plots']) == 0
     out = capsys.readouterr().out
     assert block(out) == [line.format(units='acquisitions') for line in BLOCK]
-    assert 'Data: 10 files in data/' in out
+    assert 'Data: 12 files in data/' in out  # 0.31.0: with the image check's two
     folder = newest(study / 'Reports/summary')
     assert (folder / 'summary.txt').read_text(encoding='utf-8').splitlines() == out.splitlines()
     odd = read(folder / 'data/protocol_odd_scans.csv')

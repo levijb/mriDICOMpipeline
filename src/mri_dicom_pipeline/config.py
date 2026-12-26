@@ -191,6 +191,13 @@ def summarize_parser():
                    help="Its subject ID column, as prepare's --subject-column (default: subject_id)")
     p.add_argument("--reference-date-column", metavar="COL",
                    help="Its date column, as prepare's --date-column (default: scan_date)")
+    p.add_argument("--no-image-check", action="store_true",
+                   help="Skip the image check of the master data: the numbers measured on each scan's image (noise, "
+                        "signal in the air, the head at the image's edge, a dark slice) and data/flagged_scans.csv, "
+                        "the scans unusual for their scan type, 2D or 3D, and field strength")
+    p.add_argument("--workers", type=int, metavar="N",
+                   help="Uploads whose images the image check measures at once (not with --output-root); default: "
+                        "min(4, SLURM_CPUS_PER_TASK), or 1 outside Slurm")
     p.add_argument("--no-plots", action="store_true", help="Write the text and the plots' tables, but draw no plot")
     p.add_argument("--no-data", action="store_true",
                    help="Leave out data/, the CSV files with subject IDs and session dates; the folder then holds "
@@ -603,8 +610,10 @@ def configure_summarize(args):
                                                 "nifti_root", "summary_root") if getattr(args, name))
     if args.output_root is not None:
         # 0.26.0: the reference CSV's options too; the not-processed timeline is the master data's only
+        # 0.31.0: the image check's options too; a select folder's scans were checked in the master data
         given = [f"--{name.replace('_', '-')}" for name in ("dicom_root", "nifti_root", "reference_csv",
-                                                           "reference_subject_column", "reference_date_column")
+                                                           "reference_subject_column", "reference_date_column",
+                                                           "no_image_check", "workers")
                  if getattr(args, name)]
         if given:
             raise ValueError(f"{join_words(given)} {'is' if len(given) == 1 else 'are'} for the master data: a "
@@ -636,7 +645,7 @@ def configure_summarize(args):
                 raise ValueError(f"Storage roots overlap: {a} and {b}")
     # The summary never goes into a folder the pipeline owns.
     for root in (args.niftis, args.dicoms, args.uploads, args.work, args.reports / ".selection_cache",
-                 args.reports / ".state"):
+                 args.reports / ".state", args.reports / ".image_check_cache"):
         a, b = args.summary_root, root
         if a == b or a.is_relative_to(b) or b.is_relative_to(a):
             raise ValueError(f"The summary root {a} overlaps {b}: choose another --summary-root")
@@ -649,6 +658,8 @@ def configure_summarize(args):
     from .summarize import measure
     args.measure_settings = measure.settings(args)  # the file itself is read by summarize.read_measure
     args.measure_file = None
+    args.image_check = not args.no_image_check  # 0.31.0 (summarize.image_check), the master data only
+    _workers(args)
     args.lock_roots = [] if args.output is not None else [args.dicoms, args.niftis, args.reports]
     return args
 

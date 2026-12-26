@@ -59,6 +59,13 @@ or flip angle is the odd one out among the scans of their modality and family, f
 header and no file is read for it): data/protocol_odd_scans.csv, the scans to look at, data/protocol_settings.csv,
 every value of every scan type, and the summary's Protocol check block, counts only. On a select folder the settings
 come from selection_volumes.csv; without one that matches, the block says so and the files hold their headers.
+
+Since 0.31.0 the master data's summary also checks the images (summarize.image_check): four numbers measured on each
+counted scan of a magnitude type (noise, signal in the air, the head at the image's edge, a dark slice), each scan
+compared with the scans of its type, 2D or 3D, and field strength, and the unusual ones listed in
+data/flagged_scans.csv for someone to look at (every scan's numbers in data/image_measures.csv). A flag is a warning
+only: nothing reads it. The numbers are kept in REPORT_ROOT/.image_check_cache, so a later run measures only new
+scans; --no-image-check skips the check, and without numpy it is skipped with a line that says so.
 """
 
 from __future__ import annotations
@@ -75,7 +82,8 @@ from ..describe import MODALITY_ORDER, join_words, plural
 from ..plots import tables
 from ..selection import command, rules
 from ..state import State, refuse_moved_project
-from . import criteria, data, derivative, health, longitudinal, measure, names, settings, study, summary
+from . import (criteria, data, derivative, health, image_check, longitudinal, measure, names, settings, study,
+               summary)
 from . import listed as reference  # 0.26.0; listed is the modalities' name in _finish
 
 LOGGER = logging.getLogger("mri_dicom_pipeline.summarize")
@@ -423,6 +431,8 @@ def _finish(cfg, stopper, ds, extra, keys, row):
     # settings to compare
     check_skip = extra.get("settings_skip", "")
     checked = settings.check([] if check_skip else settings.scans(counted, listed))
+    # 0.31.0: the image check, on the master data: each counted scan's numbers, and the unusual ones of each group
+    imaged = image_check.run(cfg, counted, stopper.event) if master else None
     match = m = None
     if cfg.measure_settings:
         match = measure.match(cfg.measure_settings, cfg.measure_file, counted)
@@ -445,6 +455,8 @@ def _finish(cfg, stopper, ds, extra, keys, row):
              "settings": {"counts": settings.counts(checked, listed), "skip": check_skip, "chosen": not master,
                           "file": f"{data.FOLDER}/{settings.ODD_FILE}" if not cfg.no_data and not cfg.dry_run
                           else ""}}
+    if imaged is not None:
+        facts["image_check"] = {"check": imaged, "data": not cfg.no_data}
     if match:
         facts["measure"] = {"read": measure.read_counts(match), "counts": m}
     notes = [f"timeline cells: the first {longitudinal.MOST} modalities ({join_words(cells[:longitudinal.MOST])})"] \
@@ -472,6 +484,8 @@ def _finish(cfg, stopper, ds, extra, keys, row):
                   data={"written": not cfg.no_data, "files": [] if cfg.no_data else files},
                   protocol_names=names.criteria(),  # 0.28.0
                   protocol_check=settings.criteria())  # 0.30.0
+    if imaged is not None:  # 0.31.0
+        record["image_check"] = dict(image_check.criteria(), ran=not imaged["skip"], not_run=imaged["skip"])
     if not master:
         record.update(keys)
     record["criteria"] = {"given": criteria.given(cfg), "resolved": criteria.resolved(cfg, required,
@@ -495,7 +509,8 @@ def _finish(cfg, stopper, ds, extra, keys, row):
                 data.write(building, ds["state"], ds["seen"], records, kind, scope, on, ds["column"], skipped,
                            (ds.get("health") or {}).get("shared"), (ds.get("health") or {}).get("listed"),
                            names.rows(found_names, listed),
-                           names.text(found_names, listed, chosen=not master, skip=names_skip))
+                           names.text(found_names, listed, chosen=not master, skip=names_skip),
+                           imaged["scans"] if imaged else None)
                 settings.write_data(building / data.FOLDER, checked, listed)
                 if match:
                     measure.write_data(building / data.FOLDER, match)
