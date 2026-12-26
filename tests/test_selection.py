@@ -1164,8 +1164,10 @@ def test_selector_version_does_not_follow_the_package_version():
     0.29.5 brings revision 12 (more on exams in several uploads): the same.
     0.29.6 brings revision 13 (contrast words in series names): the same.
     0.30.0 adds TR, TE, TI and the flip angle to protocol_change, a column worked out after the visits are published
-    and in no manifest, and summarize's protocol check, which only reads: it keeps the selector version."""
-    assert __version__ == '0.30.0'
+    and in no manifest, and summarize's protocol check, which only reads: it keeps the selector version.
+    0.31.0 adds summarize's image check, which reads the converted images and keeps its numbers in a cache of its
+    own; select reads neither, and keeps the selector version."""
+    assert __version__ == '0.31.0'
     assert selection.SELECTION_RELEASE == '0.29.6'
     assert selection.SELECTOR_VERSION == '0.29.6+rules13'
 
