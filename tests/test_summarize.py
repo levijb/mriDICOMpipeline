@@ -194,14 +194,15 @@ DRAWN = f'Plots: 27 written in plots/ (subject IDs and session dates; timelines:
 # 0.12.1 to 0.16.1 named the copy of the subject timelines in data/, or said why it was not drawn.
 SHARE = 'share summary.txt, tables/ and plots/deidentified/ only'
 # 0.21.0: the master data's shared_sittings.csv makes five; 0.26.0: listed_sessions.csv six; 0.28.0:
-# protocol_names.csv and protocol_names.txt eight, and data/ is no longer CSV files only: the line says "files".
-DATA_LINE = f'Data: 8 files in data/ (subject IDs and session dates; {SHARE})'
+# protocol_names.csv and protocol_names.txt eight, and data/ is no longer CSV files only: the line says "files"; 0.30.0:
+# the protocol check's protocol_settings.csv and protocol_odd_scans.csv ten.
+DATA_LINE = f'Data: 10 files in data/ (subject IDs and session dates; {SHARE})'
 # The figures of the timelines as text_artists names them: plots/'s, labelled by subject ID, and plots/deidentified/'s.
 TIMELINE_FIGURES = [name for pdf, png in zip(TIMELINE_FILES[::2], TIMELINE_FILES[1::2])
                     for name in (f'{pdf} page 1', png, f'deidentified/{pdf} page 1', f'deidentified/{png}')]
 DATA_ORDER = ['pipeline_uploads.csv', 'sessions.csv', 'scans.csv', 'subjects.csv',
               'shared_sittings.csv', 'listed_sessions.csv', 'protocol_names.csv',
-              'protocol_names.txt']  # criteria.json's order
+              'protocol_names.txt', 'protocol_settings.csv', 'protocol_odd_scans.csv']  # criteria.json's order
 
 
 def plot_folders(folder):
@@ -322,6 +323,15 @@ Protocol names, distinct per modality (each raw -> cleaned -> final in data/prot
   DWI             1 raw name, 1 cleaned, 1 final
   SWI             0 raw names, 0 cleaned, 0 final
   QSM             0 raw names, 0 cleaned, 0 final
+
+Protocol check, scans with an odd TR, TE, TI or flip angle for their scan type (listed in data/protocol_odd_scans.csv)
+  T1              4 acquisitions of 2 types; no odd setting; not compared: 2 types with fewer than 10
+  T1_POST         1 acquisition of 1 type; no odd setting; not compared: 1 type with fewer than 10
+  T2              none
+  FLAIR           2 acquisitions of 2 types; no odd setting; not compared: 2 types with fewer than 10
+  DWI             1 acquisition of 1 type; no odd setting; not compared: 1 type with fewer than 10
+  SWI             none
+  QSM             none
 
 {plots}
 {data}
@@ -914,8 +924,9 @@ def test_scan_sets_need_every_scan_at_one_visit(tmp_path, converter, monkeypatch
 
 # ---- step 3 of 0.10.1: the rows behind the counts, in data/ -------------------------------------------------------
 
-DATA_FILES = ['listed_sessions.csv', 'pipeline_uploads.csv', 'protocol_names.csv', 'protocol_names.txt', 'scans.csv',
-              'sessions.csv', 'shared_sittings.csv', 'subjects.csv']  # sorted
+DATA_FILES = ['listed_sessions.csv', 'pipeline_uploads.csv', 'protocol_names.csv', 'protocol_names.txt',
+              'protocol_odd_scans.csv', 'protocol_settings.csv', 'scans.csv', 'sessions.csv', 'shared_sittings.csv',
+              'subjects.csv']  # sorted
 
 
 def data_rows(folder):
@@ -953,7 +964,9 @@ def test_the_data_files_hold_every_session_visit_scan_and_subject(project, tmp_p
     assert criteria['data'] == {'written': True, 'files': ['data/pipeline_uploads.csv', 'data/sessions.csv',
                                                           'data/scans.csv', 'data/subjects.csv',
                                                           'data/shared_sittings.csv', 'data/listed_sessions.csv',
-                                                          'data/protocol_names.csv', 'data/protocol_names.txt']}
+                                                          'data/protocol_names.csv', 'data/protocol_names.txt',
+                                                          'data/protocol_settings.csv',
+                                                          'data/protocol_odd_scans.csv']}
     assert found_shared(folder) == []  # 0.21.0: no sitting key is found under two subjects in this study
     found = data_rows(folder)
     sessions, visits, scans, subjects = (found[name] for name in ('pipeline_uploads.csv', 'sessions.csv', 'scans.csv',
@@ -1119,7 +1132,7 @@ def test_no_data_leaves_data_out_and_the_date_window_limits_the_rows(shared_stud
     assert summarize(project, '--no-plots') == 0
     first, second = folders(project)[-2:]
     assert first != folder and second != folder
-    assert digest(first / 'data') == digest(second / 'data') and len(digest(first / 'data')) == 8
+    assert digest(first / 'data') == digest(second / 'data') and len(digest(first / 'data')) == 10
     before = set(folders(project))
     assert summarize(project, '--no-plots', '--sessions-from', '2016-01-01', '--sessions-to', '20171231') == 0
     (window,) = set(folders(project)) - before
@@ -1210,7 +1223,7 @@ def test_criteria_on_the_master_data(shared_study, monkeypatch, capsys):
     assert '\n\n' + MASTER_RESULT + plots_line('Plots: 35 written in plots/ (subject IDs and session dates; '
                                                 'timelines: 7 PDFs, 7 pages), 35 in plots/deidentified/ to share, '
                                                 f'with their tables in tables/{SKIPS}') in out
-    assert f'\nData: 9 files in data/ (subject IDs and session dates; {SHARE})\n' in out
+    assert f'\nData: 11 files in data/ (subject IDs and session dates; {SHARE})\n' in out
     assert 'after review' not in out
     assert out.rstrip().endswith('To publish: mri-dicom-pipeline select --publish with your select options and '
                                  '--subjects REPORT_ROOT/summary/' + out.rstrip().split('REPORT_ROOT/summary/')[1])
@@ -1419,7 +1432,7 @@ def test_a_timeline_per_scan_set_on_the_master_data(shared_study, monkeypatch, c
     folder = new_folder(project, before)
     assert 'Plots: 35 written in plots/ (subject IDs and session dates; timelines: 7 PDFs, 7 pages), 35 in ' \
            f'plots/deidentified/ to share, with their tables in tables/{SKIPS}\n' in out  # 0.28.0: + 4 names
-    assert f'\nData: 9 files in data/ (subject IDs and session dates; {SHARE})\n' in out
+    assert f'\nData: 11 files in data/ (subject IDs and session dates; {SHARE})\n' in out
     for names in plot_folders(folder):
         assert sorted(name for name in names if name.startswith('timelines')) == sorted(TIMELINE_FILES)
     assert [name for name in json.loads((folder / 'criteria.json').read_text())['data']['files']

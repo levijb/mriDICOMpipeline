@@ -1011,6 +1011,29 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.30.0
+
+Nothing needs running, and nothing is republished: the selector version
+stays `0.29.6+rules13`.
+
+* **`select`'s `protocol_change` names four more things:** `tr_ms`, `te_ms`,
+  `ti_ms` and `flip_deg`, when a modality's selected scan differs from the
+  one of the subject's previous session by more than 5%. The next `select`
+  writes them; expect more filled cells than before. No decision reads the
+  column.
+* **`summarize` lists the scans with unusual settings** (guide, ["The
+  protocol check"](guide.md#the-protocol-check)): open
+  `data/protocol_odd_scans.csv` in the newest summary folder and look at its
+  scans. It is a list to check by hand, not a verdict: a scan from another
+  scanner or a sub-study can be on it for a good reason.
+  `data/protocol_settings.csv` shows every value of every scan type and why
+  it is usual or odd.
+* **Scripts that read a summary folder:** `data/protocol_settings.csv` and
+  `data/protocol_odd_scans.csv` are new, the `Data:` line counts two more
+  files, `criteria.json` has a `protocol_check` key after `protocol_names`
+  and lists the two files in `data.files` after the protocol names, and
+  `summary.txt` gains the Protocol check block after Protocol names. Every
+  other file is as before.
 ## Upgrading to 0.29.6
 
 * **The first `select` or `summarize` reads every session's DICOM headers

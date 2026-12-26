@@ -30,6 +30,10 @@ The comments by the column lists below name each column's old name.
   that is no CSV: per modality its totals, then each final name, its cleaned names under it and their raw names under
   those, with their counts.
 
+- protocol_settings.csv and protocol_odd_scans.csv (0.30.0, summarize.settings, both data sets; written by
+  settings.write_data, not here): per scan type (a modality and a family) every value of TR, TE, inversion time and
+  flip angle with its scans, and the scans with a value that is the odd one out, to look at.
+
 A select folder (0.12.0, summarize --output-root) writes the same files where they mean something:
 - sessions.csv: every session of selection.csv, whether it is counted (inside the dates and not waiting for
   conversion), and every modality's outcome; its quality columns describe the chosen scan.
