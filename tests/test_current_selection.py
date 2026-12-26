@@ -339,10 +339,11 @@ def cache_entry(project, subject):
     return project / 'Reports/.selection_cache' / subject / '20260725.json'
 
 
-def test_0_20_0_cache_entries_daytime_kept_and_midnight_read_again_once(project, tmp_path, converter, monkeypatch):
-    """After 0.20.0 filled the header cache: a daytime session's entry is kept byte for byte, and read anew it is the
-    same bytes with the clock field; a session whose times are more than 12 h apart (it crossed midnight) is read
-    again once, on one clock, and then not again."""
+def test_0_20_0_cache_entries_are_read_again_once_and_without_a_clock_only_midnight(project, tmp_path, converter,
+                                                                                    monkeypatch):
+    """After 0.20.0 filled the header cache, 0.29.6 reads every session once more (CACHE_VERSION 3) and then not
+    again: a daytime session has the same facts, and one that crossed midnight has its times on one clock. An entry
+    of this version without the clock field is kept byte for byte, unless its times are more than 12 h apart."""
     import pydicom
     env = old_release(tmp_path, RELEASE_0_20_0, '0.20.0')
     convert_sessions(project, tmp_path, converter, {'S001_20260725.zip': small(tmp_path),
@@ -356,16 +357,29 @@ def test_0_20_0_cache_entries_daytime_kept_and_midnight_read_again_once(project,
     reads, original = [], pydicom.dcmread
     monkeypatch.setattr(pydicom, 'dcmread', lambda *a, **k: reads.append(1) or original(*a, **k))
     assert select(project, tmp_path) == 0
-    assert reads and cache_entry(project, 'S001').read_bytes() == daytime
+    assert reads
+    day = json.loads(cache_entry(project, 'S001').read_text())
+    before = json.loads(daytime)['series']
+    assert set(day['series']) == set(before) and all(  # a field that is new since 0.20.0 has no old value
+        day['series'][key][field] == value for key, record in before.items() for field, value in record.items())
     new = json.loads(cache_entry(project, 'S002').read_text())
     assert new['clock'] == selection_metadata.CLOCK
     assert sorted(r.get('acq_rel_s') for r in new['series'].values()) == [0.0, 360.0]
     monkeypatch.setattr(pydicom, 'dcmread', lambda *a, **k: pytest.fail('read a DICOM header again'))
     assert select(project, tmp_path) == 0
-    monkeypatch.setattr(pydicom, 'dcmread', original)
-    cache_entry(project, 'S001').unlink()
+    # Without the clock field: the daytime entry is kept, and the midnight one, with its old times, is read again.
+    for subject, doc in (('S001', day), ('S002', new)):
+        del doc['clock']
+        for key, record in doc['series'].items():
+            record['acq_rel_s'] = (before if subject == 'S001' else old['series'])[key]['acq_rel_s']
+        cache_entry(project, subject).write_text(json.dumps(doc))
+    kept, reads[:] = cache_entry(project, 'S001').read_bytes(), []
+    monkeypatch.setattr(pydicom, 'dcmread', lambda *a, **k: reads.append(1) or original(*a, **k))
     assert select(project, tmp_path) == 0
-    assert cache_entry(project, 'S001').read_bytes() == daytime[:-1] + b',"clock":1}'
+    assert reads and cache_entry(project, 'S001').read_bytes() == kept
+    again = json.loads(cache_entry(project, 'S002').read_text())
+    assert again['clock'] == selection_metadata.CLOCK
+    assert sorted(r.get('acq_rel_s') for r in again['series'].values()) == [0.0, 360.0]
 
 
 # ---- one sitting needs one scanner -----------------------------------------------------------------------------
