@@ -349,6 +349,22 @@ whenever either of them changes.
 | Refuse corrupt date cache fields | `test_set_aside_folders.py::test_bad_damaged_zip_cache_stops_prepare` |
 | Keep recovered dates in private records and log counts only | `acceptance/test_privacy.py` |
 
+### Screenshots, secondary captures and scanned documents (0.32.0)
+
+| Guarantee | Evidence |
+|---|---|
+| A series is marked from four header facts (`BurnedInAnnotation`, a Secondary Capture class, a screen save `ImageType`, a scanned document), and `ImageType` `SECONDARY` alone marks nothing | `test_burned_in_text.py::test_a_series_is_marked_from_four_header_facts` |
+| `prepare` writes each series' marks in the inventory and counts the marked series on the `PREPARED` line, naming none | `test_burned_in_text.py::test_prepare_marks_each_series_in_its_inventory`, `test_prepare_counts_the_marked_series_in_its_note`, `test_the_prepared_note_names_no_series` |
+| `select` warns `burned_in_text` on every marked volume and on the role row it is selected for, changes no decision, and a BIDS root holds none (`export_reason` `burned_in_text`); a real map is still published | `test_burned_in_text.py::test_select_warns_on_every_marked_volume_and_keeps_it_out_of_the_bids_root`, `test_the_role_row_of_a_selected_picture_carries_the_warning`, `test_nothing_of_a_picture_is_in_a_published_root`, `test_select_says_how_many_scans_are_marked` |
+| The visit's manifest lists each marked volume with its marks and says how its sessions were checked | `test_burned_in_text.py::test_the_bids_manifest_lists_what_was_left_out_and_how_it_was_checked` |
+| The default layout copies what it copied, with the warning | `test_burned_in_text.py::test_the_default_layout_keeps_its_folders_and_warns` |
+| `export` shares no marked scan, counts them on the console without naming one, and lists them in `burned_in.csv`; a dry run counts them too | `test_burned_in_text.py::test_export_shares_no_marked_scan_and_lists_them_in_its_private_report`, `test_a_dry_run_counts_the_marked_scans` |
+| `export` refuses a BIDS root, or a root with a visit, published before the check, and writes nothing | `test_burned_in_text.py::test_export_refuses_a_root_published_before_the_check`, `test_the_check_marker_refuses_revision_2` |
+| A session prepared before 0.32.0 is marked by its object classes and by each volume's image type, and `select` and `export` say that its tag was not read | `test_burned_in_text.py::test_an_older_inventory_is_marked_by_its_object_classes`, `test_a_session_prepared_before_is_marked_by_class_and_image_type` |
+| `select`'s header pass reads `BurnedInAnnotation` and keeps each series' marks in the cache entry; `prepare --force-reextract` reads it too, and converts nothing | `test_burned_in_text.py::test_selects_header_pass_reads_the_tag_of_a_session_prepared_before`, `test_preparing_again_reads_the_tag` |
+| A cached session gets its marks from the inventory: no DICOM header and no NIfTI is read again | `test_burned_in_text.py::test_a_cached_session_gets_its_marks_without_a_header_read` |
+| The read-only check of past exports lists the exported files that came from a marked scan, with `--read-headers` also by the tag, changes nothing in the project and refuses to write into it | `test_burned_in_text.py::test_the_check_of_past_exports_finds_the_pictures_that_were_shared`, `test_the_check_of_past_exports_finds_nothing_in_a_clean_project` |
+
 [scans]: ../tests/test_scan_descriptions.py
 [scan-privacy]: ../tests/acceptance/test_privacy.py
 [selection]: ../tests/test_selection.py

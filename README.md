@@ -158,7 +158,9 @@ use agreement, or a de-identified and defaced one for the public:
   <img src="docs/images/export-release.svg" width="1000" alt="export writes a copy of the BIDS dataset. A collaborator's copy that is not defaced is ready to share. A defaced copy waits for you to check its images: approve releases it, discard removes it.">
 </p>
 
-Defacing needs FSL and runs on Linux or macOS. Read [Exporting a copy to share](docs/guide.md#exporting-a-copy-to-share)
+Defacing needs FSL and runs on Linux or macOS. Screenshots, secondary captures and scanned documents that their DICOM
+headers mark are [left out](docs/guide.md#no-screenshots-in-a-bids-root), since their pixels can show a name; no pixel
+is read, so look at what you share. Read [Exporting a copy to share](docs/guide.md#exporting-a-copy-to-share)
 and [Privacy](docs/guide.md#privacy) before anything leaves the project; your IRB or privacy office decides what may.
 
 ## What you can rely on

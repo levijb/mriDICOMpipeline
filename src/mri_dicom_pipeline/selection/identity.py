@@ -347,6 +347,10 @@ class Volume:
     acq: "Acquisition | None" = None
     group: "Group | None" = None
     t1_family: bool = False
+    # 0.32.0: why the volume's images may hold text in their pixels (burned_in.REASONS; empty for an ordinary scan),
+    # and whether prepare read BurnedInAnnotation for its session (metadata.mark_volumes).
+    burned_in: list = field(default_factory=list)
+    burned_in_tag_read: bool = True
 
     @property
     def mixed(self):
@@ -397,6 +401,10 @@ def setup_volume(v, min_tensor_directions):
     """Fill a volume's id, part, echo, kind, role and family (5.2, 5.4)."""
     v.vid = short_hash(f"{v.relpath}:{v.sha256}")
     s, sc = v.series, v.sidecar
+    if v.burned_in:
+        # A screenshot, secondary capture or scanned document (0.32.0). Its role and its place in a selection are
+        # decided as before; the warning follows it into both reports, and a BIDS root never holds it (bids._entry).
+        v.warnings.append("burned_in_text")
     if s is None:
         v.issues.append("metadata_unavailable")
     elif s.get("multiframe"):

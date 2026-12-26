@@ -26,7 +26,7 @@ import signal
 import time
 import uuid
 
-from .. import __version__, config, convert, fsutil, nifti, receipts, recovery, reports, roster
+from .. import __version__, burned_in, config, convert, fsutil, nifti, receipts, recovery, reports, roster
 from . import bids, identity
 from . import metadata as meta
 from . import rules
@@ -71,7 +71,11 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # 0.29.4: rules revision 11 (a QSM map waits for its source's review), the same.
 # 0.29.5: rules revision 12 (more on exams in several uploads), the same.
 # 0.29.6: rules revision 13 (contrast words in series names), the same.
-SELECTION_RELEASE = "0.29.6"
+# 0.32.0 keeps rules revision 13 and changes what select writes: a volume marked as a screenshot, secondary capture or
+# scanned document (burned_in.py) carries the warning burned_in_text, on its volume row and on the role row it is
+# selected for, and a BIDS root never holds it (bids.EXPORTER_REVISION 3: omitted, burned_in_text). No decision
+# changes; every visit is republished once.
+SELECTION_RELEASE = "0.32.0"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",
@@ -512,7 +516,8 @@ def analyze_visit(series, records, profile):
     volumes = [identity.Volume(relpath=r["relpath"], sha256=r["sha256"], folder=r["folder"], token=r["token"],
                                companions=r["companions"], sidecar=r["sidecar"], dims=r["dims"],
                                gradients=r["gradients"], series=series.get(r["series_ref"]),
-                               json_sha256=r["json_sha256"])
+                               json_sha256=r["json_sha256"], burned_in=list(r.get("burned_in") or ()),
+                               burned_in_tag_read=r.get("burned_in_tag_read", True))
                for r in records]
     return identity.analyze(series, volumes, profile["roles"]["DWI"].get("min_tensor_directions", 6),
                             profile["contrast_unknown"])
@@ -757,13 +762,23 @@ def _suffix(v, companion):
     return Path(companion["name"]).name[len(stem):]
 
 
-def _bids_manifest(subject, label, sessions, plan, decisions, conversions, profile, digest_profile, agent):
-    """What a BIDS visit folder holds; its digest is the visit's fingerprint (BIDS design 5.3)."""
+def burned_in_check(volumes):
+    """How a visit's volumes were checked for burned-in text, for its BIDS manifest (0.32.0): bids.CHECKED_BY_TAG
+    when prepare read BurnedInAnnotation for every session, else bids.CHECKED_BY_CLASS (a session prepared before
+    0.32.0: marked by its object classes and image types only)."""
+    return bids.CHECKED_BY_TAG if all(v.burned_in_tag_read for v in volumes) else bids.CHECKED_BY_CLASS
+
+
+def _bids_manifest(subject, label, sessions, session, plan, decisions, conversions, profile, digest_profile, agent):
+    """What a BIDS visit folder holds; its digest is the visit's fingerprint (BIDS design 5.3). Since 0.32.0 an
+    omitted file left out for burned-in text lists why its volume was marked, and the manifest says how the visit's
+    sessions were checked (burned_in_check): export reads both."""
     files, omitted = [], []
     for e in plan:
         v = e["volume"]
         if e["status"] == "omitted":
-            omitted.append({"source": v.relpath, "reason": e["reason"]})
+            omitted.append({"source": v.relpath, "reason": e["reason"],
+                            **({"burned_in": v.burned_in} if e["reason"] == burned_in.OMITTED else {})})
             continue
         stem, folder = e["path"][:-7], Path(v.relpath).parent.as_posix()
         files.append({"path": e["path"], "source": v.relpath, "source_sha256": v.sha256, "role": v.role,
@@ -777,6 +792,7 @@ def _bids_manifest(subject, label, sessions, plan, decisions, conversions, profi
             else:
                 omitted.append({"source": source, "reason": "companion_not_exported"})
     return {"layout": "bids", "exporter_revision": bids.EXPORTER_REVISION, "bids_version": bids.BIDS_VERSION,
+            "burned_in_check": burned_in_check(session.volumes),
             "contrast_agent": agent, "profile": profile["name"], "profile_version": profile["version"],
             "profile_sha256": digest_profile, "selector_version": SELECTOR_VERSION, "subject_id": subject,
             "session": label, "sessions": [{"session": s, "conversion_receipt_id": c.get("receipt_id")}
@@ -855,7 +871,7 @@ def publish_session(cfg, subject, label, sessions, session, decisions, fates, co
         layout = {}
     else:
         destination = cfg.output / f"sub-{subject}" / f"ses-{label}"
-        manifest = _dump(_bids_manifest(subject, label, sessions, plan, decisions, conversions, profile,
+        manifest = _dump(_bids_manifest(subject, label, sessions, session, plan, decisions, conversions, profile,
                                         digest_profile, agent))
         outputs = _bids_outputs(cfg, subject, label, plan)
         outputs.append(("bytes", bids.MANIFEST, manifest))
@@ -1140,6 +1156,9 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
               "unchanged": 0, "skipped": 0, "refused": 0}
     blocking_not_ready, review = 0, 0
     cost = {"pairs": 0, "files": 0, "seconds": 0.0}  # duplicate copies compared (image_comparer)
+    # 0.32.0: the volumes marked as screenshots, secondary captures or scanned documents, those a BIDS plan left out
+    # for it, and the visits with a session whose BurnedInAnnotation tag prepare did not read (before 0.32.0).
+    marked = {"volumes": 0, "visits": 0, "omitted": 0, "untagged": 0}
     seen = set()
     visits = visits_in_state(state)
     # not_current.csv (0.21.0): a --publish run without --session lists every visit folder in the output root that it
@@ -1216,6 +1235,11 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
         role_rows += _role_rows(subject, label, sessions, decisions, fates, prov, profile, withheld)
         entries = {id(e["volume"]): e for e in plan or ()}
         chosen_ids = {id(v) for v in chosen}
+        n_marked = sum(bool(v.burned_in) for v in session.volumes)
+        marked["volumes"] += n_marked
+        marked["visits"] += bool(n_marked)
+        marked["omitted"] += sum(e["reason"] == burned_in.OMITTED for e in plan or ())
+        marked["untagged"] += burned_in_check(session.volumes) == bids.CHECKED_BY_CLASS
         planned = []  # rows whose file is in the plan: published only once the visit is in the root
         for v in session.volumes:
             fate = fates[v]
@@ -1277,6 +1301,16 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
     if cost["pairs"]:
         logger.info("Duplicate copies: %s pair(s) of files compared, %s file(s) read in %.1f s", cost["pairs"],
                     cost["files"], cost["seconds"])
+    if marked["volumes"]:
+        logger.warning("Burned-in text: %s converted scan(s) in %s visit(s) are marked as screenshots, secondary "
+                       "captures or scanned documents (warning burned_in_text in selection_volumes.csv)%s",
+                       marked["volumes"], marked["visits"],
+                       f"; the BIDS plans leave out the {marked['omitted']} that a selection would bring"
+                       if cfg.bids else "")
+    if marked["untagged"]:
+        logger.info("Burned-in text: %s visit(s) hold a session prepared before 0.32.0, whose BurnedInAnnotation tag "
+                    "was not read; its secondary captures and screen saves are marked by their object class and "
+                    "image type. prepare --force-reextract reads the tag", marked["untagged"])
     unlisted = None  # not_current.csv's rows; None when this run does not list them
     if listing:
         unlisted = not_current_rows(visit_folders(cfg.output, cfg.bids), current, found, visits, subjects)

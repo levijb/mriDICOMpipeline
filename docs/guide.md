@@ -1269,7 +1269,9 @@ BIDS/
   listed in `.bidsignore`, as are the reports, `selection_run.json`,
   `summary/` (the folders of `summarize --output-root`, below) and the
   `cohort/` folders of 0.9.0 to 0.11.0.
-* **Not exported:** localizers, perfusion, unclassified scans, a structural
+* **Not exported:** screenshots, secondary captures and scanned documents
+  (`burned_in_text`, 0.32.0; [below](#no-screenshots-in-a-bids-root)),
+  localizers, perfusion, unclassified scans, a structural
   scan's other echoes (of a dual-echo PD/T2 chosen as T2, the T2 echo is
   exported and the PD echo is not) and its reslices, projections and
   secondary images (`derived_not_exported`, as in the default layout), and
@@ -1292,6 +1294,45 @@ BIDS/
 * **Validation:** CI runs `bids-validator-deno` on a published synthetic
   dataset and requires zero errors. Images are not defaced: to share a copy,
   use `export` (below).
+
+### No screenshots in a BIDS root
+
+An exam can hold pictures that are no scans: a screen save of the console, a
+secondary capture a workstation made (a map with its legend, a report page),
+a scanned form. They are DICOM images like any scan, so dcm2niix converts
+them, and their pixels can show the patient's name, an ID or a date. Cleaning
+headers and defacing remove none of that. Until 0.32.0 such a picture, when
+it was described like a map (`ADC`, `SWI MinIP`, `TOF MRA`), could be
+selected or kept as that map and exported with it.
+
+* **`prepare` marks a series** when any of its objects says one of four
+  things in its header: the `BurnedInAnnotation` tag is `YES`
+  (`burned_in_annotation`); the object is a Secondary Capture
+  (`secondary_capture`); an `ImageType` value says screen save, screenshot or
+  screen capture (`screen_save`); or it is a scanned document, by
+  `ConversionType`, modality `DOC` or an encapsulated PDF
+  (`scanned_document`). The marks go in the session's inventory, and the
+  `PREPARED` line counts the marked series. `ImageType` `SECONDARY` alone
+  marks nothing: the scanners' own reformats, projections and maps carry it.
+* **`select` warns `burned_in_text`** on every marked volume in
+  `selection_volumes.csv` and on the role row it is selected for. Its
+  decisions are unchanged. A BIDS plan omits the volume (`export_status`
+  `omitted`, `export_reason` `burned_in_text`), whatever it was selected or
+  kept as, and the visit's manifest lists it with its marks. The default
+  layout copies it as before, so look for the warning there.
+* **`export` shares none.** It reads only a BIDS root, which holds none, and
+  it refuses a root, or a root with a visit, that a `select` older than
+  0.32.0 published. It prints how many scans were left out and lists them in
+  the private report's `burned_in.csv`.
+* **No pixel is read.** There is no text recognition, so a picture that no
+  header fact marks is not found. Look at what you share.
+* **Sessions prepared before 0.32.0** are marked from the object classes
+  their inventory already records and from each converted volume's image
+  type. Their `BurnedInAnnotation` tag is read when `select` reads their
+  DICOM headers, or by `prepare --force-reextract`; until then `select` and
+  `export` say how many visits were checked without it (runbook,
+  ["Upgrading to 0.32.0"](runbook.md#upgrading-to-0320), which also has a
+  read-only check of the exports already made).
 
 ### Exporting a copy to share
 
@@ -1522,7 +1563,9 @@ copy, its SHA-256 and, for a scan, the SHA-256 of its source),
 `manifest.csv` (every file released, or waiting for
 approval, with its size and SHA-256; no row when nothing was released),
 `not_current.csv` and `omitted.csv` (each visit folder and each scan left
-out, with its reason), with defacing `defacing.csv`, `qc/` (the QC pages,
+out, with its reason), `burned_in.csv` (0.32.0: each screenshot, secondary
+capture or scanned document that `select` left out of the root, with its
+marks; [above](#no-screenshots-in-a-bids-root)), with defacing `defacing.csv`, `qc/` (the QC pages,
 the contact sheets, the flagged pages and the decisions), `release.json`
 and, once approved, `approval.json` (below), and after a failed leak check
 `leaks.csv`. It holds study codes and dates, like the rest of `Reports/`; the
@@ -3209,6 +3252,13 @@ away is for your IRB or privacy office to decide.
   `TE=…;Time=…` (the time of day), and NIfTI header extensions (the tested
   dcm2niix versions write none);
 * the original DICOM bytes in `DicomExtracted/` and in the canonical ZIPs;
+* image pixels: a screenshot, secondary capture or scanned document can show
+  a name, an ID or a date. Those that their headers mark stay out of a BIDS
+  root and of every `export` since 0.32.0
+  ([No screenshots in a BIDS root](#no-screenshots-in-a-bids-root)); they
+  stay in `DicomExtracted/`, in `Niftis/` and, when selected, in the default
+  layout's folders. No pixel is read, so one that no header marks is not
+  found;
 * dcm2niix's own sidecars in the working files kept after a failed, partial
   or interrupted conversion (`.work/convert_*/raw/*.json`), which carry the
   fields dcm2niix extracts, such as institution, station, device serial
@@ -3226,7 +3276,7 @@ away is for your IRB or privacy office to decide.
   which holds no identifier;
 * `export`'s private report folders (`Reports/export/<date_time>/`, or under
   `--report-root`), whose `export.log`, `files.csv`, `not_current.csv`,
-  `omitted.csv`, `defacing.csv`, `options.json` and `leaks.csv` hold study
+  `burned_in.csv`, `omitted.csv`, `defacing.csv`, `options.json` and `leaks.csv` hold study
   codes, visit dates and paths by design, whose `key_pending.csv` holds the
   key of a copy that waits for approval, whose `approval.json` names who
   approved it, whose QC pages (`qc/`) show each visit's faces and name it by
@@ -3394,7 +3444,9 @@ cluster before processing a full study: check advisory locking, real scanner
 coverage, conversion geometry, sequence classification, and resource use.
 Outputs are not certified de-identified data. DICOMs retain
 their original headers and pixel data; selected metadata filtering does not
-remove identifiers burned into image pixels.
+remove identifiers burned into image pixels. Since 0.32.0 scans whose headers
+mark them as screenshots, secondary captures or scanned documents are left
+out of a BIDS root and of `export`; pixels are never read.
 
 ## Repository and data separation
 
