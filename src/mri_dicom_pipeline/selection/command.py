@@ -70,7 +70,8 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # revision 10 (a series in two sessions of a visit, and a field map from another session), the same.
 # 0.29.4: rules revision 11 (a QSM map waits for its source's review), the same.
 # 0.29.5: rules revision 12 (more on exams in several uploads), the same.
-SELECTION_RELEASE = "0.29.5"
+# 0.29.6: rules revision 13 (contrast words in series names), the same.
+SELECTION_RELEASE = "0.29.6"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",

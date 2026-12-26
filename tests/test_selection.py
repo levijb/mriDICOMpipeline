@@ -1030,7 +1030,7 @@ def test_select_writes_a_run_record_that_nothing_reads(project, tmp_path, conver
     assert record['selection_csv'] == {'file': 'selection.csv', 'rows': 2,
                                        'sha256': hashlib.sha256((out / 'selection.csv').read_bytes()).hexdigest()}
     assert (record['format'], record['kind'], record['package_version'], record['selector_version']) == \
-        (1, 'select_run', __version__, '0.29.5+rules12')
+        (1, 'select_run', __version__, '0.29.6+rules13')
     assert record['not_current'] == {'file': 'not_current.csv', 'rows': 0,
                                      'sha256': hashlib.sha256((out / 'not_current.csv').read_bytes()).hexdigest()}
     assert (record['complete'], record['publish'], record['layout']) == (True, True, 'selected')
@@ -1161,10 +1161,11 @@ def test_selector_version_does_not_follow_the_package_version():
     0.29.2 brings rules revision 9 (a reviewer's exclude holds for derived maps): every visit is republished once.
     0.29.3 brings revision 10 (a series in two sessions of a visit; a field map from another session): the same.
     0.29.4 brings revision 11 (a QSM map waits for the review of its source): the same.
-    0.29.5 brings revision 12 (more on exams in several uploads): the same."""
-    assert __version__ == '0.29.5'
-    assert selection.SELECTION_RELEASE == '0.29.5'
-    assert selection.SELECTOR_VERSION == '0.29.5+rules12'
+    0.29.5 brings revision 12 (more on exams in several uploads): the same.
+    0.29.6 brings revision 13 (contrast words in series names): the same."""
+    assert __version__ == '0.29.6'
+    assert selection.SELECTION_RELEASE == '0.29.6'
+    assert selection.SELECTOR_VERSION == '0.29.6+rules13'
 
 
 def old_release(tmp_path, commit, release):
@@ -1253,9 +1254,9 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
     log_path = project / 'Reports/pipeline.log'
     seen = len(log_path.read_text(encoding='utf-8'))
     capsys.readouterr()
-    for layout in ((), ('--bids',)):
+    for layout, cached in (((), 0), (('--bids',), 2)):  # 0.29.6 reads the headers once more
         assert select(project, tmp_path, *layout, '--publish') == 0
-        assert 'evaluated=2 cached=2' in capsys.readouterr().out.split(' END ', 1)[1]
+        assert f'evaluated=2 cached={cached}' in capsys.readouterr().out.split(' END ', 1)[1]
     assert log_path.read_text(encoding='utf-8')[seen:].count('published=2 unchanged=0 ') == 2  # one per layout
     republished = {root: digest(project / root) for root in ('Selected', 'BIDS')}
     # Ignore the four new sidecar fields for comparison with the old publication.
@@ -1267,7 +1268,7 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
                if p.rsplit('/', 1)[-1] not in rewritten}
         assert now == kept
     manifest = json.loads((project / 'Selected/Subjects/S001/20260725/selection.json').read_text())
-    assert manifest['selector_version'] == '0.29.5+rules12'
+    assert manifest['selector_version'] == '0.29.6+rules13'
     seen = len(log_path.read_text(encoding='utf-8'))
     for layout in ((), ('--bids',)):
         assert select(project, tmp_path, *layout, '--publish') == 0
@@ -1282,7 +1283,7 @@ def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(pro
     objects in another archive. 0.8.0 sets both aside in DUPLICATES/ from its cache, reading no ZIP, and converts
     nothing (from 0.20.0 into DUPLICATES/Subjects/<ID>/). 0.8.0 to 0.13.1 republished nothing (SELECTOR_VERSION
     0.6.0+rules5); 0.14.0 (0.14.0+rules6) republished each visit once, and so do 0.19.0 (0.19.0+rules7) and 0.21.0
-    (0.29.5+rules12), with the same images, and then nothing."""
+    (0.29.6+rules13), with the same images, and then nothing."""
     env = old_release(tmp_path, RELEASE_0_7_0, '0.7.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -1332,7 +1333,7 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
                                                                         monkeypatch, capsys):
     """After 0.8.0 prepared, converted and published (both layouts), summarize --output-root (cohort in 0.9.0 to
     0.11.0) reads the selection.csv that 0.8.0 wrote, warning that it has no run record and requiring nothing. The
-    new release then hashes and extracts no ZIP and converts nothing, and republishes each visit once (0.29.5+rules12):
+    new release then hashes and extracts no ZIP and converts nothing, and republishes each visit once (0.29.6+rules13):
     each root keeps every image, technical sidecar field and dataset file, apart from the new run record,
     not_current.csv and the three lines .bidsignore gains. The next run republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_8_0, '0.8.0')
@@ -1385,11 +1386,12 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
 
 def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeypatch, capsys):
     """After 0.9.0 prepared, converted and published (both layouts), 0.10.0 hashes and extracts no ZIP and converts
-    nothing; summarize reads every visit from 0.9.0's header cache, opening no DICOM file; summarize --output-root
+    nothing; summarize reads every visit's headers once more, because 0.29.6 reads the names' contrast words anew, and
+    then from the cache, opening no DICOM file; summarize --output-root
     reads 0.9.0's selection.csv and run record, warns only that convert did work after that select (the
     description update), and writes its plots. 0.10.0 to 0.13.1 republished
     nothing; 0.14.0 (0.14.0+rules6) republished each visit once, and so do 0.19.0 (0.19.0+rules7) and 0.21.0
-    (0.29.5+rules12). The description update refreshes the cached volumes while retaining the older series records.
+    (0.29.6+rules13). The series records read again hold the same facts.
     Published sidecars gain descriptions while image files are unchanged. The next run republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_9_0, '0.9.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
@@ -1408,13 +1410,19 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
     assert call(project, 'prepare') == 0
     monkeypatch.setattr(convert, 'convert_one', lambda *args, **kwargs: pytest.fail('0.10.0 converted a session'))
     assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
+    capsys.readouterr()
+    assert runner.main('summarize', ['--project-root', str(project), '--no-plots']) == 0
+    assert 'header facts from the cache for 0 sessions, read for 2' in capsys.readouterr().out
     import pydicom
     monkeypatch.setattr(pydicom, 'dcmread', lambda *args, **kwargs: pytest.fail('0.10.0 read a DICOM header'))
-    capsys.readouterr()
     assert runner.main('summarize', ['--project-root', str(project), '--no-plots']) == 0
     assert 'header facts from the cache for 2 sessions, read for 0' in capsys.readouterr().out
     updated = {p: json.loads(data) for p, data in cache_files(project).items()}
-    assert {p: c['series'] for p, c in updated.items()} == {p: c['series'] for p, c in cache.items()}
+    for p, old in cache.items():  # the same facts again; a field that is new since 0.9.0 is empty here
+        assert set(updated[p]['series']) == set(old['series'])
+        for key, record in old['series'].items():
+            now = updated[p]['series'][key]
+            assert {f: now.get(f) for f in {*now, *record}} == {f: record.get(f) for f in {*now, *record}}
     assert all(updated[p]['conversion_receipt_id'] != old['conversion_receipt_id'] for p, old in cache.items())
     capsys.readouterr()
     assert runner.main('summarize', ['--project-root', str(project), '--output-root', str(project / 'Selected'),

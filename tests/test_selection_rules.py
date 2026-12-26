@@ -1328,7 +1328,7 @@ REVISION_5 = sr.load_profile({"roles": {role: {"tiers": revision_5(role)} for ro
 def test_revision_6_changes_only_the_3d_t1_slice_limits():
     """The T1 tiers 3d_ir_gre and 3d_gre and the T1_POST tier 3d take slices up to 1.5 mm; their in-plane limit stays
     1.3 mm. Put back to 1.3, the default profile is revision 5's byte for byte (its SHA-256 as 0.13.1 had it)."""
-    assert sr.RULES_REVISION == 12  # revisions 7 (one sitting in several ZIPs) to 12 (0.29.5) change no tier
+    assert sr.RULES_REVISION == 13  # revisions 7 (one sitting in several ZIPs) to 13 (0.29.6) change no tier
     roles = sr.DEFAULT_PROFILE["roles"]
     assert {(role, t["name"]): (t.get("max_in_plane_mm"), t.get("max_slice_mm")) for role in ("T1", "T1_POST")
             for t in roles[role]["tiers"]} == {
