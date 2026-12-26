@@ -28,7 +28,9 @@ from .identity import KEPT_ROLES, LABEL_FAMILIES, close, family_role, native_sam
 # one sitting needs one scanner (command.visit_sittings) and its visits' role rows say sessions_one_sitting; a
 # reviewer's none whose role has a new eligible candidate outside its seen_candidates goes to review (override_stale),
 # and a choose in that position keeps its candidate with the warning new_candidates_since_review (_apply_overrides).
-RULES_REVISION = 8
+# 9: a reviewer's exclude row holds for a derived map too (0.29.2): an excluded QSM map does not follow its SWI or GRE
+# source, and an excluded map of a selected acquisition is not selected with it.
+RULES_REVISION = 9
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
 REPORT_ROLES = ("LOCALIZER", "T1", "T1_POST", "T2", "FLAIR", "DWI", "ADC", "EADC", "SWI", "SWI_MINIP", "QSM", "GRE",
@@ -833,13 +835,22 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
                    parent["outcome"] == "review_required", profile["roles"][parent_role].get("require") or {})
         decisions[role] = d
     qsm = decisions["QSM"]
-    qsm_groups = groups_by_role.get("QSM", [])
+    # A reformat of a map is never copied (_fate), so it is no map to select (0.29.2), as for the other ranked roles.
+    qsm_groups = [g for g in groups_by_role.get("QSM", []) if g.kind != "reformat"]
     if reduces(profile, "QSM") and qsm["outcome"] in ("missing", "no_eligible_candidate") \
             and qsm["decided_by"] != "override" and qsm_groups:
         parents = {decisions[r]["winner"] for r in ("SWI", "GRE")
                    if decisions[r]["outcome"] in ("selected", "selected_fallback")}
         native = qsm["n_candidates"]
-        fresh = follow(_decision("QSM"), qsm_groups, parents, None, False)
+        # decide_ranked checked the reviewer's rows, so only the excluded maps matter here (0.29.2): an excluded
+        # acquisition is no map, and would look like one that is gone.
+        rows = set((overrides.get("QSM") or {}).get("exclude", ()))
+        gone = {g.id for g in qsm_groups} & rows
+        fresh = follow(_decision("QSM"), qsm_groups, parents, {"exclude": gone} if gone else None, False)
+        if len(gone) == len(qsm_groups):
+            fresh["reasons"] = [f"excluded_by_reviewer({len(gone)})"]
+        if rows:
+            fresh["warnings"] = ["override_applied"]
         if fresh["outcome"] != "no_eligible_candidate" or not native:
             fresh["n_candidates"] += native
             decisions["QSM"] = fresh
@@ -850,6 +861,8 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
             d["outcome"] = "kept_all" if present else "missing"
             decisions[role] = d
     # Derived groups that join a selected acquisition in a ranked role, or win a following role (6.5, 6.6).
+    excluded_groups = {i for role in (*FOLLOWING, "QSM", "SWI")
+                       for i in (overrides.get(role) or {}).get("exclude", ())}
     selected_groups = set()
     for role, d in decisions.items():
         winner = d["winner"]
@@ -860,11 +873,9 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
     for g in session.groups:
         r = selection_role(g.role)
         d = decisions.get(r)
-        if r in RANKED and d and d["winner"] is not None and g.parent is d["winner"] and g.kind != "reformat":
+        if r in RANKED and d and d["winner"] is not None and g.parent is d["winner"] and g.kind != "reformat" \
+                and g.id not in excluded_groups:  # 0.29.2: a map the reviewer excluded isn't copied with its parent
             selected_groups.add(g.id)
-    excluded_groups = {i for role in FOLLOWING for i in (overrides.get(role) or {}).get("exclude", ())}
-    excluded_groups |= set((overrides.get("QSM") or {}).get("exclude", ()))
-    excluded_groups |= set((overrides.get("SWI") or {}).get("exclude", ()))
     for role, d in decisions.items():
         if accepted_partial:
             d["warnings"].append("accepted_partial_session")

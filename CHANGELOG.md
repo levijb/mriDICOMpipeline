@@ -16,6 +16,24 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.29.2
+
+A reviewer's `exclude` row now holds for a derived map, and a mistyped `--overrides` file stops `select`. Rules
+revision 9: `select --publish` republishes every visit once. The images change only where an excluded map was
+published.
+
+### Fixed
+
+- **An excluded QSM map** that followed its SWI or GRE source was selected again, as if there were no row. It is now
+  left out, with `excluded_by_reviewer(n)` when no map is left, and the role has the warning `override_applied`.
+- **A reformat of a QSM map** counted as a map: beside the map it sent the role to review, and alone it was reported as
+  the selected QSM, with nothing copied. It is no candidate now.
+- **An excluded processed map of a selected acquisition** (the scanner's SWI image, a map of a native QSM scan) was
+  still copied beside it. It is now `excluded`, in `OTHER/` in the reports.
+- **`select --overrides FILE`** with a file that doesn't exist ran without any decision and could republish visits
+  the reviewers had settled. It now stops with exit 2, before anything is written. Without the option,
+  `selection_overrides.csv` may still be absent. `review --overrides` may name a file that `--apply` will create.
+
 ## 0.29.1
 
 Four fixes to `export`, from a code review of 0.29.0. Nothing else changes, and `select` republishes nothing.

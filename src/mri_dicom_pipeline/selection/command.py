@@ -65,8 +65,9 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # sitting needs one scanner, a reviewer's none goes stale when a new eligible candidate appears, and the warnings
 # sessions_one_sitting and new_candidates_since_review), so every visit is republished once.
 # 0.22.0 adds recovered exam dates to prepare's damaged ZIP report, which select never reads, and keeps it.
-# 0.23.0 republishes descriptions through changed conversion receipts and keeps it.
-SELECTION_RELEASE = "0.21.0"
+# 0.23.0 republishes descriptions through changed conversion receipts and keeps it. 0.29.2: rules revision 9 (a
+# reviewer's exclude row holds for derived maps), so every visit is republished once.
+SELECTION_RELEASE = "0.29.2"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",
