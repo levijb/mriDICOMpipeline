@@ -71,6 +71,9 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # 0.29.4: rules revision 11 (a QSM map waits for its source's review), the same.
 # 0.29.5: rules revision 12 (more on exams in several uploads), the same.
 # 0.29.6: rules revision 13 (contrast words in series names), the same.
+# 0.30.0 keeps it: protocol_change also compares TR, TE, TI and the flip angle. The column is worked out after the
+# visits are published, from the rows of one run, and is in no manifest, receipt or "unchanged" check; and summarize's
+# protocol check only reads.
 SELECTION_RELEASE = "0.29.6"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
@@ -90,6 +93,12 @@ VOLUME_FIELDS = [
     "contrast_evidence", "desc_tokens", "manufacturer", "model", "field_t", "software", "variant",
     "has_acq_matrix", "has_phase_dir", "has_image_type_text", "warnings"]
 CHANGE_FIELDS = ("manufacturer", "model", "field_t", "family", "mr_acq")
+# The protocol check (0.30.0): the four sequence settings protocol_change compares besides CHANGE_FIELDS and the voxel
+# size, under the names selection_volumes.csv gives them, and how far two values may be apart and still be one value
+# (a share of the larger one). summarize's odd settings (summarize.settings) use both, so a difference that is a
+# change between two sessions is a difference between two scans of a type too.
+CHANGE_SETTINGS = ("tr_ms", "te_ms", "ti_ms", "flip_deg")
+SETTING_TOLERANCE = 0.05
 # How the run that wrote selection.csv ran, for the cohort command (0.9.0; summarize --output-root since 0.12.0).
 # Written after selection.csv, never read back by select.
 RUN_RECORD = "selection_run.json"
@@ -959,8 +968,10 @@ def _role_rows(subject, label, sessions, decisions, fates, prov, profile, withhe
                "decided_by": d["decided_by"], "candidate_id": d["candidate_id"], "n_files": counts.get(role, 0),
                "rule_recommendation": d["rule_recommendation"], "runner_up": d["runner_up"],
                "n_candidates": d["n_candidates"], "n_eligible": d["n_eligible"], "reasons": d["reasons"],
-               "warnings": d["warnings"], **{k: v for k, v in facts.items() if k != "native_max_mm"}, **prov}
-        row["_change"] = {k: facts.get(k) for k in CHANGE_FIELDS} | {"native_max_mm": facts.get("native_max_mm")} \
+               "warnings": d["warnings"],
+               # native_max_mm and the settings are compared only: selection_volumes.csv has them, in the winner's row
+               **{k: v for k, v in facts.items() if k != "native_max_mm" and k not in CHANGE_SETTINGS}, **prov}
+        row["_change"] = {k: facts.get(k) for k in (*CHANGE_FIELDS, *CHANGE_SETTINGS, "native_max_mm")} \
             if facts else None
         rows.append(row)
     return rows
@@ -1034,8 +1045,20 @@ def not_current_rows(folders, current, found, visits, subjects):
     return rows
 
 
+def setting_differs(a, b):
+    """Whether two values of a sequence setting (CHANGE_SETTINGS) are different values: further apart than
+    SETTING_TOLERANCE of the larger one, or recorded in one scan and not in the other. Two scans that both lack the
+    setting do not differ."""
+    return not identity.close(a, b, rel=SETTING_TOLERANCE)
+
+
 def _protocol_changes(rows):
-    """protocol_change against the same role's winner in the subject's previous evaluated session (7.4)."""
+    """protocol_change against the same role's winner in the subject's previous evaluated session (7.4): the names of
+    what differs, in this order: CHANGE_FIELDS (compared as text), the voxel's largest side (native_max_mm, by more
+    than 0.2 mm) and, since 0.30.0, CHANGE_SETTINGS (setting_differs): the winner's TR, TE (its first echo's),
+    inversion time and flip angle. A session without a winner for the role is skipped, so the next one is compared
+    with the last that had one; a subject's first has nothing to compare with, and its cell stays empty, as does the
+    cell of a session where nothing differs."""
     last = {}
     for row in sorted(rows, key=lambda r: (r["subject_id"], r["session"], r["role"])):
         current = row.get("_change")
@@ -1047,6 +1070,7 @@ def _protocol_changes(rows):
                 a, b = previous.get("native_max_mm"), current.get("native_max_mm")
                 if a is not None and b is not None and abs(a - b) > 0.2:
                     changed.append("native_max_mm")
+                changed += [k for k in CHANGE_SETTINGS if setting_differs(previous.get(k), current.get(k))]
                 row["protocol_change"] = changed
             last[key] = current
 
