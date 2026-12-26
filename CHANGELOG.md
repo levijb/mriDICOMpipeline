@@ -22,6 +22,48 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.32.0
+
+Screenshots, secondary captures and scanned documents stay out of what is shared. `select --publish` republishes every
+visit once (the rules are unchanged), and `export` needs a BIDS root published by this release.
+
+### Fixed
+
+- **A picture stored in an exam could be exported as a map.** A screen save or a secondary capture described like a
+  map (`ADC`, `eADC`, `SWI`, `SWI MinIP`, `QSM`, `TOF MRA`, `MRV`) was labelled, selected or kept as that map,
+  published in the BIDS root and copied by `export`. Such a picture can show a name, an ID or a date in its pixels,
+  which cleaning headers and defacing do not remove. An export made by an earlier release can hold one, with or
+  without defacing: a picture on a grid of its own passed defacing as a scan with `no face in view`, and its session
+  was released once someone approved its flagged QC page (tested with the tests' stand-in for FSL, not with FSL
+  itself). See "Upgrading to 0.32.0" in `docs/runbook.md` for a read-only check of the exports a project already made.
+
+### Added
+
+- **`prepare` marks them.** Its header pass records, for each series, why its images may hold text: the
+  `BurnedInAnnotation` tag says `YES`, the object is a Secondary Capture, an `ImageType` value says screen save, or
+  the object is a scanned document (`ConversionType`, modality `DOC`, an encapsulated PDF). The marks are in the
+  session's inventory, and the `PREPARED` line counts the marked series. No pixel is read: there is no text
+  recognition, so a picture that no header fact marks is not found.
+- **`select` warns and leaves them out of a BIDS root.** Every marked volume has the warning `burned_in_text` in
+  `selection_volumes.csv`, and so has the role row it is selected for. A BIDS plan omits it (`export_reason`
+  `burned_in_text`), whatever it was selected or kept as, and the visit's manifest lists it with its marks. Decisions
+  are unchanged, and the default layout still copies what it copied, with the warning.
+- **`export` refuses a BIDS root published before this check,** and a root with a visit published before it: run
+  `select --bids --publish` again, without `--session`. It counts the scans left out on the console and lists them in
+  the private report's new `burned_in.csv`.
+- **Sessions prepared before 0.32.0 need no new `prepare`.** Their secondary captures and scanned documents are found
+  from the object classes their inventory already records, and screen saves from each converted volume's image type.
+  Their `BurnedInAnnotation` tag is read whenever `select` reads their DICOM headers, which the first run after 0.29.6
+  does for every session; a session whose headers were read by 0.29.6 already has the tag read by
+  `prepare --force-reextract`. `select` and `export` say how many visits were checked without the tag.
+- **`tools/realdata/burned_in_check.py`** lists, read-only, the files of past exports that came from a marked scan.
+
+### Changed
+
+- The header cache keeps its version: no header is read again for this release. A cache entry gains the marks of its
+  volumes, and the marks found in the headers when they are read.
+- `select`'s BIDS exporter revision is 3, and the selector version is `0.32.0+rules13`.
+
 ## 0.29.6
 
 What a series name says about contrast. Rules revision 13: `select --publish` republishes every visit once, and the

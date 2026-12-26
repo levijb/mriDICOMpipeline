@@ -14,7 +14,7 @@ import uuid
 import zipfile
 import zlib
 
-from . import classify, config, fsutil, receipts, recovery, reports, roster, setaside
+from . import burned_in, classify, config, fsutil, receipts, recovery, reports, roster, setaside
 # The folders below DicomUploads, and the set-aside folders' layout by subject (0.20.0), are setaside's.
 from .setaside import CORRUPTED, DUPLICATES, HELD, NO_SUBJECT, SUBJECTS, UNKNOWN, UPLOADS
 
@@ -24,7 +24,9 @@ SKIP_EXT = set(".jpg .jpeg .png .gif .bmp .tif .tiff .pdf .txt .xml .html .htm .
 
 DICOM_TAGS = ["SOPClassUID", "SOPInstanceUID", "StudyInstanceUID", "SeriesInstanceUID",
     "SeriesNumber", "SeriesDescription", "ProtocolName", "Modality", "Rows", "Columns",
-    "BitsAllocated", "SamplesPerPixel", "NumberOfFrames", "InstanceNumber", "StudyDate", "ImageType"]
+    "BitsAllocated", "SamplesPerPixel", "NumberOfFrames", "InstanceNumber", "StudyDate", "ImageType",
+    # 0.32.0: what marks a screenshot, a secondary capture or a scanned document (burned_in.object_reasons).
+    "BurnedInAnnotation", "ConversionType"]
 
 DICOMDIR = "1.2.840.10008.1.3.10"  # media directory; always omitted
 
@@ -561,6 +563,9 @@ def extract_archive(source, stage, stop=None, accept_multi_study=False):
     and duplicate-member overwrites cannot escape the staging directory).
     Byte-identical repeats of an object are stored once; a repeat with other
     bytes, or more than one study without acceptance, holds the ZIP (Q20).
+    Since 0.32.0 each series row lists why its images may hold text in their
+    pixels ("burned_in": burned_in.REASONS, empty for an ordinary scan), from
+    the headers read here; no pixel is read.
     """
     import pydicom
     dicom_dir = stage / "dicom"
@@ -662,9 +667,12 @@ def extract_archive(source, stage, stop=None, accept_multi_study=False):
                 row = series.setdefault(key, {"series_key": key, "series_number": str(ds.get("SeriesNumber", "")),
                     "scan_type": classify.classify(str(ds.get("SeriesDescription", "")), str(ds.get("ProtocolName", "")),
                                                    ds.get("ImageType")),
-                    "instances": 0, "sop_classes": set()})
+                    "instances": 0, "sop_classes": set(), "burned_in": set()})
                 row["instances"] += 1
                 row["sop_classes"].add(str(ds.SOPClassUID))
+                row["burned_in"] |= burned_in.object_reasons(
+                    str(ds.SOPClassUID), ds.get("BurnedInAnnotation"), ds.get("ImageType"), ds.get("ConversionType"),
+                    ds.get("Modality"))
                 if ds.get("StudyInstanceUID"):
                     study_keys.add(hashlib.sha256(str(ds.StudyInstanceUID).encode()).hexdigest())
                 if ds.get("StudyDate"):
@@ -681,11 +689,22 @@ def extract_archive(source, stage, stop=None, accept_multi_study=False):
     for row in series.values():
         row["sop_classes"] = sorted(row["sop_classes"])
         row["required"] = any(sop_class in MR_IMAGE_SOP_CLASSES for sop_class in row["sop_classes"])
+        row["burned_in"] = burned_in.ordered(row["burned_in"])
     content = hashlib.sha256("\n".join(sorted(f"{r['sha256']}:{r['size']}" for r in files)).encode()).hexdigest()
     return {"files": files, "series": list(series.values()), "n_dicom": len(files), "n_series": len(series),
             "content_sha256": content, "dicom_bytes": sum(x["size"] for x in files),
             "pixel_bytes": pixel_bytes, "skipped_files": skipped, "study_count": len(study_keys),
             "study_keys": sorted(study_keys), "header_dates": sorted(dates), "repeated_identical": repeated}
+
+
+def burned_in_note(inventory):
+    """What a prepared session's note says about its marked series (0.32.0): a count only, or nothing."""
+    marked = sum(bool(row.get("burned_in")) for row in inventory["series"])
+    if not marked:
+        return ""
+    kinds = ("a screenshot, secondary capture or scanned document" if marked == 1
+             else "screenshots, secondary captures or scanned documents")
+    return f"; {marked} series marked as {kinds} (may hold burned-in text; never exported)"
 
 
 def move_archive(source, destination, cfg, fingerprint):
@@ -897,6 +916,7 @@ def prepare_one(candidate, previous, cfg, stop=None):
                                  f"{inventory['skipped_files']} viewer/non-DICOM files omitted"
                                  + (f"; {inventory['repeated_identical']} repeated objects stored once"
                                     if inventory["repeated_identical"] else "")
+                                 + burned_in_note(inventory)
                                  + ("" if cleaned else f"; previous folder {aside} not deleted yet, later runs retry"))
                 if inventory["header_dates"] and inventory["header_dates"] != [date]:
                     event["issues"].append(reports.problem("date:" + key, "prepare", sid, label,

@@ -18,11 +18,17 @@ from pathlib import Path
 import re
 import uuid
 
-from .. import __version__, fsutil, nifti, receipts
+from .. import __version__, burned_in, fsutil, nifti, receipts
 from . import identity, rules
 from .rules import selection_role, structural_image
 
-EXPORTER_REVISION = 2  # 2: a visit with nothing exportable is recorded too, by its hidden files only (R4-F-003)
+# 2: a visit with nothing exportable is recorded too, by its hidden files only (R4-F-003). 3 (0.32.0): a volume marked
+# as a screenshot, secondary capture or scanned document is omitted (burned_in_text), and each manifest says how its
+# sessions were checked (burned_in_check); export refuses a root or a visit of an earlier revision (export.source).
+EXPORTER_REVISION = 3
+# Revision 3's check, as a manifest records it: prepare read BurnedInAnnotation for every session of the visit
+# (annotation_tag), or one of them was prepared before 0.32.0 and is marked by its object classes only.
+CHECKED_BY_TAG, CHECKED_BY_CLASS = "annotation_tag", "object_class"
 # The newest release the current validator (bids-validator-deno 3.0.2) knows; 1.11.2 only fixed the text.
 BIDS_VERSION = "1.11.1"
 MARKER = ".bids_export.json"
@@ -139,6 +145,8 @@ def _entry(v, fate, agent, withheld=""):
     else:
         e["run_key"], e["family"] = (v.series or {}).get("series_key") or v.vid, v.role
     role, native = v.role, v.kind == "native"
+    if v.burned_in:  # 0.32.0: its pixels may hold text, whatever it was selected or kept as
+        return _omit(e, burned_in.OMITTED)
     if role is None or role in NOT_EXPORTED:
         return _omit(e, "role_not_exported")
     if withheld:  # not held by its structural role folder in either layout (derived_not_exported, secondary_echo)

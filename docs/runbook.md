@@ -563,6 +563,10 @@ Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
   * `family_by_label`: a T1 SPACE or CUBE, a 2D T1 gradient echo or a GE CUBE
     FLAIR with a short inversion time, taken by its label within the stated
     parameter ranges; always `selected_fallback`.
+  * `burned_in_text` (0.32.0): the volume is a screenshot, a secondary
+    capture or a scanned document by its headers, so its pixels may show a
+    name or a date. A BIDS root never holds it; the default layout copies it
+    as before. `exclude` it if it was selected in place of a real map.
   * `new_candidates_since_review` (0.21.0): a `choose` row whose role now
     has an eligible candidate its `seen_candidates` does not list, so a scan
     arrived after the review. The choice still holds; look at the new scan
@@ -766,7 +770,8 @@ mri-dicom-pipeline select --bids --publish --bids-contrast-agent gadolinium
 
 * Read `export_status` and `export_reason` in `BIDS/selection_volumes.csv`
   first: files the export leaves out are `omitted` with a reason, for example
-  a field map whose readout time is missing (`missing_readout_metadata`).
+  a field map whose readout time is missing (`missing_readout_metadata`) or a
+  screenshot or secondary capture (`burned_in_text`, 0.32.0).
   `published` turns `true` only after the `--publish` run that puts the
   visit in the root.
 * Set `--bids-contrast-agent` on the first publish if your post-contrast
@@ -1010,6 +1015,53 @@ record and the state are as they were. Choose one:
 
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
+
+## Upgrading to 0.32.0
+
+Screenshots, secondary captures and scanned documents: pictures stored in an
+exam whose pixels can show a name, an ID or a date (guide,
+["No screenshots in a BIDS root"](guide.md#no-screenshots-in-a-bids-root)).
+
+* **Check the exports you already shared.** Until this release a picture
+  described like a map (`ADC`, `SWI`, `TOF MRA`, ...) could be exported as
+  that map. The check reads the project and the private reports of its past
+  exports, changes nothing, and writes two CSV files to a folder outside the
+  project:
+
+  ```bash
+  python tools/realdata/burned_in_check.py --project-root /path/to/project --private /path/to/private_folder
+  ```
+
+  It prints counts, ending with `Exported files that came from a marked
+  volume: N`, and exits 3 when N is not 0. `burned_in_exported.csv` then
+  names each file, the export report it is in, what became of that export
+  (`release`: `ok` for an export without defacing; `approved`, `awaiting_qc`
+  or `discarded` for a defaced one, of which only an approved one was
+  released), and why its source was marked. Defaced exports are covered:
+  defacing blanks the face region only, and a picture passed it as a scan
+  with `no face in view`, on a QC page flagged for that.
+  Open those files in the shared copy and look at them. Add `--report
+  <folder>` for a report kept outside `Reports/export/`. Add
+  `--read-headers` to also read the `BurnedInAnnotation` tag from the
+  extracted DICOM headers of sessions prepared before 0.32.0; on a large
+  project that takes as long as `select`'s first header pass. Without it
+  those sessions are checked by object class and image type only, and the
+  check says how many there are. An export of a session that was converted
+  again since is not matched (`not matched to a converted file`).
+* **`select --publish` republishes every visit once.** No decision changes.
+  A marked scan gets the warning `burned_in_text`, and a BIDS root loses the
+  marked scans it held.
+* **`export` refuses a BIDS root published by an earlier release.** Run
+  `select --bids --publish` again, without `--session`, then `export`.
+* **Install this release before the first `select` after 0.29.6 if you can.**
+  That run reads every session's DICOM headers again, and with 0.32.0 it
+  reads the `BurnedInAnnotation` tag in the same pass. If the headers were
+  already read by 0.29.6, they are not read again: sessions prepared before
+  0.32.0 are then checked by object class and image type, `select` and
+  `export` say for how many visits, and `prepare --force-reextract` reads
+  the tag for them (it extracts the ZIPs again and converts nothing).
+* **No pixel is read.** A picture that no header fact marks is not found.
+  Look at what you share.
 
 ## Upgrading to 0.29.6
 
