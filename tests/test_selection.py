@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -564,7 +565,7 @@ def plain_values(data):
         return [x for k, v in data.items() if k not in HASHED for x in plain_values(v)]
     if isinstance(data, list):
         return [x for v in data for x in plain_values(v)]
-    return [json.dumps(data)]
+    return [re.sub(r'_[0-9a-f]{16}(?=\.)', '', json.dumps(data))]  # nor the hash that ends a converted file's name
 
 
 def test_header_records_keep_the_sitting_as_a_hash_and_an_offset(tmp_path):
