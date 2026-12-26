@@ -1164,6 +1164,8 @@ def test_selector_version_does_not_follow_the_package_version():
     0.29.4 brings revision 11 (a QSM map waits for the review of its source): the same.
     0.29.5 brings revision 12 (more on exams in several uploads): the same.
     0.29.6 brings revision 13 (contrast words in series names): the same.
+    0.30.0 adds TR, TE, TI and the flip angle to protocol_change, a column worked out after the visits are published
+    and in no manifest, and summarize's protocol check, which only reads: it keeps the selector version.
     0.32.0 keeps revision 13 and marks screenshots, secondary captures and scanned documents (burned_in_text),
     which a BIDS root no longer holds: every visit is republished once."""
     assert __version__ == '0.32.0'
