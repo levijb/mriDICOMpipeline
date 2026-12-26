@@ -25,11 +25,12 @@ README, code/ or report of the root. The console prints counts and the two folde
 study codes and dates, as Reports/ does: export.log, options.json (with the defacing tools' versions and checks, and
 the seconds of each phase), files.csv (each file's source and export path), manifest.csv (each file released, or
 waiting for its approval, with its size and SHA-256), not_current.csv (each visit folder of the root that is not in its
-current selection, with the reason), omitted.csv (each scan left out, with its reason), defacing.csv (each scan
-defacing tried, named as files.csv names it: its group, method, head voxels, % removed, displacement, seconds, outcome,
-first failed try, and the worst volume by its own facts, deface.check_file), release.json and approval.json (a defaced
-export's approval, release), qc/ (a page per visit) and, after a failed leak check,
-leaks.csv.
+current selection, with the reason), burned_in.csv (0.32.0: each scan select left out of the root as a screenshot,
+secondary capture or scanned document, with why it was marked; source.py), omitted.csv (each scan left out, with its
+reason), defacing.csv (each scan defacing tried, named as files.csv names it: its group, method, head voxels, %
+removed, displacement, seconds, outcome, first failed try, and the worst volume by its own facts, deface.check_file),
+release.json and approval.json (a defaced export's approval, release), qc/ (a page per visit) and, after a failed leak
+check, leaks.csv.
 
 0.27.0: a defaced build ends with its QC at its full size (sheets.py): the flagged sessions, each with its full page
 (qc/flagged.csv, qc/flagged/), and every other session on a contact sheet (qc/sheets/, qc/sheets.csv); --approve
@@ -37,6 +38,11 @@ releases it only once every sheet and flagged page has an approving decision (de
 default is 'MRI <modalities>, collaborator release <N>' or 'MRI <modalities>, public release <N>' (default_name),
 recorded in export.log and options.json and read by the leak check as every field is. The key may be read by its
 folder's group (release.py).
+
+0.32.0: no scan that may hold burned-in text is exported. select leaves screenshots, secondary captures and scanned
+documents out of the BIDS root (exporter revision 3), and a root or a visit published before that is refused (refusal
+4, source.check_marker and source.read_root). The console counts what select left out, and the visits whose
+BurnedInAnnotation tag was not read.
 """
 
 from __future__ import annotations
@@ -57,7 +63,7 @@ import threading
 import time
 import uuid
 
-from .. import __version__, fsutil, nifti, reports
+from .. import __version__, burned_in, fsutil, nifti, reports
 from ..selection import rules
 from ..selection.command import fmt
 from . import deface, labels as labelling, leaks, qc, release, sheets, source, tables
@@ -68,6 +74,7 @@ LOGGER = logging.getLogger("mri_dicom_pipeline.export")
 FILE_FIELDS = ["source", "export", "kind", "defaced", "sha256", "source_sha256"]
 OMITTED_FIELDS = ["source", "export", "reason", "source_sha256"]
 NOT_CURRENT_FIELDS = ["source", "reason", "detail"]
+BURNED_IN_FIELDS = ["visit", "source", "reasons"]
 LEAK_FIELDS = ["file", "check", "count"]
 DEFACING_FIELDS = ["export", "suffix", "group", "method", "image", "head_voxels", "removed_percent",
                    "displacement_mm", "no_face_in_view", "seconds", "outcome", "first_try", *deface.OWN_FIELDS]
@@ -462,6 +469,15 @@ def console_lines(cfg, plan, written=True):
         lines.append(f"Not exported: {_n(len(root['not_current']), 'visit folder')} not in the current selection")
     if root["empty"]:
         lines.append(f"Not exported: {_n(root['empty'], 'visit')} with no data file in the BIDS root")
+    if root["burned_in"]:  # 0.32.0
+        lines.append(f"Not exported: {_n(len(root['burned_in']), 'scan')} that may hold burned-in text (screenshots, "
+                     "secondary captures or scanned documents); select left "
+                     f"{'it' if len(root['burned_in']) == 1 else 'them'} out of the BIDS root")
+    if root["untagged"]:
+        lines.append(f"Burned-in text: {_n(root['untagged'], 'visit')} "
+                     f"{'holds' if root['untagged'] == 1 else 'hold'} a session prepared before 0.32.0, whose "
+                     "BurnedInAnnotation tag was not read; its secondary captures and screen saves are left out by "
+                     "their object class and image type (prepare --force-reextract reads the tag)")
     counts = plan["label_counts"]
     if cfg.renumbered:
         lines.append(f"Labels: {counts['reused']:,} from the key, {counts['made']:,} new"
@@ -578,6 +594,10 @@ def _run(cfg, stopper, plan, notes, started, umask):
             for note in notes:
                 LOGGER.info(note)
             reports.write_csv(report / "not_current.csv", plan["root"]["not_current"], NOT_CURRENT_FIELDS)
+            reports.write_csv(report / "burned_in.csv", plan["root"]["burned_in"], BURNED_IN_FIELDS)
+            for row in plan["root"]["burned_in"]:
+                LOGGER.warning("NOT IN THE BIDS ROOT %s %s: %s (%s)", row["visit"], row["source"],
+                               burned_in.OMITTED, row["reasons"])
             code, record["outcome"] = _export(cfg, plan, stopper, report, final, record, umask)
         except (ValueError, RuntimeError, OSError) as e:
             LOGGER.exception("RUN ABORTED")

@@ -605,3 +605,34 @@ def test_real_converter_select_keeps_the_adc_companion_with_its_dwi(project, tmp
     stem = volume.name[:-len('.nii.gz')]
     assert all((volume.parent / (stem + suffix)).exists() for suffix in ('_ADC.nii.gz', '.bval', '.bvec', '.json'))
     assert volume.parent.name == 'DWI' or volume.parent.parent.name == 'OTHER'
+
+
+# ---- screenshots and secondary captures (0.32.0, test_burned_in_text.py) ---------------------------------------------
+
+def test_real_converter_converts_a_picture_and_no_bids_root_holds_it(tmp_path, real_dcm2niix):
+    """dcm2niix converts a secondary capture and a one-image screen save like any series, so the pictures reach
+    Niftis/ under the name their description gives them. select marks both and a BIDS root holds neither."""
+    from pydicom.uid import MRImageStorage
+    from mri_dicom_pipeline.selection import bids
+    from test_burned_in_text import DAY, marks, new_project, picture, scans, slices, volumes
+    from test_selection import convert_sessions, select
+    study, frame = generate_uid(), generate_uid()
+    objects = (scans(tmp_path, study, frame, dwi=True) + picture(tmp_path, study, 90, 'ADC', BurnedInAnnotation='YES')
+               + picture(tmp_path, study, 92, 'TOF MRA', sop_class=MRImageStorage, size=20,
+                         image_type=('DERIVED', 'PRIMARY', 'MIP'), BurnedInAnnotation='YES'))
+    project = new_project(tmp_path, ['7831'])
+    convert_sessions(project, tmp_path, real_dcm2niix, {f'7831_{DAY}.zip': objects})
+    assert marks(project, '7831') == {'3': [], '9': [], '90': ['burned_in_annotation', 'secondary_capture',
+                                                                 'screen_save'], '92': ['burned_in_annotation']}
+    assert select(project, tmp_path, '--bids', '--publish') in (0, 2)
+    found = volumes(project / 'BIDS', '7831')
+    assert {'90', '92'} <= set(found)  # both were converted
+    for number in ('90', '92'):
+        assert 'burned_in_text' in found[number]['warnings'] and found[number]['selected_path'] == ''
+    assert all('burned_in_text' not in found[n]['warnings'] for n in set(found) - {'90', '92'})
+    pictures = {found[n]['source'] for n in ('90', '92')}
+    for path in (project / 'BIDS').glob(f'sub-*/ses-*/{bids.MANIFEST}'):
+        manifest = json.loads(path.read_text())
+        assert not pictures & {f['source'] for f in manifest['files']}
+        assert {o['source'] for o in manifest['omitted'] if o['reason'] == 'burned_in_text'} <= pictures
+    assert all(slices(p) > 1 for p in (project / 'BIDS').rglob('*.nii.gz'))

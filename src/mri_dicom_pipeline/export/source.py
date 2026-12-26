@@ -15,6 +15,13 @@ person added to the root reaches an export.
 
 The sidecars are small: they are read and checked against the inventory here, once, for the scanner columns and the
 IntendedFor targets. The images and the gradient files are checked while they are copied (export.copy_visit).
+
+Burned-in text (0.32.0): a screenshot, a secondary capture or a scanned document can show a name or a date in its
+pixels, which no header cleaning or defacing removes. Since exporter revision 3 select leaves every volume marked as
+one out of the root (burned_in.py; its manifest lists it as omitted, burned_in_text, with why it was marked). A root
+or a visit of an earlier revision was never checked, so it is refused (check_marker, read_root): select --bids
+--publish makes it again. Each visit gives the marked volumes its manifest lists, for the private report's
+burned_in.csv, and how its sessions were checked.
 """
 
 from __future__ import annotations
@@ -29,11 +36,14 @@ import math
 from pathlib import Path
 import re
 
-from .. import fsutil, nifti, receipts
+from .. import burned_in, fsutil, nifti, receipts
 from ..selection import bids
 from ..selection.command import NOT_CURRENT, RUN_RECORD, fmt, load_subjects
 from ..summarize import measure
 
+AGAIN = ": run select --bids --publish again, without --session"
+# The first exporter revision whose roots hold no volume marked as a screenshot, secondary capture or scanned document.
+SCREENED_REVISION = 3
 DATE = re.compile(r"([0-9]{4})([0-9]{2})([0-9]{2})")
 PATH = re.compile(r"(anat|dwi|fmap)/[A-Za-z0-9_.-]+\.nii\.gz")
 # What select adds to a converted sidecar (bids.plan_visit): a phase image's Units, a field map's IntendedFor and a
@@ -166,7 +176,20 @@ def check_marker(root):
     if revision > bids.EXPORTER_REVISION:
         raise ValueError(f"{root} was made by a newer select (exporter revision {revision}): upgrade "
                          "mri-dicom-pipeline")
+    if revision < SCREENED_REVISION:
+        raise ValueError(f"{root} was made by a select older than 0.32.0, which did not leave out screenshots, "
+                         f"secondary captures and scanned documents (they can hold burned-in text){AGAIN}")
     return marker
+
+
+def marked_volumes(manifest):
+    """[(the converted file, its reasons)] of the volumes a visit's manifest lists as left out for burned-in text."""
+    found = []
+    for item in manifest.get("omitted") or ():
+        if isinstance(item, dict) and item.get("reason") == burned_in.OMITTED:
+            reasons = item.get("burned_in") if isinstance(item.get("burned_in"), list) else []
+            found.append((str(item.get("source") or ""), burned_in.words(map(str, reasons))))
+    return sorted(found)
 
 
 def _clean_text(value):
@@ -225,6 +248,12 @@ def _visit(folder, code, label, problems, log, public):
         problems["not_dates"] += 1
         log(f"The session label is not a date: {folder}")
         return None
+    revision = manifest.get("exporter_revision")
+    if not isinstance(revision, int) or isinstance(revision, bool) or revision < SCREENED_REVISION \
+            or manifest.get("burned_in_check") not in (bids.CHECKED_BY_TAG, bids.CHECKED_BY_CLASS):
+        problems["unscreened"] += 1
+        log(f"Published before select left out scans that may hold burned-in text: {folder}")
+        return None
     entries = {f["path"]: f for f in manifest["files"] if isinstance(f, dict) and isinstance(f.get("path"), str)}
     prefix = f"sub-{code}_ses-{label}_"
     data, sidecars = [], []
@@ -263,10 +292,8 @@ def _visit(folder, code, label, problems, log, public):
                      "status": f["status"], "sidecar": sidecar, "companions": companions,
                      "hashes": {m: listed[m][1] for m in members}})
     return {"code": code, "session": label, "day": day, "folder": folder, "data": data,
-            "scanner": scanner_cells(sidecars, public)}
-
-
-AGAIN = ": run select --bids --publish again, without --session"
+            "scanner": scanner_cells(sidecars, public), "burned_in": marked_volumes(manifest),
+            "tag_read": manifest["burned_in_check"] == bids.CHECKED_BY_TAG}
 
 
 def _report(root, name, expected=None):
@@ -340,7 +367,9 @@ def read_root(cfg, log):
     Returns {"visits": the visits of exported subjects with a data file, "empty": visits with none (not exported),
     "codes": every study code with a folder in the root, current or not, "exported": the codes exported,
     "listed_missing": subjects --subjects lists that have no current visit, "not_current": the rows of the private
-    report's not_current.csv}."""
+    report's not_current.csv, "burned_in": the rows of its burned_in.csv (0.32.0: each volume of an exported
+    subject's visits that select left out as a screenshot, secondary capture or scanned document), "untagged": how
+    many of those visits hold a session whose BurnedInAnnotation tag prepare did not read}."""
     root = cfg.bids_root
     current = current_selection(root)
     problems = Counter()
@@ -366,6 +395,11 @@ def read_root(cfg, log):
         raise ValueError(f"{_n(problems['incomplete'], 'ses- folder')} of the BIDS root "
                          f"{'lacks' if problems['incomplete'] == 1 else 'lack'} a complete select receipt: run "
                          "select --bids --publish again, or remove what isn't select's")
+    if problems["unscreened"]:
+        raise ValueError(f"{_n(problems['unscreened'], 'visit')} of the BIDS root "
+                         f"{'was' if problems['unscreened'] == 1 else 'were'} published by a select older than "
+                         "0.32.0, which did not leave out screenshots, secondary captures and scanned documents (they "
+                         "can hold burned-in text)" + AGAIN)
     if problems["not_dates"]:
         raise ValueError(f"{_n(problems['not_dates'], 'session label')} of the BIDS root "
                          f"{'is' if problems['not_dates'] == 1 else 'are'} not a date (ses-YYYYMMDD)")
@@ -392,7 +426,10 @@ def read_root(cfg, log):
         chosen = visits
     return {"visits": [v for v in chosen if v["data"]], "empty": sum(not v["data"] for v in chosen),
             "codes": codes, "exported": sorted({v["code"] for v in chosen if v["data"]}),
-            "listed_missing": listed_missing, "not_current": not_current}
+            "listed_missing": listed_missing, "not_current": not_current,
+            "burned_in": [{"visit": f"sub-{v['code']}/ses-{v['session']}", "source": source, "reasons": reasons}
+                          for v in chosen for source, reasons in v["burned_in"]],
+            "untagged": sum(not v["tag_read"] for v in chosen)}
 
 
 def _n(n, word):

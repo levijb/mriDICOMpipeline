@@ -402,10 +402,16 @@ def old_waiting(root, tmp_path):
     script = tmp_path / 'build_0260.py'
     script.write_text(STANDIN_0260, encoding='utf-8')
     write_key(tmp_path / 'key.csv', OLD)
+    # 0.26.0 reads a root of exporter revision 2 at most, and select writes 3 since 0.32.0 (test_burned_in_text.py):
+    # the root's marker says 2 while 0.26.0 builds, as the select of its time wrote it.
+    marker = root / '.bids_export.json'
+    current = marker.read_bytes()
+    marker.write_text(json.dumps(dict(json.loads(current), exporter_revision=2)), encoding='utf-8')
     result = subprocess.run([sys.executable, str(script), '--project-root', str(tmp_path), '--mode', 'public',
                              '--bids-root', str(root), '--output', str(tmp_path / 'out'), '--name', 'Test export',
                              '--key', str(tmp_path / 'key.csv')], env=env, cwd=tmp_path, capture_output=True,
                             text=True, timeout=600)
+    marker.write_bytes(current)
     assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-3000:]
     assert 'Look at every page in' in result.stdout  # 0.26.0's console
     return tmp_path / '.awaiting_qc_out'

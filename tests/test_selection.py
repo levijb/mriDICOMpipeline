@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -117,9 +118,10 @@ RECORD = (selection.RUN_RECORD, selection.NOT_CURRENT)
 # The files a republish rewrites when no decision changes: the reports, the manifests and the receipts (and the run
 # record and not_current.csv, RECORD). 0.14.0 (rules revision 6) republishes once every visit that 0.6.0 to 0.13.1
 # published, 0.19.0 (rules revision 7) every visit again, and 0.21.0 (rules revision 8) every visit again; every
-# image, sidecar, gradient file and BIDS dataset file keeps its bytes.
+# image, sidecar, gradient file and BIDS dataset file keeps its bytes. 0.32.0 republishes every visit once more and
+# writes the BIDS root's marker with exporter revision 3 (marked scans are left out, test_burned_in_text.py).
 REPUBLISHED = ('selection.csv', 'selection_volumes.csv', 'selection.json', '.selection.json',
-               '.pipeline_complete.json', '.inventory.json')
+               '.pipeline_complete.json', '.inventory.json', '.bids_export.json')
 
 
 def kept(found):
@@ -554,7 +556,7 @@ def read_records(tmp_path, objects, name='extraction'):
 
 
 HASHED = {'series_key', 'for_hash', 'sitting_key', 'ref_series_keys', 'source_series_key', 'sha256', 'json_sha256',
-          'extraction_content_sha256', 'conversion_receipt_id'}
+          'extraction_content_sha256', 'conversion_receipt_id', 'extraction_receipt_id'}
 
 
 def plain_values(data):
@@ -563,7 +565,7 @@ def plain_values(data):
         return [x for k, v in data.items() if k not in HASHED for x in plain_values(v)]
     if isinstance(data, list):
         return [x for v in data for x in plain_values(v)]
-    return [json.dumps(data)]
+    return [re.sub(r'_[0-9a-f]{16}(?=\.)', '', json.dumps(data))]  # nor the hash that ends a converted file's name
 
 
 def test_header_records_keep_the_sitting_as_a_hash_and_an_offset(tmp_path):
@@ -1030,7 +1032,7 @@ def test_select_writes_a_run_record_that_nothing_reads(project, tmp_path, conver
     assert record['selection_csv'] == {'file': 'selection.csv', 'rows': 2,
                                        'sha256': hashlib.sha256((out / 'selection.csv').read_bytes()).hexdigest()}
     assert (record['format'], record['kind'], record['package_version'], record['selector_version']) == \
-        (1, 'select_run', __version__, '0.29.6+rules13')
+        (1, 'select_run', __version__, '0.32.0+rules13')
     assert record['not_current'] == {'file': 'not_current.csv', 'rows': 0,
                                      'sha256': hashlib.sha256((out / 'not_current.csv').read_bytes()).hexdigest()}
     assert (record['complete'], record['publish'], record['layout']) == (True, True, 'selected')
@@ -1166,10 +1168,12 @@ def test_selector_version_does_not_follow_the_package_version():
     0.30.0 adds TR, TE, TI and the flip angle to protocol_change, a column worked out after the visits are published
     and in no manifest, and summarize's protocol check, which only reads: it keeps the selector version.
     0.31.0 adds summarize's image check, which reads the converted images and keeps its numbers in a cache of its
-    own; select reads neither, and keeps the selector version."""
-    assert __version__ == '0.31.0'
-    assert selection.SELECTION_RELEASE == '0.29.6'
-    assert selection.SELECTOR_VERSION == '0.29.6+rules13'
+    own; select reads neither, and keeps the selector version.
+    0.32.0 keeps revision 13 and marks screenshots, secondary captures and scanned documents (burned_in_text),
+    which a BIDS root no longer holds: every visit is republished once."""
+    assert __version__ == '0.32.0'
+    assert selection.SELECTION_RELEASE == '0.32.0'
+    assert selection.SELECTOR_VERSION == '0.32.0+rules13'
 
 
 def old_release(tmp_path, commit, release):
@@ -1265,14 +1269,14 @@ def test_upgrade_from_0_3_0_republishes_each_visit_once_with_the_same_images(pro
     republished = {root: digest(project / root) for root in ('Selected', 'BIDS')}
     # Ignore the four new sidecar fields for comparison with the old publication.
     rewritten = ('selection.csv', 'selection_volumes.csv', 'selection.json', '.selection.json',
-                 '.pipeline_complete.json', '.inventory.json', '.bidsignore', *RECORD)
+                 '.pipeline_complete.json', '.inventory.json', '.bidsignore', '.bids_export.json', *RECORD)
     for root in ('Selected', 'BIDS'):
         kept = {p: h for p, h in published[root].items() if p.rsplit('/', 1)[-1] not in rewritten and p not in reslices}
         now = {p: h for p, h in digest_without_descriptions(project / root).items()
                if p.rsplit('/', 1)[-1] not in rewritten}
         assert now == kept
     manifest = json.loads((project / 'Selected/Subjects/S001/20260725/selection.json').read_text())
-    assert manifest['selector_version'] == '0.29.6+rules13'
+    assert manifest['selector_version'] == '0.32.0+rules13'
     seen = len(log_path.read_text(encoding='utf-8'))
     for layout in ((), ('--bids',)):
         assert select(project, tmp_path, *layout, '--publish') == 0
@@ -1287,7 +1291,7 @@ def test_upgrade_from_0_7_0_redoes_nothing_and_sets_aside_waiting_duplicates(pro
     objects in another archive. 0.8.0 sets both aside in DUPLICATES/ from its cache, reading no ZIP, and converts
     nothing (from 0.20.0 into DUPLICATES/Subjects/<ID>/). 0.8.0 to 0.13.1 republished nothing (SELECTOR_VERSION
     0.6.0+rules5); 0.14.0 (0.14.0+rules6) republished each visit once, and so do 0.19.0 (0.19.0+rules7) and 0.21.0
-    (0.29.6+rules13), with the same images, and then nothing."""
+    (0.32.0+rules13), with the same images, and then nothing."""
     env = old_release(tmp_path, RELEASE_0_7_0, '0.7.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
         archive_objects(project, name, exam(tmp_path))
@@ -1337,7 +1341,7 @@ def test_upgrade_from_0_8_0_redoes_nothing_and_summarize_reads_its_report(projec
                                                                         monkeypatch, capsys):
     """After 0.8.0 prepared, converted and published (both layouts), summarize --output-root (cohort in 0.9.0 to
     0.11.0) reads the selection.csv that 0.8.0 wrote, warning that it has no run record and requiring nothing. The
-    new release then hashes and extracts no ZIP and converts nothing, and republishes each visit once (0.29.6+rules13):
+    new release then hashes and extracts no ZIP and converts nothing, and republishes each visit once (0.32.0+rules13):
     each root keeps every image, technical sidecar field and dataset file, apart from the new run record,
     not_current.csv and the three lines .bidsignore gains. The next run republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_8_0, '0.8.0')
@@ -1395,7 +1399,7 @@ def test_upgrade_from_0_9_0_redoes_nothing(project, tmp_path, converter, monkeyp
     reads 0.9.0's selection.csv and run record, warns only that convert did work after that select (the
     description update), and writes its plots. 0.10.0 to 0.13.1 republished
     nothing; 0.14.0 (0.14.0+rules6) republished each visit once, and so do 0.19.0 (0.19.0+rules7) and 0.21.0
-    (0.29.6+rules13). The series records read again hold the same facts.
+    (0.32.0+rules13). The series records read again hold the same facts.
     Published sidecars gain descriptions while image files are unchanged. The next run republishes nothing."""
     env = old_release(tmp_path, RELEASE_0_9_0, '0.9.0')
     for name in ('S001_20260725.zip', 'S002_20260725.zip'):
