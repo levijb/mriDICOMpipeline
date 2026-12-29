@@ -8,6 +8,11 @@ from . import config, fsutil
 
 RECEIPT, INVENTORY = ".pipeline_complete.json", ".inventory.json"
 SCAN_DESCRIPTIONS = "scan_descriptions"
+# Classes that are no image but can declare Rows and Columns.
+NOT_IMAGES = frozenset({
+    "1.2.840.10008.5.1.4.1.1.4.2",  # MR Spectroscopy Storage
+    "1.3.12.2.1107.5.9.1",          # Siemens CSA Non-Image Storage
+})
 
 
 def fast_valid(entry, kind, audit=False):
@@ -125,6 +130,14 @@ def required_series(inventory):
     every = {row["series_key"] for row in inventory["series"]}
     required = {row["series_key"] for row in inventory["series"] if row.get("required", True)}
     return required, every - required
+
+
+def no_images(inventory):
+    """Whether an extraction inventory holds no image at all, such as a report exported alone (0.33.1): no object
+    declares pixels, or every one is of a class that is no image whatever it declares."""
+    return not required_series(inventory)[0] and (
+        inventory.get("pixel_bytes") == 0
+        or all(set(row.get("sop_classes") or [""]) <= NOT_IMAGES for row in inventory["series"]))
 
 
 def coverage(required, excused, converted):

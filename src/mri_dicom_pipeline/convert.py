@@ -327,8 +327,13 @@ def convert_one(entry, cfg, stop):
         command = ([sys.executable, binary] if binary.endswith(".py") else [binary]) + CONVERTER_OPTIONS + [
             "-o", str(raw), str(Path(entry["extraction"]["root"]) / "dicom")]
         env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
-        returncode, reason = run_converter(command, stage / "converter.log", env, stop, cfg.timeout)
-        event["detail"] = (stage / "converter.log").read_text(encoding="utf-8", errors="replace")
+        # A report or raw data exported alone (0.33.1): the converter would call it an error to find no image.
+        no_images = receipts.no_images(inventory)
+        if no_images:
+            returncode, reason = 0, ""
+        else:
+            returncode, reason = run_converter(command, stage / "converter.log", env, stop, cfg.timeout)
+            event["detail"] = (stage / "converter.log").read_text(encoding="utf-8", errors="replace")
         if reason == "stopped":
             # After a stop nothing is organized or published; the stage is kept (Q12).
             preserve = True
@@ -348,7 +353,7 @@ def convert_one(entry, cfg, stop):
             raw, organized, sid, label, entry["archive_sha256"], dicom_study_date, stop, series_of,
             description_sidecars)
         errors += organize_errors
-        if not n_volumes:
+        if not n_volumes and not no_images:
             errors.append("No valid NIfTI volumes produced")
         coverage = receipts.coverage(required, excused, converted_keys)
         errors += [f"Missing required series: {series_key}" for series_key in coverage["missing"]]
@@ -398,8 +403,10 @@ def convert_one(entry, cfg, stop):
             # Counts only (0.29.0): one sidecar per volume filed in partial_coverage/.
             partial = sum(item["name"].startswith(brain_coverage.FOLDER + "/") and item["name"].endswith(".json")
                           for item in file_list)
-            event["note"] = (f"{n_volumes} volumes; " + ("accepted with errors: " + "; ".join(accepted) if accepted
-                                                         else "all required series and companions published")
+            published = ("no images to convert (a report, raw data or spectroscopy)" if no_images else
+                         f"{n_volumes} volumes; accepted with errors: " + "; ".join(accepted) if accepted else
+                         f"{n_volumes} volumes; all required series and companions published")
+            event["note"] = (published
                              + (f"; {partial} volume(s) in {brain_coverage.FOLDER}/" if partial else "")
                              + ("" if cleaned else f"; previous folder {aside} not deleted yet, later runs retry"))
         else:

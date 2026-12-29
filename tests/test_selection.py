@@ -20,7 +20,7 @@ import pytest
 
 from mri_dicom_pipeline import __version__, convert, fsutil, locks, nifti, plots, prepare, reports, runner
 from mri_dicom_pipeline.selection import command as selection, metadata as selection_metadata
-from support import archive_objects, call, mr_series, run_with_crash
+from support import CSA_NON_IMAGE_STORAGE, archive_objects, call, mr_series, non_image_bytes, run_with_crash
 
 KEY = 'S001/20260725'
 SELECTED = 'Selected/Subjects/S001/20260725'
@@ -457,6 +457,24 @@ def test_visit_waits_until_every_session_is_converted(project, tmp_path, convert
     t1 = roles(project)[('S001', '20260725', 'T1')]
     assert (t1['outcome'], t1['reasons'], t1['sessions']) == \
         ('source_not_ready', '20260725_2: not_converted', '20260725;20260725_2')
+
+
+def test_a_zip_without_images_does_not_hold_its_visit_back(project, tmp_path, converter):
+    """A report exported alone beside the exam's scans (0.33.1): the visit is evaluated, and chosen as without it."""
+    archive_objects(project, 'S001_20260725.zip', first_study(tmp_path))
+    archive_objects(project, 'S001_20260725_2.zip', second_study(tmp_path))
+    assert call(project, 'prepare') == 0
+    assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
+    assert select(project, tmp_path, '--publish') == 0
+    chosen = ('outcome', 'source', 'candidate_id', 'decided_by', 'reasons', 'warnings')
+    before = {role: [r[c] for c in chosen] for role, r in roles(project).items()}
+    archive_objects(project, 'S001_20260725_3.zip', [non_image_bytes(tmp_path, CSA_NON_IMAGE_STORAGE)])
+    assert call(project, 'prepare') == 0
+    assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
+    assert select(project, tmp_path, '--publish') == 0
+    assert {role: [r[c] for c in chosen] for role, r in roles(project).items()} == before
+    assert {r['sessions'] for r in roles(project).values()} == {'20260725;20260725_2;20260725_3'}
+    assert select(project, tmp_path, '--bids', '--publish', '--output-root', tmp_path / 'BIDS') == 0
 
 
 def test_visit_series_orders_the_later_session_after_the_earlier():
@@ -1172,8 +1190,8 @@ def test_selector_version_does_not_follow_the_package_version():
     0.32.0 keeps revision 13 and marks screenshots, secondary captures and scanned documents (burned_in_text),
     which a BIDS root no longer holds: every visit is republished once.
     0.33.0 changes how prepare names the ZIPs of one exam, which select never reads, and keeps the selector
-    version."""
-    assert __version__ == '0.33.0'
+    version. 0.33.1 converts a ZIP without images to 0 volumes, which select reads as it is: the same."""
+    assert __version__ == '0.33.1'
     assert selection.SELECTION_RELEASE == '0.32.0'
     assert selection.SELECTOR_VERSION == '0.32.0+rules13'
 
