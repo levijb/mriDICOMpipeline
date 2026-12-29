@@ -150,15 +150,16 @@ processes it as usual in the same run:
   `--allow-unlisted-dates` uses an unlisted StudyDate as it is;
 * a different study on a date that already has a session (prepared, or named
   in the same run) gets the next suffix, `_2`, `_3`, numbered in order of
-  StudyTime; the log says so in a warning. Separate exports of one exam,
-  such as scans downloaded one at a time, are different studies to the
-  archive, so each takes the next suffix too (in path order, as they share
-  the StudyTime), and `select` joins them again (see "Sessions on one date
-  are one visit" under [Scan selection](#scan-selection), and [Exams
-  downloaded one scan at a time](#exams-downloaded-one-scan-at-a-time));
-* a re-export of a study that already has a session gets that session's name,
-  and preparation then finds it a duplicate and sets it aside in
-  `DUPLICATES/` (or holds a conflict) as usual.
+  StudyTime; the log says so in a warning;
+* so does another part of the same exam: a ZIP of a study that already has a
+  session, with no series in common with it (since 0.33.0). The ZIPs of one
+  exam are numbered in path order, as they share the StudyTime, and `select`
+  joins them again (see [Exams downloaded one scan at a
+  time](#exams-downloaded-one-scan-at-a-time));
+* a re-export of a session, that is a ZIP of the same study that holds at
+  least one of its series, gets that session's name, and preparation then
+  finds it a duplicate and sets it aside in `DUPLICATES/` (or holds a
+  conflict) as usual.
 
 The ZIP is renamed in place (`S001_20260725.zip` in the same folder) and then
 moved into SubjectsSorted like any accepted ZIP. A ZIP that cannot be named
@@ -181,7 +182,7 @@ ZIP with its reason and where it would go (`-> HELD_FOR_REVIEW/Subjects/S001`,
 session it finds in the cache and where it would go (`-> DUPLICATES/Subjects/S001`), one
 count line per set-aside folder for the ZIPs outside `Subjects/` that would move into it
 (see "Held ZIPs"), and every proposed name
-worth checking (a near date, an extra `_N` session, a re-export). Date reasons give the StudyDate, the listed
+worth checking (a near date, an extra `_N` session, another part of an exam, a re-export). Date reasons give the StudyDate, the listed
 or ZIP-name date and the subject. The headers of a
 ZIP are read once (a sample of its DICOM objects) and cached in
 `Reports/.naming_cache.json` until the ZIP changes; preparation still checks
@@ -216,20 +217,40 @@ it.
 
 ### Exams downloaded one scan at a time
 
-Some exams are too big to export whole from the image archive. Export the
-scans you need one at a time, one ZIP each, and:
+Some exams are too big to export whole from the image archive, and some
+archives export one ZIP per series. Keep the ZIPs as they come, one scan
+each, and:
 
 * put every ZIP in the subject's folder below `Uploads/`, unnamed, as above;
 * the exam's date must be listed for the subject, as for any ZIP;
-* expect one `second session on this date` warning for each ZIP after the
-  first: each export is a different study to the archive, so each becomes a
-  session (`20260725`, `20260725_2`, ...);
+* expect one session for each ZIP (`20260725`, `20260725_2`, ...). The ZIPs
+  need not be combined, and the order of the numbers doesn't matter;
+* expect a note for each ZIP after the first, in the dry run's `CHECK THESE
+  NAMES`, the log and `Reports/renamed_uploads.csv`. When the archive keeps
+  the exam's StudyInstanceUID in every ZIP it reads `another part of the exam
+  in session 20260725` (since 0.33.0; earlier releases prepared only the
+  first of such ZIPs and held the rest). When it gives each export a new
+  StudyInstanceUID it is the `second session on this date` warning;
+* a ZIP downloaded twice is a duplicate, as for any session. A ZIP that
+  shares a series with a session but holds more or fewer scans is held as a
+  conflict: to prepare it too, name it with the next `_N` where it waits;
+* leave out ZIPs with no images, such as a structured report or a Siemens
+  `PhoenixZIPReport` series. `prepare` accepts one, but `convert` finds
+  nothing to convert in it and fails, `select` waits for the whole visit, and
+  no command takes the session out again;
 * the visit waits until every ZIP of that date is converted, so prepare and
   convert all of them before relying on `select`;
 * each ZIP is converted alone, so a ZIP of one scan has no 3D T1 to compare
   with: only the minimum lengths decide whether it goes to `partial_coverage/`
   (see [Scans that don't cover the whole
-  brain](#scans-that-dont-cover-the-whole-brain)).
+  brain](#scans-that-dont-cover-the-whole-brain)). A scan of the usual height
+  placed too low is therefore not found;
+* a map (ADC, trace, FA, QSM) or a reformat is matched to its source scan by
+  its acquisition time, position and settings. Its header can also name the
+  images it was made from, but `select` follows that only within one ZIP. A
+  map that carries the time it was computed, not its source's, can therefore
+  be left without a source, and `select` then asks for a review of an ADC or
+  EADC map.
 
 `select` then treats the sessions as the one exam they are (they keep the
 exam's StudyDate and StudyTime): one clock and the scanner's series

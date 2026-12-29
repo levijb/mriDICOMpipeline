@@ -22,6 +22,34 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.33.0
+
+An exam exported as one ZIP per series is prepared whole. Only `prepare`'s naming of unnamed ZIPs changes: nothing is
+extracted, converted or published again.
+
+### Fixed
+
+- **Only the first ZIP of an exam was prepared when every ZIP carried the exam's own study.** Some archives export one
+  series per ZIP and keep the exam's StudyInstanceUID in each. `prepare` took the second ZIP for a re-export of the
+  first and held it with the rest. A ZIP that shares a session's study but none of its series is now another part of
+  the exam and takes the next `_N` name, noted as `another part of the exam in session 20260725`. ZIPs held for this
+  are named and prepared by the next `prepare`; usually one per visit needs a rename first (see "Upgrading to 0.33.0" in
+  `docs/runbook.md`).
+
+### Changed
+
+- A ZIP is a re-export of a session, and gets its name, only when it holds at least one series of it. When the series
+  of either side are not known, the study alone decides, as before.
+- The dry run's `CHECK THESE NAMES` list and `Reports/renamed_uploads.csv` name the parts of an exam.
+
+### Notes
+
+- Tried on a made-up visit of 36 ZIPs with 3,246 images at full size (4 CPUs): `prepare` 8 s, `convert` 26 s, `select`
+  4 s. The selections were those of the same exam in one ZIP.
+- Limits of one ZIP per scan are in the guide under "Exams downloaded one scan at a time": the brain coverage check has
+  no 3D T1 to compare with, a map that carries its own computing time can wait for review, and a ZIP with no images
+  holds its visit back.
+
 ## 0.32.0
 
 Screenshots, secondary captures and scanned documents stay out of what is shared. `select --publish` republishes every
