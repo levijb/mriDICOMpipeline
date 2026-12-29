@@ -1170,8 +1170,10 @@ def test_selector_version_does_not_follow_the_package_version():
     0.31.0 adds summarize's image check, which reads the converted images and keeps its numbers in a cache of its
     own; select reads neither, and keeps the selector version.
     0.32.0 keeps revision 13 and marks screenshots, secondary captures and scanned documents (burned_in_text),
-    which a BIDS root no longer holds: every visit is republished once."""
-    assert __version__ == '0.32.0'
+    which a BIDS root no longer holds: every visit is republished once.
+    0.33.0 changes how prepare names the ZIPs of one exam, which select never reads, and keeps the selector
+    version."""
+    assert __version__ == '0.33.0'
     assert selection.SELECTION_RELEASE == '0.32.0'
     assert selection.SELECTOR_VERSION == '0.32.0+rules13'
 

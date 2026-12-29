@@ -8,8 +8,13 @@ is renamed in place before preparation plans its work:
 * the date is the StudyDate in its DICOM headers, matched to the subject's dates
   in the reference CSV: an exact match, or the one listed date within --date-tolerance days;
 * a different study on a date that already has a session gets the next _N suffix,
-  and the run says so; the same study gets the existing name, so preparation
-  treats it as a duplicate or a conflict as usual.
+  and the run says so;
+* so does another part of an exam (0.33.0): the same study as a session's, but no
+  series of it. Some archives export one ZIP per series and keep the exam's
+  StudyInstanceUID in each;
+* a ZIP that holds a series of a session of its study gets that session's name, so
+  preparation treats it as a duplicate or a conflict as usual. So does a ZIP of the
+  same study when the series of either side are not known.
 
 Anything else is held with an issue and left unnamed, and set aside in HELD_FOR_REVIEW or
 CORRUPTED_FILE (prepare.set_aside), in Subjects/<subject ID>/ there (0.20.0), or in
@@ -23,6 +28,7 @@ is appended to Reports/renamed_uploads.csv. Preparation then checks every DICOM 
 from __future__ import annotations
 
 import csv
+from dataclasses import dataclass, field
 from datetime import datetime
 import hashlib
 from pathlib import Path
@@ -55,25 +61,27 @@ def candidates(cfg):
     return found
 
 
-def zip_facts(path):
-    """StudyDates and studies (hashed StudyInstanceUID -> StudyTime) from a sample of the ZIP's DICOM headers.
+def zip_facts(path, every=False):
+    """StudyDates, studies (hashed StudyInstanceUID -> StudyTime) and series (prepare.series_key) from a sample of the
+    ZIP's DICOM headers, or from every one of them (every). sampled: whether some were left out.
 
     Corrupt compressed data in a member is reported as zipfile.BadZipFile, like the ZIP's other damage (R4-F-001).
     An encrypted member that preparation would read raises prepare.Encrypted.
     """
     try:
-        return _zip_facts(path)
+        return _zip_facts(path, every)
     except zlib.error:
         raise zipfile.BadZipFile("corrupt compressed data in a member") from None
 
 
-def _zip_facts(path):
+def _zip_facts(path, every):
     import pydicom
-    dates, studies = set(), {}
+    dates, studies, series = set(), {}, set()
     with zipfile.ZipFile(path) as archive:
         prepare.refuse_encrypted(archive)
         members = [m for m in archive.infolist() if not m.is_dir() and not prepare.skipped_member(m)]
-        for member in members[::max(1, len(members) // SAMPLE)]:
+        step = 1 if every else max(1, len(members) // SAMPLE)
+        for member in members[::step]:
             with archive.open(member) as f:
                 head = f.read(132)
             if head[128:132] != b"DICM" and head[:2] not in (b"\x02\x00", b"\x08\x00", b"\x00\x02", b"\x00\x08"):
@@ -81,7 +89,8 @@ def _zip_facts(path):
             try:
                 with archive.open(member) as f:
                     ds = pydicom.dcmread(f, stop_before_pixels=True, force=True,
-                                         specific_tags=["StudyInstanceUID", "StudyDate", "StudyTime"])
+                                         specific_tags=["StudyInstanceUID", "SeriesInstanceUID", "StudyDate",
+                                                        "StudyTime"])
             except Exception:
                 continue  # preparation reports damaged objects with their position
             uid, date = str(ds.get("StudyInstanceUID", "")), str(ds.get("StudyDate", ""))
@@ -90,7 +99,9 @@ def _zip_facts(path):
             if len(date) == 8 and date.isdigit():
                 dates.add(date)
             studies.setdefault(hashlib.sha256(uid.encode()).hexdigest(), str(ds.get("StudyTime", "")))
-    return {"dates": sorted(dates), "studies": studies}
+            if ds.get("SeriesInstanceUID"):
+                series.add(prepare.series_key(ds.SeriesInstanceUID))
+    return {"dates": sorted(dates), "studies": studies, "series": sorted(series), "sampled": step > 1}
 
 
 def _days(a, b):
@@ -131,19 +142,42 @@ def resolve_date(header_dates, listed, allow_unlisted, tolerance=prepare.DEFAULT
                   + "; update the reference CSV or use --allow-unlisted-dates")
 
 
-def _session_studies(entry):
-    """Hashed StudyInstanceUIDs of a prepared session, from its inventory or one extracted header."""
+@dataclass
+class Content:
+    """The studies (hashed StudyInstanceUIDs) and series (series_key) under one session name; empty when not known.
+    zips: the ZIPs in the upload folders that they were read from, by a sample of their headers."""
+    studies: set = field(default_factory=set)
+    series: set = field(default_factory=set)
+    zips: list = field(default_factory=list)
+
+    def holds(self, info, path, facts):
+        """Whether the ZIP at path, with header facts info, is this session again: the same study, and a series in
+        common. Without one it is another part of the exam. The study alone decides when the series of either side
+        are not known."""
+        if not self.studies & set(info["studies"]):
+            return False
+        if not self.series or not info["series"] or self.series & set(info["series"]):
+            return True
+        # Before two samples are taken to have no series in common: the sample of a long ZIP of several series can
+        # miss a short one (a localizer, a map).
+        theirs = self.series.union(*(facts.all_series(z) for z in self.zips))
+        return bool(theirs & facts.all_series(path))
+
+
+def _session_content(entry):
+    """What a prepared session holds, from its inventory (or, for its study, one extracted header)."""
     try:
         inventory = fsutil.read_json(entry["extraction"]["inventory"])
+        series = {row["series_key"] for row in inventory.get("series") or () if row.get("series_key")}
         if "study_keys" in inventory:
-            return set(inventory["study_keys"])
+            return Content(set(inventory["study_keys"]), series)
         import pydicom
         first = Path(entry["extraction"]["root"]) / inventory["files"][0]["name"]
         uid = str(pydicom.dcmread(first, stop_before_pixels=True, force=True,
                                   specific_tags=["StudyInstanceUID"]).get("StudyInstanceUID", ""))
-        return {hashlib.sha256(uid.encode()).hexdigest()} if uid else set()
+        return Content({hashlib.sha256(uid.encode()).hexdigest()} if uid else set(), series)
     except (OSError, ValueError, KeyError, IndexError, TypeError):
-        return set()
+        return Content()
 
 
 class Facts:
@@ -167,7 +201,8 @@ class Facts:
     def get(self, path):
         signature = fsutil.signature(path)
         cached = self.data.get(str(path))
-        if cached and cached.get("signature") == signature:
+        # An entry written before 0.33.0 has no series: the ZIP is read again, once.
+        if cached and cached.get("signature") == signature and "series" in cached:
             self.used.add(str(path))
             return cached
         facts = zip_facts(path)
@@ -177,6 +212,17 @@ class Facts:
         self.data[str(path)] = dict(facts, signature=signature)
         self.used.add(str(path))
         return self.data[str(path)]
+
+    def all_series(self, path):
+        """The series of a ZIP that get has read. One whose sample left headers out and shows several series is read
+        whole, once. A sample of one series is taken to be all: a ZIP of one scan is the common case, and long."""
+        entry = self.data[str(path)]
+        if entry["sampled"] and len(entry["series"]) > 1:
+            try:
+                entry.update(series=zip_facts(path, every=True)["series"], sampled=False)
+            except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile):
+                pass  # the sample stands; preparation reads every object and says what is wrong
+        return set(entry["series"])
 
     def move(self, old, new):
         """The ZIP was renamed or set aside: its cached facts, if any, follow it."""
@@ -209,24 +255,33 @@ def follow_moves(cfg, moves):
         facts.save(prune=False)
 
 
-def _taken(state, facts, named, sid, date, assigned):
-    """{label: hashed studies (empty when unknown)} of sessions and named ZIPs already using this subject and date."""
-    labels = {}
+def _by_date(state, named):
+    """({(subject, date): [prepared or failed session]}, {(subject, date): [(label, ZIP)]}) of the state's sessions and
+    the named ZIPs, read once for all the ZIPs to name."""
+    sessions, zips = {}, {}
     for entry in state.data["sessions"].values():
-        if entry.get("subject_id") == sid and entry.get("date") == date and entry.get("label"):
-            labels[entry["label"]] = _session_studies(entry) if entry.get("status") == "ready" else set()
+        if entry.get("label"):
+            sessions.setdefault((entry.get("subject_id"), entry.get("date")), []).append(entry)
     for path in named:
         try:
-            other_sid, other_date, label = roster.parse_name(path.name)
+            sid, date, label = roster.parse_name(path.name)
         except ValueError:
             continue
-        if (other_sid, other_date) == (sid, date) and not labels.get(label):
+        zips.setdefault((sid, date), []).append((label, path))
+    return sessions, zips
+
+
+def _taken(sessions, zips, facts):
+    """{label: Content} of the sessions and named ZIPs of one subject and date."""
+    labels = {entry["label"]: _session_content(entry) if entry.get("status") == "ready" else Content()
+              for entry in sessions}
+    for label, path in zips:
+        if label not in labels or not labels[label].studies:
             try:
-                labels[label] = set(facts.get(path)["studies"])
+                info = facts.get(path)
+                labels[label] = Content(set(info["studies"]), set(info["series"]), [path])
             except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile):
-                labels.setdefault(label, set())
-    for label, studies in assigned.get((sid, date), {}).items():
-        labels[label] = labels.get(label, set()) | studies
+                labels.setdefault(label, Content())
     return labels
 
 
@@ -346,13 +401,17 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=No
                 holds.append((sid, path, e, fingerprint))
             else:
                 logger.warning("Left an unnamed ZIP of %s as it is, since its session can't be told: %s", sid, e)
-    assigned, renamed, extra_sessions = {}, 0, 0
+    renamed, extra_sessions, parts = 0, 0, 0
+    sessions, zips = _by_date(state, named)
+    here, labels = None, {}  # the names in use for the subject and date of the ZIP at hand
     for sid, date, _, _, path, info, note in sorted(resolved, key=lambda r: r[:4]):
         if stopped():
             break
-        studies = set(info["studies"])
-        labels = _taken(state, facts, named, sid, date, assigned)
-        same = sorted(label for label, keys in labels.items() if keys & studies)
+        if here != (sid, date):
+            here, labels = (sid, date), _taken(sessions.get((sid, date), []), zips.get((sid, date), []), facts)
+        exam = sorted((label for label, content in labels.items() if content.studies & set(info["studies"])),
+                      key=lambda label: (len(label), label))  # 20260725, _2, ..., _10
+        same = [label for label in exam if labels[label].holds(info, path, facts)]
         if same:
             label = same[0]
             note = "; ".join(filter(None, [note, f"same study as session {label}"]))
@@ -361,13 +420,19 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=No
             while label in labels:
                 n += 1
                 label = f"{date}_{n}"
-            if n > 1:
+            if exam:
+                parts += 1
+                note = "; ".join(filter(None, [note, f"another part of the exam in session {exam[0]}: named {label} "
+                                                     "(the same study, no series in common)"]))
+            elif n > 1:
                 extra_sessions += 1
                 note = "; ".join(filter(None, [note, f"a second session on this date: named _{n} (a different study "
                                                      f"from {sid}_{date})"]))
+        # What its name holds from here on. A second ZIP of one name adds nothing: preparation takes the first.
+        content = Content(set(info["studies"]), set(info["series"]), [path])
         if wanted is not None and f"{sid}/{label}" not in cfg.sessions:
             skip.add(path)
-            assigned.setdefault((sid, date), {}).setdefault(label, set()).update(studies)  # its name is not another's
+            labels.setdefault(label, content)  # its name is not another's
             continue
         target = path.parent / f"{sid}_{label}.zip"
         if target.exists():
@@ -376,7 +441,7 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=No
                 f"{target.name} already exists in this folder; move one of the two ZIPs or name it by hand"),
                 info["signature"]))
             continue
-        assigned.setdefault((sid, date), {}).setdefault(label, set()).update(studies)
+        labels.setdefault(label, content)
         names.append((sid, path, target.name, note))
         relative_old, relative_new = path.relative_to(cfg.uploads).as_posix(), target.relative_to(cfg.uploads).as_posix()
         if cfg.dry_run:
@@ -391,6 +456,7 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=No
         facts.save(prune=False)
         fsutil.retry_locked(lambda: path.rename(target))
         facts.move(path, target)
+        content.zips = [target]
         renamed += 1
         (logger.warning if "second session" in note else logger.info)(
             "RENAMED %s -> %s%s", relative_old, target.name, f" ({note})" if note else "")
@@ -411,7 +477,7 @@ def name_uploads(cfg, state, ids, pairs, logger, stop=None, moves=None, facts=No
     if own and not cfg.dry_run:
         facts.save(prune=not stopped())  # after a stop, the ZIPs not reached keep their entries
     if renamed:
-        logger.info("Named %s upload ZIP(s) from their subject folder and StudyDate%s; see %s", renamed,
+        logger.info("Named %s upload ZIP(s) from their subject folder and StudyDate%s%s; see %s", renamed,
                     f", {extra_sessions} as a further session on a date that already had one" if extra_sessions else "",
-                    cfg.reports / NAME_LOG)
+                    f", {parts} as another part of an exam" if parts else "", cfg.reports / NAME_LOG)
     return skip, held, names

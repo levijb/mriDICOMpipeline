@@ -556,6 +556,11 @@ def check_free_space(source, stage_root, dicom_root):
                              f"{reserve} bytes; {usage.free} bytes are free")
 
 
+def series_key(uid):
+    """A SeriesInstanceUID as the reports and the state keep it: a hash prefix."""
+    return hashlib.sha256(str(uid).encode()).hexdigest()[:20]
+
+
 def extract_archive(source, stage, stop=None, accept_multi_study=False):
     """Stream only DICOM objects, including extensionless objects; verify CRCs.
 
@@ -663,7 +668,7 @@ def extract_archive(source, stage, stop=None, accept_multi_study=False):
                 uid = str(ds.get("SeriesInstanceUID", ""))
                 if not uid:
                     raise ValueError(f"DICOM object missing SeriesInstanceUID ({where})")
-                key = hashlib.sha256(uid.encode()).hexdigest()[:20]
+                key = series_key(uid)
                 row = series.setdefault(key, {"series_key": key, "series_number": str(ds.get("SeriesNumber", "")),
                     "scan_type": classify.classify(str(ds.get("SeriesDescription", "")), str(ds.get("ProtocolName", "")),
                                                    ds.get("ImageType")),
@@ -1199,7 +1204,8 @@ def dry_run_summary(tasks, counts, held, names, duplicates=(), tidy=None):
         for sid, path, _, where in sorted(duplicates, key=lambda d: (d[0], str(d[1]))):
             lines += ["", f"  {sid}  {path}", f"        {where}"]
     if checks:
-        lines += ["", "", f"CHECK THESE NAMES ({len(checks)}: near dates, extra sessions, re-exports)"]
+        lines += ["", "", f"CHECK THESE NAMES ({len(checks)}: near dates, extra sessions, parts of an exam, "
+                          "re-exports)"]
         for sid, path, name, note in sorted(checks, key=lambda n: (n[0], n[2])):
             lines += ["", f"  {sid}  {path}", f"        -> {name}: {note}"]
     lines += ["", "", "Run without --dry-run to name and prepare everything that is not held.", rule]

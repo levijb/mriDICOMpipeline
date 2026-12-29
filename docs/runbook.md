@@ -37,7 +37,7 @@ line says whose they are, for example
     `-> CORRUPTED_FILE/Subjects/S001`, or `stays (still copying?)`), its `DUPLICATES`
     list (copies of prepared sessions found in the cache, and where each
     would go) and its `CHECK THESE NAMES` list (near dates, a second session
-    on one date, re-exports) before the real run. Ctrl+C stops a dry run at any point; it
+    on one date, another part of an exam, re-exports) before the real run. Ctrl+C stops a dry run at any point; it
     then prints no summary.
 5.  Run `mri-dicom-pipeline prepare`, then `mri-dicom-pipeline convert`.
 6.  Read `Reports/session_status.csv`. A session with
@@ -191,14 +191,16 @@ they are too.
   shows that reason and waits where it is. Renames are listed in
   `Reports/renamed_uploads.csv`; a `second session on this date` note means
   two different studies share that date, so check that both belong to the
-  subject. For an exam downloaded one scan at a time the note is expected,
-  once for each ZIP after the first: each export is a different study to
-  the archive, and `select` joins them again as one exam (guide: "Exams
-  downloaded one scan at a time").
+  subject. For an exam downloaded one scan at a time a note is expected,
+  once for each ZIP after the first: this one when the archive gives each
+  export a study of its own, or `another part of the exam in session ...`
+  (0.33.0) when every ZIP keeps the exam's study. `select` joins them again
+  as one exam (guide: "Exams downloaded one scan at a time").
 * **`prepare:` issue, "Different DICOM contents for an existing session".**
   An upload carries different images under an existing session name. The ZIP
   waits in `HELD_FOR_REVIEW/Subjects/<ID>/`. Rename it with an `_N` suffix if it is a
-  separate session, or remove it.
+  separate session, or remove it. For ZIPs held by a release before 0.33.0 that
+  are parts of one exam, see "Upgrading to 0.33.0".
 * **`prepare:` issue, "holds N studies".** One ZIP mixes more than one study,
   which can mean two people's exams were exported together. Split it into
   separate `_N` ZIPs, or, if it is one session, accept it:
@@ -1028,6 +1030,34 @@ record and the state are as they were. Choose one:
 
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
+
+## Upgrading to 0.33.0
+
+Only `prepare` changes, and only how it names unnamed ZIPs. Some archives
+export an exam as one ZIP per series and keep the exam's StudyInstanceUID in
+each. Earlier releases took the second ZIP for a re-export of the first and
+held it. Now a ZIP that shares a session's study but none of its series is
+another part of the exam and takes the next `_N` name (guide, ["Exams
+downloaded one scan at a time"](guide.md#exams-downloaded-one-scan-at-a-time)).
+
+* **Run `prepare --dry-run`, then `prepare`.** Unnamed ZIPs that an earlier
+  release held for this reason are read again where they wait, named and
+  prepared. `CHECK THESE NAMES` lists each with the note `another part of
+  the exam in session ...`.
+* **A held ZIP that already has a session name needs a rename.** An earlier
+  release could name such a ZIP like its session (`S001_20260725.zip`) and
+  then hold it with `Different DICOM contents for an existing session`.
+  `prepare` never changes a name of that form. In
+  `HELD_FOR_REVIEW/Subjects/S001/` give it any other name, for example
+  `again.zip`, and run `prepare`: it gets the next free `_N`. There is usually
+  one for each visit. A ZIP held there because it is a changed export of the
+  same scan gets the same name again, and stays held.
+* **Then run `convert` and `select`** as usual. A visit that was published
+  from its first ZIP only is evaluated again with all of them.
+* **Nothing else is redone.** The header facts of the ZIPs still in the upload
+  folders are read once more, a sample of each. Prepared sessions keep their
+  names, no session is extracted or converted again, and `select` keeps its
+  version.
 
 ## Upgrading to 0.32.0
 
