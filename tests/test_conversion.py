@@ -12,14 +12,17 @@ import threading
 import time
 import zipfile
 
+import pydicom
 from pydicom.uid import generate_uid
 import pytest
 
-from mri_dicom_pipeline import __version__, classify, convert, nifti, prepare
-from support import archive, archive_objects, call, dicom_bytes, mr_series, state, write_nifti
+from mri_dicom_pipeline import __version__, classify, convert, nifti, prepare, receipts
+from support import (CSA_NON_IMAGE_STORAGE, OTHER_SOP_CLASSES, archive, archive_objects, call, dicom_bytes, mr_series,
+                     non_image_bytes, state, write_nifti)
 
 KEY = 'S001/20260725'
 NIFTI = 'Niftis/Subjects/S001/20260725'
+SECONDARY_CAPTURE = '1.2.840.10008.5.1.4.1.1.7'
 
 
 def fail_if_called(*args, **kwargs):
@@ -564,6 +567,63 @@ def test_accept_partial_needs_a_valid_volume(project, tmp_path, converter, monke
     assert 'No valid NIfTI volumes produced' in state(project)['issues'][f'convert:{KEY}']['reason']
 
 
+# ---- ZIPs without images (0.33.1) -------------------------------------------------
+
+NOT_IMAGES = {name: sop_class for name, (sop_class, _) in OTHER_SOP_CLASSES.items() if name != 'secondary capture'}
+NOT_IMAGES['Siemens CSA non-image'] = CSA_NON_IMAGE_STORAGE
+
+
+def with_rows(tmp_path, data):
+    """The object with the Rows and Columns that spectroscopy declares for its voxels."""
+    path = tmp_path / 'with_rows.dcm'
+    path.write_bytes(data)
+    ds = pydicom.dcmread(path)
+    ds.Rows, ds.Columns = 4, 4
+    ds.save_as(path, enforce_file_format=True)
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize('name', [*NOT_IMAGES, 'MR spectroscopy with rows'])
+def test_a_zip_without_images_has_nothing_to_convert(project, tmp_path, converter, monkeypatch, capsys, name):
+    """A report, raw data or spectroscopy exported alone is converted with 0 volumes, without the converter."""
+    data = non_image_bytes(tmp_path, NOT_IMAGES[name.removesuffix(' with rows')])
+    archive_objects(project, 'S001_20260725.zip', [with_rows(tmp_path, data) if name.endswith('with rows') else data])
+    assert call(project, 'prepare') == 0
+    monkeypatch.setattr(convert, 'run_converter', fail_if_called)
+    assert call(project, 'convert', '--dcm2niix-bin', converter) == 0
+    assert 'CONVERTED S001/20260725: no images to convert' in capsys.readouterr().out
+    row = read_status(project)[KEY]
+    assert (row['conversion_status'], row['converted_volumes'], row['missing_series']) == ('converted', '0', '')
+    assert row['excused_series'] and not state(project)['issues']
+    assert sorted(p.name for p in (project / NIFTI).iterdir()) == ['.inventory.json', '.pipeline_complete.json']
+    # Done: later runs leave it alone, also when they check every file.
+    monkeypatch.setattr(convert, 'convert_one', fail_if_called)
+    assert call(project, 'convert', '--dcm2niix-bin', converter, '--audit') == 0
+
+
+@pytest.mark.parametrize('sop_class', ['1.2.840.10008.5.1.4.1.1.2', SECONDARY_CAPTURE])
+def test_images_that_give_no_volume_are_still_an_error(project, tmp_path, converter, monkeypatch, sop_class):
+    """Images of another class (CT, a screen capture) that the converter makes nothing of are no empty ZIP."""
+    uid = generate_uid()
+    archive_objects(project, 'S001_20260725.zip', [dicom_bytes(tmp_path, series=uid, sop_class=sop_class)])
+    assert call(project, 'prepare') == 0
+    monkeypatch.setenv('FAKE_CONVERTER_SKIP', uid)
+    assert call(project, 'convert', '--dcm2niix-bin', converter) == 2
+    assert 'No valid NIfTI volumes produced' in state(project)['issues'][f'convert:{KEY}']['reason']
+
+
+def test_a_zip_without_images_that_an_earlier_release_failed_is_converted_on_retry(project, tmp_path, converter,
+                                                                                  monkeypatch):
+    archive_objects(project, 'S001_20260725.zip', [non_image_bytes(tmp_path, CSA_NON_IMAGE_STORAGE)])
+    assert call(project, 'prepare') == 0
+    with monkeypatch.context() as earlier:
+        earlier.setattr(receipts, 'no_images', lambda inventory: False)
+        assert call(project, 'convert', '--dcm2niix-bin', converter) == 2
+    assert conversion(project)['status'] == 'partial'
+    assert call(project, 'convert', '--dcm2niix-bin', converter, '--retry-failed') == 0
+    assert conversion(project)['status'] == 'converted' and not state(project)['issues']
+
+
 def test_accept_partial_never_accepts_a_timeout(project, tmp_path, converter, monkeypatch):
     """A timeout's outcome can differ from run to run, so it is never accepted."""
     archive(project, 'S001_20260725.zip', dicom_bytes(tmp_path))
@@ -806,8 +866,6 @@ def test_not_enough_staging_space_fails_the_session(project, tmp_path, converter
 
 
 # ---- Round 3: --accept-partial limits and lifecycle (SB-27, D-14) ---------------------------
-
-SECONDARY_CAPTURE = '1.2.840.10008.5.1.4.1.1.7'
 
 
 def test_accept_partial_needs_a_converted_required_series(project, tmp_path, converter, monkeypatch):

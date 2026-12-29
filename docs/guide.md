@@ -234,10 +234,10 @@ each, and:
 * a ZIP downloaded twice is a duplicate, as for any session. A ZIP that
   shares a series with a session but holds more or fewer scans is held as a
   conflict: to prepare it too, name it with the next `_N` where it waits;
-* leave out ZIPs with no images, such as a structured report or a Siemens
-  `PhoenixZIPReport` series. `prepare` accepts one, but `convert` finds
-  nothing to convert in it and fails, `select` waits for the whole visit, and
-  no command takes the session out again;
+* a ZIP with no images, such as a structured report or a Siemens
+  `PhoenixZIPReport` series, becomes a session with 0 volumes (since 0.33.1;
+  see [What "converted" means](#what-converted-means)) and changes nothing in
+  `select`;
 * the visit waits until every ZIP of that date is converted, so prepare and
   convert all of them before relying on `select`;
 * each ZIP is converted alone, so a ZIP of one scan has no 3D T1 to compare
@@ -775,6 +775,15 @@ series (for example Siemens CSA Non-Image objects or reports) stay in
 `DicomExtracted/` and are listed as excused. A session that misses a required
 series is `partial`, even when dcm2niix exits 0 (it does so for some series it
 cannot decode).
+
+A session with no images at all (reports, raw data, spectroscopy or other
+objects without pixels, usually one series exported alone) has nothing to
+convert. Since 0.33.1 it is `converted` with 0 volumes, without running
+dcm2niix, and its log line says `no images to convert`; earlier releases
+failed it, and `select` waited for its whole visit. A visit of only such
+sessions has every modality `missing` in `selection.csv`, so check there that
+the scans of an exam were exported. Images that give no volume, of any class,
+are still an error.
 
 The pipeline checks its own handling: published NIfTI files decompress to
 exactly the bytes dcm2niix wrote, companions are copied intact, and required

@@ -1031,6 +1031,18 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.33.1
+
+A ZIP without images (a structured report, a Siemens `PhoenixZIPReport`
+series, raw data, spectroscopy) no longer fails `convert` and no longer keeps
+its visit waiting in `select` (guide, [What "converted"
+means](guide.md#what-converted-means)).
+
+* **Run `convert --retry-failed` once** if `issues.csv` has a `convert:` issue
+  `No valid NIfTI volumes produced` for such a ZIP: a failed conversion is
+  not tried again by itself. Then run `select`.
+* Nothing else is converted, selected or published again.
+
 ## Upgrading to 0.33.0
 
 Only `prepare` changes, and only how it names unnamed ZIPs. Some archives

@@ -22,6 +22,16 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.33.1
+
+### Fixed
+
+- **A ZIP without images kept its whole visit from being selected.** A structured report, a Siemens
+  `PhoenixZIPReport` series, raw data or spectroscopy exported alone failed `convert` with `No valid NIfTI volumes
+  produced`, `select` then waited for the visit, and no command took the session out. Such a session is now
+  `converted` with 0 volumes, without running dcm2niix. Images that give no volume are still an error. Run `convert
+  --retry-failed` once for ZIPs that an earlier release failed.
+
 ## 0.33.0
 
 An exam exported as one ZIP per series is prepared whole. Only `prepare`'s naming of unnamed ZIPs changes: nothing is
@@ -48,7 +58,7 @@ extracted, converted or published again.
   4 s. The selections were those of the same exam in one ZIP.
 - Limits of one ZIP per scan are in the guide under "Exams downloaded one scan at a time": the brain coverage check has
   no 3D T1 to compare with, a map that carries its own computing time can wait for review, and a ZIP with no images
-  holds its visit back.
+  holds its visit back (fixed in 0.33.1).
 
 ## 0.32.0
 
