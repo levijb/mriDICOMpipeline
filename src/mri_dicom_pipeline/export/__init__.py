@@ -40,9 +40,9 @@ recorded in export.log and options.json and read by the leak check as every fiel
 folder's group (release.py).
 
 0.32.0: no scan that may hold burned-in text is exported. select leaves screenshots, secondary captures and scanned
-documents out of the BIDS root (exporter revision 3), and a root or a visit published before that is refused (refusal
-4, source.check_marker and source.read_root). The console counts what select left out, and the visits whose
-BurnedInAnnotation tag was not read.
+documents out of the BIDS root, and since 0.33.2 a workstation's captures that are stored as MR images (exporter
+revision 4); a root or a visit published before that is refused (refusal 4, source.check_marker and source.read_root).
+The console counts what select left out, and the visits whose BurnedInAnnotation tag was not read.
 """
 
 from __future__ import annotations

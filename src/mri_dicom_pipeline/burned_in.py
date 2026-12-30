@@ -6,31 +6,48 @@ them, and their pixels can show the patient's name, an ID or a date. Cleaning he
 A capture described like a scan ("ADC", "SWI MinIP", "QSM", "TOF MRA") was labelled, selected and exported as one until
 0.32.0.
 
-Nothing here reads pixels: there is no text recognition. A series is marked from four header facts of its objects,
+Nothing here reads pixels: there is no text recognition. A series is marked from header facts of its objects (TAGS),
 read by prepare's header pass (prepare.extract_archive), and one reason is kept for each that applies to any object of
 the series (REASONS):
 
 - burned_in_annotation: BurnedInAnnotation (0028,0301) says YES;
 - secondary_capture: the object's class is one of the Secondary Capture Image Storage classes;
-- screen_save: an ImageType value says screen save, screenshot or screen capture (GE: DERIVED\\SECONDARY\\SCREEN SAVE);
+- screen_save: an ImageType value says screen save, screenshot or screen capture (GE: DERIVED\\SECONDARY\\SCREEN SAVE),
+  or only screen or capture (0.33.2);
 - scanned_document: ConversionType (0008,0064) says scanned document, scanned image or digitized film, the Modality is
-  DOC, or the class is an encapsulated document (PDF, CDA).
+  DOC, or the class is an encapsulated document (PDF, CDA);
+- workstation_capture (0.33.2): the object is stored as an ordinary MR image, and its header still shows a picture a
+  workstation made (capture_signs).
 
 ImageType value 2 SECONDARY alone marks nothing: the scanners' own reformats, projections and maps carry it.
 
-The marks are a list on each series row of the extraction inventory ("burned_in", empty for an unmarked series). An
-inventory written before 0.32.0 has no such list: its series are marked from the classes it does record
-(sop_classes), so secondary captures are found without preparing again. Its BurnedInAnnotation tag is read by
-select's own header pass when that runs with 0.32.0 or later (selection.metadata.read_series keeps each series' marks
-in the header cache entry, "header_marks"), or by `prepare --force-reextract`; until one of them the tag stays unread
-(inventory_marks says which). select reads the marks (selection.metadata), adds a converted volume's own ImageType,
-warns burned_in_text on every marked volume and leaves it out of a BIDS root; export refuses a BIDS root made before
-that, so no marked scan reaches a shared copy.
+A capture stored as an MR image. DICOM's MR Image object has no ConversionType, is grey with 16 bits a pixel, and
+must give the slice's position and the ScanningSequence; the maps, projections and reformats that scanners and the
+makers' own workstations write keep to that (Philips' and GE's conformance statements). Four things can differ in a
+picture: (1) a ConversionType that says it was made or digitized at a workstation; (2) pixels for display: colour, or 8
+bits; (3) no scan settings at all: no ScanningSequence, RepetitionTime or EchoTime; (4) no slice position or
+orientation. One of them alone is no proof: a scanner's colour map has (2) with its settings and position, a workstation
+may write (1) on a real reformat, and a stripped header has (3). So a series is marked when an object has two of them,
+one being (1) or (2). An object with (1) or (2) alone stays unmarked: a limit, which the guide names.
+
+The marks are a list on each series row of the extraction inventory ("burned_in", empty for an unmarked series), and
+the inventory says which facts they come from ("burned_in_revision", REVISION; 0.33.2). An inventory written before
+0.32.0 has no such list: its series are marked from the classes it does record (sop_classes), so secondary captures are
+found without preparing again. One of 0.32.0 to 0.33.1 has the list and no revision: it was marked without the last
+reason. The facts such an inventory lacks are read by select's own header pass (selection.metadata.read_series keeps
+each series' marks in the header cache entry, "header_marks"), or by `prepare --force-reextract`; until one of them they
+stay unread (inventory_marks says which). select reads the marks (selection.metadata), adds a converted volume's own
+ImageType, warns burned_in_text on every marked volume and leaves it out of a BIDS root; export refuses a BIDS root made
+before that, so no marked scan reaches a shared copy.
 """
 
 from __future__ import annotations
 
-REASONS = ("burned_in_annotation", "secondary_capture", "screen_save", "scanned_document", "source_series_unknown")
+# The revision of the header facts an inventory's marks come from. 1: 0.32.0 to 0.33.1 (not written). 2 (0.33.2): with
+# capture_signs and the ImageType values SCREEN and CAPTURE.
+REVISION = 2
+REASONS = ("burned_in_annotation", "secondary_capture", "screen_save", "scanned_document", "workstation_capture",
+           "source_series_unknown")
 # The reason select and export give for a marked scan they leave out, and the warning on its rows.
 OMITTED = "burned_in_text"
 SECONDARY_CAPTURE_CLASSES = frozenset({
@@ -40,14 +57,23 @@ SECONDARY_CAPTURE_CLASSES = frozenset({
     "1.2.840.10008.5.1.4.1.1.7.3",  # Multi-frame Grayscale Word Secondary Capture Image Storage
     "1.2.840.10008.5.1.4.1.1.7.4",  # Multi-frame True Color Secondary Capture Image Storage
 })
+MR_IMAGE_CLASS = "1.2.840.10008.5.1.4.1.1.4"  # MR Image Storage
 DOCUMENT_CLASSES = frozenset({
     "1.2.840.10008.5.1.4.1.1.104.1",  # Encapsulated PDF Storage
     "1.2.840.10008.5.1.4.1.1.104.2",  # Encapsulated CDA Storage
 })
 # ConversionType values of a scanned picture: scanned document, scanned image, digitized film.
 SCANNED_CONVERSIONS = frozenset({"SD", "SI", "DF"})
+# ConversionType values of a picture made or digitized at a workstation: workstation, drawing, digitized video, digital
+# interface. Not SYN: a synthetic image can be a map.
+WORKSTATION_CONVERSIONS = frozenset({"WSD", "DRW", "DV", "DI"})
 # ImageType values of a picture of the screen, compared without spaces, underscores and hyphens.
-SCREEN_VALUES = frozenset({"SCREENSAVE", "SCREENSHOT", "SCREENCAPTURE"})
+SCREEN_VALUES = frozenset({"SCREENSAVE", "SCREENSHOT", "SCREENCAPTURE", "SCREENGRAB", "SCREEN", "CAPTURE",
+                           "SECONDARYCAPTURE"})
+# Every element dataset_reasons reads, for a caller's specific_tags.
+TAGS = ("SOPClassUID", "Modality", "BurnedInAnnotation", "ImageType", "ConversionType", "SamplesPerPixel",
+        "PhotometricInterpretation", "BitsAllocated", "ScanningSequence", "RepetitionTime", "EchoTime",
+        "ImagePositionPatient", "ImageOrientationPatient")
 
 
 def ordered(reasons):
@@ -82,25 +108,70 @@ def image_type_reasons(image_type):
     return {"screen_save"} if names & SCREEN_VALUES else set()
 
 
-def object_reasons(sop_class, annotation=None, image_type=None, conversion_type=None, modality=None):
-    """The reasons one object's header facts give (the module docstring's four), as a set."""
+def object_reasons(sop_class, annotation=None, image_type=None, conversion_type=None, modality=None, signs=()):
+    """The reasons one object's header facts give (the module docstring's list), as a set. signs: capture_signs."""
     reasons = class_reasons([sop_class]) | image_type_reasons(image_type)
     if "YES" in _values(annotation):
         reasons.add("burned_in_annotation")
     if set(_values(conversion_type)) & SCANNED_CONVERSIONS or "DOC" in _values(modality):
         reasons.add("scanned_document")
+    if str(sop_class) == MR_IMAGE_CLASS and len(set(signs)) > 1 and set(signs) & {"conversion", "display_pixels"}:
+        reasons.add("workstation_capture")
     return reasons
 
 
-def inventory_marks(inventory, header_marks=None):
-    """({series key: reasons} of every series of an extraction inventory, whether BurnedInAnnotation was read).
+def _filled(ds, keyword):
+    """Whether a data set holds a value for an element. The value itself is not decoded: a malformed number is no reason
+    to fail a header pass."""
+    item = ds.get_item(keyword) if keyword in ds else None
+    value = getattr(item, "value", None)
+    if isinstance(value, bytes):
+        return bool(value.strip(b" \0"))
+    return value is not None and str(value).strip() not in ("", "[]")
 
-    A series row written since 0.32.0 holds its reasons; an older one is marked from its classes, and the tag was
-    not read for its session by prepare. header_marks: {series key: reasons} from a later read of every header of the
-    extraction (select's header pass, selection.metadata.read_series), or None; its reasons are added, and the tag
-    was then read. The second value is True when every row holds its reasons or header_marks is given. An unmarked
-    series has an empty list."""
-    marks, tag_read = {}, True
+
+def _number(ds, keyword):
+    try:
+        return int(ds.get(keyword))
+    except (TypeError, ValueError):
+        return None
+
+
+def capture_signs(ds):
+    """What in an MR image's header a scanner's own image does not have, as a set (the module docstring's four):
+    conversion, display_pixels, no_scan_settings, no_position. ds: a pydicom data set read with at least TAGS."""
+    signs = set()
+    if set(_values(ds.get("ConversionType"))) & WORKSTATION_CONVERSIONS:
+        signs.add("conversion")
+    photometric = _values(ds.get("PhotometricInterpretation"))
+    if ((_number(ds, "SamplesPerPixel") or 1) > 1 or _number(ds, "BitsAllocated") == 8
+            or photometric not in ([], [""]) and not photometric[0].startswith("MONOCHROME")):
+        signs.add("display_pixels")
+    if not any(_filled(ds, name) for name in ("ScanningSequence", "RepetitionTime", "EchoTime")):
+        signs.add("no_scan_settings")
+    if not all(_filled(ds, name) for name in ("ImagePositionPatient", "ImageOrientationPatient")):
+        signs.add("no_position")
+    return signs
+
+
+def dataset_reasons(ds):
+    """object_reasons of a pydicom data set read with at least TAGS: what prepare's and select's header passes and the
+    check of past exports (tools/realdata/burned_in_check.py) record for each object."""
+    return object_reasons(str(ds.get("SOPClassUID", "")), ds.get("BurnedInAnnotation"), ds.get("ImageType"),
+                          ds.get("ConversionType"), ds.get("Modality"), capture_signs(ds))
+
+
+def inventory_marks(inventory, header_marks=None):
+    """({series key: reasons} of every series of an extraction inventory, whether all of the header facts were read).
+
+    A series row written since 0.32.0 holds its reasons; an older one is marked from its classes, and
+    BurnedInAnnotation was not read for its session by prepare. Reasons without the inventory's burned_in_revision, or
+    of an earlier one, miss what later revisions read. header_marks: {series key: reasons} from a later read of every
+    header of the extraction (select's header pass, selection.metadata.read_series), or None; its reasons are added,
+    and the facts were then read. The second value is True when every row holds its reasons, by REVISION, or
+    header_marks is given. An unmarked series has an empty list."""
+    revision = inventory.get("burned_in_revision")
+    marks, tag_read = {}, isinstance(revision, int) and revision >= REVISION
     for row in inventory.get("series") or ():
         listed = row.get("burned_in")
         if isinstance(listed, list):
@@ -113,6 +184,7 @@ def inventory_marks(inventory, header_marks=None):
             marks[key] = ordered(set(marks.get(key, ())) | set(reasons or ()))
         tag_read = True
     return marks, tag_read
+
 
 def volume_reasons(marks, source_series_key, image_type=None):
     """The reasons of one converted volume: its series' marks (inventory_marks), what its own ImageType says, and

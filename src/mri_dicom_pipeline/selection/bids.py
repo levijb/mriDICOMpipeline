@@ -25,9 +25,10 @@ from .rules import selection_role, structural_image
 # 2: a visit with nothing exportable is recorded too, by its hidden files only (R4-F-003). 3 (0.32.0): a volume marked
 # as a screenshot, secondary capture or scanned document is omitted (burned_in_text), and each manifest says how its
 # sessions were checked (burned_in_check); export refuses a root or a visit of an earlier revision (export.source).
-EXPORTER_REVISION = 3
-# Revision 3's check, as a manifest records it: prepare read BurnedInAnnotation for every session of the visit
-# (annotation_tag), or one of them was prepared before 0.32.0 and is marked by its object classes only.
+# 4 (0.33.2): so is a capture stored as an MR image (burned_in.capture_signs), which revision 3 published as a scan.
+EXPORTER_REVISION = 4
+# The check, as a manifest records it: every header fact was read for every session of the visit (annotation_tag), or
+# one of them was prepared before 0.32.0 and is marked by its object classes only (object_class).
 CHECKED_BY_TAG, CHECKED_BY_CLASS = "annotation_tag", "object_class"
 # The newest release the current validator (bids-validator-deno 3.0.2) knows; 1.11.2 only fixed the text.
 BIDS_VERSION = "1.11.1"

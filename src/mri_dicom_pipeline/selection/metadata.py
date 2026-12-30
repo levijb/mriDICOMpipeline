@@ -32,7 +32,9 @@ from .identity import PART_TOKENS, description_phase, description_tokens, gradie
 # when its times are more than 12 h apart (session_metadata), the only entries the midnight clock changes.
 # 3 (0.29.6): desc_phase by the new contrast words. The descriptions themselves are never kept, so every session's
 # headers are read once more.
-CACHE_VERSION = 3
+# 4 (0.33.2): the same for W_O, W O and W/0 in a name, and header_marks (below) by the signs of a capture stored as an
+# MR image. A project that goes from before 0.29.6 straight to 0.33.2 reads its headers once, not twice.
+CACHE_VERSION = 4
 SITTING_FIELDS = ("sitting_key", "t0_after_study_s")
 # The revision of the session clock (session_clock) a cache entry was written with (0.21.0).
 CLOCK = 1
@@ -40,8 +42,9 @@ CLOCK = 1
 # extraction receipt it read them from, and one without it gets them once, from the inventory alone: no header is read.
 # 0.32.0 keeps CACHE_VERSION 3. Whenever the headers are read, the entry also gains "header_marks": each series' marks
 # from the headers (read_series), so a session prepared before 0.32.0 has its BurnedInAnnotation read in the header
-# pass that 0.29.6 already asks for, when that pass runs with 0.32.0 or later.
-BURNED_IN = 1
+# pass that 0.29.6 already asks for, when that pass runs with 0.32.0 or later. 2 (0.33.2): burned_in.REVISION 2, read in
+# the header pass of CACHE_VERSION 4.
+BURNED_IN = 2
 DAY_S = 86400
 HALF_DAY_S = 43200
 IMAGE_TYPE_TEXT = 0x00211175  # Siemens XA ImageTypeText
@@ -58,8 +61,8 @@ SELECT_TAGS = [
     "SpacingBetweenSlices", "AcquisitionMatrix", "InPlanePhaseEncodingDirection", "PercentPhaseFieldOfView",
     "ImageOrientationPatient", "ImagePositionPatient", "FrameOfReferenceUID", "AcquisitionTime", "SeriesTime",
     "ContrastBolusAgent", "ContrastBolusStartTime", "NumberOfFrames", "SeriesDescription", "ProtocolName",
-    "ReferencedImageSequence", "SourceImageSequence", "StudyDate", "StudyTime", "BurnedInAnnotation",
-    "ConversionType", IMAGE_TYPE_TEXT, GE_COMPLEX, *B_VALUE_TAGS]
+    "ReferencedImageSequence", "SourceImageSequence", "StudyDate", "StudyTime", *burned_in.TAGS, IMAGE_TYPE_TEXT,
+    GE_COMPLEX, *B_VALUE_TAGS]
 ENHANCED_MR = {"1.2.840.10008.5.1.4.1.1.4.1", "1.2.840.10008.5.1.4.1.1.4.3"}
 SIDECAR_FIELDS = ("source_series_key", "SeriesNumber", "EchoTime", "EchoNumber", "ImageType", "RepetitionTime",
                   "InversionTime", "FlipAngle", "MRAcquisitionType", "ScanningSequence", "SequenceVariant",
@@ -338,7 +341,7 @@ def read_series(root, inventory, stop=None, marks=None):
     """{series_key: record} for one extraction (5.1). Non-MR objects and objects without Rows are skipped.
 
     marks, a dict, receives {series_key: reasons} for every series of the extraction, the skipped objects' too: why
-    its images may hold text in their pixels (burned_in.object_reasons, 0.32.0), empty for an unmarked series.
+    its images may hold text in their pixels (burned_in.dataset_reasons, 0.32.0), empty for an unmarked series.
 
     Every file in the inventory was a readable DICOM object when it was extracted. One that pydicom refuses,
     and that still holds neither SOPInstanceUID nor Modality when read with force, raises UnreadableObject:
@@ -360,9 +363,7 @@ def read_series(root, inventory, stop=None, marks=None):
             # Its position only: extracted names are numbers, but the message reaches the log.
             raise UnreadableObject(f"extracted object {number:,} of {total:,} is not readable as DICOM")
         if marks is not None and ds.get("SeriesInstanceUID"):
-            marks.setdefault(_hash(ds.SeriesInstanceUID), set()).update(burned_in.object_reasons(
-                str(ds.get("SOPClassUID", "")), ds.get("BurnedInAnnotation"), ds.get("ImageType"),
-                ds.get("ConversionType"), ds.get("Modality")))
+            marks.setdefault(_hash(ds.SeriesInstanceUID), set()).update(burned_in.dataset_reasons(ds))
         if "Rows" not in ds or str(ds.get("Modality", "MR")) != "MR":
             continue
         inst = _instance(ds)

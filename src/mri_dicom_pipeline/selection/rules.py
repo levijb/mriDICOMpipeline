@@ -45,7 +45,8 @@ from .identity import (KEPT_ROLES, LABEL_FAMILIES, close, copy_in_other_upload, 
 # 13: what the names say about contrast (0.29.6, classify.contrast_words): "without" is pre, "with and without" says
 # nothing, the exam's protocol name no longer decides for each series, and a scan whose folder label is T1_POST is a T1
 # unless its phase is post (identity.split_t1).
-RULES_REVISION = 13
+# 14: W_O, W O and W/0 in a name are "without" too (0.33.2, classify.WITHOUT); they were read as with contrast.
+RULES_REVISION = 14
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
 REPORT_ROLES = ("LOCALIZER", "T1", "T1_POST", "T2", "FLAIR", "DWI", "ADC", "EADC", "SWI", "SWI_MINIP", "QSM", "GRE",

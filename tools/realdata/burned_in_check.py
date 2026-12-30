@@ -1,69 +1,111 @@
-"""Exports already made: which of their files came from a screenshot, secondary capture or scanned document (0.32.0).
+"""Exports already made: which of their files came from a screenshot, a secondary capture, a scanned document or a
+workstation's capture (0.32.0; exports from before 0.29.1 and captures stored as MR images since 0.33.2).
 
-    python tools/realdata/burned_in_check.py --project-root <project> --private <a folder outside the project>
-    python tools/realdata/burned_in_check.py --project-root <project> --private <folder> --read-headers
-    python tools/realdata/burned_in_check.py --project-root <project> --private <folder> --report <report folder>
+    python tools/realdata/burned_in_check.py --project-root <project> --private <folder outside it> --read-headers
+    ... the same, with --report <folder> for each export report that is not in the project
 
 Until 0.32.0 a picture stored in an exam and described like a map ("ADC", "SWI", "TOF MRA") could be selected or
-kept as that map and exported with it. Such a picture can show a name, an ID or a date in its pixels, which cleaning
-headers does not remove. This script says whether that happened in the exports a project already made.
+kept as that map and exported with it, and until 0.33.2 one that was stored as an MR image still could. Such a picture
+can show a name, an ID or a date in its pixels, which cleaning headers does not remove. This script says whether that
+happened in the exports a project already made, and which exported files it can't tell this of.
 
-Read-only toward the project: it opens the state index, the inventories and sidecars of the converted sessions and
-the private reports of past exports (<project>/Reports/export/*/files.csv, and each --report folder), and with
---read-headers the headers of extracted DICOM files. It reads no pixel and no exported file, and it refuses a
---private folder inside the project.
+Read-only toward the project: it opens the state index, the inventories, receipts and sidecars of the converted
+sessions and the private reports of past exports (<project>/Reports/export/*/files.csv, and each --report folder), with
+--read-headers the headers of extracted DICOM files, and some converted images (step 2). It writes no image, reads no
+exported file, and refuses a --private folder inside the project.
 
 How it works:
 
 1.  Every converted session's series are marked as select marks them (mri_dicom_pipeline.burned_in): from the marks
     prepare wrote in the extraction inventory, or, for a session prepared before 0.32.0, from the object classes that
     inventory records (secondary captures and documents), and from each converted volume's ImageType (screen saves).
-    BurnedInAnnotation was not read for such a session. --read-headers reads it now, from every extracted DICOM header
-    of those sessions (the pixels are skipped; on a large study this takes as long as select's first header pass).
-2.  A file of an export is the converted file it was made from when files.csv gives it that file's SHA-256
-    (source_sha256): select copies a converted image into the BIDS root byte for byte, and export records the hash of
-    the copy it read. So the check needs no BIDS root, and holds after the root was published again.
+    The other header facts (BurnedInAnnotation, and since 0.33.2 the signs of a capture stored as an MR image) were not
+    all read for a session prepared before 0.33.2. --read-headers reads them now, from every extracted DICOM header of
+    those sessions (the pixels are skipped; on a large study this takes as long as select's first header pass). Without
+    it no file of such a session counts as checked.
+2.  Each exported image is traced to the converted file it was made from:
+    -   by files.csv's source_sha256: select copies a converted image into the BIDS root byte for byte, and export
+        records the hash of the copy it read. The reports of 0.18.0 to 0.29.0 do not have it.
+    -   else by files.csv's sha256, the exported file's own hash. Without defacing, an exported image is its converted
+        file with the header's text cleared, and always the same bytes for the same file, so the script works out that
+        hash for the converted files of the same visit and compares (copy_sha256; nothing is written). It also holds for
+        a scan that went through defacing with nothing removed, as a picture with no face in view did. This is done
+        only where the visit's marks leave a question.
+    -   else by its visit: when no scan of that visit is marked, the exported file came from an unmarked one, whichever
+        it was. This counts only when every session of the visit is converted, had its headers read, and was prepared
+        before the export.
+3.  An exported image that none of the three settles is not checked, and is listed with the reason. The BIDS root is not
+    needed, so the check holds after the root was published again.
 
 Written to --private, which holds subject IDs and dates as Reports/ does:
 
-*   burned_in_marked.csv: each converted volume that is marked (subject, session, file, reasons, tag_read: whether
-    BurnedInAnnotation was read for its session).
+*   burned_in_marked.csv: each converted volume that is marked (subject, session, file, reasons, tag_read: whether every
+    header fact was read for its session).
 *   burned_in_exported.csv: each exported file that came from a marked volume (report folder, what became of that
-    export, the file in the export, whether it was defaced, its name in the BIDS root, the converted file, reasons).
-    Empty when there is none.
+    export, the file in the export, whether it was defaced, its name in the BIDS root, the converted file, reasons,
+    and matched_by: source_hash or copy_hash). Empty when there is none.
+*   burned_in_unchecked.csv: each exported file that could not be checked, why (UNCHECKED), and the marked files of its
+    visit, which are the ones to compare it with by eye. Empty when there is none.
 
-Defaced exports are covered: their reports record each file's source hash in the same way. Defacing blanks the face
-region and nothing else, so a picture that went through it still shows its text; until 0.32.0 a picture on its own
-grid could pass as a scan with no face in view. The release column says what became of a defaced export
-(awaiting_qc, approved, discarded): only an approved one was released. For an export without defacing it is the run's
-outcome (ok).
+Defaced exports are covered in the same way. Defacing blanks the face region and nothing else, so a picture that went
+through it still shows its text; until 0.32.0 a picture on its own grid could pass as a scan with no face in view. The
+release column says what became of a defaced export (awaiting_qc, approved, discarded): only an approved one was
+released. For an export without defacing it is the run's outcome (ok).
 
-Printed: counts only, and the names of the export report folders. Exit code 0 when no exported file came from a
-marked volume, 3 when one did, 2 for a folder that can't be read.
+Printed: counts only, and the names of the export report folders. Exit code:
 
-Limits: a session converted again since an export has new files, so that export's files are not matched (counted as
-"not matched to a converted file"); and a picture that no header fact marks is not found: no pixel is read.
+    0   every exported image was checked, and none came from a marked volume
+    3   at least one came from a marked volume (others may be unchecked: the last lines say so)
+    4   none was found, but the check is not complete: an exported image could not be checked, a report has no list of
+        files, or there was no report at all
+    2   the project folder can't be read
+
+Limits: a picture that no header fact marks is not found, because no pixel is read (burned_in.py says which facts, and
+that a colour or workstation-made MR image with a scan's own settings and position is not marked). The hash of an old
+export can only be worked out again where Python's gzip compresses as it did then; where it does not, its files are
+reported as not checked, never as checked.
 """
 
 from __future__ import annotations
 
 import argparse
 from collections import Counter
+import csv
+import gzip
 import hashlib
 import json
+import math
 import os
+import re
+import struct
 import sys
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "src"))
 
 import common  # noqa: E402
-from mri_dicom_pipeline import burned_in  # noqa: E402
+from mri_dicom_pipeline import burned_in, nifti  # noqa: E402
 
 MARKED_FIELDS = ["subject_id", "session", "file", "reasons", "tag_read"]
-EXPORTED_FIELDS = ["report", "release", "export", "defaced", "source", "subject_id", "session", "file", "reasons"]
-HEADER_TAGS = ["SOPClassUID", "SeriesInstanceUID", "BurnedInAnnotation", "ImageType", "ConversionType", "Modality"]
+EXPORTED_FIELDS = ["report", "release", "export", "defaced", "source", "subject_id", "session", "file", "reasons",
+                   "matched_by"]
+UNCHECKED_FIELDS = ["report", "release", "export", "defaced", "source", "why", "marked_in_visit"]
+HEADER_TAGS = ["SeriesInstanceUID", *burned_in.TAGS]
+# Why an exported image could not be checked, in the order they are printed.
+UNCHECKED = {
+    "headers_not_read": "not every DICOM header of its session was read; run again with --read-headers",
+    "headers_unreadable": "a DICOM header of its session could not be read",
+    "visit_has_marked_scan": "its visit holds a marked scan, and nothing says whether it was made from that one; "
+                             "look at the image",
+    "visit_not_in_project": "its visit is not in the project now",
+    "session_not_converted": "a session of its visit is not converted now",
+    "inventory_unreadable": "the inventory of a session of its visit can't be read",
+    "prepared_since": "its visit was prepared again since the export, or the export's date is unknown, so its scans "
+                      "may be other ones"}
+ORIGIN = re.compile(r"sub-([^/]+)/ses-([0-9]{8})[^/]*/")
+STAMP = re.compile(r"[0-9]{8}_[0-9]{6}")
 
 
 def read_json(path):
@@ -73,7 +115,7 @@ def read_json(path):
 
 def header_marks(extraction, inventory):
     """({series key: reasons}, files that could not be read) from every DICOM header of an extraction folder: what
-    prepare's header pass records from 0.32.0 on (prepare.extract_archive), without the pixels."""
+    prepare's header pass records (prepare.extract_archive), without the pixels."""
     import pydicom
 
     found, unread = {}, 0
@@ -82,8 +124,7 @@ def header_marks(extraction, inventory):
             ds = pydicom.dcmread(os.path.join(extraction, *item["name"].split("/")), stop_before_pixels=True,
                                  specific_tags=HEADER_TAGS)
             key = hashlib.sha256(str(ds.SeriesInstanceUID).encode()).hexdigest()[:20]
-            reasons = burned_in.object_reasons(str(ds.SOPClassUID), ds.get("BurnedInAnnotation"), ds.get("ImageType"),
-                                               ds.get("ConversionType"), ds.get("Modality"))
+            reasons = burned_in.dataset_reasons(ds)
         except Exception:  # noqa: BLE001 - a file that can't be read is counted, never fatal for a diagnosis
             unread += 1
             continue
@@ -91,27 +132,57 @@ def header_marks(extraction, inventory):
     return found, unread
 
 
-def marked_volumes(project, read_headers=False):
-    """(rows of burned_in_marked.csv with each image's "sha256", counts) over every converted session."""
-    rows, counts = [], Counter()
-    for subject, label, extraction, conversion in common.converted_sessions(project):
+def stamp(text):
+    """The YYYYMMDD_HHMMSS a run ID or a report folder's name starts with, or ""."""
+    found = STAMP.match(str(text or ""))
+    return found.group() if found else ""
+
+
+def read_sessions(project, read_headers=False):
+    """({(subject, day): [session, ...]} of every session in the state index, counts).
+
+    A session: "problems", why nothing can be said of a file that is only known to be of its visit (UNCHECKED's keys;
+    empty when all of its scans are known and none is marked), "prepared", when it was prepared (stamp), and
+    "volumes", its converted images: subject_id, session, file, path, sha256, reasons and tag_read (whether every header
+    fact was read), and "unread", why not."""
+    visits, counts = {}, Counter()
+    index = read_json(os.path.join(project, "Reports", ".state", "index.json"))
+    converted = {(subject, label): folders for subject, label, *folders in common.converted_sessions(project)}
+    for _key, entry in sorted(index.get("sessions", {}).items()):
+        subject, label = entry["subject_id"], entry["label"]
+        session = {"problems": set(), "prepared": "", "volumes": []}
+        visits.setdefault((subject, label[:8]), []).append(session)
+        if (subject, label) not in converted:
+            session["problems"].add("session_not_converted")
+            continue
         counts["sessions"] += 1
+        extraction, conversion = converted[subject, label]
         try:
             inventory = read_json(os.path.join(extraction, ".inventory.json"))
+            session["prepared"] = stamp(read_json(os.path.join(extraction, ".pipeline_complete.json")).get("run_id"))
             listed = {item["name"]: item for item in read_json(os.path.join(conversion, ".inventory.json"))["files"]}
-        except (OSError, ValueError, KeyError, TypeError):
+            marks, tag_read = burned_in.inventory_marks(inventory)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             counts["sessions_unreadable"] += 1
+            session["problems"].add("inventory_unreadable")
             continue
-        marks, tag_read = burned_in.inventory_marks(inventory)
+        unread = "" if tag_read else "headers_not_read"
         if not tag_read:
             counts["sessions_before"] += 1
             if read_headers:
-                found, unread = header_marks(extraction, inventory)
-                counts["headers_unread"] += unread
+                found, failed = header_marks(extraction, inventory)
+                counts["headers_unread"] += failed
                 for key, reasons in found.items():
                     marks[key] = burned_in.ordered(set(marks.get(key, ())) | reasons)
-                tag_read = unread == 0
+                unread = "headers_unreadable" if failed else ""
                 counts["sessions_headers_read"] += 1
+        if unread:
+            session["problems"].add(unread)
+        # An encapsulated document is no image: no converter makes a scan of it.
+        documents = {row["series_key"] for row in inventory["series"]
+                     if row.get("sop_classes") and set(row["sop_classes"]) <= burned_in.DOCUMENT_CLASSES}
+        if any(reasons for key, reasons in marks.items() if key not in documents):
+            session["problems"].add("visit_has_marked_scan")
         for name in sorted(listed):
             if not name.endswith(".nii.gz") or name[:-7] + ".json" not in listed:
                 continue
@@ -123,29 +194,73 @@ def marked_volumes(project, read_headers=False):
             if not isinstance(sidecar, dict):
                 sidecar = {}
             reasons = burned_in.volume_reasons(marks, sidecar.get("source_series_key"), sidecar.get("ImageType"))
-            if not reasons:
-                continue
-            counts["marked"] += 1
-            for reason in reasons:
-                counts["reason:" + reason] += 1
-            rows.append({"subject_id": subject, "session": label, "file": name, "reasons": burned_in.words(reasons),
-                         "tag_read": str(bool(tag_read)).lower(), "sha256": listed[name].get("sha256", "")})
-    return rows, counts
+            session["volumes"].append({
+                "subject_id": subject, "session": label, "file": name,
+                "path": os.path.join(conversion, *name.split("/")),
+                "sha256": listed[name].get("sha256", ""), "reasons": burned_in.words(reasons),
+                "tag_read": str(not unread).lower(), "unread": unread})
+            if reasons:
+                session["problems"].add("visit_has_marked_scan")
+                counts["marked"] += 1
+                for reason in reasons:
+                    counts["reason:" + reason] += 1
+    return visits, counts
+
+
+def copy_sha256(path):
+    """The SHA-256 of the file export writes for a converted image when it removes no voxel, or None when the image
+    can't be read. As nifti.write_clean has written it since 0.18.0: the header without its text, the voxel data, gzip
+    with no name, no time and level 6. Nothing is written."""
+    digest = hashlib.sha256()
+
+    class Hashed:
+        def write(self, data):
+            digest.update(data)
+            return len(data)
+
+        def flush(self):
+            pass
+
+    try:
+        with gzip.open(path, "rb") as src, gzip.GzipFile(filename="", fileobj=Hashed(), mode="wb", mtime=0,
+                                                         compresslevel=6) as out:
+            header = nifti.read_header(src)
+            skip = header["vox_offset"] - header["size"]
+            if len(src.read(skip)) != skip:
+                return None
+            out.write(nifti.clean_header(header))
+            dims = header["dims"]
+            left = (math.prod(dims[1:dims[0] + 1]) * header["bitpix"] + 7) // 8
+            while left:
+                block = src.read(min(left, 1024 * 1024))
+                if not block:
+                    return None
+                out.write(block)
+                left -= len(block)
+    except (OSError, ValueError, EOFError, zlib.error, struct.error):
+        return None
+    return digest.hexdigest()
 
 
 def export_reports(project, extra=()):
-    """The folders of past export reports that hold a files.csv: the project's own, then each extra one."""
+    """([the folders of past export reports that hold a files.csv: the project's own, then each extra one], [the
+    folders without one, whose export can't be checked]). A run of the project's that failed or was stopped before it
+    copied anything has no files.csv and made no export: it is in neither list."""
     folders, home = [], os.path.join(project, "Reports", "export")
     if os.path.isdir(home):
         folders += [os.path.join(home, name) for name in sorted(os.listdir(home))]
     folders += [os.path.abspath(path) for path in extra]
-    seen, out = set(), []
+    seen, out, unlisted = set(), [], []
     for folder in folders:
         key = os.path.normcase(os.path.abspath(folder))
-        if key not in seen and os.path.isfile(os.path.join(folder, "files.csv")):
-            seen.add(key)
+        if key in seen or common.inside(folder, home) and not os.path.isdir(folder):
+            continue
+        seen.add(key)
+        if os.path.isfile(os.path.join(folder, "files.csv")):
             out.append(folder)
-    return out
+        elif release_state(folder) not in ("error", "aborted"):
+            unlisted.append(folder)
+    return out, unlisted
 
 
 def release_state(folder):
@@ -162,41 +277,103 @@ def release_state(folder):
     return "unknown"
 
 
-def exported_from(marked, reports, known):
-    """(rows of burned_in_exported.csv, {report folder: (image files, from a marked volume, not matched, release)}).
-    known: the SHA-256 of every converted image of the project now."""
-    by_hash = {row["sha256"]: row for row in marked if row["sha256"]}
-    rows, per_report = [], {}
+def report_rows(folder):
+    """files.csv's rows for images, or None when it is no such list."""
+    try:
+        rows = common.read_csv(os.path.join(folder, "files.csv"))
+    except (OSError, ValueError, csv.Error):
+        return None
+    if any(row.get("source") is None or row.get("export") is None for row in rows):
+        return None
+    return [row for row in rows if row["source"].endswith(".nii.gz")]
+
+
+def made_at(folder):
+    """When a report's export was made (stamp), from its run ID or its folder's name; "" when neither says."""
+    try:
+        found = stamp(read_json(os.path.join(folder, "options.json")).get("run_id"))
+    except (OSError, ValueError, AttributeError):
+        found = ""
+    return found or stamp(os.path.basename(os.path.normpath(folder)))
+
+
+class Origins:
+    """Which converted file an exported image was made from (the module docstring's step 2)."""
+
+    def __init__(self, visits):
+        self.visits, self.by_hash, self.copies = visits, {}, {}
+        for sessions in visits.values():
+            for session in sessions:
+                for volume in session["volumes"]:
+                    if volume["sha256"]:
+                        self.by_hash.setdefault(volume["sha256"], []).append(volume)
+
+    def copy(self, volume):
+        if volume["path"] not in self.copies:
+            self.copies[volume["path"]] = copy_sha256(volume["path"])
+        return self.copies[volume["path"]]
+
+    def visit(self, source):
+        """The sessions of the visit a file of the BIDS root belongs to."""
+        found = ORIGIN.match(source)
+        return self.visits.get(found.groups(), []) if found else []
+
+    def problems(self, sessions, made):
+        """Why a file that is only known to be of this visit can't be called unmarked: UNCHECKED's keys, or none."""
+        if not sessions:
+            return {"visit_not_in_project"}
+        found = set().union(*(session["problems"] for session in sessions))
+        if not made or any(session["prepared"] > made for session in sessions):
+            found.add("prepared_since")
+        return found
+
+    def of(self, row, made):
+        """(the marked volume a files.csv row came from or None, how it was found, why it can't be checked)."""
+        same, how = self.by_hash.get(row.get("source_sha256") or "", []), "source_hash"
+        problems = set()
+        if not same:
+            sessions, how = self.visit(row["source"]), "copy_hash"
+            problems = self.problems(sessions, made)
+            if problems:
+                # The marked ones first, and an unmarked one only when finding it would settle the question.
+                candidates = sorted((v for s in sessions for v in s["volumes"] if v["reasons"] or not v["unread"]),
+                                    key=lambda v: not v["reasons"])
+                digest = row.get("sha256") or ""
+                same = next(([v] for v in candidates if digest and self.copy(v) == digest), [])
+        marked = next((v for v in same if v["reasons"]), None)
+        if marked is not None:
+            return marked, how, set()
+        if same:
+            # Two sessions can hold the same bytes: one whose headers were read is enough.
+            problems = set() if any(not v["unread"] for v in same) else {v["unread"] for v in same}
+        return None, how, problems
+
+
+def check(reports, origins):
+    """(rows of burned_in_exported.csv, rows of burned_in_unchecked.csv, {report folder: (image files, from a marked
+    volume, not checked, release)}, [the reports whose files.csv is no list of files])."""
+    exported, unchecked, per_report, unlisted = [], [], {}, []
     for folder in reports:
-        images = hits = unmatched = 0
-        release = release_state(folder)
-        for row in common.read_csv(os.path.join(folder, "files.csv")):
-            if not (row.get("source") or "").endswith(".nii.gz"):
-                continue
-            images += 1
-            digest = row.get("source_sha256") or ""
-            if digest in by_hash:
-                hits += 1
-                origin = by_hash[digest]
-                rows.append({"report": os.path.basename(folder), "release": release, "export": row.get("export", ""),
-                             "defaced": row.get("defaced", ""), "source": row.get("source", ""),
-                             "subject_id": origin["subject_id"], "session": origin["session"], "file": origin["file"],
-                             "reasons": origin["reasons"]})
-            elif digest not in known:
-                unmatched += 1
-        per_report[folder] = (images, hits, unmatched, release)
-    return rows, per_report
-
-
-def converted_hashes(project):
-    known = set()
-    for _subject, _label, _extraction, conversion in common.converted_sessions(project):
-        try:
-            known |= {item.get("sha256") for item in read_json(os.path.join(conversion, ".inventory.json"))["files"]
-                      if item["name"].endswith(".nii.gz")}
-        except (OSError, ValueError, KeyError, TypeError):
+        rows, release, made = report_rows(folder), release_state(folder), made_at(folder)
+        if rows is None:
+            unlisted.append(folder)
             continue
-    return known
+        hits = left = 0
+        for row in rows:
+            found = {"report": os.path.basename(folder), "release": release, "export": row["export"],
+                     "defaced": row.get("defaced", ""), "source": row["source"]}
+            marked, how, problems = origins.of(row, made)
+            if marked is not None:
+                hits += 1
+                exported.append(found | {k: marked[k] for k in ("subject_id", "session", "file", "reasons")}
+                                | {"matched_by": how})
+            elif problems:
+                left += 1
+                beside = [v["file"] for s in origins.visit(row["source"]) for v in s["volumes"] if v["reasons"]]
+                unchecked.append(found | {"why": ";".join(k for k in UNCHECKED if k in problems),
+                                          "marked_in_visit": ";".join(beside)})
+        per_report[folder] = (len(rows), hits, left, release)
+    return exported, unchecked, per_report, unlisted
 
 
 def main(argv=None):
@@ -206,8 +383,8 @@ def main(argv=None):
     parser.add_argument("--report", action="append", default=[],
                         help="another export report folder holding files.csv (repeatable)")
     parser.add_argument("--read-headers", action="store_true",
-                        help="read BurnedInAnnotation from the extracted DICOM headers of sessions prepared before "
-                             "0.32.0")
+                        help="read the extracted DICOM headers of sessions prepared before 0.33.2; without it their "
+                             "files are not fully checked")
     args = parser.parse_args(argv)
     project, private = os.path.abspath(args.project_root), os.path.abspath(args.private)
     common.check_outputs(project, private)
@@ -215,34 +392,57 @@ def main(argv=None):
         print("refused: no Reports/.state/index.json in the project folder", file=sys.stderr)
         return 2
 
-    marked, counts = marked_volumes(project, args.read_headers)
-    reports = export_reports(project, args.report)
-    exported, per_report = exported_from(marked, reports, converted_hashes(project))
-    common.write_csv(os.path.join(private, "burned_in_marked.csv"), marked, MARKED_FIELDS)
-    common.write_csv(os.path.join(private, "burned_in_exported.csv"), exported, EXPORTED_FIELDS)
+    visits, counts = read_sessions(project, args.read_headers)
+    reports, unlisted = export_reports(project, args.report)
+    exported, unchecked, per_report, no_list = check(reports, Origins(visits))
+    unlisted += no_list
+    marked = [v for sessions in visits.values() for s in sessions for v in s["volumes"] if v["reasons"]]
+    written = [os.path.join(private, name) for name in ("burned_in_marked.csv", "burned_in_exported.csv",
+                                                        "burned_in_unchecked.csv")]
+    for path, rows, fields in zip(written, (marked, exported, unchecked), (MARKED_FIELDS, EXPORTED_FIELDS,
+                                                                          UNCHECKED_FIELDS)):
+        common.write_csv(path, rows, fields)
 
     print(f"Converted sessions: {counts['sessions']} ({counts['sessions_unreadable']} with an inventory that can't be "
           f"read)")
-    print(f"Prepared before 0.32.0 (BurnedInAnnotation not read by prepare): {counts['sessions_before']}")
+    print(f"Prepared before 0.33.2 (prepare did not read every header fact): {counts['sessions_before']}")
     if args.read_headers:
         print(f"  headers read now for {counts['sessions_headers_read']} of them; {counts['headers_unread']} files "
               f"could not be read")
     elif counts["sessions_before"]:
-        print("  marked by object class and ImageType only; --read-headers reads the tag from their DICOM headers")
+        print("  marked by what prepare recorded and by ImageType only; --read-headers reads their DICOM headers")
     print(f"Converted volumes: {counts['volumes']}; marked as a screenshot, secondary capture or scanned document: "
           f"{counts['marked']}")
     for reason in burned_in.REASONS:
         if counts["reason:" + reason]:
             print(f"  {reason}: {counts['reason:' + reason]}")
-    print(f"Export reports read: {len(reports)}")
-    for folder in reports:
-        images, hits, unmatched, release = per_report[folder]
+    print(f"Export reports read: {len(per_report)}")
+    for folder, (images, hits, left, release) in per_report.items():
         print(f"  {os.path.basename(folder)} ({release}): {images} image files, {hits} from a marked volume, "
-              f"{unmatched} not matched to a converted file")
+              f"{left} not checked")
+    for folder in unlisted:
+        print(f"  {os.path.basename(os.path.normpath(folder))}: no list of files (files.csv), so its export was NOT "
+              "CHECKED")
+    print(f"Written: {', '.join(written[:2])} and {written[2]}")
     print(f"Exported files that came from a marked volume: {len(exported)}")
-    print(f"Written: {os.path.join(private, 'burned_in_marked.csv')} and "
-          f"{os.path.join(private, 'burned_in_exported.csv')}")
-    return 3 if exported else 0
+    print(f"Exported files that could NOT BE CHECKED: {len(unchecked)}")
+    why = Counter(k for row in unchecked for k in row["why"].split(";"))
+    for key, text in UNCHECKED.items():
+        if why[key]:
+            print(f"  {why[key]}: {text}")
+    complete = bool(per_report) and not unchecked and not unlisted
+    if exported:
+        print("RESULT: FOUND. burned_in_exported.csv lists the files" + (
+            "." if complete else ", and the check is NOT COMPLETE: others were not checked."))
+        return 3
+    if not complete:
+        print("RESULT: NOT COMPLETE. Nothing was found, but this is no all-clear: " + (
+            "burned_in_unchecked.csv lists the files that were not checked." if unchecked else
+            "a report above has no list of files." if unlisted else
+            "no export report was found, so nothing was checked. Name each report folder with --report."))
+        return 4
+    print("RESULT: CLEAR. Every exported image was checked, and none came from a marked volume.")
+    return 0
 
 
 if __name__ == "__main__":

@@ -22,6 +22,36 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.33.2
+
+Three fixes from an independent review of 0.29.6 to 0.33.1. Rules revision 14 and BIDS exporter revision 4:
+`select --publish` republishes every visit once, `export` refuses a BIDS root of an earlier release, and the first run
+reads every session's DICOM headers again. A project that comes from a release before 0.29.6 does all of that once.
+
+### Fixed
+
+- **The check of exports already shared could end with 0 without having checked them.** The reports of 0.18.0 to 0.29.0
+  do not record which converted file each exported file came from, so `tools/realdata/burned_in_check.py` matched
+  nothing and exited 0. It now works that out from the exported file's own hash, or from its visit when no scan of the
+  visit is marked. A file it can't settle is listed in the new `burned_in_unchecked.csv` with the reason, and the check
+  then ends with `NOT COMPLETE` and exit code 4. Exit code 0 means that every exported image was checked. Without
+  `--read-headers`, files of sessions prepared before 0.33.2 count as not checked.
+- **A workstation's capture stored as an ordinary MR image was published and exported as a scan.** Such a series is now
+  marked, reason `workstation_capture`, when an object has two signs that no scanner's own image has together: a
+  `ConversionType` that names a workstation, or pixels for display (colour or 8 bits), and one of these or no scan
+  settings or no slice position. The `ImageType` values `SCREEN` and `CAPTURE` count as a screen save. Scans, and the
+  maps, projections and reformats that scanners make, are not marked. An image with one of these signs alone is not
+  marked either (guide, "No screenshots in a BIDS root").
+- **`W_O CONTRAST`, `W O CONTRAST` and `W/0 CONTRAST` (a zero) were read as with contrast.** They say without, like
+  `W/O CONTRAST`. A T1 with such a name moves from `T1_POST` to `T1`, and no longer dates the injection for the other
+  scans of its exam. `W/ CONTRAST` and `W/WO CONTRAST` are read as before.
+
+### Changed
+
+- `prepare` writes `burned_in_revision` in a session's extraction inventory: which header facts its marks come from.
+- `burned_in_exported.csv` of the check has a last column, `matched_by`, and its console lines about files that were
+  not matched now say not checked.
+
 ## 0.33.1
 
 ### Fixed

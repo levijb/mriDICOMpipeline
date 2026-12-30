@@ -636,3 +636,24 @@ def test_real_converter_converts_a_picture_and_no_bids_root_holds_it(tmp_path, r
         assert not pictures & {f['source'] for f in manifest['files']}
         assert {o['source'] for o in manifest['omitted'] if o['reason'] == 'burned_in_text'} <= pictures
     assert all(slices(p) > 1 for p in (project / 'BIDS').rglob('*.nii.gz'))
+
+
+def test_real_converter_and_captures_stored_as_mr_images(tmp_path, real_dcm2niix):
+    """dcm2niix converts a workstation's capture that is stored as an MR image, in grey or in colour, like a scan. No
+    BIDS root holds it (0.33.2), and the scanner's own maps, projections and colour maps are not marked."""
+    from mri_dicom_pipeline.selection import bids
+    from test_burned_in_text import CAPTURES, DAY, SCANNER_MAPS, new_project, volumes, with_captures
+    from test_selection import convert_sessions, select
+    built = with_captures(tmp_path)
+    project = new_project(tmp_path, built)
+    convert_sessions(project, tmp_path, real_dcm2niix, {f'{code}_{DAY}.zip': o for code, o in built.items()})
+    assert select(project, tmp_path, '--bids', '--publish') in (0, 2)
+    found = volumes(project / 'BIDS', '7851')
+    pictures = {found[str(number)]['source'] for number in CAPTURES}  # every one was converted
+    assert {n for n, v in found.items() if 'burned_in_text' in v['warnings']} == {str(number) for number in CAPTURES}
+    maps = volumes(project / 'BIDS', '7852')
+    assert {str(number) for number in SCANNER_MAPS} <= set(maps)
+    assert all('burned_in_text' not in v['warnings'] for v in maps.values())
+    held = {f['source'] for path in (project / 'BIDS').glob(f'sub-*/ses-*/{bids.MANIFEST}')
+            for f in json.loads(path.read_text())['files']}
+    assert held and not pictures & held and {maps[n]['source'] for n in ('20', '21', '22')} <= held
