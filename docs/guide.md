@@ -960,7 +960,7 @@ Selected/Subjects/S001/20260725/
   | with and without, pre and post | `W/WO CONTRAST`, `PRE/POST` | nothing: this describes the exam |
   | `POST`, or `+C` or `C+` as a word | `AX T1 POST`, `AX T1 +C` | post |
   | `PRE`, `NONCONTRAST` | `T1 PRE GAD` | pre |
-  | without, unless it is about a technique | `T1 W/O CONTRAST`, also written `W_O`, `W O` or `W/0` (0.33.2); not `T1 W/O FS` or `T1 GAD W/O FS` | pre |
+  | without, unless it is about a technique | `T1 W/O CONTRAST`, also written `W_O`, `W O` or `W/0`, and before the agent `W.O`, `W OUT`, `WITH OUT`, `T1W/O` or `W/OCONTRAST` (0.33.2); not `T1 W/O FS`, `T1 GAD W/O FS` or a Dixon `W_OUT` | pre |
   | another word for the agent | `T1 WITH CONTRAST`, `T1 GAD`, `T1 GD`, `T1 CE` | post |
 
   The protocol name is read the same way, but only when the description says
@@ -1362,16 +1362,34 @@ selected or kept as that map and exported with it.
   series. `ImageType` `SECONDARY` alone marks nothing: the scanners' own
   reformats, projections and maps carry it.
 * **A capture stored as an MR image** (0.33.2) is told from a real one by
-  four signs: a `ConversionType` that says it was made or digitized at a
-  workstation (`WSD`, `DRW`, `DV`, `DI`); pixels for display (colour, or 8
-  bits); no scan settings (no scanning sequence, TR or TE); and no slice
-  position. It takes two of them, one being the first or the second. An
-  MR image that follows the DICOM standard has none of them, and scans and
-  the scanners' own maps, projections and reformats do not have two. One sign
-  alone marks nothing, because real images can have it: a scanner's colour
-  map is in colour, and a workstation can save a real reformat as `WSD`. So
-  a capture that was given a real scan's settings and position, and shows
-  only one sign, is **not** found.
+  four signs:
+
+  1. it was made or digitized outside the scanner: a `ConversionType` that
+     says so (`WSD`, `DRW`, `DV`, `DI`), or the tags of a secondary capture
+     device (its maker, model, ID or software, or the capture's date or time);
+  2. pixels for display: colour, or 8 bits;
+  3. no scan settings: no TR or TE other than 0, and no scanning sequence
+     other than `RM` (research mode), which a program can fill in when it
+     has none;
+  4. no slice position or orientation.
+
+  It takes two of them, one being the first or the second. An MR image that
+  follows the DICOM standard has none, and the scans, maps, projections and
+  reformats that scanners make do not have two, as far as their makers'
+  documents and public examples show. A real map that is marked all the same
+  is not lost without a word: it has the warning `burned_in_text`, and
+  `burned_in.csv` of the next export lists it.
+
+  These are **not** found, because real images can look the same:
+
+  * an image with one sign: a scanner's colour map is in colour, and a
+    workstation can save a real reformat as `WSD`. So a capture that was
+    given a real scan's settings and position is not found;
+  * a grey image with neither settings nor position and nothing else: a real
+    scan whose header was stripped looks like that;
+  * a picture stored as an Enhanced MR image: its settings and positions
+    are kept elsewhere in the header, and one of its classes is made for
+    colour maps.
 * **`select` warns `burned_in_text`** on every marked volume in
   `selection_volumes.csv` and on the role row it is selected for. Its
   decisions are unchanged. A BIDS plan omits the volume (`export_status`

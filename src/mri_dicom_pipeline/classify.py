@@ -5,7 +5,7 @@ was labeled T2. Revision 2 matches whole tokens, with specific patterns ahead
 of general ones. The label set and folder layout are unchanged. Revision 3
 (0.29.6) reads what a name says about contrast by contrast_words, as select
 does, and takes SWI3D and SWI2D for SWI. Revision 4 (0.33.2) also reads W_O,
-W O and W/0 as without.
+W O, W/0 and the other spellings of WITHOUT as without.
 """
 
 from __future__ import annotations
@@ -21,13 +21,18 @@ AGENT_WORDS = r"GAD[A-Z]*|[A-Z0-9]*GADO[A-Z]*|[A-Z0-9]*CONTRAST[A-Z]*|GD|CE"
 WITHOUT_WORDS = r"WITHOUT|WO|NON"
 TECHNIQUE = (r"(?:FS|FATSAT|FAT|SAT|SATURATION|SUPPRESSION|MT|MTC|FLOW|GAP|ANGLE|MOCO|NORM|GRAPPA|DIXON|ISO|SELECTIVE"
              r"|EPI|IR|FC|COMP)[0-9]*")
-# Rewritten before the words are read: W/O, W-O, W O (a W_O, whose underscore is a space by then) and W/OUT are WO. So
-# is a zero typed for the O (W/0 CONTRAST), but only right before the agent or, after a slash, at the name's end:
-# W/ 0.5MM GAD is no "without".
+# Rewritten as the word WO before the words are read: W/O, W-O, W O (a W_O, whose underscore is a space by then) and
+# W/OUT. The other spellings can mean something else (W/ 0.5MM GAD, a Dixon W_OUT, T1 WITH OUT OF PHASE), so they count
+# only right before the agent or before "and with": a zero typed for the O (W/0 also at the name's end), W OUT, W.O,
+# WITH OUT, one run together with the agent (W/OCONTRAST), and one behind the W of T1W (T1W/O CONTRAST).
+_BEFORE = rf"(?=[ -]*(?:IV )?(?:{AGENT_WORDS}|CON|C)\b|\s*(?:AND\b|[&+/,])\s*W)"
 WITHOUT = re.compile("|".join((
-    r"\bW(?:\s*[/-]\s*|\s+)O(?:UT)?\b",
-    rf"\bW(?:\s*[/-]\s*|\s+)0(?=[ -]*(?:IV )?(?:{AGENT_WORDS}|CON|C)\b)",
-    r"\bW\s*/\s*0\s*$")))
+    r"\bW(?:\s*[/-]\s*|\s+)O\b",
+    r"\bW\s*[/-]\s*OUT\b",
+    rf"(?:\b|(?<=\bT[12]))W(?:\s*[/.-]\s*|\s+)(?:O\b\.?|OUT\b|0){_BEFORE}",
+    r"\bW\s*/\s*0\s*$",
+    rf"\bWITH[\s-]+OUT\b{_BEFORE}",
+    r"\b(?:W\s*/\s*O|WO|WITHOUT)(?=CONTRAST|GAD)")))
 # Not about contrast: a presaturation band, the W of T1-W, and the spine's T+C and C+T.
 OTHER = re.compile(r"\bPRE[ -]+(?:SAT[A-Z]*|PULSE)\b|(?<=\bT[12])-W\b(?!\s*/)|\b(?:[TL](\s?)\+\1C|C(\s?)\+\2[TL])\b")
 # "With and without", in either order, describes the exam and not the scan, and so does pre and post.
@@ -54,7 +59,7 @@ def _words(text):
 
 def _contrast_text(text):
     """A name without what is not about one scan's contrast."""
-    return BOTH.sub(" ", OTHER.sub(" ", WITHOUT.sub("WO", (text or "").upper().replace("_", " "))))
+    return BOTH.sub(" ", OTHER.sub(" ", WITHOUT.sub(" WO ", (text or "").upper().replace("_", " "))))
 
 
 def contrast_words(text):

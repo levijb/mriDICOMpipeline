@@ -21,14 +21,18 @@ the series (REASONS):
 
 ImageType value 2 SECONDARY alone marks nothing: the scanners' own reformats, projections and maps carry it.
 
-A capture stored as an MR image. DICOM's MR Image object has no ConversionType, is grey with 16 bits a pixel, and
-must give the slice's position and the ScanningSequence; the maps, projections and reformats that scanners and the
-makers' own workstations write keep to that (Philips' and GE's conformance statements). Four things can differ in a
-picture: (1) a ConversionType that says it was made or digitized at a workstation; (2) pixels for display: colour, or 8
-bits; (3) no scan settings at all: no ScanningSequence, RepetitionTime or EchoTime; (4) no slice position or
-orientation. One of them alone is no proof: a scanner's colour map has (2) with its settings and position, a workstation
-may write (1) on a real reformat, and a stripped header has (3). So a series is marked when an object has two of them,
-one being (1) or (2). An object with (1) or (2) alone stays unmarked: a limit, which the guide names.
+A capture stored as an MR image. DICOM's MR Image object has no ConversionType and no secondary capture device, is grey
+with 16 bits a pixel, and must give the slice's position and the ScanningSequence; the maps, projections and reformats
+that scanners and the makers' own workstations write keep to that (Philips' and GE's conformance statements). Four
+things can differ in a picture: (1) the header says where the picture was made or digitized: a ConversionType of a
+workstation, or a secondary capture device (its maker, model, ID or software, or the capture's date or time), which are
+two ways to say one thing and count once; (2) pixels for display: colour, or 8 bits; (3) no scan settings at all: no
+RepetitionTime or EchoTime but 0, and no ScanningSequence but RM (research mode), which says nothing of how it was
+scanned and is what a program without an answer can fill in; (4) no slice position or orientation. One of them alone is
+no proof: a scanner's colour map has (2) with its settings and position, a workstation may write (1) on a real reformat,
+and a stripped header has (3) and even (4). So a series is marked when an object has two of them, one being (1) or (2).
+Any other object with a sign stays unmarked: a limit, which the guide names. select keeps the signs it read of each
+series in its header cache (selection.metadata, "capture_signs"), so that listing such images later reads no header.
 
 The marks are a list on each series row of the extraction inventory ("burned_in", empty for an unmarked series), and
 the inventory says which facts they come from ("burned_in_revision", REVISION; 0.33.2). An inventory written before
@@ -67,13 +71,22 @@ SCANNED_CONVERSIONS = frozenset({"SD", "SI", "DF"})
 # ConversionType values of a picture made or digitized at a workstation: workstation, drawing, digitized video, digital
 # interface. Not SYN: a synthetic image can be a map.
 WORKSTATION_CONVERSIONS = frozenset({"WSD", "DRW", "DV", "DI"})
+# What only a secondary capture's equipment and image modules hold (DICOM PS3.3 C.8.6), the retired hardcopy ones too.
+CAPTURE_DEVICE_TAGS = (
+    "SecondaryCaptureDeviceID", "SecondaryCaptureDeviceManufacturer", "SecondaryCaptureDeviceManufacturerModelName",
+    "SecondaryCaptureDeviceSoftwareVersions", "DateOfSecondaryCapture", "TimeOfSecondaryCapture",
+    "HardcopyCreationDeviceID", "HardcopyDeviceManufacturer")
+# The signs of capture_signs, by what they say. A series is marked for two kinds, one of them in DECISIVE.
+SIGN_KINDS = {"conversion": "made_elsewhere", "capture_device": "made_elsewhere", "display_pixels": "display_pixels",
+              "no_scan_settings": "no_scan_settings", "no_position": "no_position"}
+DECISIVE = frozenset({"made_elsewhere", "display_pixels"})
 # ImageType values of a picture of the screen, compared without spaces, underscores and hyphens.
 SCREEN_VALUES = frozenset({"SCREENSAVE", "SCREENSHOT", "SCREENCAPTURE", "SCREENGRAB", "SCREEN", "CAPTURE",
                            "SECONDARYCAPTURE"})
 # Every element dataset_reasons reads, for a caller's specific_tags.
 TAGS = ("SOPClassUID", "Modality", "BurnedInAnnotation", "ImageType", "ConversionType", "SamplesPerPixel",
         "PhotometricInterpretation", "BitsAllocated", "ScanningSequence", "RepetitionTime", "EchoTime",
-        "ImagePositionPatient", "ImageOrientationPatient")
+        "ImagePositionPatient", "ImageOrientationPatient", *CAPTURE_DEVICE_TAGS)
 
 
 def ordered(reasons):
@@ -115,19 +128,24 @@ def object_reasons(sop_class, annotation=None, image_type=None, conversion_type=
         reasons.add("burned_in_annotation")
     if set(_values(conversion_type)) & SCANNED_CONVERSIONS or "DOC" in _values(modality):
         reasons.add("scanned_document")
-    if str(sop_class) == MR_IMAGE_CLASS and len(set(signs)) > 1 and set(signs) & {"conversion", "display_pixels"}:
+    kinds = {SIGN_KINDS[sign] for sign in signs}
+    if str(sop_class) == MR_IMAGE_CLASS and len(kinds) > 1 and kinds & DECISIVE:
         reasons.add("workstation_capture")
     return reasons
 
 
 def _filled(ds, keyword):
-    """Whether a data set holds a value for an element. The value itself is not decoded: a malformed number is no reason
-    to fail a header pass."""
+    """The non-empty values an element holds, as text. Nothing is decoded as a number: a malformed one is no reason to
+    fail a header pass."""
     item = ds.get_item(keyword) if keyword in ds else None
-    value = getattr(item, "value", None)
-    if isinstance(value, bytes):
-        return bool(value.strip(b" \0"))
-    return value is not None and str(value).strip() not in ("", "[]")
+    return [text for text in (v.strip("\0 ") for v in _values(getattr(item, "value", None))) if text]
+
+
+def _is_zero(text):
+    try:
+        return float(text) == 0
+    except ValueError:
+        return False
 
 
 def _number(ds, keyword):
@@ -138,16 +156,19 @@ def _number(ds, keyword):
 
 
 def capture_signs(ds):
-    """What in an MR image's header a scanner's own image does not have, as a set (the module docstring's four):
-    conversion, display_pixels, no_scan_settings, no_position. ds: a pydicom data set read with at least TAGS."""
+    """What in an MR image's header a scanner's own image should not have, as a set of SIGN_KINDS' keys (the module
+    docstring's four things). ds: a pydicom data set read with at least TAGS."""
     signs = set()
     if set(_values(ds.get("ConversionType"))) & WORKSTATION_CONVERSIONS:
         signs.add("conversion")
+    if any(_filled(ds, name) for name in CAPTURE_DEVICE_TAGS):
+        signs.add("capture_device")
     photometric = _values(ds.get("PhotometricInterpretation"))
     if ((_number(ds, "SamplesPerPixel") or 1) > 1 or _number(ds, "BitsAllocated") == 8
             or photometric not in ([], [""]) and not photometric[0].startswith("MONOCHROME")):
         signs.add("display_pixels")
-    if not any(_filled(ds, name) for name in ("ScanningSequence", "RepetitionTime", "EchoTime")):
+    times = _filled(ds, "RepetitionTime") + _filled(ds, "EchoTime")
+    if all(_is_zero(t) for t in times) and set(_filled(ds, "ScanningSequence")) <= {"RM"}:
         signs.add("no_scan_settings")
     if not all(_filled(ds, name) for name in ("ImagePositionPatient", "ImageOrientationPatient")):
         signs.add("no_position")

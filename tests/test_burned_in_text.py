@@ -172,9 +172,18 @@ def header(tmp, sop_class=MRImageStorage, **fields):
     dict(COLOUR, **NO_SETTINGS), dict(COLOUR, **NO_POSITION), dict(COLOUR, ConversionType='WSD'),
     dict(NO_SETTINGS, BitsAllocated=8, BitsStored=8, HighBit=7),
     dict(NO_SETTINGS, PhotometricInterpretation='PALETTE COLOR'),
+    # The tags of a secondary capture's equipment say where it was made, as ConversionType does.
+    dict(NO_SETTINGS, SecondaryCaptureDeviceManufacturer='ACME'), dict(NO_POSITION, SecondaryCaptureDeviceID='WS1'),
+    dict(NO_SETTINGS, **NO_POSITION, SecondaryCaptureDeviceManufacturerModelName='Viewer'),
+    dict(NO_SETTINGS, SecondaryCaptureDeviceSoftwareVersions='1.0'), dict(COLOUR, DateOfSecondaryCapture=DAY),
+    dict(NO_POSITION, TimeOfSecondaryCapture='101500'), dict(NO_SETTINGS, HardcopyDeviceManufacturer='ACME'),
+    # A TR and TE of 0 and research mode are no scan settings.
+    dict(COLOUR, ScanningSequence=None, RepetitionTime=0, EchoTime=0),
+    dict(COLOUR, ScanningSequence='RM', RepetitionTime='0.0', EchoTime=''),
+    dict(ConversionType='WSD', ScanningSequence='RM', RepetitionTime=None, EchoTime=None),
 ], ids=lambda fields: '-'.join(sorted(fields)))
 def test_a_capture_stored_as_an_mr_image_is_marked(tmp_path, fields):
-    """Two signs that no scanner's own image has together: made at a workstation or pixels for display, and one more."""
+    """Two signs together: made at a workstation or pixels for display, and one more."""
     assert burned_in.dataset_reasons(header(tmp_path, **fields)) == {'workstation_capture'}
 
 
@@ -190,6 +199,12 @@ def test_a_capture_stored_as_an_mr_image_is_marked(tmp_path, fields):
     # One setting is enough to be a scan's, a synthetic image can be a map, and an unknown or empty type says nothing.
     dict(ScanningSequence=None, RepetitionTime=None, ConversionType='WSD'), dict(NO_SETTINGS, ConversionType='SYN'),
     dict(NO_SETTINGS, ConversionType=''), dict(NO_SETTINGS, ConversionType='XYZ'),
+    # Research mode with a TR, a sequence with neither time, and a capture device: each alone, or saying the same as the
+    # ConversionType. An empty device tag says nothing.
+    dict(COLOUR, ScanningSequence='RM', EchoTime=None), dict(COLOUR, RepetitionTime=0, EchoTime=0),
+    dict(ConversionType='WSD', ScanningSequence='RM', RepetitionTime=0), dict(ScanningSequence='RM'),
+    dict(SecondaryCaptureDeviceManufacturer='ACME'), dict(ConversionType='WSD', SecondaryCaptureDeviceID='WS1'),
+    dict(NO_SETTINGS, SecondaryCaptureDeviceManufacturer='', SecondaryCaptureDeviceID=''),
 ], ids=str)
 def test_real_scans_and_scanner_maps_are_not_marked(tmp_path, fields):
     assert burned_in.dataset_reasons(header(tmp_path, **fields)) == set()
@@ -200,6 +215,24 @@ def test_only_ordinary_mr_images_are_judged_by_these_signs(tmp_path):
     from pydicom.uid import EnhancedMRImageStorage
     ds = header(tmp_path, EnhancedMRImageStorage, **NO_SETTINGS, **NO_POSITION, ConversionType='WSD')
     assert burned_in.dataset_reasons(ds) == set()
+
+
+def test_no_public_mr_image_of_a_scanner_has_a_sign():
+    """Real headers: those of the MR images that come with pydicom as its test files."""
+    import pydicom
+    import pydicom.data
+    seen = 0
+    for path in sorted((Path(pydicom.data.__file__).parent / 'test_files').rglob('*')):
+        if not path.is_file():
+            continue
+        try:
+            ds = pydicom.dcmread(path, stop_before_pixels=True)
+        except Exception:  # noqa: BLE001 - some are broken on purpose, and some are no DICOM
+            continue
+        if ds.get('SOPClassUID') == MRImageStorage:
+            seen += 1
+            assert burned_in.capture_signs(ds) == set(), path
+    assert seen
 
 
 def test_a_malformed_number_fails_no_header_pass(tmp_path):
@@ -441,7 +474,12 @@ def mr_images(tmp, study, frame, number, description, fields, slices=1):
 CAPTURES = {90: ('ADC', dict(ConversionType='WSD', ImageType=['DERIVED', 'SECONDARY', 'OTHER'])),
             91: ('SWI', dict(COLOUR, ImageType=['DERIVED', 'SECONDARY', 'OTHER'])),
             92: ('TOF MRA', dict(ImageType=['DERIVED', 'SECONDARY', 'CAPTURE'])),
-            93: ('eADC', dict(ImageType=['DERIVED', 'SECONDARY', 'SCREEN']))}
+            93: ('eADC', dict(ImageType=['DERIVED', 'SECONDARY', 'SCREEN'])),
+            94: ('TOF MRA MIP', dict(SecondaryCaptureDeviceManufacturer='ACME',
+                                     ImageType=['DERIVED', 'SECONDARY', 'OTHER'])),
+            95: ('MRV', dict(ConversionType='WSD', ScanningSequence='RM', RepetitionTime=0, EchoTime=0,
+                             ImageType=['DERIVED', 'SECONDARY', 'OTHER']))}
+MARKED = {str(number) for number in CAPTURES}
 # The scanner's own maps, projections and reformats, as real headers have them: SECONDARY, one slice, or in colour.
 SCANNER_MAPS = {20: ('SWI', dict(SWI, ImageType=['ORIGINAL', 'PRIMARY', 'M', 'SWI']), 10),
                 21: ('SWI MinIP', dict(SWI, ImageType=['DERIVED', 'SECONDARY', 'MNIP']), 10),
@@ -451,7 +489,7 @@ SCANNER_MAPS = {20: ('SWI', dict(SWI, ImageType=['ORIGINAL', 'PRIMARY', 'M', 'SW
 
 
 def with_captures(tmp):
-    """{study code: objects}. 7851: a DWI and the four captures. 7852: a DWI, its ADC map and
+    """{study code: objects}. 7851: a DWI and the CAPTURES. 7852: a DWI, its ADC map and
     SCANNER_MAPS."""
     built = {}
     study, frame = generate_uid(), generate_uid()
@@ -473,13 +511,14 @@ def test_a_capture_stored_as_an_mr_image_reaches_no_export(tmp_path, monkeypatch
     convert_sessions(project, tmp_path, fake_converter_script(tmp_path / 'fake_converter.py'),
                      {f'{code}_{DAY}.zip': objects for code, objects in built.items()})
     assert marks(project, '7851') == {'3': [], '9': [], '90': ['workstation_capture'],
-                                      '91': ['workstation_capture'], '92': ['screen_save'], '93': ['screen_save']}
+                                      '91': ['workstation_capture'], '92': ['screen_save'], '93': ['screen_save'],
+                                      '94': ['workstation_capture'], '95': ['workstation_capture']}
     assert set(map(tuple, marks(project, '7852').values())) == {()}
     assert json.loads(inventory_path(project, '7851').read_text())['burned_in_revision'] == burned_in.REVISION
     assert select(project, tmp_path, '--bids', '--publish') in (0, 2)
     found = volumes(project / 'BIDS', '7851')
-    assert {n for n, v in found.items() if 'burned_in_text' in v['warnings']} == {'90', '91', '92', '93'}
-    assert all(found[n]['selected_path'] == '' for n in ('90', '91', '92', '93'))
+    assert {n for n, v in found.items() if 'burned_in_text' in v['warnings']} == MARKED
+    assert all(found[n]['selected_path'] == '' for n in MARKED)
     maps = volumes(project / 'BIDS', '7852')
     assert all('burned_in_text' not in v['warnings'] for v in maps.values())
     # A reformat of a T2 and a colour FA map have no place in a root, whatever their marks (no_bids_mapping).
@@ -488,15 +527,25 @@ def test_a_capture_stored_as_an_mr_image_reaches_no_export(tmp_path, monkeypatch
         '22': 'rec-mip_angio.nii.gz', '23': '', '24': ''}
     capsys.readouterr()
     assert run_export(tmp_path, project / 'BIDS') == 0
-    assert 'Not exported: 4 scans that may hold burned-in text' in capsys.readouterr().out
+    assert 'Not exported: 6 scans that may hold burned-in text' in capsys.readouterr().out
     listed = report_rows(reports(tmp_path)[0] / 'burned_in.csv')
-    assert sorted(r['reasons'] for r in listed) == ['screen_save', 'screen_save', 'workstation_capture',
-                                                    'workstation_capture']
-    pictures = {v['source'] for n, v in found.items() if n in ('90', '91', '92', '93')}
+    assert sorted(r['reasons'] for r in listed) == ['screen_save'] * 2 + ['workstation_capture'] * 4
+    pictures = {v['source'] for n, v in found.items() if n in MARKED}
     exported = {r['source'] for r in report_rows(reports(tmp_path)[0] / 'files.csv')}
     sources = {f['source'] for path in (project / 'BIDS').glob(f'sub-*/ses-*/{bids.MANIFEST}')
                for f in json.loads(path.read_text())['files']}
     assert not pictures & sources and any('ADC' in name for name in exported)
+    # select's cache keeps the signs of every series that has any, the unmarked colour map's too.
+    kept = {}
+    for code in built:
+        numbers = {row['series_key']: row['series_number']
+                   for row in json.loads(inventory_path(project, code).read_text())['series']}
+        kept |= {numbers[key]: signs
+                 for key, signs in json.loads(cache_path(project, code).read_text())['capture_signs'].items()}
+    assert kept == {'24': ['display_pixels'], '90': ['conversion', 'no_scan_settings'],
+                    '91': ['display_pixels', 'no_scan_settings'], '92': ['no_scan_settings'],
+                    '93': ['no_scan_settings'], '94': ['capture_device', 'no_scan_settings'],
+                    '95': ['conversion', 'no_scan_settings']}
 
 
 def test_a_project_of_0_33_1_has_its_headers_read_once_more(tmp_path, monkeypatch):
@@ -550,7 +599,7 @@ def as_cached_before(project, code):
     """Rewrites a session's header cache entry as 0.29.6 wrote it: no marks, and no reasons from the headers."""
     path = cache_path(project, code)
     entry = json.loads(path.read_text())
-    del entry['burned_in'], entry['header_marks']
+    del entry['burned_in'], entry['header_marks'], entry['capture_signs']
     for v in entry['volumes']:
         del v['burned_in'], v['burned_in_tag_read']
     path.write_text(json.dumps(entry))
@@ -712,6 +761,14 @@ def unmarked():
         yield mp
 
 
+def published_at(project, code, when):
+    """Gives a visit of the BIDS root another time of publication: its receipt's run."""
+    edit_json(project / f'BIDS/sub-{code}/ses-{DAY}' / receipts.RECEIPT, lambda r: r.update(run_id=f'{when}_000000_0'))
+
+
+LONG_AGO, SINCE = '20200101', '29990101'  # before every export here, and after (the root was published again since)
+
+
 @pytest.fixture
 def shared_before(tmp_path, monkeypatch):
     """A project as 0.29.6 left it after an export: nothing was marked, so the pictures of 7821 named ADC (a secondary
@@ -730,6 +787,7 @@ def shared_before(tmp_path, monkeypatch):
         assert select(project, tmp_path, '--bids', '--publish') == 0
         assert run_export(tmp_path, project / 'BIDS') == 0
     as_prepared_before(project, '7821')
+    published_at(project, '7821', SINCE)
     exported = sorted(p.name for p in (tmp_path / 'out').rglob('*.nii.gz'))
     assert exported == ['sub-7821_ses-01_T1w.nii.gz', 'sub-7821_ses-01_acq-unlinked_ADC.nii.gz',
                         'sub-7821_ses-01_rec-mip_angio.nii.gz']
@@ -839,16 +897,19 @@ def test_the_check_reads_an_export_that_0_29_0_made(tmp_path, monkeypatch, capsy
     report = next((project / 'Reports/export').iterdir())
     assert (report / 'files.csv').read_text().splitlines()[0] == 'source,export,kind,defaced,sha256'
     tool, private = realdata_tool('burned_in_check'), tmp_path / 'private'
-    for again in (False, True):
-        if again:
+    for code in ('7861', '7862'):
+        published_at(project, code, LONG_AGO)
+    for how in ('bids_root', 'copy_hash'):
+        if how == 'copy_hash':
             assert select(project, tmp_path, '--bids', '--publish') == 0
+            published_at(project, '7861', SINCE)
         capsys.readouterr()
         assert tool.main(['--project-root', str(project), '--private', str(private), '--read-headers']) == 3
         out = capsys.readouterr().out
         assert f'{report.name} (ok): 3 image files, 1 from a marked volume, 0 not checked' in out
         assert [(r['subject_id'], r['matched_by'], r['reasons'])
                 for r in report_rows(private / 'burned_in_exported.csv')] == [
-            ('7861', 'copy_hash', 'secondary_capture;screen_save')]
+            ('7861', how, 'secondary_capture;screen_save')]
 
 
 def test_the_hash_of_an_exported_copy_is_worked_out_as_export_writes_it(tmp_path):
@@ -907,25 +968,14 @@ def inventory_broken(project, report):
     inventory_path(project, '7871').write_text('{')
 
 
-def prepared_since(project, report):
-    lose_the_match(project, report)
-    edit_json(project / f'DicomExtracted/Subjects/7871/{DAY}' / receipts.RECEIPT,
-              lambda receipt: receipt.update(run_id='29990101_000000_0'))
-
-
-def date_unknown(project, report):
-    lose_the_match(project, report)
-    (report / 'options.json').unlink()
-    report.rename(report.with_name('copied'))
-
-
 def headers_unread(project, report):
     as_prepared_before(project, '7871')
 
 
 @pytest.fixture
 def one_scan(tmp_path, monkeypatch):
-    """7871: a T1, exported by a report without source hashes. (project, report, run): run checks it and returns
+    """7871: a T1, exported by a report without source hashes. Its visit was published again since, unless a test says
+    otherwise (published_at). (project, report, run): run checks it and returns
     (exit code, console, burned_in_unchecked.csv's reasons)."""
     for name in ('FAKE_CONVERTER_DIMS', 'FAKE_CONVERTER_SCANNER'):
         monkeypatch.setenv(name, '1')
@@ -936,6 +986,7 @@ def one_scan(tmp_path, monkeypatch):
     assert run_export(project, project / 'BIDS', output=tmp_path / 'out') == 0
     report = reports(project)[0]
     as_reported_before_0_29_1(report)
+    published_at(project, '7871', SINCE)
     tool, private = realdata_tool('burned_in_check'), tmp_path / 'private'
 
     def run(capsys, *extra):
@@ -946,20 +997,124 @@ def one_scan(tmp_path, monkeypatch):
 
 
 def test_the_check_clears_an_export_only_when_every_file_was_checked(one_scan, capsys):
-    """A visit without a marked scan clears its files, also when no hash tells which scan each came from."""
+    """Checked means traced to its own converted file: by its hash, or by the BIDS root it was exported from as long as
+    the visit is still that one. A visit without a marked scan clears nothing by itself."""
     project, report, run = one_scan
     code, out, why = run(capsys)
     assert (code, why) == (0, []) and 'RESULT: CLEAR. Every exported image was checked' in out
     lose_the_match(project, report)
+    code, out, why = run(capsys)
+    assert (code, why) == (4, ['not_traced']) and 'nothing says which converted file it was made from' in out
+    published_at(project, '7871', LONG_AGO)
     assert run(capsys)[::2] == (0, [])
+    # The run's own second is no "before", and a manifest that is not the receipt's proves nothing.
+    published = json.loads((report / 'options.json').read_text())['run_id']
+    edit_json(project / f'BIDS/sub-7871/ses-{DAY}' / receipts.RECEIPT, lambda r: r.update(run_id=published))
+    assert run(capsys)[::2] == (4, ['not_traced'])
+    published_at(project, '7871', LONG_AGO)
+    edit_json(project / f'BIDS/sub-7871/ses-{DAY}' / bids.MANIFEST, lambda m: m.update(selector_version='x'))
+    assert run(capsys)[::2] == (4, ['not_traced'])
+
+
+@pytest.mark.parametrize('hashes', [True, False], ids=['0.29.6', '0.29.0'])
+def test_an_export_from_an_outdated_root_is_never_cleared(tmp_path, monkeypatch, capsys, hashes):
+    """7891 was published with a secondary capture. Its folder and ZIP were then deleted by hand and the exam uploaded
+    and converted again without the picture, and the export was made from the root as it was. The project no longer
+    holds the picture, so the check can't find it; it must say that it could not trace the file."""
+    for name in ('FAKE_CONVERTER_DIMS', 'FAKE_CONVERTER_SCANNER'):
+        monkeypatch.setenv(name, '1')
+    study, frame = generate_uid(), generate_uid()
+    exam = scans(tmp_path, study, frame)
+    project = new_project(tmp_path, ['7891'])
+    converter = fake_converter_script(tmp_path / 'fake_converter.py')
+    with unmarked():
+        convert_sessions(project, tmp_path, converter, {
+            f'7891_{DAY}.zip': exam + picture(tmp_path, study, 90, 'ADC')})
+        assert select(project, tmp_path, '--bids', '--publish') == 0
+        for path in project.rglob(f'7891_{DAY}.zip'):
+            path.unlink()
+        shutil.rmtree(project / 'DicomExtracted/Subjects/7891')
+        archive_objects(project, f'7891_{DAY}.zip', exam)
+        assert call(project, 'prepare') == 0
+        assert call(project, 'convert', '--dcm2niix-bin', str(converter), '--force-reconvert') == 0
+        published_at(project, '7891', LONG_AGO)
+        assert run_export(project, project / 'BIDS', output=tmp_path / 'out') == 0
+    assert len(list((project / 'Niftis').rglob('*.nii.gz'))) == 1
+    assert len(list((tmp_path / 'out').rglob('*.nii.gz'))) == 2
+    if not hashes:
+        as_reported_before_0_29_1(reports(project)[0])
+    tool, private = realdata_tool('burned_in_check'), tmp_path / 'private'
+    capsys.readouterr()
+    assert tool.main(['--project-root', str(project), '--private', str(private), '--read-headers']) == 4
+    out = capsys.readouterr().out
+    assert '2 image files, 0 from a marked volume, 1 not checked' in out and 'CLEAR.' not in out
+    assert [(r['export'].rsplit('_', 1)[1], r['why']) for r in report_rows(private / 'burned_in_unchecked.csv')] == [
+        ('ADC.nii.gz', 'not_traced')]
+
+
+def empty_list(report):
+    (report / 'files.csv').write_text('')
+
+
+def list_without_rows(report):
+    path = report / 'files.csv'
+    path.write_text(path.read_text().splitlines()[0] + '\n')
+
+
+def image_row_lost(report):
+    path = report / 'files.csv'
+    path.write_text('\n'.join(x for x in path.read_text().splitlines() if '.nii.gz' not in x) + '\n')
+
+
+def line_cut_short(report):
+    path = report / 'files.csv'
+    path.write_text(path.read_text()[:-20])
+
+
+def options_lost(report):
+    (report / 'options.json').unlink()
+
+
+def count_lost(report):
+    edit_json(report / 'options.json', lambda o: o.pop('counts'))
+
+
+def exported_nothing(report):
+    list_without_rows(report)
+    edit_json(report / 'options.json', lambda o: o['counts'].update(files=0))
+
+
+@pytest.mark.parametrize('spoil, words', [
+    (empty_list, 'it is empty or no list of files'), (list_without_rows, 'it lists 0 files, and 2 were exported'),
+    (image_row_lost, 'it lists 1 files, and 2 were exported'), (line_cut_short, 'a line is cut short or damaged'),
+    (options_lost, 'options.json does not say how many files were exported'),
+    (count_lost, 'options.json does not say how many files were exported'), (exported_nothing, 'it lists no image')])
+def test_a_report_whose_list_is_not_whole_never_ends_with_0(one_scan, capsys, spoil, words):
+    project, report, run = one_scan
+    spoil(report)
+    code, out, _ = run(capsys)
+    assert code == 4 and f'its list of files (files.csv) is NOT WHOLE: {words}; the rest was NOT CHECKED' in out
+    assert 'RESULT: NOT COMPLETE' in out and 'a report above has no whole list of its files' in out
+
+
+@pytest.mark.parametrize('outcome', ['error', 'aborted', 'terminated', 'interrupted', 'leak_found',
+                                     'nothing_released'])
+def test_a_run_that_made_no_export_does_not_keep_the_check_from_ending_with_0(one_scan, capsys, outcome):
+    """A stopped or failed run, with no list of files or with one that names none."""
+    project, report, run = one_scan
+    other = report.with_name('20260101_000000')
+    other.mkdir()
+    (other / 'options.json').write_text(json.dumps({'outcome': outcome}))
+    code, out, _ = run(capsys)
+    assert code == 0 and other.name not in out
+    (other / 'files.csv').write_text((report / 'files.csv').read_text().splitlines()[0] + '\n')
+    assert run(capsys)[0] == 0
 
 
 @pytest.mark.parametrize('spoil, why, words', [
-    (session_gone, 'visit_not_in_project', 'its visit is not in the project now'),
-    (session_unconverted, 'session_not_converted', 'a session of its visit is not converted now'),
-    (inventory_broken, 'inventory_unreadable', "the inventory of a session of its visit can't be read"),
-    (prepared_since, 'prepared_since', 'its visit was prepared again since the export'),
-    (date_unknown, 'prepared_since', "or the export's date is unknown"),
+    (session_gone, 'not_traced;visit_not_in_project', 'its visit is not in the project now'),
+    (session_unconverted, 'not_traced;session_not_converted', 'a session of its visit is not converted now'),
+    (inventory_broken, 'not_traced;inventory_unreadable', "the inventory of a session of its visit can't be read"),
     (headers_unread, 'headers_not_read', 'run again with --read-headers')])
 def test_the_check_says_what_it_could_not_check_and_never_ends_with_0(one_scan, capsys, spoil, why, words):
     project, report, run = one_scan
@@ -978,14 +1133,10 @@ def test_the_check_of_no_report_or_a_report_without_a_list_never_ends_with_0(one
     for folder in ('notes', 'missing'):  # a clean export beside a folder that is no report
         code, out, _ = run(capsys, '--report', tmp_path / folder)
         assert code == 4 and f'{folder}: no list of files (files.csv), so its export was NOT CHECKED' in out
-    # A run that failed before it copied anything made no export.
-    failed = report.with_name('20260101_000000')
-    failed.mkdir()
-    (failed / 'options.json').write_text(json.dumps({'outcome': 'error'}))
-    assert run(capsys)[0] == 0
+    assert 'a report above has no whole list of its files' in out
     (report / 'files.csv').write_text('name\nx\n')
     code, out, _ = run(capsys)
-    assert code == 4 and f'{report.name}: no list of files' in out and 'a report above has no list of files' in out
+    assert code == 4 and 'is NOT WHOLE: it is empty or no list of files' in out
     shutil.rmtree(report.parent)
     code, out, _ = run(capsys)
     assert code == 4 and 'no export report was found, so nothing was checked' in out
@@ -1003,9 +1154,9 @@ def test_a_file_that_may_be_a_picture_is_listed_with_the_marked_scans_of_its_vis
     assert tool.main(['--project-root', str(project), '--private', str(private), '--report', str(report),
                       '--read-headers']) == 4
     out = capsys.readouterr().out
-    assert '3: its visit holds a marked scan, and nothing says whether it was made from that one; look at the' in out
+    assert '3: its visit holds a marked scan, which it may have been made from; look at these first' in out
     listed = report_rows(private / 'burned_in_unchecked.csv')
-    assert len(listed) == 3 and {r['why'] for r in listed} == {'visit_has_marked_scan'}
+    assert len(listed) == 3 and {r['why'] for r in listed} == {'not_traced;visit_has_marked_scan'}
     assert all([name.split('/')[0] for name in r['marked_in_visit'].split(';')] == ['ADC', 'MRA'] for r in listed)
     assert '7821' not in out.replace(str(tmp_path), '').replace(str(home), '') and DAY not in out.replace(
         str(tmp_path), '').replace(report.name, '')

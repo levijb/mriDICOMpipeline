@@ -43,7 +43,8 @@ CLOCK = 1
 # 0.32.0 keeps CACHE_VERSION 3. Whenever the headers are read, the entry also gains "header_marks": each series' marks
 # from the headers (read_series), so a session prepared before 0.32.0 has its BurnedInAnnotation read in the header
 # pass that 0.29.6 already asks for, when that pass runs with 0.32.0 or later. 2 (0.33.2): burned_in.REVISION 2, read in
-# the header pass of CACHE_VERSION 4.
+# the header pass of CACHE_VERSION 4. That pass also keeps "capture_signs": what burned_in.capture_signs found in each
+# series, marked or not. Nothing reads it yet; it is there so that a list of images with one sign needs no header pass.
 BURNED_IN = 2
 DAY_S = 86400
 HALF_DAY_S = 43200
@@ -337,11 +338,13 @@ class UnreadableObject(ValueError):
     """An extracted object, which preparation accepted as DICOM, can no longer be read as DICOM (R4-F-007)."""
 
 
-def read_series(root, inventory, stop=None, marks=None):
+def read_series(root, inventory, stop=None, marks=None, signs=None):
     """{series_key: record} for one extraction (5.1). Non-MR objects and objects without Rows are skipped.
 
     marks, a dict, receives {series_key: reasons} for every series of the extraction, the skipped objects' too: why
     its images may hold text in their pixels (burned_in.dataset_reasons, 0.32.0), empty for an unmarked series.
+    signs, a dict, receives {series_key: signs} for every series of MR images with an object that has one or more signs
+    of a capture (burned_in.capture_signs, 0.33.2), marked or not.
 
     Every file in the inventory was a readable DICOM object when it was extracted. One that pydicom refuses,
     and that still holds neither SOPInstanceUID nor Modality when read with force, raises UnreadableObject:
@@ -364,6 +367,10 @@ def read_series(root, inventory, stop=None, marks=None):
             raise UnreadableObject(f"extracted object {number:,} of {total:,} is not readable as DICOM")
         if marks is not None and ds.get("SeriesInstanceUID"):
             marks.setdefault(_hash(ds.SeriesInstanceUID), set()).update(burned_in.dataset_reasons(ds))
+        if signs is not None and ds.get("SeriesInstanceUID") and ds.get("SOPClassUID") == burned_in.MR_IMAGE_CLASS:
+            found = burned_in.capture_signs(ds)
+            if found:
+                signs.setdefault(_hash(ds.SeriesInstanceUID), set()).update(found)
         if "Rows" not in ds or str(ds.get("Modality", "MR")) != "MR":
             continue
         inst = _instance(ds)
@@ -393,6 +400,8 @@ def read_series(root, inventory, stop=None, marks=None):
     if marks is not None:
         for key in sorted(marks):
             marks[key] = burned_in.ordered(marks[key])
+    for key in signs or ():
+        signs[key] = sorted(signs[key])
     return records
 
 
@@ -547,14 +556,16 @@ def session_metadata(entry, conversion, cfg, stop=None, several=False):
     Every volume record has its burned_in fields (0.32.0, mark_volumes). An entry written before, or for another
     extraction receipt (prepare --force-reextract writes a new inventory with the same contents), gets them from the
     extraction inventory, once, and is written with them; its header facts are kept. An entry whose headers were read
-    by 0.32.0 or later also holds header_marks, each series' marks from those headers (read_series).
+    by 0.32.0 or later also holds header_marks, each series' marks from those headers (read_series), and since 0.33.2
+    capture_signs, the signs of a capture of each series that has any. Nothing reads capture_signs yet: a later list of
+    the images with one sign, which are not marked, then needs no header pass.
     """
     sid, label = entry["subject_id"], entry["label"]
     path = cfg.reports / ".selection_cache" / sid / f"{label}.json"
     keys = {"cache_version": CACHE_VERSION, "extraction_content_sha256": entry["content_sha256"],
             "conversion_receipt_id": conversion.get("receipt_id")}
     marked = {"revision": BURNED_IN, "extraction_receipt_id": entry["extraction"].get("receipt_id")}
-    series = header_marks = None
+    series, facts = None, {}
     if not cfg.audit:
         try:
             cached = fsutil.read_json(path)
@@ -566,18 +577,18 @@ def session_metadata(entry, conversion, cfg, stop=None, several=False):
                         fsutil.atomic_json(path, dict(cached, burned_in=marked))
                 return cached["series"], cached["volumes"], True
             if current_series(cached, keys, several):
-                series, header_marks = cached["series"], cached.get("header_marks")
+                series = cached["series"]
+                facts = {k: cached[k] for k in ("header_marks", "capture_signs") if k in cached}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
     cached_series = series is not None
     inventory = fsutil.read_json(entry["extraction"]["inventory"])
     if series is None:
-        header_marks = {}
-        series = read_series(entry["extraction"]["root"], inventory, stop, header_marks)
-    volumes = mark_volumes(read_volumes(Path(conversion["root"]), cfg.niftis), inventory, header_marks)
+        facts = {"header_marks": {}, "capture_signs": {}}
+        series = read_series(entry["extraction"]["root"], inventory, stop, *facts.values())
+    volumes = mark_volumes(read_volumes(Path(conversion["root"]), cfg.niftis), inventory, facts.get("header_marks"))
     if not cfg.dry_run:
-        found = {} if header_marks is None else {"header_marks": header_marks}
-        fsutil.atomic_json(path, dict(keys, series=series, volumes=volumes, clock=CLOCK, burned_in=marked, **found))
+        fsutil.atomic_json(path, dict(keys, series=series, volumes=volumes, clock=CLOCK, burned_in=marked, **facts))
     return series, volumes, cached_series
 
 

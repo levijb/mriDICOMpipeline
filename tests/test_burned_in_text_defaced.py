@@ -14,8 +14,8 @@ pytest.importorskip('nibabel')
 from pydicom.uid import MRImageStorage, generate_uid  # noqa: E402
 
 from support import fake_converter_script  # noqa: E402
-from test_burned_in_text import (DAY, as_prepared_before, as_reported_before_0_29_1, new_project,  # noqa: E402
-                                 picture, realdata_tool, scans, unmarked)
+from test_burned_in_text import (DAY, LONG_AGO, SINCE, as_prepared_before, as_reported_before_0_29_1,  # noqa: E402
+                                 new_project, picture, published_at, realdata_tool, scans, unmarked)
 from test_export_deface import report_rows, reports, run_export, standin  # noqa: E402, F401
 from test_selection import convert_sessions, select  # noqa: E402
 
@@ -93,11 +93,20 @@ def test_a_defaced_export_made_before_held_pictures_and_the_check_finds_them(tmp
                                                    'secondary_capture;screen_save']
     assert all(r['export'].endswith(PICTURES) for r in found)
 
-    # The same report as 0.18.0 to 0.29.0 wrote it, without source hashes (0.33.2). Nothing was removed from the
-    # pictures, so their own hashes still find them. A scan whose face was removed can't be told from a picture of its
-    # visit by a hash: it is listed as not checked, and never passed over.
+    # The same report as 0.18.0 to 0.29.0 wrote it, without source hashes (0.33.2). As long as the BIDS root is the one
+    # that was exported, it says which scan each file was made from.
     as_reported_before_0_29_1(report)
+    for code in ('7841', '7842'):
+        published_at(project, code, LONG_AGO)
     capsys.readouterr()
+    assert tool.main([*arguments, '--read-headers']) == 3
+    assert f'{report.name} (approved): 6 image files, 3 from a marked volume, 0 not checked' in capsys.readouterr().out
+    again = report_rows(private / 'burned_in_exported.csv')
+    assert [(r['export'], r['matched_by']) for r in again] == [(r['export'], 'bids_root') for r in found]
+    # Published again since: nothing was removed from the pictures, so their own hashes still find them. A scan whose
+    # face was removed can't be told from a picture by a hash: it is listed as not checked, and never passed over.
+    for code in ('7841', '7842'):
+        published_at(project, code, SINCE)
     assert tool.main([*arguments, '--read-headers']) == 3
     out = capsys.readouterr().out
     assert f'{report.name} (approved): 6 image files, 3 from a marked volume, ' in out and 'NOT COMPLETE' in out
@@ -105,7 +114,7 @@ def test_a_defaced_export_made_before_held_pictures_and_the_check_finds_them(tmp
     assert [r['export'] for r in again] == [r['export'] for r in found]
     assert {r['matched_by'] for r in again} == {'copy_hash'}
     left = report_rows(private / 'burned_in_unchecked.csv')
-    assert left and {r['why'] for r in left} == {'visit_has_marked_scan'}
+    assert left and {r['why'] for r in left} == {'not_traced;visit_has_marked_scan'}
     assert not any(r['export'].endswith(PICTURES) for r in left)
 
 

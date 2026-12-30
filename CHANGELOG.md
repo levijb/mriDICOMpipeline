@@ -32,25 +32,36 @@ reads every session's DICOM headers again. A project that comes from a release b
 
 - **The check of exports already shared could end with 0 without having checked them.** The reports of 0.18.0 to 0.29.0
   do not record which converted file each exported file came from, so `tools/realdata/burned_in_check.py` matched
-  nothing and exited 0. It now works that out from the exported file's own hash, or from its visit when no scan of the
-  visit is marked. A file it can't settle is listed in the new `burned_in_unchecked.csv` with the reason, and the check
-  then ends with `NOT COMPLETE` and exit code 4. Exit code 0 means that every exported image was checked. Without
-  `--read-headers`, files of sessions prepared before 0.33.2 count as not checked.
+  nothing and exited 0. It now traces each exported image to its converted file by content: by the hash in the report,
+  through the BIDS root it was exported from, or by the exported file's own hash. An image it can't trace, such as one
+  exported from a BIDS root older than the exam that is in the project now, is listed in the new
+  `burned_in_unchecked.csv` with the reason, also when no scan of its visit is marked. So are the files of sessions
+  prepared before 0.33.2 without `--read-headers`. A report whose list of files is empty or shorter than its
+  `options.json` says is not taken as whole. In each of these cases the check ends with `NOT COMPLETE` and exit code 4:
+  exit code 0 means that every exported image was checked. Runs that ended without making an export don't count.
 - **A workstation's capture stored as an ordinary MR image was published and exported as a scan.** Such a series is now
-  marked, reason `workstation_capture`, when an object has two signs that no scanner's own image has together: a
-  `ConversionType` that names a workstation, or pixels for display (colour or 8 bits), and one of these or no scan
-  settings or no slice position. The `ImageType` values `SCREEN` and `CAPTURE` count as a screen save. Scans, and the
-  maps, projections and reformats that scanners make, are not marked. An image with one of these signs alone is not
-  marked either (guide, "No screenshots in a BIDS root").
+  marked, reason `workstation_capture`, when an object has two of four signs: a header that says it was made or
+  digitized outside the scanner (a workstation's `ConversionType`, or the tags of a secondary capture device); pixels
+  for display (colour or 8 bits); no scan settings (a TR or TE of 0 and the scanning sequence `RM` count as none); no
+  slice position. One of the two must be the first or the second. The `ImageType` values `SCREEN` and `CAPTURE` count
+  as a screen save. An image with one of these signs alone is not marked (guide, "No screenshots in a BIDS root").
+  Scanners' own images should never have two, but that was checked against the DICOM standard, the vendors' documents
+  and a few public headers, not for every scanner. So look once through the `burned_in.csv` of the first export for a
+  real map.
 - **`W_O CONTRAST`, `W O CONTRAST` and `W/0 CONTRAST` (a zero) were read as with contrast.** They say without, like
-  `W/O CONTRAST`. A T1 with such a name moves from `T1_POST` to `T1`, and no longer dates the injection for the other
-  scans of its exam. `W/ CONTRAST` and `W/WO CONTRAST` are read as before.
+  `W/O CONTRAST`, and so do the same words written `W.O`, `W OUT`, `WITH OUT`, `T1W/O`, `W/OCONTRAST` and
+  `WITHOUTCONTRAST`. A T1 with such a name moves from `T1_POST` to `T1`, and no longer dates the injection for the other
+  scans of its exam. `W/0 AND W/ CONTRAST` names both and says nothing, like `W/O AND W/ CONTRAST`. `W/ CONTRAST` and
+  `W/WO CONTRAST` are read as before.
 
 ### Changed
 
 - `prepare` writes `burned_in_revision` in a session's extraction inventory: which header facts its marks come from.
 - `burned_in_exported.csv` of the check has a last column, `matched_by`, and its console lines about files that were
   not matched now say not checked.
+- `select`'s header cache also keeps the signs of a capture that it found in each series, marked or not
+  (`capture_signs`). Nothing uses them yet: they are there so that a later list of images with one sign needs no other
+  read of every header.
 
 ## 0.33.1
 

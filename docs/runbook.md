@@ -1034,13 +1034,17 @@ failing disk) needs fixing first, as for any file in `Reports/`.
 
 ## Upgrading to 0.33.2
 
-* **Check the exports you already shared.** Until 0.32.0 a picture described
-  like a map (`ADC`, `SWI`, `TOF MRA`, ...) could be exported as that map,
-  and until this release a workstation's capture stored as an MR image still
-  could (guide, ["No screenshots in a BIDS
-  root"](guide.md#no-screenshots-in-a-bids-root)). The check reads the
-  project and the private reports of its past exports, changes nothing, and
-  writes three CSV files to a folder outside the project:
+* **Check the exports you already shared, before the first `select --bids
+  --publish` of this release.** Until 0.32.0 a picture described like a map
+  (`ADC`, `SWI`, `TOF MRA`, ...) could be exported as that map, and until
+  this release a workstation's capture stored as an MR image still could
+  (guide, ["No screenshots in a BIDS
+  root"](guide.md#no-screenshots-in-a-bids-root)). Until its visits are
+  published again, the BIDS root still says which scan each defaced file of
+  an export made before 0.29.1 came from; after that, such a file can only
+  be looked at. The check reads the project and the private reports of its
+  past exports, changes nothing, and writes three CSV files to a folder
+  outside the project:
 
   ```bash
   python tools/realdata/burned_in_check.py --project-root /path/to/project --private /path/to/private_folder --read-headers
@@ -1056,7 +1060,7 @@ failing disk) needs fixing first, as for any file in `Reports/`.
   |---|---|---|
   | `RESULT: CLEAR` | 0 | Nothing: every exported image was checked, and none came from a marked scan |
   | `RESULT: FOUND` | 3 | Open the files of `burned_in_exported.csv` in the shared copy and look at them |
-  | `RESULT: NOT COMPLETE` | 4 | Nothing was found, but this is no all-clear: open the files of `burned_in_unchecked.csv` too |
+  | `RESULT: NOT COMPLETE` | 4 | Nothing was found, but this is no all-clear: open the files of `burned_in_unchecked.csv`, and see the lines above it for a report whose list of files is not whole |
 
   `burned_in_exported.csv` names each file, the export report it is in, what
   became of that export (`release`: `ok` for an export without defacing;
@@ -1064,9 +1068,15 @@ failing disk) needs fixing first, as for any file in `Reports/`.
   an approved one was released), and why its source was marked.
   `burned_in_unchecked.csv` gives the reason for each file (`why`) and the
   marked scans of its visit to compare it with (`marked_in_visit`). Most
-  often the file is a defaced scan of an export made before 0.29.1, whose
-  report does not say which scan it came from, in a visit that holds a
-  marked scan.
+  often it is `not_traced`: no file in the project now has the content that
+  was exported. That happens with a defaced scan of an export made before
+  0.29.1 whose visit was published again since, and with a visit that was
+  prepared or converted again after it was published. The scans that are
+  there now can't say what such a file was, so look at the file.
+
+  A report counts as not whole when its `files.csv` is empty or cut short
+  (`options.json` holds the number of files). The files missing from it are
+  not listed anywhere: look through that export itself.
 * **Do not rely on a result of this check from 0.32.0 to 0.33.1.** It ended
   with 0 for exports made by 0.18.0 to 0.29.0 without having matched any
   file.
@@ -1075,10 +1085,14 @@ failing disk) needs fixing first, as for any file in `Reports/`.
   a run that is stopped keeps the sessions it has read. From a release before
   0.29.6 this is the one pass that 0.29.6 asks for, not a second one.
 * **`select --publish` republishes every visit once** (rules revision 14). A
-  T1 named `W_O CONTRAST`, `W O CONTRAST` or `W/0 CONTRAST` moves from
-  `T1_POST` to `T1`, and other scans of its exam can change with it when
-  their contrast came from their timing. Compare the two roles in
-  `selection.csv` before and after. No session needs a new conversion.
+  T1 named `W_O CONTRAST`, `W O CONTRAST` or `W/0 CONTRAST` (or another of
+  the spellings in the guide) moves from `T1_POST` to `T1`, and other scans
+  of its exam can change with it when their contrast came from their timing.
+  Compare the two roles in `selection.csv` before and after. A review
+  decision that excluded such a scan as `T1_POST` puts that role back up for
+  review. No session needs a new conversion, but the converted file stays in
+  its folder `Niftis/.../T1_POST/` until the session is converted again:
+  take the role from `selection.csv`, not from that folder's name.
 * **`export` refuses a BIDS root published by an earlier release.** Run
   `select --bids --publish` again, without `--session`, then `export`. The
   root loses the captures it held; `burned_in.csv` in the export's report
