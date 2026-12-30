@@ -960,7 +960,7 @@ Selected/Subjects/S001/20260725/
   | with and without, pre and post | `W/WO CONTRAST`, `PRE/POST` | nothing: this describes the exam |
   | `POST`, or `+C` or `C+` as a word | `AX T1 POST`, `AX T1 +C` | post |
   | `PRE`, `NONCONTRAST` | `T1 PRE GAD` | pre |
-  | without, unless it is about a technique | `T1 W/O CONTRAST`; not `T1 W/O FS` or `T1 GAD W/O FS` | pre |
+  | without, unless it is about a technique | `T1 W/O CONTRAST`, also written `W_O`, `W O` or `W/0`, and before the agent `W.O`, `W OUT`, `WITH OUT`, `T1W/O` or `W/OCONTRAST` (0.33.2); not `T1 W/O FS`, `T1 GAD W/O FS` or a Dixon `W_OUT` | pre |
   | another word for the agent | `T1 WITH CONTRAST`, `T1 GAD`, `T1 GD`, `T1 CE` | post |
 
   The protocol name is read the same way, but only when the description says
@@ -1350,15 +1350,46 @@ headers and defacing remove none of that. Until 0.32.0 such a picture, when
 it was described like a map (`ADC`, `SWI MinIP`, `TOF MRA`), could be
 selected or kept as that map and exported with it.
 
-* **`prepare` marks a series** when any of its objects says one of four
+* **`prepare` marks a series** when any of its objects says one of five
   things in its header: the `BurnedInAnnotation` tag is `YES`
   (`burned_in_annotation`); the object is a Secondary Capture
-  (`secondary_capture`); an `ImageType` value says screen save, screenshot or
-  screen capture (`screen_save`); or it is a scanned document, by
-  `ConversionType`, modality `DOC` or an encapsulated PDF
-  (`scanned_document`). The marks go in the session's inventory, and the
-  `PREPARED` line counts the marked series. `ImageType` `SECONDARY` alone
-  marks nothing: the scanners' own reformats, projections and maps carry it.
+  (`secondary_capture`); an `ImageType` value says screen save, screenshot,
+  screen capture, screen or capture (`screen_save`); it is a scanned
+  document, by `ConversionType`, modality `DOC` or an encapsulated PDF
+  (`scanned_document`); or it is stored as an ordinary MR image but is a
+  workstation's capture (`workstation_capture`, 0.33.2, below). The marks go
+  in the session's inventory, and the `PREPARED` line counts the marked
+  series. `ImageType` `SECONDARY` alone marks nothing: the scanners' own
+  reformats, projections and maps carry it.
+* **A capture stored as an MR image** (0.33.2) is told from a real one by
+  four signs:
+
+  1. it was made or digitized outside the scanner: a `ConversionType` that
+     says so (`WSD`, `DRW`, `DV`, `DI`), or the tags of a secondary capture
+     device (its maker, model, ID or software, or the capture's date or time);
+  2. pixels for display: colour, or 8 bits;
+  3. no scan settings: no TR or TE other than 0, and no scanning sequence
+     other than `RM` (research mode), which a program can fill in when it
+     has none;
+  4. no slice position or orientation.
+
+  It takes two of them, one being the first or the second. An MR image that
+  follows the DICOM standard has none, and the scans, maps, projections and
+  reformats that scanners make do not have two, as far as their makers'
+  documents and public examples show. A real map that is marked all the same
+  is not lost without a word: it has the warning `burned_in_text`, and
+  `burned_in.csv` of the next export lists it.
+
+  These are **not** found, because real images can look the same:
+
+  * an image with one sign: a scanner's colour map is in colour, and a
+    workstation can save a real reformat as `WSD`. So a capture that was
+    given a real scan's settings and position is not found;
+  * a grey image with neither settings nor position and nothing else: a real
+    scan whose header was stripped looks like that;
+  * a picture stored as an Enhanced MR image: its settings and positions
+    are kept elsewhere in the header, and one of its classes is made for
+    colour maps.
 * **`select` warns `burned_in_text`** on every marked volume in
   `selection_volumes.csv` and on the role row it is selected for. Its
   decisions are unchanged. A BIDS plan omits the volume (`export_status`
@@ -1367,17 +1398,15 @@ selected or kept as that map and exported with it.
   layout copies it as before, so look for the warning there.
 * **`export` shares none,** with or without defacing. It reads only a BIDS
   root, which holds none, and it refuses a root, or a root with a visit, that
-  a `select` older than 0.32.0 published. It prints how many scans were left out and lists them in
-  the private report's `burned_in.csv`.
+  a `select` older than 0.33.2 published. It prints how many scans were left
+  out and lists them in the private report's `burned_in.csv`.
 * **No pixel is read.** There is no text recognition, so a picture that no
   header fact marks is not found. Look at what you share.
-* **Sessions prepared before 0.32.0** are marked from the object classes
-  their inventory already records and from each converted volume's image
-  type. Their `BurnedInAnnotation` tag is read when `select` reads their
-  DICOM headers, or by `prepare --force-reextract`; until then `select` and
-  `export` say how many visits were checked without it (runbook,
-  ["Upgrading to 0.32.0"](runbook.md#upgrading-to-0320), which also has a
-  read-only check of the exports already made).
+* **Sessions prepared before 0.33.2** need no new `prepare`: the first
+  `select` of 0.33.2 reads their DICOM headers once more and marks them.
+* **Exports already made** can be checked with a read-only script, which
+  says which exported files came from a marked scan and which ones it could
+  not check (runbook, ["Upgrading to 0.33.2"](runbook.md#upgrading-to-0332)).
 
 ### Exporting a copy to share
 
@@ -3478,7 +3507,8 @@ away is for your IRB or privacy office to decide.
 * the original DICOM bytes in `DicomExtracted/` and in the canonical ZIPs;
 * image pixels: a screenshot, secondary capture or scanned document can show
   a name, an ID or a date. Those that their headers mark stay out of a BIDS
-  root and of every `export` since 0.32.0
+  root and of every `export` since 0.32.0 (captures stored as MR images since
+  0.33.2)
   ([No screenshots in a BIDS root](#no-screenshots-in-a-bids-root)); they
   stay in `DicomExtracted/`, in `Niftis/` and, when selected, in the default
   layout's folders. No pixel is read, so one that no header marks is not

@@ -579,9 +579,10 @@ Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
     FLAIR with a short inversion time, taken by its label within the stated
     parameter ranges; always `selected_fallback`.
   * `burned_in_text` (0.32.0): the volume is a screenshot, a secondary
-    capture or a scanned document by its headers, so its pixels may show a
-    name or a date. A BIDS root never holds it; the default layout copies it
-    as before. `exclude` it if it was selected in place of a real map.
+    capture, a scanned document or a workstation's capture (0.33.2) by its
+    headers, so its pixels may show a name or a date. A BIDS root never holds
+    it; the default layout copies it as before. `exclude` it if it was
+    selected in place of a real map.
   * `new_candidates_since_review` (0.21.0): a `choose` row whose role now
     has an eligible candidate its `seen_candidates` does not list, so a scan
     arrived after the review. The choice still holds; look at the new scan
@@ -1031,6 +1032,73 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.33.2
+
+* **Check the exports you already shared, before the first `select --bids
+  --publish` of this release.** Until 0.32.0 a picture described like a map
+  (`ADC`, `SWI`, `TOF MRA`, ...) could be exported as that map, and until
+  this release a workstation's capture stored as an MR image still could
+  (guide, ["No screenshots in a BIDS
+  root"](guide.md#no-screenshots-in-a-bids-root)). Until its visits are
+  published again, the BIDS root still says which scan each defaced file of
+  an export made before 0.29.1 came from; after that, such a file can only
+  be looked at. The check reads the project and the private reports of its
+  past exports, changes nothing, and writes three CSV files to a folder
+  outside the project:
+
+  ```bash
+  python tools/realdata/burned_in_check.py --project-root /path/to/project --private /path/to/private_folder --read-headers
+  ```
+
+  `--read-headers` reads the extracted DICOM headers of the sessions
+  prepared before 0.33.2; on a large project that takes as long as
+  `select`'s first header pass. Without it their files count as not checked.
+  Add `--report <folder>` for each report kept outside `Reports/export/`.
+  The last line and the exit code say how it ended:
+
+  | Last line | Exit code | What to do |
+  |---|---|---|
+  | `RESULT: CLEAR` | 0 | Nothing: every exported image was checked, and none came from a marked scan |
+  | `RESULT: FOUND` | 3 | Open the files of `burned_in_exported.csv` in the shared copy and look at them |
+  | `RESULT: NOT COMPLETE` | 4 | Nothing was found, but this is no all-clear: open the files of `burned_in_unchecked.csv`, and see the lines above it for a report whose list of files is not whole |
+
+  `burned_in_exported.csv` names each file, the export report it is in, what
+  became of that export (`release`: `ok` for an export without defacing;
+  `approved`, `awaiting_qc` or `discarded` for a defaced one, of which only
+  an approved one was released), and why its source was marked.
+  `burned_in_unchecked.csv` gives the reason for each file (`why`) and the
+  marked scans of its visit to compare it with (`marked_in_visit`). Most
+  often it is `not_traced`: no file in the project now has the content that
+  was exported. That happens with a defaced scan of an export made before
+  0.29.1 whose visit was published again since, and with a visit that was
+  prepared or converted again after it was published. The scans that are
+  there now can't say what such a file was, so look at the file.
+
+  A report counts as not whole when its `files.csv` is empty or cut short
+  (`options.json` holds the number of files). The files missing from it are
+  not listed anywhere: look through that export itself.
+* **Do not rely on a result of this check from 0.32.0 to 0.33.1.** It ended
+  with 0 for exports made by 0.18.0 to 0.29.0 without having matched any
+  file.
+* **The first `select` or `summarize` reads every session's DICOM headers
+  again,** for the two fixes below. This can take hours on a large project;
+  a run that is stopped keeps the sessions it has read. From a release before
+  0.29.6 this is the one pass that 0.29.6 asks for, not a second one.
+* **`select --publish` republishes every visit once** (rules revision 14). A
+  T1 named `W_O CONTRAST`, `W O CONTRAST` or `W/0 CONTRAST` (or another of
+  the spellings in the guide) moves from `T1_POST` to `T1`, and other scans
+  of its exam can change with it when their contrast came from their timing.
+  Compare the two roles in `selection.csv` before and after. A review
+  decision that excluded such a scan as `T1_POST` puts that role back up for
+  review. No session needs a new conversion, but the converted file stays in
+  its folder `Niftis/.../T1_POST/` until the session is converted again:
+  take the role from `selection.csv`, not from that folder's name.
+* **`export` refuses a BIDS root published by an earlier release.** Run
+  `select --bids --publish` again, without `--session`, then `export`. The
+  root loses the captures it held; `burned_in.csv` in the export's report
+  lists them, with the reason `workstation_capture`. Look through that list
+  once: a real map in it is worth reporting.
+
 ## Upgrading to 0.33.1
 
 A ZIP without images (a structured report, a Siemens `PhoenixZIPReport`
@@ -1077,32 +1145,9 @@ Screenshots, secondary captures and scanned documents: pictures stored in an
 exam whose pixels can show a name, an ID or a date (guide,
 ["No screenshots in a BIDS root"](guide.md#no-screenshots-in-a-bids-root)).
 
-* **Check the exports you already shared.** Until this release a picture
-  described like a map (`ADC`, `SWI`, `TOF MRA`, ...) could be exported as
-  that map. The check reads the project and the private reports of its past
-  exports, changes nothing, and writes two CSV files to a folder outside the
-  project:
-
-  ```bash
-  python tools/realdata/burned_in_check.py --project-root /path/to/project --private /path/to/private_folder
-  ```
-
-  It prints counts, ending with `Exported files that came from a marked
-  volume: N`, and exits 3 when N is not 0. `burned_in_exported.csv` then
-  names each file, the export report it is in, what became of that export
-  (`release`: `ok` for an export without defacing; `approved`, `awaiting_qc`
-  or `discarded` for a defaced one, of which only an approved one was
-  released), and why its source was marked. Defaced exports are covered:
-  defacing blanks the face region only, and a picture passed it as a scan
-  with `no face in view`, on a QC page flagged for that.
-  Open those files in the shared copy and look at them. Add `--report
-  <folder>` for a report kept outside `Reports/export/`. Add
-  `--read-headers` to also read the `BurnedInAnnotation` tag from the
-  extracted DICOM headers of sessions prepared before 0.32.0; on a large
-  project that takes as long as `select`'s first header pass. Without it
-  those sessions are checked by object class and image type only, and the
-  check says how many there are. An export of a session that was converted
-  again since is not matched (`not matched to a converted file`).
+* **Check the exports you already shared,** with the script of 0.33.2 or
+  later (["Upgrading to 0.33.2"](#upgrading-to-0332)): the one of this
+  release missed the exports of 0.18.0 to 0.29.0.
 * **`select --publish` republishes every visit once.** No decision changes.
   A marked scan gets the warning `burned_in_text`, and a BIDS root loses the
   marked scans it held.

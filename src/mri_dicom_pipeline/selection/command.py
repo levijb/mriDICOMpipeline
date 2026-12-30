@@ -78,7 +78,9 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # scanned document (burned_in.py) carries the warning burned_in_text, on its volume row and on the role row it is
 # selected for, and a BIDS root never holds it (bids.EXPORTER_REVISION 3: omitted, burned_in_text). No decision
 # changes; every visit is republished once.
-SELECTION_RELEASE = "0.32.0"
+# 0.33.2: rules revision 14 (W_O, W O and W/0 say without contrast), and a workstation's capture stored as an MR image
+# is marked and left out of a BIDS root like the others (bids.EXPORTER_REVISION 4). Every visit is republished once.
+SELECTION_RELEASE = "0.33.2"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",

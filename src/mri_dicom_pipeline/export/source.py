@@ -18,10 +18,11 @@ IntendedFor targets. The images and the gradient files are checked while they ar
 
 Burned-in text (0.32.0): a screenshot, a secondary capture or a scanned document can show a name or a date in its
 pixels, which no header cleaning or defacing removes. Since exporter revision 3 select leaves every volume marked as
-one out of the root (burned_in.py; its manifest lists it as omitted, burned_in_text, with why it was marked). A root
-or a visit of an earlier revision was never checked, so it is refused (check_marker, read_root): select --bids
---publish makes it again. Each visit gives the marked volumes its manifest lists, for the private report's
-burned_in.csv, and how its sessions were checked.
+one out of the root (burned_in.py; its manifest lists it as omitted, burned_in_text, with why it was marked), and
+since revision 4 (0.33.2) a workstation's capture stored as an MR image too. A root or a visit of an earlier revision
+was not checked, or not for these, so it is refused (check_marker, read_root): select --bids --publish makes it again.
+Each visit gives the marked volumes its manifest lists, for the private report's burned_in.csv, and how its sessions
+were checked.
 """
 
 from __future__ import annotations
@@ -42,8 +43,9 @@ from ..selection.command import NOT_CURRENT, RUN_RECORD, fmt, load_subjects
 from ..summarize import measure
 
 AGAIN = ": run select --bids --publish again, without --session"
-# The first exporter revision whose roots hold no volume marked as a screenshot, secondary capture or scanned document.
-SCREENED_REVISION = 3
+# The first exporter revision whose roots hold no volume that burned_in.py marks now: a screenshot, a secondary capture,
+# a scanned document or a capture stored as an MR image.
+SCREENED_REVISION = 4
 DATE = re.compile(r"([0-9]{4})([0-9]{2})([0-9]{2})")
 PATH = re.compile(r"(anat|dwi|fmap)/[A-Za-z0-9_.-]+\.nii\.gz")
 # What select adds to a converted sidecar (bids.plan_visit): a phase image's Units, a field map's IntendedFor and a
@@ -177,8 +179,8 @@ def check_marker(root):
         raise ValueError(f"{root} was made by a newer select (exporter revision {revision}): upgrade "
                          "mri-dicom-pipeline")
     if revision < SCREENED_REVISION:
-        raise ValueError(f"{root} was made by a select older than 0.32.0, which did not leave out screenshots, "
-                         f"secondary captures and scanned documents (they can hold burned-in text){AGAIN}")
+        raise ValueError(f"{root} was made by a select older than 0.33.2, which did not leave out every screenshot, "
+                         f"secondary capture and scanned document (they can hold burned-in text){AGAIN}")
     return marker
 
 
@@ -398,8 +400,8 @@ def read_root(cfg, log):
     if problems["unscreened"]:
         raise ValueError(f"{_n(problems['unscreened'], 'visit')} of the BIDS root "
                          f"{'was' if problems['unscreened'] == 1 else 'were'} published by a select older than "
-                         "0.32.0, which did not leave out screenshots, secondary captures and scanned documents (they "
-                         "can hold burned-in text)" + AGAIN)
+                         "0.33.2, which did not leave out every screenshot, secondary capture and scanned document "
+                         "(they can hold burned-in text)" + AGAIN)
     if problems["not_dates"]:
         raise ValueError(f"{_n(problems['not_dates'], 'session label')} of the BIDS root "
                          f"{'is' if problems['not_dates'] == 1 else 'are'} not a date (ses-YYYYMMDD)")

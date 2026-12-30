@@ -1,4 +1,5 @@
-"""What a series name says about contrast (0.29.6): the owner's table, for the folder label and for select's phase."""
+"""What a series name says about contrast (0.29.6): the owner's table, for the folder label and for select's phase.
+0.33.2 reads W_O, W O and W/0 as W/O, which the table counts as without contrast."""
 import pytest
 
 from mri_dicom_pipeline.classify import classify
@@ -10,21 +11,39 @@ PRE = [
     'T1 PRE', 'T1 PRE GAD', 'SAG T1 SPACE PRE CONTRAST', 'T1 W/O', 'AX T1 WO', 'AX_T1_WO_CONTRAST', 'T1 W-O GAD',
     'T1 W/OUT CONTRAST', 'T1 NO GD', 'T1 W/O C', 'T1 PRE GD', 'T1 NON CE', 't1_mprage_pre', 'T1 PREGADOLINIUM',
     'T1 W/O CONTRAST, W/ FS', 'T1 W/O CONTRAST AND WITH FS', 'AX T1 W/O W/FS', 'T1-W WO CONTRAST', 'T1 W/O AX',
-    'T1 CONTRAST W/O', 'T1 W/O IV CONTRAST']
+    'T1 CONTRAST W/O', 'T1 W/O IV CONTRAST',
+    # 0.33.2: the O after an underscore or a space, and a zero typed for it.
+    'T1 W_O CONTRAST', 'T1 W O CONTRAST', 'T1 W/0 CONTRAST', 'AX_T1_W_O_CONTRAST', 'T1 W_OUT CONTRAST', 'T1 W_O GAD',
+    'T1 W O IV CONTRAST', 'T1 W_O', 'AX T1 W O AX', 'T1 W/0 GAD', 'T1 W/0 IV CONTRAST', 'T1 W/0', 'T1 W/ 0 CONTRAST',
+    'T1 W_0 CONTRAST', 'T1 W O C', 't1_mprage_w_o_contrast', 'T1-W W_O CONTRAST',
+    # Other ways to write it, right before the agent.
+    'T1 W.O CONTRAST', 'T1 W.O. CONTRAST', 'T1 WITH OUT CONTRAST', 'T1 WITH-OUT GAD', 'T1 W OUT CONTRAST',
+    'T1 W/OCONTRAST', 'T1 WITHOUTCONTRAST', 'T1 WOCONTRAST', 'T1W_O CONTRAST', 'T1W/O CONTRAST', 'AX T1W/O GAD',
+    'T1W/0 CONTRAST']
 POST = [
     'AX T1 POST', 'T1_MPRAGE_POST_GAD', 'AX T1 +C', 'AX T1 + C FS', 'T1+C', 'T1_+C', 'AX T1 WITH CONTRAST',
     'AX T1 W CONTRAST', 'AX T1 W/ GAD', 'T1 GADAVIST', 'T1 NON FS GAD', 'AX T1 W/O FS +C',
     'AX T1 WITH CONTRAST WITHOUT FS', 'AX T1 GD', 'AX T1 CE', 'AX T1 C+', 'AX T1 C+ FS', 'T1+GD', 'T1 POSTGADOLINIUM',
     'T1 POSTGADOVIST', 'T1 WGADO', 'T1_MPRAGEGADO', 'AX T1+C+FS', 'SAG T1 FS+C+MT', 'T1 GAD W/O FATSUP',
     'T1 GAD WO IPAT', 'T1 SPACE NON SEL GAD', 'T1 POST PRE SAT', 'T1 GAD PRE-SAT', 'T1-W/ GAD',
-    'T1 C+ T SPINE', 'T1 +C T-SPINE']
+    'T1 C+ T SPINE', 'T1 +C T-SPINE',
+    # A zero that is a number, and a W that is not followed by an O, are not without (0.33.2).
+    'AX T1 W/ CONTRAST', 'T1 W_CONTRAST', 'T1 W/CONTRAST', 'T1 W/ 0.5MM GAD', 'T1 W/0.1 GAD', 'T1 W/ 0 GAP GAD',
+    'T1 W/ 05 GAD', 'T1 W 0 DEG GAD', 'T1 W OBL GAD', 'T1 GAD W_O FS', 'T1 W_O FS +C',
+    'T1W/ CONTRAST', 'T1W CONTRAST', 'T1 WITHCONTRAST']
 SILENT = [
     'AX T1', 'T1+CUBE', 'SAG+COR T1', 'T1 AX+COR FS', 'AX T1 W/O FS', 'T1 WO FS', 'T1 NON FAT SAT',
     'AX T1 W/WO CONTRAST', 'AX T1 WITH AND WITHOUT CONTRAST', 'AX T1 W & W/O CONTRAST', 'AX T1 W AND WO',
     'AX T1 WWO GAD', 'AX T1 WO/W CONTRAST', 'AX T1 W/O & W/ CONTRAST', 'AX T1 WITHOUT AND WITH CONTRAST',
     'AX T1 WITH CONTRAST AND WITHOUT CONTRAST', 'AX T1 PRE/POST', 'AX T1 PRE AND POST CONTRAST', 'T1_PRE_POST',
     'T1 PRESAT', 'T1 PRE SAT', 'T1-W', 'T1 POSTERIOR FOSSA', 'T1 SAG T+C SPINE', 'SAG T1 T + C SPINE',
-    'T1 SAG C+T SPINE']
+    'T1 SAG C+T SPINE',
+    # With and without, and without a technique, with the O written the other ways (0.33.2).
+    'AX T1 W/W_O CONTRAST', 'AX T1 W_W_O CONTRAST', 'AX T1 W_WO CONTRAST', 'AX T1 W & W O CONTRAST',
+    'AX T1 W AND W/0 CONTRAST', 'AX T1 W_O & W/ CONTRAST', 'T1 W_O FS', 'T1 W O FAT SAT', 'T1 W/0 GAP', 'T1_W',
+    'T1 W/0 AND W/ CONTRAST', 'T1 W.O AND W CONTRAST', 'T1 WITH AND WITH OUT CONTRAST', 'T1 W/WITHOUTCONTRAST',
+    # OUT that is no "without": a Dixon's water and out-of-phase images.
+    'T1_VIBE_DIXON_W_OUT', 'AX T1 W OUT OF PHASE', 'AX T1 WITH OUT OF PHASE']
 
 
 @pytest.mark.parametrize('name, phase', [

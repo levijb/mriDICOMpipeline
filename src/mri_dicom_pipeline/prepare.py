@@ -25,8 +25,8 @@ SKIP_EXT = set(".jpg .jpeg .png .gif .bmp .tif .tiff .pdf .txt .xml .html .htm .
 DICOM_TAGS = ["SOPClassUID", "SOPInstanceUID", "StudyInstanceUID", "SeriesInstanceUID",
     "SeriesNumber", "SeriesDescription", "ProtocolName", "Modality", "Rows", "Columns",
     "BitsAllocated", "SamplesPerPixel", "NumberOfFrames", "InstanceNumber", "StudyDate", "ImageType",
-    # 0.32.0: what marks a screenshot, a secondary capture or a scanned document (burned_in.object_reasons).
-    "BurnedInAnnotation", "ConversionType"]
+    # 0.32.0: what marks a screenshot, a secondary capture or a scanned document (burned_in.dataset_reasons).
+    *burned_in.TAGS]
 
 DICOMDIR = "1.2.840.10008.1.3.10"  # media directory; always omitted
 
@@ -675,9 +675,7 @@ def extract_archive(source, stage, stop=None, accept_multi_study=False):
                     "instances": 0, "sop_classes": set(), "burned_in": set()})
                 row["instances"] += 1
                 row["sop_classes"].add(str(ds.SOPClassUID))
-                row["burned_in"] |= burned_in.object_reasons(
-                    str(ds.SOPClassUID), ds.get("BurnedInAnnotation"), ds.get("ImageType"), ds.get("ConversionType"),
-                    ds.get("Modality"))
+                row["burned_in"] |= burned_in.dataset_reasons(ds)
                 if ds.get("StudyInstanceUID"):
                     study_keys.add(hashlib.sha256(str(ds.StudyInstanceUID).encode()).hexdigest())
                 if ds.get("StudyDate"):
@@ -696,7 +694,8 @@ def extract_archive(source, stage, stop=None, accept_multi_study=False):
         row["required"] = any(sop_class in MR_IMAGE_SOP_CLASSES for sop_class in row["sop_classes"])
         row["burned_in"] = burned_in.ordered(row["burned_in"])
     content = hashlib.sha256("\n".join(sorted(f"{r['sha256']}:{r['size']}" for r in files)).encode()).hexdigest()
-    return {"files": files, "series": list(series.values()), "n_dicom": len(files), "n_series": len(series),
+    return {"files": files, "series": list(series.values()), "burned_in_revision": burned_in.REVISION,
+            "n_dicom": len(files), "n_series": len(series),
             "content_sha256": content, "dicom_bytes": sum(x["size"] for x in files),
             "pixel_bytes": pixel_bytes, "skipped_files": skipped, "study_count": len(study_keys),
             "study_keys": sorted(study_keys), "header_dates": sorted(dates), "repeated_identical": repeated}
