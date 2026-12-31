@@ -39,12 +39,22 @@ release does all of that once.
   Otherwise its row has the fate `excluded` with the reason `burned_in_text`, the row of its role has the warning
   `burned_in_text_set_aside`, and the BIDS manifest and `export`'s `burned_in.csv` list it as left out. A real scan can
   be marked by mistake, so a marked volume counts as a scan, as before, when an unmarked map or reformat was made from
-  it or when only a part of the scan is marked. Results change only in visits that hold both a marked and an unmarked
-  volume. A reviewer's `choose` row still takes a picture, and an `exclude` row for one is not stale.
+  it or when only a part of the scan is marked. If a real scan that is selected beside the pictures would be lost
+  without them, the visit is decided with them. This changes results only in visits that hold both a marked and an
+  unmarked volume. A reviewer's `choose` row still takes a picture, and an `exclude` row for one is not stale.
 - **`export` lists four more kinds of image to look at**, which it exported without a word: an MR image whose modality
   is not MR (`other_modality`), one with a `ConversionType` such as `SYN` or an unknown one (`other_conversion`), one
   with grey levels of 8 bits or fewer in 16-bit pixels (`grey_8_bits`), and an Enhanced MR image without an orientation
   (`no_position`). They are still exported: these signs never leave an image out.
+
+### Fixed
+
+- **A reformat of an ADC, EADC or minIP image** (`ImageType` `REFORMATTED` or `MPR`) counted as a second map: beside the
+  map it sent the role to review, and alone it was reported as the selected map, with nothing copied. It is no candidate
+  now, marked or not, as a reformat of a QSM map since 0.29.2, and a role that has only a reformat is `missing`. Rows of
+  a reviewer that name one still hold. This changes results in visits without any marked picture too.
+- **A projection (such as a MIP) of an ADC, EADC or QSM map** sent the map to review in the same way. The map is
+  selected now. A projection without the map is taken as before, and two minIP series still go to review.
 
 ### Added
 

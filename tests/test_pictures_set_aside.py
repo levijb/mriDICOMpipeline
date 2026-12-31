@@ -213,6 +213,53 @@ def phases(found):
             for v in found[0].volumes if not v.burned_in and (v.acq or v.group)}
 
 
+NO_TIES = dict(for_hash=None, orientation=None, pos_min=None, pos_max=None, tr_ms=None, te_ms=None, flip_deg=None,
+               acq_rel_s=None, mr_acq='', scan_seq=[])  # a secondary capture has none of a scan's header values
+MAPS = {'ADC': SOURCE, 'EADC': SOURCE, 'SWI_MINIP': MAG, 'QSM': MAG}
+
+
+@pytest.mark.parametrize('fields', [{}, NO_TIES], ids=['tied', 'loose'])
+@pytest.mark.parametrize('token', ['REFORMATTED', 'MPR', 'MIP', 'MIN IP', 'PROJECTION IMAGE', 'OTHER'])
+@pytest.mark.parametrize('role', MAPS)
+def test_a_picture_of_any_image_type_leaves_the_real_map_alone(role, token, fields):
+    """A reformat is never a candidate, but until 0.33.3 one named ADC, EADC or minIP competed with the real map."""
+    real = [dwi_vol(SPEC), *SWI_VOLUMES, *(map_of(source, name.lower(), 900 + n, name)
+                                           for n, (name, source) in enumerate(MAPS.items()))]
+    alone = decide(copy.deepcopy(real))[1]
+    assert all(alone[name]['outcome'] == 'selected' for name in MAPS)
+    pic = map_of(MAPS[role], 'pic', 990, role, **fields)
+    pic = vol(dict(pic.series, image_type=['DERIVED', 'SECONDARY', token]), role)
+    found = visit(real, [pic])
+    assert {r: result(d) for r, d in found[1].items()} == {r: result(d) for r, d in alone.items()}
+    [v] = [v for v in found[0].volumes if v.series['series_key'] == 'pic']
+    assert aside_of(found) == {'pic'} and command.SET_ASIDE in found[1][role]['warnings']
+    assert (found[2][v]['fate'], found[2][v]['folder']) == ('excluded', 'OTHER/' + role)
+    # A row that names it holds, as in 0.33.3.
+    named = found[2][v]['candidate_id']
+    chosen = visit(real, [pic], {role: row(choose=named)})[1][role]
+    assert (chosen['decided_by'], chosen['candidate_id']) == ('override', named)
+    assert visit(real, [pic], {role: row(exclude={named})})[1][role]['candidate_id'] == alone[role]['candidate_id']
+    # Alone, a reformat is no map, marked or not, and the role's row says that there is a picture.
+    if token in ('REFORMATTED', 'MPR'):
+        real = [v for v in real if v.series['series_key'] != role.lower()]
+        assert role not in (v.role for v in visit(real)[0].volumes)
+        lone = visit(real, [pic])
+        assert lone[1][role]['outcome'] == 'missing' and command.SET_ASIDE in lone[1][role]['warnings']
+
+
+def test_no_real_scan_is_lost_with_the_pictures():
+    """Two minIP images, of which one was made at the time of the real SWI. The other could be of the SWI that is
+    marked, or of the real one, and is tied to neither. Without the picture it is tied to the only SWI that is left,
+    and the role has two maps. So this visit is decided with the picture, as in 0.33.3."""
+    real = [*SWI_VOLUMES, map_of(MAG, 'mip', 90, 'SWI_MINIP'),
+            map_of(MAG, 'mip2', 91, 'SWI_MINIP', acq_rel_s=1600.0)]
+    pictures = [vol(dict(copy.deepcopy(MAG), series_key='pic', series_number=92, acq_rel_s=1200.0), 'SWI')]
+    assert decide(copy.deepcopy(real))[1]['SWI_MINIP']['reasons'] == ['multiple_derived_for_source']
+    old, found = decide(copy.deepcopy([*real, *pictures]))[1], visit(real, pictures)
+    assert old['SWI_MINIP']['winner'].series['series_key'] == 'mip' and not found[4]
+    assert {r: result(d) for r, d in found[1].items()} == {r: result(d) for r, d in old.items()}
+
+
 def test_the_row_of_a_poorer_scan_says_that_a_better_one_was_set_aside():
     """The best T1 is marked, by mistake or not: the coarser one is chosen, and its row says where to look."""
     coarse = vol(ge_t1('coarse', 9, pixel_mm=[.6, .6], thick_mm=1.5, step_mm=1.5, acq_rel_s=900.0), 'T1')
@@ -329,13 +376,18 @@ def random_visit(rng):
         if kind == 'dwi':
             return dwi_vol(dwi(key, number, dirs=rng.choice([3, 30]), **frame))
         if kind in ('adc', 'eadc'):
-            return map_of(SOURCE, key, number, kind.upper(), **frame)
+            return odd(map_of(SOURCE, key, number, kind.upper(), **frame))
         if kind == 'swi':
             return swi_parts(key, number, phase=False, **frame)[1][0]
         if kind == 'gre':
             return vol(rec(key, number, tr_ms=30.0, te_ms=20.0, flip_deg=15.0, orientation='AX', thick_mm=2.0,
                            step_mm=2.0, n_positions=72, **frame), 'GRE')
-        return map_of(MAG, key, number, {'swimap': 'SWI', 'minip': 'SWI_MINIP', 'qsm': 'QSM'}[kind], **frame)
+        return odd(map_of(MAG, key, number, {'swimap': 'SWI', 'minip': 'SWI_MINIP', 'qsm': 'QSM'}[kind], **frame))
+
+    def odd(v):
+        """Now and then the map is a reformat or a projection."""
+        token = rng.choice([None, None, None, None, 'REFORMATTED', 'MPR', 'MIP'])
+        return vol(dict(v.series, image_type=['DERIVED', 'SECONDARY', token]), v.folder) if token else v
     real = [draw(f's{n}', n) for n in range(2, 2 + rng.randrange(1, 7))]
     return real, [draw(f'p{n}', n) for n in range(90, 90 + rng.randrange(1, 4))]
 
@@ -375,7 +427,8 @@ def test_random_visits():
 @pytest.fixture(scope='module')
 def project(tmp_path_factory):
     """7951: a DWI with its ADC map and a secondary capture named ADC, a processed SWI and a workstation's capture of
-    it. 7952: the same exam without a picture. 7953: a DWI whose only ADC is a secondary capture. 7954: an SWI scan
+    it, and a secondary capture named ADC that says REFORMATTED. 7952: the same exam without a picture. Both have a
+    reformat of the ADC map, without any mark. 7953: a DWI whose only ADC is a secondary capture. 7954: an SWI scan
     that is marked by mistake (BurnedInAnnotation YES), and its QSM map. 7955: the same for a DWI and its ADC map."""
     tmp = tmp_path_factory.mktemp('aside')
     capture = dict(ConversionType='WSD', ScanningSequence=None, RepetitionTime=None, EchoTime=None,
@@ -387,10 +440,13 @@ def project(tmp_path_factory):
         if code != '7953':
             built[code] += mr_images(tmp, study, frame, 20, 'SWI',
                                      dict(SWI, ImageType=['DERIVED', 'PRIMARY', 'SWI']), 10)
+            built[code] += series(tmp, study, frame, 11, 'ADC', '102000',
+                                  dict(ADC_MAP, ImageType=['DERIVED', 'SECONDARY', 'REFORMATTED', 'AVERAGE']))
         if code != '7952':
             built[code] += picture(tmp, study, 90, 'ADC')
         if code == '7951':
             built[code] += mr_images(tmp, study, frame, 91, 'SWI', capture)
+            built[code] += picture(tmp, study, 92, 'ADC', image_type=['DERIVED', 'SECONDARY', 'REFORMATTED'])
     marked = dict(BurnedInAnnotation='YES')
     study, frame = generate_uid(), generate_uid()
     built['7954'] = (scans(tmp, study, frame) + mr_images(tmp, study, frame, 20, 'SWI', dict(SWI, **marked), 10)
@@ -432,10 +488,11 @@ def test_the_real_map_is_published_beside_a_picture(project):
                               for p in root.rglob('*.nii.gz') if code in p.name) for code in ('7951', '7952')}
         assert names['7951'] == names['7952'] and names['7951']
         found = volumes(root, '7951')
-        for number in ('90', '91'):
+        for number in ('90', '91', '92'):
             assert (found[number]['fate'], found[number]['exclusion_reasons'], found[number]['selected_path']) == (
                 'excluded', 'burned_in_text', '') and found[number]['candidate_id']
             assert 'burned_in_text' in found[number]['warnings']
+        assert (found['11']['fate'], found['11']['selected_path']) == ('reformat', '')
 
 
 def test_a_lone_picture_is_treated_as_before(project):
@@ -470,14 +527,15 @@ def test_the_pictures_that_were_set_aside_are_listed_as_left_out(project, tmp_pa
     manifest = json.loads((project / f'BIDS/sub-7951/ses-{DAY}/{bids.MANIFEST}').read_text())
     found = volumes(project / 'BIDS', '7951')
     assert {item['source']: item['reason'] for item in manifest['omitted'] if item.get('burned_in')} == {
-        found[n]['source']: 'burned_in_text' for n in ('90', '91')}
+        found[n]['source']: 'burned_in_text' for n in ('90', '91', '92')}
     capsys.readouterr()
     assert run_export(tmp_path, project / 'BIDS') == 0
-    assert 'Not exported: 5 scans that may hold burned-in text' in capsys.readouterr().out
+    assert 'Not exported: 6 scans that may hold burned-in text' in capsys.readouterr().out
     report = reports(tmp_path)[0]
     listed = {r['source']: r['outcome'] for r in report_rows(report / 'burned_in.csv')}
     assert listed == {volumes(project / 'BIDS', code)[n]['source']: 'left_out'
-                      for code, n in (('7951', '90'), ('7951', '91'), ('7953', '90'), ('7954', '20'), ('7955', '9'))}
+                      for code, n in (('7951', '90'), ('7951', '91'), ('7951', '92'), ('7953', '90'), ('7954', '20'),
+                                      ('7955', '9'))}
     exported = [r['source'] for r in report_rows(report / 'files.csv') if r['source'].endswith('.nii.gz')]
     assert sum('sub-7951' in name and name.endswith('ADC.nii.gz') for name in exported) == 1
 

@@ -10,7 +10,7 @@ import pytest
 
 from mri_dicom_pipeline.selection import rules as sr
 from test_selection import convert_sessions, exam, roles, select
-from test_selection_rules import decide, fate_of, swi_parts, vol
+from test_selection_rules import decide, dwi, dwi_vol, fate_of, swi_parts, vol
 
 
 @pytest.fixture(autouse=True)
@@ -68,6 +68,89 @@ def test_a_reformat_of_a_qsm_map_is_no_qsm_map():
     assert fate_of(session, fates, 'mpr') == ({'reformat'}, {'OTHER/QSM'})
     _, decisions, _, _ = decide(parts + volumes[-1:])  # only the reformat was sent
     assert decisions['QSM']['outcome'] == 'missing'
+
+
+def maps_of(role):
+    """(the source's volumes, its scanner's map for role, a function that makes another image derived from it)."""
+    if role in ('ADC', 'EADC'):
+        spec = dwi()
+        mag, parts = spec[0], [dwi_vol(spec)]
+    else:
+        mag, parts = swi_parts()
+    own = derived(mag, 'own', 901, role, 'MNIP' if role == 'SWI_MINIP' else role)
+    return parts, own, lambda key, number, *tokens, **kw: derived(dict(mag, **kw), key, number, role, *tokens)
+
+
+# A reformat as it is stored: resliced, or with nothing that ties it to its source.
+RESLICED = dict(orientation='SAG', rows=128, cols=128, n_positions=99)
+LOOSE = dict(for_hash=None, orientation=None, pos_min=None, pos_max=None, tr_ms=None, te_ms=None, flip_deg=None,
+             acq_rel_s=None)
+
+
+@pytest.mark.parametrize('fields', [{}, RESLICED, LOOSE], ids=['same place', 'resliced', 'loose'])
+@pytest.mark.parametrize('tokens', [('REFORMATTED', 'AVERAGE'), ('MPR',), ('REFORMATTED', 'MIN IP')], ids='-'.join)
+@pytest.mark.parametrize('role', ['ADC', 'EADC', 'SWI_MINIP', 'QSM'])
+def test_a_reformat_of_a_map_is_no_second_map(role, tokens, fields):
+    """0.33.4: beside the map it sent an ADC, an EADC and a minIP to review, and alone it was reported as the selected
+    map, with nothing copied. For a QSM map since 0.29.2."""
+    parts, own, another = maps_of(role)
+    reformat = another('mpr', 990, *tokens, **fields)
+    without = decide(parts + [own])[1]
+    session, decisions, fates, _ = decide(parts + [own, reformat])
+    for r in decisions:
+        for key in ('outcome', 'decided_by', 'candidate_id', 'reasons', 'warnings', 'n_candidates'):
+            assert decisions[r][key] == without[r][key], (r, key)
+    assert decisions[role]['outcome'] == 'selected' and fate_of(session, fates, 'own')[0] == {'selected_derived'}
+    assert fate_of(session, fates, 'mpr') == ({'reformat'}, {'OTHER/' + role})
+    for volumes in (parts + [reformat], [reformat]):  # only the reformat was sent, with its source and without
+        session, decisions, fates, _ = decide(volumes)
+        assert (decisions[role]['outcome'], decisions[role]['winner']) == ('missing', None)
+        assert fate_of(session, fates, 'mpr')[0] == {'reformat'}
+
+
+@pytest.mark.parametrize('role', ['ADC', 'EADC', 'SWI_MINIP', 'QSM'])
+def test_the_rows_that_name_a_reformat_of_a_map_still_hold(role):
+    """An exclude row was the way out of the review, and a choose row takes what it names, as before."""
+    parts, own, another = maps_of(role)
+    volumes = parts + [own, another('mpr', 990, 'MPR', **RESLICED)]
+    session, decisions, _, _ = decide(volumes)
+    mpr, real = group_id(session, 'mpr'), group_id(session, 'own')
+    found = decide(volumes, overrides=exclude(role, mpr))[1][role]
+    assert (found['outcome'], found['candidate_id']) == ('selected', real) and 'override_applied' in found['warnings']
+    found = decide(volumes, overrides=exclude(role, real))[1][role]
+    assert (found['outcome'], found['winner']) == ('no_eligible_candidate', None)
+    for named in (mpr, real):
+        rows = {role: {'choose': named, 'none': False, 'exclude': set(), 'seen': {mpr, real}}}
+        found = decide(volumes, overrides=rows)[1][role]
+        assert (found['outcome'], found['decided_by'], found['candidate_id']) == ('selected', 'override', named)
+
+
+@pytest.mark.parametrize('token', ['MIP', 'MIN IP', 'PROJECTION IMAGE'])
+@pytest.mark.parametrize('role', ['ADC', 'EADC', 'QSM'])
+def test_a_projection_of_a_map_gives_way_to_the_map(role, token):
+    """0.33.4: a MIP of the map sent both to review. Alone it is taken as before."""
+    parts, own, another = maps_of(role)
+    mip = another('mip', 990, token)
+    without = decide(parts + [own])[1]
+    session, decisions, fates, _ = decide(parts + [own, mip])
+    assert {k: decisions[role][k] for k in ('outcome', 'decided_by', 'candidate_id', 'warnings')} == {
+        k: without[role][k] for k in ('outcome', 'decided_by', 'candidate_id', 'warnings')}
+    assert decisions[role]['outcome'] == 'selected' and fate_of(session, fates, 'mip')[0] == {'alternative'}
+    assert decide(parts + [mip])[1][role]['outcome'] == 'selected'
+    # Two real maps still need a person, and so do two projections.
+    for more in ([own, another('two', 902, role), mip], [mip, another('mip2', 991, token)]):
+        assert decide(parts + more)[1][role]['reasons'] == ['multiple_derived_for_source']
+    if role != 'QSM':  # without the source, the only map is a fallback
+        session, decisions, _, _ = decide([own, mip])
+        assert decisions[role]['outcome'] == 'selected_fallback'
+        assert decisions[role]['candidate_id'] == group_id(session, 'own')
+
+
+def test_two_minip_series_of_one_scan_still_go_to_review():
+    """Every minIP series is a projection, so none gives way to another."""
+    parts, own, another = maps_of('SWI_MINIP')
+    assert decide(parts + [own, another('mip', 990, 'MNIP')])[1]['SWI_MINIP']['reasons'] == [
+        'multiple_derived_for_source']
 
 
 def test_an_excluded_map_that_no_longer_exists_is_stale_for_qsm_as_for_any_role():

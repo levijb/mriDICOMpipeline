@@ -49,7 +49,8 @@ from .identity import (KEPT_ROLES, LABEL_FAMILIES, TAG_NAME_DISAGREE, close, cop
 # 15: a volume marked as a screenshot or another picture (burned_in.py) is a candidate only in a role where the visit
 # has no real scan to choose, or when a real scan shows that it is one too, such as a map made from it (0.33.4,
 # command.decide_visit and pictures_of). So a picture sends no real scan or map to review and is not chosen before one.
-# The rules in this file are unchanged but for a warning (contrast_tag_name_disagree).
+# In this file: a reformat of an ADC, EADC or minIP image is no candidate, as a QSM one since revision 9; a projection
+# of an ADC, EADC or QSM map gives way to the map (follow, _maps_first); and a warning (contrast_tag_name_disagree).
 RULES_REVISION = 15
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
@@ -788,6 +789,7 @@ def _no_parent(d, live, require):
 
 def _fallback_map(d, live, require, same_image, duplicate_policy):
     """_no_parent for the maps in live, where the copies of one map count once (revision 12)."""
+    live = _maps_first(live)
     maps = _one_of_each(live, same_image)
     _no_parent(d, maps, require)
     if d["winner"] is not None and len(live) > 1:
@@ -795,6 +797,12 @@ def _fallback_map(d, live, require, same_image, duplicate_policy):
             d.update(outcome="review_required", decided_by="", winner=None, reasons=["duplicate_series"])
         else:
             d["warnings"].append("duplicate_copy_tiebreak")
+
+
+def _maps_first(groups):
+    """The groups that can be the map of a role: a projection (MIP) of a map is no second map beside it (0.33.4). Alone
+    it is a candidate as before, and a minIP series is always a projection."""
+    return [g for g in groups if g.kind != "projection"] or groups
 
 
 def _maps_of(groups, parents, excluded, same_image):
@@ -820,10 +828,15 @@ def follow(d, groups, parents, ov, parent_review, no_parent=None, same_image=Non
 
     no_parent: the requirements of the role the groups stand in for (DWI for ADC), when a map with no possible
     parent may be selected as a fallback; None keeps such maps in review (QSM maps).
+    A reformat of a map is never copied (_fate), so it is no map to select, for a QSM map since 0.29.2 and for the
+    other roles since 0.33.4. A row of the reviewer can still name one.
     """
+    lookup = {g.id: g for g in groups}
+    groups = [g for g in groups if g.kind != "reformat"]
     d["n_candidates"] = len(groups)
     excluded = set((ov or {}).get("exclude", ()))
     live, linked, maps = _maps_of(groups, parents, excluded, same_image)
+    linked, maps = _maps_first(linked), _maps_first(maps)
     d["n_eligible"] = len(linked)
     if not groups:
         d["outcome"] = "missing"
@@ -845,7 +858,6 @@ def follow(d, groups, parents, ov, parent_review, no_parent=None, same_image=Non
         d.update(outcome="no_eligible_candidate", reasons=["source_not_selected"])
     if d["winner"] is not None:
         d["rule_recommendation"] = d["winner"].id
-    lookup = {g.id: g for g in groups}
     _apply_overrides(d, set(lookup), ov, lookup, {g.id for g in linked})
     if d["winner"] is not None:
         d["candidate_id"] = d["winner"].id
@@ -919,7 +931,7 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
                    same_image, profile["duplicate_policy"])
         decisions[role] = d
     qsm = decisions["QSM"]
-    # A reformat of a map is never copied (_fate), so it is no map to select (0.29.2), as for the other ranked roles.
+    # A reformat of a map is no map to select (follow), as for the other ranked roles.
     qsm_groups = [g for g in groups_by_role.get("QSM", []) if g.kind != "reformat"]
     if reduces(profile, "QSM") and qsm["outcome"] in ("missing", "no_eligible_candidate") \
             and qsm["decided_by"] != "override" and qsm_groups:

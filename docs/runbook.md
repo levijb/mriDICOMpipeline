@@ -1096,10 +1096,11 @@ headers are read once for all three.
   layout and in a BIDS root. Run `select --bids --publish` again, without
   `--session`, before the next `export`, which refuses a BIDS root of an
   earlier release.
-* **Which results change:** only visits that hold both a volume marked
-  `burned_in_text` and one that is not marked. The real scan is selected where
-  it used to wait for review beside the picture or lose to it. In the default
-  layout the picture then leaves the role folder. Three less common changes:
+* **Which results change, 1: marked pictures.** This concerns only visits that
+  hold both a volume marked `burned_in_text` and one that is not marked. The
+  real scan is selected where it used to wait for review beside the picture or
+  lose to it. In the default layout the picture then leaves the role folder.
+  Three less common changes:
   * A real scan that lost to a picture can turn out to need review itself.
   * A real scan that was marked by mistake no longer competes with an
     unmarked one, so a poorer scan can be selected in its place. It still
@@ -1111,11 +1112,21 @@ headers are read once for all three.
   Each role that a picture was set aside from has the new warning
   `burned_in_text_set_aside` on its row. A map (ADC, EADC, QSM or minIP) can
   also change because its source did, without this warning on its own row.
-  Compare `selection.csv` before and after: `outcome`, `candidate_id`,
-  `n_candidates` and `warnings` can differ.
-* **`exclude` rows you wrote for such pictures can stay.** They are not
-  stale, whether the picture is set aside or not. You no longer need new ones
-  for a picture beside a real scan.
+* **Which results change, 2: images made from a map.** This concerns any visit
+  with a reformat (`ImageType` `REFORMATTED` or `MPR`) of an ADC, EADC or minIP
+  image, or a projection (such as `MIP`) of an ADC, EADC or QSM map, whether
+  anything is marked or not. The map is selected where it used to wait for
+  review beside the reformat or the projection. A role that has only a reformat
+  is `missing`. It was reported before, most often as `selected`, but no file
+  was ever copied for it, so no image leaves an output folder. If the role also
+  has a map that cannot be tied to the selected scan, it waits for review.
+* **To see what changed,** compare `selection.csv` before and after:
+  `outcome`, `candidate_id`, `n_candidates`, `reasons` and `warnings` can
+  differ.
+* **`exclude` rows you wrote for such images can stay.** They are not stale,
+  whether the image is set aside or not. You no longer need new ones for a
+  picture, a reformat or a projection beside a real map. A `choose` row that
+  names a reformat still holds too, and still copies no file.
 * **`contrast_tag_name_disagree` is a new warning.** No contrast phase and no
   selection changes with it. To go through the scans that have it, run
   `mri-dicom-pipeline review --warnings contrast_tag_name_disagree`.

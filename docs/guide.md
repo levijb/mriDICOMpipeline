@@ -924,7 +924,11 @@ Selected/Subjects/S001/20260725/
   kind a product is made from (an ADC without any diffusion series), the
   product is selected on its own if it is the only one of its kind:
   `selected_fallback` with `decided_by` `no_parent`. Two or more go to
-  review.
+  review. An image made from the map is no second map (0.33.4, QSM reformats
+  since 0.29.2). A reformat (`ImageType` `REFORMATTED` or `MPR`) is never
+  copied to a role folder, so it never counts, and a role that has only a
+  reformat is `missing`. A projection (`MIP`, for example) of an ADC, EADC or
+  QSM map gives way to the map, and is taken when it is alone.
 * **Identity comes from the DICOM headers,** not only from the description:
   sequence parameters decide T1, T1_POST, T2 and FLAIR; gradient files decide
   DWI. Headers are read once per session and cached in
@@ -1419,6 +1423,9 @@ selected or kept as that map and exported with it.
     default layout copies it, with the warning, and a BIDS root leaves it out.
     It stays out, and the role is `missing`, when a real scan of another role
     would be worse off with it.
+  * No real scan is lost this way. If one that is selected beside the pictures
+    would not be selected without them, the visit is decided with them, as
+    before 0.33.4. This is rare.
   * A marked volume counts as a scan, and competes like one, when an unmarked
     map or reformat was made from it, or when only a part of the scan is
     marked. For example, an SWI scan with `BurnedInAnnotation` `YES` stays
