@@ -1193,8 +1193,9 @@ def test_selector_version_does_not_follow_the_package_version():
     0.33.0 changes how prepare names the ZIPs of one exam, which select never reads, and keeps the selector
     version. 0.33.1 converts a ZIP without images to 0 volumes, which select reads as it is: the same.
     0.33.2 brings revision 14 (W_O, W O and W/0 say without contrast) and marks a workstation's captures that are stored
-    as MR images: every visit is republished once."""
-    assert __version__ == '0.33.2'
+    as MR images: every visit is republished once. 0.33.3 adds the signs of an image to look at to a BIDS root's
+    manifests (exporter revision 5), so only a BIDS root is republished, and keeps the selector version."""
+    assert __version__ == '0.33.3'
     assert selection.SELECTION_RELEASE == '0.33.2'
     assert selection.SELECTOR_VERSION == '0.33.2+rules14'
 

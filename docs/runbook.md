@@ -821,7 +821,8 @@ example with `module load FSL`, and check it with `which flirt` and
 `echo "$FSLDIR"`. The module's name depends on the cluster: `module avail`
 lists it.
 
-**The order for a release:** publish the BIDS root, export it as a job; when it
+**The order for a release:** publish the BIDS root, export it as a job; look at
+the images that the report's `burned_in.csv` lists as `look_at` (below); when it
 was defaced, look at its contact sheets and flagged pages and record a decision
 for each, then release it; then give the copy away.
 
@@ -904,6 +905,15 @@ exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode public --project-root 
   type (and those defaced by their own template registration after a rigid
   one failed, or registered alone), and those left out, by reason; the run
   still exits 0. A second export repeats every registration.
+* **Look at the listed images before you share or approve a copy** (0.33.3).
+  When the console says `Look at before sharing`, open
+  `Reports/export/<date_time>/burned_in.csv`: each row with `outcome`
+  `look_at` is an exported image whose headers have a sign of a screenshot or
+  another capture, which a real scan can have too. `export` is its name in
+  the copy. Open it in an image viewer. If it shows text, do not share the
+  copy: leave the image out with `--withhold` and `--withhold-run`, as for a
+  rejected scan (next point), and export to a new folder (guide, ["No
+  screenshots in a BIDS root"](guide.md#no-screenshots-in-a-bids-root)).
 * **A defaced copy waits for your QC** (0.25.0; a decision per sheet and per
   flagged page since 0.27.0) in `.awaiting_qc_<name>` beside `--output`; the
   job's log ends with the commands. In `Reports/export/<date_time>/qc/`:
@@ -945,8 +955,17 @@ exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode public --project-root 
   report's `leaks.csv` names the files), or every scan was left out
   (`omitted.csv` gives the reasons).
 * **Rerunning:** the output folder must not exist, or be empty. A stopped or
-  failed run leaves nothing to delete, unless the job was killed outright:
-  then delete the `.building_<name>` folder beside `--output`.
+  failed run leaves nothing to delete, unless the job was killed outright
+  (`kill -9`, out of memory, a node that went down). Then delete two folders,
+  while no `export` is running:
+  * `.building_<name>` beside `--output`, the unfinished copy;
+  * `Reports/export/.building_<date_time>`, its unfinished report. With
+    defacing it can hold working images that show faces. While it is there,
+    the check of exports already shared ([Upgrading to
+    0.33.2](#upgrading-to-0332)) says `NOT COMPLETE`, because it can't tell
+    what that run exported. Keep it if the finished copy is there after all,
+    at `--output` or as `.awaiting_qc_<name>` beside it: the run was killed in
+    its last moments, and this folder is the only record of that copy.
 
 ## Explicit reconversion
 
@@ -1032,6 +1051,39 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.33.3
+
+`export` now lists the exported images whose headers have a sign of a
+screenshot or another capture, too little to leave them out, so that someone
+looks at them before the copy is shared (guide, ["No screenshots in a BIDS
+root"](guide.md#no-screenshots-in-a-bids-root)). What is selected, published
+and exported does not change.
+
+* **From a release before 0.33.2,** do what "Upgrading to 0.33.2" below says
+  first, above all its check of the exports you already shared. Its header
+  read and its republish then also do what this release needs.
+* **`export` refuses a BIDS root published by 0.33.2.** Run `select --bids
+  --publish` again, without `--session`, then `export`. It publishes every
+  visit of the BIDS root once more, because each visit's manifest now names
+  the signs of its images; the scans and their names stay as they are. The
+  default layout is not published again.
+* **From 0.33.2, `select` reads no DICOM headers again,** except for sessions
+  with Enhanced MR images, whose signs 0.33.2 did not read.
+* **Before you share the next copy,** look at every image with `outcome`
+  `look_at` in `burned_in.csv` of the export's report. `export --dry-run`
+  says how many there will be. The file's rows of scans that were left out
+  have `outcome` `left_out`. Its new columns, `outcome` and `export`, are the
+  last ones.
+* **Copies you shared before are not listed.** The check of 0.33.2
+  (`burned_in_check.py`) finds only images that are left out now. To see
+  which images of an earlier copy have a sign, export the same subjects again
+  and use the new list. `files.csv` in each of the two reports gives a scan's
+  `source` beside its name in that copy, so it says which file is which.
+* **If an `export` was ever killed outright,** delete the folder it left in
+  `Reports/export/` before you run the check of 0.33.2 (["Exporting for a
+  collaborator or a repository"](#exporting-for-a-collaborator-or-a-repository),
+  "Rerunning").
+
 ## Upgrading to 0.33.2
 
 * **Check the exports you already shared, before the first `select --bids
@@ -1097,7 +1149,8 @@ failing disk) needs fixing first, as for any file in `Reports/`.
   `select --bids --publish` again, without `--session`, then `export`. The
   root loses the captures it held; `burned_in.csv` in the export's report
   lists them, with the reason `workstation_capture`. Look through that list
-  once: a real map in it is worth reporting.
+  once: a real map in it is worth reporting. (Since 0.33.3 these rows have
+  `outcome` `left_out`.)
 
 ## Upgrading to 0.33.1
 

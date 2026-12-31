@@ -26,7 +26,9 @@ from .rules import selection_role, structural_image
 # as a screenshot, secondary capture or scanned document is omitted (burned_in_text), and each manifest says how its
 # sessions were checked (burned_in_check); export refuses a root or a visit of an earlier revision (export.source).
 # 4 (0.33.2): so is a capture stored as an MR image (burned_in.capture_signs), which revision 3 published as a scan.
-EXPORTER_REVISION = 4
+# 5 (0.33.3): each image with a sign of a capture that is no proof names its signs ("capture_signs"), for export's list
+# of images to look at.
+EXPORTER_REVISION = 5
 # The check, as a manifest records it: every header fact was read for every session of the visit (annotation_tag), or
 # one of them was prepared before 0.32.0 and is marked by its object classes only (object_class).
 CHECKED_BY_TAG, CHECKED_BY_CLASS = "annotation_tag", "object_class"

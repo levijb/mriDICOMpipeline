@@ -26,11 +26,11 @@ study codes and dates, as Reports/ does: export.log, options.json (with the defa
 the seconds of each phase), files.csv (each file's source and export path), manifest.csv (each file released, or
 waiting for its approval, with its size and SHA-256), not_current.csv (each visit folder of the root that is not in its
 current selection, with the reason), burned_in.csv (0.32.0: each scan select left out of the root as a screenshot,
-secondary capture or scanned document, with why it was marked; source.py), omitted.csv (each scan left out, with its
-reason), defacing.csv (each scan defacing tried, named as files.csv names it: its group, method, head voxels, %
-removed, displacement, seconds, outcome, first failed try, and the worst volume by its own facts, deface.check_file),
-release.json and approval.json (a defaced export's approval, release), qc/ (a page per visit) and, after a failed leak
-check, leaks.csv.
+secondary capture or scanned document, with why it was marked, and since 0.33.3 each exported scan with a sign of one,
+to be looked at; source.py), omitted.csv (each scan left out, with its reason), defacing.csv (each scan defacing tried,
+named as files.csv names it: its group, method, head voxels, % removed, displacement, seconds, outcome, first failed
+try, and the worst volume by its own facts, deface.check_file), release.json and approval.json (a defaced export's
+approval, release), qc/ (a page per visit) and, after a failed leak check, leaks.csv.
 
 0.27.0: a defaced build ends with its QC at its full size (sheets.py): the flagged sessions, each with its full page
 (qc/flagged.csv, qc/flagged/), and every other session on a contact sheet (qc/sheets/, qc/sheets.csv); --approve
@@ -42,7 +42,9 @@ folder's group (release.py).
 0.32.0: no scan that may hold burned-in text is exported. select leaves screenshots, secondary captures and scanned
 documents out of the BIDS root, and since 0.33.2 a workstation's captures that are stored as MR images (exporter
 revision 4); a root or a visit published before that is refused (refusal 4, source.check_marker and source.read_root).
-The console counts what select left out, and the visits whose BurnedInAnnotation tag was not read.
+The console counts what select left out, and the visits whose BurnedInAnnotation tag was not read. 0.33.3: a scan with a
+sign of a capture that is no proof of one (burned_in.SIGNS) is exported, counted on the console and listed in
+burned_in.csv with its name in the export, so that someone looks at it before the copy is shared.
 """
 
 from __future__ import annotations
@@ -74,7 +76,8 @@ LOGGER = logging.getLogger("mri_dicom_pipeline.export")
 FILE_FIELDS = ["source", "export", "kind", "defaced", "sha256", "source_sha256"]
 OMITTED_FIELDS = ["source", "export", "reason", "source_sha256"]
 NOT_CURRENT_FIELDS = ["source", "reason", "detail"]
-BURNED_IN_FIELDS = ["visit", "source", "reasons"]
+# reasons: why the scan was marked, or for outcome look_at its signs; export: its name in the export, as in files.csv.
+BURNED_IN_FIELDS = ["visit", "source", "reasons", "outcome", "export"]
 LEAK_FIELDS = ["file", "check", "count"]
 DEFACING_FIELDS = ["export", "suffix", "group", "method", "image", "head_voxels", "removed_percent",
                    "displacement_mm", "no_face_in_view", "seconds", "outcome", "first_try", *deface.OWN_FIELDS]
@@ -145,6 +148,10 @@ def make_plan(cfg, log):
         plan["sessions"].setdefault(v["code"], []).append({
             "session_id": f"ses-{number}", "days_since_first_visit": v["day"] - firsts[v["code"]],
             "visit_date": tables.iso(v["day"]), "age": ages.get((v["code"], v["session"]), "n/a"), **v["scanner"]})
+    plan["look_at"] = [{"visit": f"sub-{planned['visit']['code']}/ses-{planned['visit']['session']}",
+                        "source": f["data"]["converted"], "reasons": f["data"]["signs"], "outcome": "look_at",
+                        "export": planned["folder"] + f["export"]}
+                       for planned in plan["visits"] for f in planned["files"] if f["data"]["signs"]]
     return plan
 
 
@@ -473,6 +480,13 @@ def console_lines(cfg, plan, written=True):
         lines.append(f"Not exported: {_n(len(root['burned_in']), 'scan')} that may hold burned-in text (screenshots, "
                      "secondary captures or scanned documents); select left "
                      f"{'it' if len(root['burned_in']) == 1 else 'them'} out of the BIDS root")
+    if plan["look_at"]:  # 0.33.3
+        one = len(plan["look_at"]) == 1
+        lines.append(f"Look at before sharing: {_n(len(plan['look_at']), 'exported scan')} "
+                     f"{'has' if one else 'have'} a sign of a screenshot or another capture in "
+                     f"{'its header' if one else 'their headers'}, which a real scan can have too"
+                     + ("; burned_in.csv in the private report names "
+                        f"{'it' if one else 'them'} (outcome look_at)" if written else ""))
     if root["untagged"]:
         lines.append(f"Burned-in text: {_n(root['untagged'], 'visit')} "
                      f"{'holds' if root['untagged'] == 1 else 'hold'} a session prepared before 0.32.0, whose "
@@ -647,6 +661,11 @@ def _export(cfg, plan, stopper, report, final, record, umask):
             if stopper.event.is_set():
                 raise Stopped
             plan["omitted"] = sorted(plan["omitted"] + copied["omitted"], key=lambda o: o["export"])
+            exported = {r["export"] for r in copied["rows"]}
+            plan["look_at"] = [r for r in plan["look_at"] if r["export"] in exported]
+            reports.write_csv(report / "burned_in.csv", plan["root"]["burned_in"] + plan["look_at"], BURNED_IN_FIELDS)
+            for row in plan["look_at"]:
+                LOGGER.warning("LOOK AT %s: %s", row["export"], row["reasons"])
             plan["defacing"] = {"rows": copied["defacing"], "qc": copied["qc"], "qc_failed": copied["qc_failed"],
                                 "qc_skipped": defacing is not None and defacing["qc"] is None}
             plan["name"] = cfg.name or default_name(cfg, plan)  # the modalities of what was copied
@@ -725,7 +744,7 @@ def _export(cfg, plan, stopper, report, final, record, umask):
     record["counts"] = {"subjects": len(plan["names"]), "sessions": len(plan["visits"]),
                         "files": len(copied["rows"]), "omitted": len(plan["omitted"]),
                         "defaced": sum(r["outcome"] == "defaced" for r in copied["defacing"]),
-                        "not_current": len(plan["root"]["not_current"]),
+                        "not_current": len(plan["root"]["not_current"]), "look_at": len(plan["look_at"]),
                         "sidecar_keys_dropped": sum(p["dropped_keys"] for p in plan["visits"]),
                         "sidecar_values_dropped": dict(sorted(plan["values_dropped"].items()))}
     _log_omitted(plan)

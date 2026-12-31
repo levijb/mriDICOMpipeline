@@ -351,6 +351,9 @@ class Volume:
     # and whether prepare read BurnedInAnnotation for its session (metadata.mark_volumes).
     burned_in: list = field(default_factory=list)
     burned_in_tag_read: bool = True
+    # 0.33.3: the signs of a capture it has (burned_in.SIGNS). They change no decision: a BIDS manifest names those of
+    # an unmarked volume, and export lists it to be looked at.
+    capture_signs: list = field(default_factory=list)
 
     @property
     def mixed(self):

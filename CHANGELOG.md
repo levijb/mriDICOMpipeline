@@ -22,6 +22,32 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.33.3
+
+`export` lists the images that someone should look at before a copy is shared. Nothing that is selected, published or
+exported changes. BIDS exporter revision 5: `export` refuses a BIDS root of 0.33.2 or earlier, and `select --bids
+--publish` publishes every visit of it once more. The default layout is not published again.
+
+### Changed
+
+- **`export` lists the exported images with a sign of a screenshot or another capture.** 0.33.2 leaves an image out only
+  when two signs agree, since a real map or reformat can have one, and it said nothing about the others. They are still
+  exported. The console now counts them (`Look at before sharing`), also in a dry run, and `burned_in.csv` in the
+  private report names each one with its signs. Listed are: an MR image with one of the four signs; a grey one with
+  neither settings nor position; an Enhanced MR image that is a workstation's or a capture device's, in colour or 8
+  bits, or without TR, TE and scanning sequence; and an image that is stored neither as an MR image nor as a Secondary
+  Capture, such as a photograph, that was taken for a map by its name (guide, "No screenshots in a BIDS root").
+- `burned_in.csv` has two more columns at its end: `outcome` (`left_out`, or `look_at` for the images above) and
+  `export`, the image's name in the copy. `options.json` counts the listed images (`look_at`).
+- The manifest of a BIDS visit names the signs of an image that has some (`capture_signs`). They come from `select`'s
+  header cache. Only sessions with Enhanced MR images have their DICOM headers read again, because 0.33.2 did not read
+  the signs of those.
+
+### Documentation
+
+- The runbook says to delete the folder that an `export` killed outright leaves in `Reports/export/`. It can hold
+  working images that show faces, and it keeps the check of exports already shared at `NOT COMPLETE`.
+
 ## 0.33.2
 
 Three fixes from an independent review of 0.29.6 to 0.33.1. Rules revision 14 and BIDS exporter revision 4:
