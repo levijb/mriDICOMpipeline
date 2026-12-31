@@ -80,6 +80,7 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # changes; every visit is republished once.
 # 0.33.2: rules revision 14 (W_O, W O and W/0 say without contrast), and a workstation's capture stored as an MR image
 # is marked and left out of a BIDS root like the others (bids.EXPORTER_REVISION 4). Every visit is republished once.
+# 0.33.3 keeps it: only a BIDS root's manifests change (bids.EXPORTER_REVISION 5), so the default layout stays as it is.
 SELECTION_RELEASE = "0.33.2"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
@@ -528,7 +529,8 @@ def analyze_visit(series, records, profile):
                                companions=r["companions"], sidecar=r["sidecar"], dims=r["dims"],
                                gradients=r["gradients"], series=series.get(r["series_ref"]),
                                json_sha256=r["json_sha256"], burned_in=list(r.get("burned_in") or ()),
-                               burned_in_tag_read=r.get("burned_in_tag_read", True))
+                               burned_in_tag_read=r.get("burned_in_tag_read", True),
+                               capture_signs=list(r.get("capture_signs") or ()))
                for r in records]
     return identity.analyze(series, volumes, profile["roles"]["DWI"].get("min_tensor_directions", 6),
                             profile["contrast_unknown"])
@@ -783,7 +785,8 @@ def burned_in_check(volumes):
 def _bids_manifest(subject, label, sessions, session, plan, decisions, conversions, profile, digest_profile, agent):
     """What a BIDS visit folder holds; its digest is the visit's fingerprint (BIDS design 5.3). Since 0.32.0 an
     omitted file left out for burned-in text lists why its volume was marked, and the manifest says how the visit's
-    sessions were checked (burned_in_check): export reads both."""
+    sessions were checked (burned_in_check); since 0.33.3 an image with a sign of a capture names its signs
+    (capture_signs): export reads all three."""
     files, omitted = [], []
     for e in plan:
         v = e["volume"]
@@ -793,7 +796,8 @@ def _bids_manifest(subject, label, sessions, session, plan, decisions, conversio
             continue
         stem, folder = e["path"][:-7], Path(v.relpath).parent.as_posix()
         files.append({"path": e["path"], "source": v.relpath, "source_sha256": v.sha256, "role": v.role,
-                      "fate": e["fate"], "candidate_id": e["candidate_id"], "status": e["status"]})
+                      "fate": e["fate"], "candidate_id": e["candidate_id"], "status": e["status"],
+                      **({"capture_signs": v.capture_signs} if v.capture_signs else {})})
         files.append({"path": stem + ".json", "source": v.relpath[:-7] + ".json", "source_sha256": v.json_sha256,
                       "added": e["extra"]})
         for c in v.companions:

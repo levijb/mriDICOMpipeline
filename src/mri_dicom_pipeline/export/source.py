@@ -19,10 +19,11 @@ IntendedFor targets. The images and the gradient files are checked while they ar
 Burned-in text (0.32.0): a screenshot, a secondary capture or a scanned document can show a name or a date in its
 pixels, which no header cleaning or defacing removes. Since exporter revision 3 select leaves every volume marked as
 one out of the root (burned_in.py; its manifest lists it as omitted, burned_in_text, with why it was marked), and
-since revision 4 (0.33.2) a workstation's capture stored as an MR image too. A root or a visit of an earlier revision
-was not checked, or not for these, so it is refused (check_marker, read_root): select --bids --publish makes it again.
-Each visit gives the marked volumes its manifest lists, for the private report's burned_in.csv, and how its sessions
-were checked.
+since revision 4 (0.33.2) a workstation's capture stored as an MR image too. Since revision 5 (0.33.3) the manifest
+also names the signs of a capture that an image in the root has: too little to leave it out, so it is exported, and
+someone has to look at it. A root or a visit of an earlier revision was not checked, or not for all of these, so it is
+refused (check_marker, read_root): select --bids --publish makes it again. Each visit gives the marked volumes its
+manifest lists and each image's signs, for the private report's burned_in.csv, and how its sessions were checked.
 """
 
 from __future__ import annotations
@@ -43,9 +44,11 @@ from ..selection.command import NOT_CURRENT, RUN_RECORD, fmt, load_subjects
 from ..summarize import measure
 
 AGAIN = ": run select --bids --publish again, without --session"
+UNSCREENED = ("leave out every screenshot, secondary capture and scanned document and name the other images to look at "
+              "(they can hold burned-in text)")
 # The first exporter revision whose roots hold no volume that burned_in.py marks now: a screenshot, a secondary capture,
-# a scanned document or a capture stored as an MR image.
-SCREENED_REVISION = 4
+# a scanned document or a capture stored as an MR image; and whose manifests name the signs of the images to look at.
+SCREENED_REVISION = 5
 DATE = re.compile(r"([0-9]{4})([0-9]{2})([0-9]{2})")
 PATH = re.compile(r"(anat|dwi|fmap)/[A-Za-z0-9_.-]+\.nii\.gz")
 # What select adds to a converted sidecar (bids.plan_visit): a phase image's Units, a field map's IntendedFor and a
@@ -179,8 +182,7 @@ def check_marker(root):
         raise ValueError(f"{root} was made by a newer select (exporter revision {revision}): upgrade "
                          "mri-dicom-pipeline")
     if revision < SCREENED_REVISION:
-        raise ValueError(f"{root} was made by a select older than 0.33.2, which did not leave out every screenshot, "
-                         f"secondary capture and scanned document (they can hold burned-in text){AGAIN}")
+        raise ValueError(f"{root} was made by a select older than 0.33.3, which did not {UNSCREENED}{AGAIN}")
     return marker
 
 
@@ -192,6 +194,11 @@ def marked_volumes(manifest):
             reasons = item.get("burned_in") if isinstance(item.get("burned_in"), list) else []
             found.append((str(item.get("source") or ""), burned_in.words(map(str, reasons))))
     return sorted(found)
+
+
+def _signs(value):
+    """The signs of a capture a manifest names for an image, as burned_in.csv writes them; "" for none."""
+    return ";".join(map(str, value)) if isinstance(value, list) else ""
 
 
 def _clean_text(value):
@@ -292,6 +299,7 @@ def _visit(folder, code, label, problems, log, public):
         sidecars.append(sidecar)
         data.append({"path": path, "datatype": datatype, "rest": name[len(prefix) - 1:], "role": f.get("role") or "",
                      "status": f["status"], "sidecar": sidecar, "companions": companions,
+                     "converted": str(f.get("source") or ""), "signs": _signs(f.get("capture_signs")),
                      "hashes": {m: listed[m][1] for m in members}})
     return {"code": code, "session": label, "day": day, "folder": folder, "data": data,
             "scanner": scanner_cells(sidecars, public), "burned_in": marked_volumes(manifest),
@@ -400,8 +408,7 @@ def read_root(cfg, log):
     if problems["unscreened"]:
         raise ValueError(f"{_n(problems['unscreened'], 'visit')} of the BIDS root "
                          f"{'was' if problems['unscreened'] == 1 else 'were'} published by a select older than "
-                         "0.33.2, which did not leave out every screenshot, secondary capture and scanned document "
-                         "(they can hold burned-in text)" + AGAIN)
+                         "0.33.3, which did not " + UNSCREENED + AGAIN)
     if problems["not_dates"]:
         raise ValueError(f"{_n(problems['not_dates'], 'session label')} of the BIDS root "
                          f"{'is' if problems['not_dates'] == 1 else 'are'} not a date (ses-YYYYMMDD)")
@@ -429,7 +436,8 @@ def read_root(cfg, log):
     return {"visits": [v for v in chosen if v["data"]], "empty": sum(not v["data"] for v in chosen),
             "codes": codes, "exported": sorted({v["code"] for v in chosen if v["data"]}),
             "listed_missing": listed_missing, "not_current": not_current,
-            "burned_in": [{"visit": f"sub-{v['code']}/ses-{v['session']}", "source": source, "reasons": reasons}
+            "burned_in": [{"visit": f"sub-{v['code']}/ses-{v['session']}", "source": source, "reasons": reasons,
+                           "outcome": "left_out", "export": ""}
                           for v in chosen for source, reasons in v["burned_in"]],
             "untagged": sum(not v["tag_read"] for v in chosen)}
 

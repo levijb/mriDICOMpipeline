@@ -14,10 +14,11 @@ pytest.importorskip('nibabel')
 from pydicom.uid import MRImageStorage, generate_uid  # noqa: E402
 
 from support import fake_converter_script  # noqa: E402
-from test_burned_in_text import (DAY, LONG_AGO, SINCE, as_prepared_before, as_reported_before_0_29_1,  # noqa: E402
-                                 new_project, picture, published_at, realdata_tool, scans, unmarked)
+from test_burned_in_text import (COLOUR, DAY, LONG_AGO, SINCE, as_prepared_before,  # noqa: E402
+                                 as_reported_before_0_29_1, mr_images, new_project, picture, published_at,
+                                 realdata_tool, scans, unmarked)
 from test_export_deface import report_rows, reports, run_export, standin  # noqa: E402, F401
-from test_selection import convert_sessions, select  # noqa: E402
+from test_selection import SWI, convert_sessions, select  # noqa: E402
 
 PICTURES = ('_ADC.nii.gz', '_swi.nii.gz')  # how the exported pictures' names end; no scan here has such a name
 
@@ -137,3 +138,32 @@ def test_a_defaced_export_holds_no_picture(tmp_path, monkeypatch, capsys, standi
     assert tool.main(['--project-root', str(project), '--private', str(tmp_path / 'private'),
                       '--report', str(report)]) == 0
     assert f'{report.name} (approved): 3 image files, 0 from a marked volume' in capsys.readouterr().out
+
+
+def test_a_defaced_export_lists_the_images_to_look_at(tmp_path, monkeypatch, capsys, standin):
+    """0.33.3: an image with one sign of a capture is defaced and exported, and text outside the face stays in it. It is
+    listed before the export waits for its approval. One that defacing leaves out is not in the copy, so not listed."""
+    for name in ('FAKE_CONVERTER_DIMS', 'FAKE_CONVERTER_SCANNER', 'FAKE_CONVERTER_PATTERN'):
+        monkeypatch.setenv(name, '1')
+    monkeypatch.setenv('FAKE_CONVERTER_GEOMETRY', '20')
+    study, frame = generate_uid(), generate_uid()
+    map_fields = dict(SWI, **COLOUR)
+    project = new_project(tmp_path, ['7843'])
+    convert_sessions(project, tmp_path, fake_converter_script(tmp_path / 'fake_converter.py'), {
+        f'7843_{DAY}.zip': scans(tmp_path, study, frame, dwi=True)
+        + mr_images(tmp_path, study, frame, 90, 'ADC', dict(map_fields, ImageType=['DERIVED', 'SECONDARY', 'OTHER']))
+        + mr_images(tmp_path, study, frame, 91, 'TOF MRA',
+                    dict(map_fields, ImageType=['DERIVED', 'SECONDARY', 'MIP']))})
+    assert select(project, tmp_path, '--bids', '--publish') in (0, 2)
+    standin()
+    capsys.readouterr()
+    assert run_export(tmp_path, project / 'BIDS', '--deface') == 0
+    console = capsys.readouterr().out
+    assert ('Look at before sharing: 1 exported scan has a sign of a screenshot or another capture in its header'
+            ) in console
+    assert console.index('Look at before sharing') < console.index('Awaiting QC approval')
+    report = reports(tmp_path)[0]
+    assert [r['reason'] for r in report_rows(report / 'omitted.csv')] == ['projection_not_defaceable']
+    (row,) = report_rows(report / 'burned_in.csv')
+    assert (row['outcome'], row['reasons']) == ('look_at', 'display_pixels')
+    assert row['export'] in {r['export'] for r in report_rows(report / 'files.csv')}

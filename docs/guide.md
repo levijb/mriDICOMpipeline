@@ -1380,16 +1380,21 @@ selected or kept as that map and exported with it.
   is not lost without a word: it has the warning `burned_in_text`, and
   `burned_in.csv` of the next export lists it.
 
-  These are **not** found, because real images can look the same:
+  These are **not** marked, because real images can look the same. They are
+  published and exported like any scan, and since 0.33.3 `export` lists them,
+  so that you can look at them before you share the copy (below):
 
   * an image with one sign: a scanner's colour map is in colour, and a
     workstation can save a real reformat as `WSD`. So a capture that was
-    given a real scan's settings and position is not found;
+    given a real scan's settings and position is only listed;
   * a grey image with neither settings nor position and nothing else: a real
     scan whose header was stripped looks like that;
   * a picture stored as an Enhanced MR image: its settings and positions
     are kept elsewhere in the header, and one of its classes is made for
-    colour maps.
+    colour maps. It is listed when it has the first or the second sign, or
+    when dcm2niix found no TR, TE or scanning sequence in it either;
+  * an image that is stored neither as an MR image nor as a Secondary Capture,
+    such as a photograph or a CT image, and was taken for a map by its name.
 * **`select` warns `burned_in_text`** on every marked volume in
   `selection_volumes.csv` and on the role row it is selected for. Its
   decisions are unchanged. A BIDS plan omits the volume (`export_status`
@@ -1398,12 +1403,36 @@ selected or kept as that map and exported with it.
   layout copies it as before, so look for the warning there.
 * **`export` shares none,** with or without defacing. It reads only a BIDS
   root, which holds none, and it refuses a root, or a root with a visit, that
-  a `select` older than 0.33.2 published. It prints how many scans were left
-  out and lists them in the private report's `burned_in.csv`.
-* **No pixel is read.** There is no text recognition, so a picture that no
-  header fact marks is not found. Look at what you share.
+  a `select` older than 0.33.3 published. It prints how many scans were left
+  out and lists them in the private report's `burned_in.csv`, with `outcome`
+  `left_out`.
+* **`export` lists the images to look at** (0.33.3): every exported image that
+  has a sign but is not marked. It prints how many there are (a `--dry-run`
+  too), and `burned_in.csv` has a row for each with `outcome` `look_at`, its
+  signs in `reasons` and its name in the copy in `export`:
+
+  | Sign | What the header says |
+  |---|---|
+  | `conversion` | a `ConversionType` of a workstation (`WSD`, `DRW`, `DV`, `DI`) |
+  | `capture_device` | a tag of a secondary capture device is filled in |
+  | `display_pixels` | colour, or 8 bits |
+  | `no_scan_settings` | no TR or TE other than 0, and no scanning sequence other than `RM` |
+  | `no_position` | no slice position or orientation |
+  | `other_class` | stored neither as an MR image nor as a Secondary Capture |
+
+  Most of these should be real scans. Open each one in an image viewer. If it
+  shows text, do not share the copy: list its name (`export`) in a CSV with a
+  column `export_name`, and export again to a new folder with
+  `--withhold rejected.csv --withhold-run <this run's ID>`
+  ([below](#exporting-a-copy-to-share)). A defaced export waits for your
+  approval anyway: look at them before you approve it, because defacing
+  removes the face and no text beside it. The default layout and `select`
+  have no such list.
+* **No pixel is read.** There is no text recognition, so a picture without
+  any of these signs is neither left out nor listed. Look at what you share.
 * **Sessions prepared before 0.33.2** need no new `prepare`: the first
-  `select` of 0.33.2 reads their DICOM headers once more and marks them.
+  `select` of 0.33.2 or later reads their DICOM headers once more and marks
+  them.
 * **Exports already made** can be checked with a read-only script, which
   says which exported files came from a marked scan and which ones it could
   not check (runbook, ["Upgrading to 0.33.2"](runbook.md#upgrading-to-0332)).
@@ -1639,12 +1668,17 @@ approval, with its size and SHA-256; no row when nothing was released),
 `not_current.csv` and `omitted.csv` (each visit folder and each scan left
 out, with its reason), `burned_in.csv` (0.32.0: each screenshot, secondary
 capture or scanned document that `select` left out of the root, with its
-marks; [above](#no-screenshots-in-a-bids-root)), with defacing `defacing.csv`, `qc/` (the QC pages,
+marks, and since 0.33.3 each exported image with a sign of one, to look at
+before sharing; [above](#no-screenshots-in-a-bids-root)), with defacing `defacing.csv`, `qc/` (the QC pages,
 the contact sheets, the flagged pages and the decisions), `release.json`
 and, once approved, `approval.json` (below), and after a failed leak check
 `leaks.csv`. It holds study codes and dates, like the rest of `Reports/`; the
 copy never names it. The defacing's working images, which show faces, are
-removed after each visit and at the end of the run.
+removed after each visit and at the end of the run. The report is built in
+`Reports/export/.building_<date_time>/`; a run that is killed outright leaves
+that folder, working images included (runbook, ["Exporting for a collaborator
+or a repository"](runbook.md#exporting-for-a-collaborator-or-a-repository)
+says when to delete it).
 
 **Owner-only folders (0.25.0).** On Linux and macOS, `Reports/export/` and
 everything in it (with the QC pages, the contact sheets and the decisions),
@@ -3508,8 +3542,9 @@ away is for your IRB or privacy office to decide.
 * image pixels: a screenshot, secondary capture or scanned document can show
   a name, an ID or a date. Those that their headers mark stay out of a BIDS
   root and of every `export` since 0.32.0 (captures stored as MR images since
-  0.33.2)
-  ([No screenshots in a BIDS root](#no-screenshots-in-a-bids-root)); they
+  0.33.2), and `export` lists other images with a sign of a capture, to be
+  looked at (0.33.3)
+  ([No screenshots in a BIDS root](#no-screenshots-in-a-bids-root)). They
   stay in `DicomExtracted/`, in `Niftis/` and, when selected, in the default
   layout's folders. No pixel is read, so one that no header marks is not
   found;
