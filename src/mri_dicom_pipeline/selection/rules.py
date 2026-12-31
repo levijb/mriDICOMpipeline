@@ -11,8 +11,8 @@ import hashlib
 import json
 import re
 
-from .identity import (KEPT_ROLES, LABEL_FAMILIES, close, copy_in_other_upload, family_role, native_sampling,
-                       native_text, seconds_between)
+from .identity import (KEPT_ROLES, LABEL_FAMILIES, TAG_NAME_DISAGREE, close, copy_in_other_upload, family_role,
+                       native_sampling, native_text, seconds_between)
 
 # 2: rotated 3D slice counts, vendor sequence conventions (2026-11-19). 3: round 4 phase 4 (2026-11-25): the SWI
 # token is derived, acquisition join order, duplicates need one role, no SWI_PHASE candidates, the no-parent
@@ -46,7 +46,10 @@ from .identity import (KEPT_ROLES, LABEL_FAMILIES, close, copy_in_other_upload, 
 # nothing, the exam's protocol name no longer decides for each series, and a scan whose folder label is T1_POST is a T1
 # unless its phase is post (identity.split_t1).
 # 14: W_O, W O and W/0 in a name are "without" too (0.33.2, classify.WITHOUT); they were read as with contrast.
-RULES_REVISION = 14
+# 15: a volume marked as a screenshot or another picture (burned_in.py) is a candidate only in a role where the visit has
+# no real scan to choose (0.33.4, command.decide_visit), so it sends no real scan or map to review and is not chosen
+# before one. The rules in this file are unchanged but for a warning (contrast_tag_name_disagree).
+RULES_REVISION = 15
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
 REPORT_ROLES = ("LOCALIZER", "T1", "T1_POST", "T2", "FLAIR", "DWI", "ADC", "EADC", "SWI", "SWI_MINIP", "QSM", "GRE",
@@ -957,6 +960,11 @@ def decide_session(session, profile, overrides=None, accepted_partial=False, sam
         maps = [g for g in groups_by_role.get(r, []) if g.kind != "reformat"]
         selected_groups |= {g.id for g in _maps_of(maps, {decisions[r]["winner"]} - {None}, excluded_groups,
                                                    same_image)[2]}
+    if any(v.role in ("T1", "T1_POST") and TAG_NAME_DISAGREE in v.warnings for v in session.volumes):
+        # A T1 filed by a wrong tag is missing from one role and extra in the other, so both rows say so (0.33.4),
+        # whichever scan was chosen. In any other role the warning is the chosen scan's, like every other.
+        for role in ("T1", "T1_POST"):
+            decisions[role]["warnings"].append(TAG_NAME_DISAGREE)
     for role, d in decisions.items():
         if accepted_partial:
             d["warnings"].append("accepted_partial_session")

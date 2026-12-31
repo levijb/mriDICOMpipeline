@@ -770,9 +770,26 @@ def post_word(s):
     return s.get("desc_phase") == "post" or s.get("desc_phase") is None and "C" in (s.get("desc_tokens") or [])
 
 
+# The warning on a volume whose contrast tags and name disagree (0.33.4).
+TAG_NAME_DISAGREE = "contrast_tag_name_disagree"
+
+
+def tag_name_disagree(s, found):
+    """True when the header's contrast tags (an agent, or the time of the bolus) gave a series its phase and its own
+    name says the other one: an agent tag on a "T1 W/O CONTRAST". found: series_phases' (phase, evidence). The tags
+    decide (5.7), but one of the two is wrong. A tag that decides nothing (on every series of the exam) says nothing
+    to disagree with."""
+    phase, evidence = found
+    return evidence in ("agent_tag", "bolus_time") and phase in ("pre", "post") \
+        and s.get("desc_phase") in ("pre", "post") and s["desc_phase"] != phase
+
+
 def assign_phases(acquisitions, groups, series_records, contrast_unknown):
     """Contrast phase of every acquisition and derived group (5.7, rules 1-7; rule 5 as of rules revision 5)."""
     first = series_phases(series_records)
+    for v in (m for item in [*acquisitions, *groups] for m in item.members):
+        if v.series and not v.mixed and tag_name_disagree(v.series, first.get(v.series["series_key"], ("", ""))):
+            v.warnings.append(TAG_NAME_DISAGREE)
     for acq in acquisitions:
         found = {first[m.series["series_key"]] for m in acq.members
                  if m.series and not m.mixed and m.series["series_key"] in first}

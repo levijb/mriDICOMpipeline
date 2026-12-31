@@ -34,11 +34,15 @@ and a stripped header has (3) and even (4). So a series is marked when an object
 
 Any other image with a sign (SIGNS) stays unmarked and is published and exported like a scan, for real images can look
 the same. Someone has to look at it before a copy is shared, so select names its signs in the visit's manifest and
-export lists it in burned_in.csv (0.33.3). Two more kinds of image are only listed. An Enhanced MR image keeps its
+export lists it in burned_in.csv (0.33.3). Three more kinds of image are only listed. An Enhanced MR image keeps its
 settings and position in other places of its header, and one of its classes is made for colour maps, so it is never
-marked for these signs; what its header says of (1) and (2), and a converted volume without TR, TE and sequence, is
-listed. And so is an image that is not stored as an MR image at all, such as a photograph or a CT image (other_class):
-no MR scanner writes its scans as one, but a map can be.
+marked for these signs; what its header says of (1) and (2), and a converted volume without TR, TE and sequence, or
+without an orientation (0.33.4), is listed. An image that is not stored as an MR image at all, such as a photograph or a
+CT image (other_class), is listed: no MR scanner writes its scans as one, but a map can be. And so is an MR image whose
+header is odd in a way that says nothing of what it shows (ODD_SIGNS, 0.33.4): a Modality other than MR or none, a
+ConversionType that is none of those above (SYN, a synthetic image, which can be a map, or an unknown value: an MR image
+has none), or grey levels of 8 bits or fewer kept in 16, as a program writes that turns a picture's 8 bits into an MR
+image. These never count towards a mark.
 
 The marks are a list on each series row of the extraction inventory ("burned_in", empty for an unmarked series), and
 the inventory says which facts they come from ("burned_in_revision", REVISION; 0.33.2). An inventory written before
@@ -89,17 +93,21 @@ CAPTURE_DEVICE_TAGS = (
     "SecondaryCaptureDeviceSoftwareVersions", "DateOfSecondaryCapture", "TimeOfSecondaryCapture",
     "HardcopyCreationDeviceID", "HardcopyDeviceManufacturer")
 # The signs of capture_signs, by what they say. A series is marked for two kinds, one of them in DECISIVE.
+# (A series' other signs, ODD_SIGNS and other_class, count for none.)
 SIGN_KINDS = {"conversion": "made_elsewhere", "capture_device": "made_elsewhere", "display_pixels": "display_pixels",
               "no_scan_settings": "no_scan_settings", "no_position": "no_position"}
 DECISIVE = frozenset({"made_elsewhere", "display_pixels"})
+# What an MR image of a scanner does not have either, but proves nothing even next to another sign: it only lists an
+# image (0.33.4).
+ODD_SIGNS = ("other_conversion", "grey_8_bits", "other_modality")
 # Every sign an unmarked image can be listed for, in the order the reports give them (volume_signs).
-SIGNS = (*SIGN_KINDS, "other_class")
+SIGNS = (*SIGN_KINDS, *ODD_SIGNS, "other_class")
 # ImageType values of a picture of the screen, compared without spaces, underscores and hyphens.
 SCREEN_VALUES = frozenset({"SCREENSAVE", "SCREENSHOT", "SCREENCAPTURE", "SCREENGRAB", "SCREEN", "CAPTURE",
                            "SECONDARYCAPTURE"})
 # Every element dataset_reasons reads, for a caller's specific_tags.
 TAGS = ("SOPClassUID", "Modality", "BurnedInAnnotation", "ImageType", "ConversionType", "SamplesPerPixel",
-        "PhotometricInterpretation", "BitsAllocated", "ScanningSequence", "RepetitionTime", "EchoTime",
+        "PhotometricInterpretation", "BitsAllocated", "BitsStored", "ScanningSequence", "RepetitionTime", "EchoTime",
         "ImagePositionPatient", "ImageOrientationPatient", *CAPTURE_DEVICE_TAGS)
 
 
@@ -142,7 +150,7 @@ def object_reasons(sop_class, annotation=None, image_type=None, conversion_type=
         reasons.add("burned_in_annotation")
     if set(_values(conversion_type)) & SCANNED_CONVERSIONS or "DOC" in _values(modality):
         reasons.add("scanned_document")
-    kinds = {SIGN_KINDS[sign] for sign in signs}
+    kinds = {SIGN_KINDS[sign] for sign in signs if sign in SIGN_KINDS}
     if str(sop_class) == MR_IMAGE_CLASS and len(kinds) > 1 and kinds & DECISIVE:
         reasons.add("workstation_capture")
     return reasons
@@ -171,17 +179,23 @@ def _number(ds, keyword):
 
 def capture_signs(ds):
     """What in an MR image's header a scanner's own image should not have, as a set of SIGN_KINDS' keys (the module
-    docstring's four things). Of an Enhanced MR image only the first two: its settings and position are not among TAGS.
-    ds: a pydicom data set read with at least TAGS."""
-    signs = set()
-    if set(_values(ds.get("ConversionType"))) & WORKSTATION_CONVERSIONS:
+    docstring's four things) and ODD_SIGNS. Of an Enhanced MR image all but settings and position, which are not among
+    TAGS. ds: a pydicom data set read with at least TAGS."""
+    signs, conversions = set(), set(_filled(ds, "ConversionType"))
+    if conversions & WORKSTATION_CONVERSIONS:
         signs.add("conversion")
+    if conversions - WORKSTATION_CONVERSIONS - SCANNED_CONVERSIONS:
+        signs.add("other_conversion")
+    if set(_filled(ds, "Modality")) != {"MR"}:
+        signs.add("other_modality")
     if any(_filled(ds, name) for name in CAPTURE_DEVICE_TAGS):
         signs.add("capture_device")
     photometric = _values(ds.get("PhotometricInterpretation"))
     if ((_number(ds, "SamplesPerPixel") or 1) > 1 or _number(ds, "BitsAllocated") == 8
             or photometric not in ([], [""]) and not photometric[0].startswith("MONOCHROME")):
         signs.add("display_pixels")
+    elif 0 < (_number(ds, "BitsStored") or 0) <= 8:
+        signs.add("grey_8_bits")
     if str(ds.get("SOPClassUID", "")) in ENHANCED_MR_CLASSES:
         return signs
     times = _filled(ds, "RepetitionTime") + _filled(ds, "EchoTime")
@@ -231,17 +245,20 @@ def volume_reasons(marks, source_series_key, image_type=None):
     return ordered(reasons)
 
 
-def volume_signs(row, header_signs, sidecar):
+def volume_signs(row, header_signs, sidecar, oriented=True):
     """The signs of a capture that one converted volume has, in SIGNS' order: those its series' headers gave
     (header_signs, capture_signs of every object), other_class for a series that holds an object of another class than
-    MR images, and no_scan_settings for an Enhanced MR series whose sidecar, where dcm2niix writes what it found in the
-    functional groups, gives neither a TR or TE nor a sequence. row: the series' row of the extraction inventory."""
+    MR images, and for an Enhanced MR series what dcm2niix found in the functional groups: no_scan_settings when its
+    sidecar gives neither a TR or TE nor a sequence, and no_position when it gives no orientation (oriented, 0.33.4).
+    row: the series' row of the extraction inventory."""
     signs, classes = set(header_signs or ()), set(row.get("sop_classes") or ())
     if classes - {MR_IMAGE_CLASS} - ENHANCED_MR_CLASSES:
         signs.add("other_class")
     if classes & ENHANCED_MR_CLASSES and not (sidecar.get("RepetitionTime") or sidecar.get("EchoTime")) \
             and set(_values(sidecar.get("ScanningSequence"))) <= {"RM", ""}:
         signs.add("no_scan_settings")
+    if classes & ENHANCED_MR_CLASSES and not oriented:
+        signs.add("no_position")
     return [s for s in SIGNS if s in signs]
 
 

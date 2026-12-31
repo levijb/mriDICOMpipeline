@@ -663,14 +663,14 @@ def test_real_converter_and_images_with_a_sign_of_a_capture(tmp_path, real_dcm2n
     """0.33.3: dcm2niix converts an Enhanced MR image and a photograph like a scan too, and writes no TR, TE or sequence
     for one that has none in its functional groups. Each converted image gets the signs its headers have, and export
     lists those it exports."""
-    from test_burned_in_look_at import LISTED, cache_path, convert, exams
+    from test_burned_in_look_at import CODES, LISTED, cache_path, convert, exams
     from test_burned_in_text import DAY
     from test_export import report_rows, reports, run_export
     from test_selection import select
     project = convert(tmp_path, monkeypatch, exams(tmp_path), real_dcm2niix)
     assert select(project, tmp_path, '--bids', '--publish') in (0, 2)
     found = {(code, str(v['sidecar']['SeriesNumber'])): ';'.join(v['capture_signs'])
-             for code in ('7861', '7862', '7863')
+             for code in CODES
              for v in json.loads(cache_path(project, code).read_text())['volumes']}
     assert {key: signs for key, signs in found.items() if signs and key != ('7863', '90')} == LISTED
     capsys.readouterr()

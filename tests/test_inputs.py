@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import time
 import warnings
 import zipfile
 
@@ -673,13 +672,20 @@ def test_unreadable_member_named_dcm_fails_the_zip(project, tmp_path, content):
     assert upload.exists() and 'Unreadable DICOM header' in json.dumps(state(project)['issues'])
 
 
-def test_large_zero_filled_member_is_omitted_quickly(project, tmp_path):
-    """SB-22: 20 MB of zeros without a skipped extension took about 10 s to parse; it is now skipped at once."""
+def test_large_zero_filled_member_is_omitted_quickly(project, tmp_path, monkeypatch):
+    """SB-22: 20 MB of zeros without a skipped extension took about 10 s to parse; it is now skipped at once. The test
+    looks at what is parsed, not at the clock: a busy machine took 5.3 s for the whole run (0.33.4)."""
+    import pydicom
     upload_members(project, {'exam/IM1': dicom_bytes(tmp_path), 'exam/padding': bytes(20 * 1024 * 1024)},
                    zipfile.ZIP_DEFLATED)
-    started = time.monotonic()
+    parsed, read = [], pydicom.dcmread
+
+    def dcmread(source, *args, **kwargs):
+        parsed.append(getattr(source, 'name', None))
+        return read(source, *args, **kwargs)
+    monkeypatch.setattr(pydicom, 'dcmread', dcmread)
     assert call(project, 'prepare') == 0
-    assert time.monotonic() - started < 5
+    assert 'exam/IM1' in parsed and 'exam/padding' not in parsed
     assert (inventory(project)['n_dicom'], inventory(project)['skipped_files']) == (1, 1)
 
 

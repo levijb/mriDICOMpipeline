@@ -6,6 +6,8 @@ no face in view and was released with the others. The exams are those of test_bu
 voxels, and FSL is replaced by test_export_deface.py's stand-in (a rigid registration is the identity), so what real
 flirt makes of a one-slice picture is not tested here. Every code and date is made up.
 """
+import json
+
 import pytest
 
 pytest.importorskip('numpy')
@@ -167,3 +169,31 @@ def test_a_defaced_export_lists_the_images_to_look_at(tmp_path, monkeypatch, cap
     (row,) = report_rows(report / 'burned_in.csv')
     assert (row['outcome'], row['reasons']) == ('look_at', 'display_pixels')
     assert row['export'] in {r['export'] for r in report_rows(report / 'files.csv')}
+
+
+def test_a_listed_image_that_defacing_fails_on_is_not_listed(tmp_path, monkeypatch, capsys, standin):
+    """The list names what is in the copy. Which images defacing drops is only known at its end: one with a sign of a
+    capture that no registration fits is in omitted.csv, and its row leaves burned_in.csv, the console's count and
+    options.json."""
+    for name in ('FAKE_CONVERTER_DIMS', 'FAKE_CONVERTER_SCANNER', 'FAKE_CONVERTER_PATTERN'):
+        monkeypatch.setenv(name, '1')
+    monkeypatch.setenv('FAKE_CONVERTER_GEOMETRY', '20,9:24,90:22,91:26')
+    study, frame = generate_uid(), generate_uid()
+    fields = dict(SWI, ImageType=['DERIVED', 'SECONDARY', 'OTHER'])
+    project = new_project(tmp_path, ['7844'])
+    convert_sessions(project, tmp_path, fake_converter_script(tmp_path / 'fake_converter.py'), {
+        f'7844_{DAY}.zip': scans(tmp_path, study, frame, dwi=True)
+        + mr_images(tmp_path, study, frame, 90, 'ADC', dict(fields, **COLOUR))
+        + mr_images(tmp_path, study, frame, 91, 'SWI', dict(fields, ConversionType='WSD'))})
+    assert select(project, tmp_path, '--bids', '--publish') in (0, 2)
+    assert run_export(tmp_path, project / 'BIDS', '--dry-run') == 0
+    assert 'Look at before sharing: 2 exported scans have a sign' in capsys.readouterr().out
+    standin({('template', '_swi'): 'tool', ('rigid', '_swi'): 'tool'})
+    assert run_export(tmp_path, project / 'BIDS', '--deface') == 0
+    assert 'Look at before sharing: 1 exported scan has a sign' in capsys.readouterr().out
+    report = reports(tmp_path)[0]
+    (lost,) = report_rows(report / 'omitted.csv')
+    assert lost['reason'] == 'deface_tool_failed' and lost['export'].endswith('_swi.nii.gz')
+    assert [(r['export'].rsplit('_', 1)[1], r['reasons']) for r in report_rows(report / 'burned_in.csv')] == [
+        ('ADC.nii.gz', 'display_pixels')]
+    assert json.loads((report / 'options.json').read_text())['counts']['look_at'] == 1

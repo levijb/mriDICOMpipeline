@@ -575,14 +575,24 @@ Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
     precontrast; `exclude` it otherwise.
   * `contrast_by_timing`: precontrast or postcontrast by timing
     (`contrast_evidence` `timing`, or `time_order` when time alone decided).
+  * `contrast_tag_name_disagree` (0.33.4): the contrast tags of a scan (an
+    agent, or the time of the bolus) say one thing and its name the other, for
+    example an agent on a `T1 W/O CONTRAST`. The tags decided. For a
+    T1, both the `T1` row and the `T1_POST` row carry the warning, whichever
+    scan was selected, because a wrong tag takes the scan from one and adds it
+    to the other. Open each flagged scan, and `exclude` one that is filed
+    under the wrong role. No override row moves it to the other role.
   * `family_by_label`: a T1 SPACE or CUBE, a 2D T1 gradient echo or a GE CUBE
     FLAIR with a short inversion time, taken by its label within the stated
     parameter ranges; always `selected_fallback`.
   * `burned_in_text` (0.32.0): the volume is a screenshot, a secondary
     capture, a scanned document or a workstation's capture (0.33.2) by its
     headers, so its pixels may show a name or a date. A BIDS root never holds
-    it; the default layout copies it as before. `exclude` it if it was
-    selected in place of a real map.
+    it. Since 0.33.4 it is selected only for a role that has no real scan to
+    select, so on a selected row it means that the visit has this picture and
+    no scan of that kind. The default layout copies it then, as before:
+    `exclude` it if you don't want it, and look at it, because a real map
+    marked by mistake looks the same here.
   * `new_candidates_since_review` (0.21.0): a `choose` row whose role now
     has an eligible candidate its `seen_candidates` does not list, so a scan
     arrived after the review. The choice still holds; look at the new scan
@@ -956,16 +966,26 @@ exec "/path/to/venv/bin/mri-dicom-pipeline" export --mode public --project-root 
   (`omitted.csv` gives the reasons).
 * **Rerunning:** the output folder must not exist, or be empty. A stopped or
   failed run leaves nothing to delete, unless the job was killed outright
-  (`kill -9`, out of memory, a node that went down). Then delete two folders,
-  while no `export` is running:
-  * `.building_<name>` beside `--output`, the unfinished copy;
-  * `Reports/export/.building_<date_time>`, its unfinished report. With
-    defacing it can hold working images that show faces. While it is there,
-    the check of exports already shared ([Upgrading to
-    0.33.2](#upgrading-to-0332)) says `NOT COMPLETE`, because it can't tell
-    what that run exported. Keep it if the finished copy is there after all,
-    at `--output` or as `.awaiting_qc_<name>` beside it: the run was killed in
-    its last moments, and this folder is the only record of that copy.
+  (`kill -9`, out of memory, a node that went down). Then, while no `export`
+  is running:
+  1. If the finished copy is there after all, at `--output` or as
+     `.awaiting_qc_<name>` beside it, the run was killed in its last moments.
+     Delete nothing: `Reports/export/.building_<date_time>` is the only record
+     of that copy.
+  2. Otherwise look in `Reports/export/.building_<date_time>`, the unfinished
+     report, for a `release.json`. If it is there, the run had already locked
+     its key file: first run `export --discard <run ID>` (`run_id` in that
+     file), which frees the key and needs that folder.
+  3. Delete two folders: `.building_<name>` beside `--output`, the unfinished
+     copy, and `Reports/export/.building_<date_time>`. With defacing the
+     report can hold working images that show faces. While it is there, the
+     check of exports already shared ([Upgrading to
+     0.33.2](#upgrading-to-0332)) says `NOT COMPLETE`, because it can't tell
+     what that run exported.
+
+  If the folders are gone and the key is still locked (`export` says that a
+  run "waits for its QC approval", and `--discard` that there is no such run),
+  delete the marker `.<key file>.awaiting_qc` beside the key file.
 
 ## Explicit reconversion
 
@@ -1051,6 +1071,41 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.33.4
+
+Marked pictures no longer get in the way of real scans, a contrast tag that
+contradicts the scan's name is reported, and `export` lists more kinds of
+images to look at. **`select` reads every session's DICOM headers again, once,**
+whatever release you come from: the header cache keeps the signs it found, not
+the header values, so a new sign needs the headers. If you have not run
+0.33.2 or 0.33.3 on the cluster yet, go straight to this release, and the
+headers are read once for all three.
+
+* **From a release before 0.33.2,** do what "Upgrading to 0.33.2" below says
+  first, above all its check of the exports you already shared.
+* **Every visit is published once more** (rules revision 15), in the default
+  layout and in a BIDS root. Run `select --bids --publish` again, without
+  `--session`, before the next `export`, which refuses a BIDS root of an
+  earlier release.
+* **Which results change:** only visits that hold a picture marked
+  `burned_in_text`, and there only in roles that also have a real scan. The
+  real scan is selected where it used to wait for review beside the picture
+  or lose to it. In the default layout the picture then leaves the role
+  folder. Now and then a real scan that lost to a picture turns out to need
+  review itself. Compare `selection.csv` before and after: `outcome`,
+  `candidate_id` and `n_candidates` can differ.
+* **`exclude` rows you wrote for such pictures can stay.** They are not
+  stale. You no longer need new ones for a picture beside a real scan.
+* **`contrast_tag_name_disagree` is a new warning.** No contrast phase and no
+  selection changes with it. To go through the scans that have it, run
+  `mri-dicom-pipeline review --warnings contrast_tag_name_disagree`.
+* **`burned_in.csv` can be longer.** A picture that was set aside is listed
+  as `left_out` too, and `look_at` has four more kinds of image: a modality
+  other than MR, an unusual `ConversionType`, grey levels of 8 bits or fewer
+  in 16-bit pixels, and an Enhanced MR image without an orientation (guide,
+  ["No screenshots in a BIDS root"](guide.md#no-screenshots-in-a-bids-root)).
+  What `export` leaves out for these signs does not change.
+
 ## Upgrading to 0.33.3
 
 `export` now lists the exported images whose headers have a sign of a
@@ -1077,8 +1132,13 @@ and exported does not change.
 * **Copies you shared before are not listed.** The check of 0.33.2
   (`burned_in_check.py`) finds only images that are left out now. To see
   which images of an earlier copy have a sign, export the same subjects again
-  and use the new list. `files.csv` in each of the two reports gives a scan's
-  `source` beside its name in that copy, so it says which file is which.
+  and compare `files.csv` in the two reports. Match the scans by
+  `source_sha256`, the content of the file, because names can change from one
+  release to the next. Look at two kinds of image in the earlier copy: those
+  the new `burned_in.csv` lists, and those whose `source_sha256` is not in
+  the new report at all. The latter are no longer exported, so no list names
+  them. (A report from before 0.29.1 has no `source_sha256`: look at every
+  map in that copy.)
 * **If an `export` was ever killed outright,** delete the folder it left in
   `Reports/export/` before you run the check of 0.33.2 (["Exporting for a
   collaborator or a repository"](#exporting-for-a-collaborator-or-a-repository),

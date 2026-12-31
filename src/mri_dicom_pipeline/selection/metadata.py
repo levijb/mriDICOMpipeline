@@ -34,7 +34,10 @@ from .identity import PART_TOKENS, description_phase, description_tokens, gradie
 # headers are read once more.
 # 4 (0.33.2): the same for W_O, W O and W/0 in a name, and header_marks (below) by the signs of a capture stored as an
 # MR image. A project that goes from before 0.29.6 straight to 0.33.2 reads its headers once, not twice.
-CACHE_VERSION = 4
+# 5 (0.33.4): capture_signs (below) by three more signs, burned_in.ODD_SIGNS. An entry keeps the signs it found and not
+# the header values, so a new sign needs the headers again: a project that goes from any older release straight to this
+# one reads them once.
+CACHE_VERSION = 5
 SITTING_FIELDS = ("sitting_key", "t0_after_study_s")
 # The revision of the session clock (session_clock) a cache entry was written with (0.21.0).
 CLOCK = 1
@@ -44,9 +47,9 @@ CLOCK = 1
 # from the headers (read_series), so a session prepared before 0.32.0 has its BurnedInAnnotation read in the header
 # pass that 0.29.6 already asks for, when that pass runs with 0.32.0 or later. 2 (0.33.2): burned_in.REVISION 2, read in
 # the header pass of CACHE_VERSION 4. That pass also keeps "capture_signs": what burned_in.capture_signs found in each
-# series, marked or not. 3 (0.33.3): the volume records have the signs too. 0.33.2 did not read those of Enhanced MR
-# images, so an entry of a session that holds some is read again (signs_unread), and no other.
-BURNED_IN = 3
+# series, marked or not. 3 (0.33.3): the volume records have the signs too, those of Enhanced MR images included. 4
+# (0.33.4): with ODD_SIGNS, read in the header pass of CACHE_VERSION 5, and "oriented" (read_volumes).
+BURNED_IN = 4
 DAY_S = 86400
 HALF_DAY_S = 43200
 IMAGE_TYPE_TEXT = 0x00211175  # Siemens XA ImageTypeText
@@ -523,7 +526,9 @@ def read_volumes(folder, nifti_root):
                         # The scan type's folder, also below partial_coverage/ (0.29.0): select's labels stay.
                         "folder": coverage.scan_folder(name), "token": stem.rsplit("_", 1)[-1],
                         "companions": companions, "sidecar": sidecar, "dims": dims, "pixdim": pixdim,
-                        "gradients": gradients})
+                        "gradients": gradients,
+                        # Whether dcm2niix found an orientation (0.33.4). Not among SIDECAR_FIELDS: it decides nothing.
+                        "oriented": isinstance(raw, dict) and bool(raw.get("ImageOrientationPatientDICOM"))})
     return volumes
 
 
@@ -541,16 +546,9 @@ def mark_volumes(volumes, inventory, header_marks=None, header_signs=None):
         key = v["sidecar"].get("source_series_key")
         v["burned_in"] = burned_in.volume_reasons(marks, key, v["sidecar"].get("ImageType"))
         v["burned_in_tag_read"] = tag_read
-        v["capture_signs"] = burned_in.volume_signs(series.get(key, {}), (header_signs or {}).get(key), v["sidecar"])
+        v["capture_signs"] = burned_in.volume_signs(series.get(key, {}), (header_signs or {}).get(key), v["sidecar"],
+                                                    v.get("oriented", True))
     return volumes
-
-
-def signs_unread(cached, inventory):
-    """Whether a cache entry misses the signs of a capture of an Enhanced MR series: its headers were read before
-    0.33.3, which reads them."""
-    revision = (cached.get("burned_in") or {}).get("revision")
-    return not (isinstance(revision, int) and revision >= 3) and any(
-        burned_in.ENHANCED_MR_CLASSES & set(row.get("sop_classes") or ()) for row in inventory.get("series") or ())
 
 
 def session_metadata(entry, conversion, cfg, stop=None, several=False):
@@ -571,8 +569,7 @@ def session_metadata(entry, conversion, cfg, stop=None, several=False):
     extraction receipt (prepare --force-reextract writes a new inventory with the same contents), gets them from the
     extraction inventory, once, and is written with them; its header facts are kept. An entry whose headers were read
     by 0.32.0 or later also holds header_marks, each series' marks from those headers (read_series), and since 0.33.2
-    capture_signs, the signs of a capture of each series that has any. The volumes get theirs from it (0.33.3), so an
-    entry of 0.33.2 needs no other header pass, unless the session holds Enhanced MR images (signs_unread).
+    capture_signs, the signs of a capture of each series that has any. The volumes get theirs from it (0.33.3).
     """
     sid, label = entry["subject_id"], entry["label"]
     path = cfg.reports / ".selection_cache" / sid / f"{label}.json"
@@ -582,13 +579,11 @@ def session_metadata(entry, conversion, cfg, stop=None, several=False):
     series, facts = None, {}
     if not cfg.audit:
         try:
-            cached, inventory = fsutil.read_json(path), None
+            cached = fsutil.read_json(path)
             current = current_series(cached, keys, several)
-            if current and cached.get("burned_in") != marked:
-                inventory = fsutil.read_json(entry["extraction"]["inventory"])
-                current = not signs_unread(cached, inventory)
             if current and current_entry(cached, keys, several):
-                if inventory is not None:
+                if cached.get("burned_in") != marked:
+                    inventory = fsutil.read_json(entry["extraction"]["inventory"])
                     mark_volumes(cached["volumes"], inventory, cached.get("header_marks"), cached.get("capture_signs"))
                     if not cfg.dry_run:
                         fsutil.atomic_json(path, dict(cached, burned_in=marked))
