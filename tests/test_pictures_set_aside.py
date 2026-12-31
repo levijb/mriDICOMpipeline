@@ -1,9 +1,9 @@
-"""A marked picture beside a real scan (0.33.4, rules revision 15): the real scans of a visit are decided as if it held no
-screenshot, secondary capture or scanned document. Until 0.33.3 such a picture was a candidate like any scan: named like
-a map, it sent the scanner's own map to review.
+"""A marked picture beside a real scan (0.33.4, rules revision 15): the real scans of a visit are decided as if it held
+no screenshot, secondary capture or scanned document. Until 0.33.3 such a picture was a candidate like any scan: named
+like a map, it sent the scanner's own map to review.
 
-A picture still takes part where the visit has no real scan to choose, because a real map can be marked by mistake.
-Every image here is made up.
+A real scan can be marked by mistake. So a marked one still takes part where the visit has no real scan to choose, and
+it counts as a scan when a real map was made from it or a real image is part of it. Every image here is made up.
 """
 import copy
 import json
@@ -15,10 +15,10 @@ import pytest
 from mri_dicom_pipeline.selection import bids, command, identity
 from mri_dicom_pipeline.selection import rules as sr
 from support import fake_converter_script
-from test_burned_in_text import DAY, mr_images, new_project, picture, rows, scans, volumes
+from test_burned_in_text import ADC_MAP, DAY, DWI_READOUT, mr_images, new_project, picture, rows, scans, volumes
 from test_export import report_rows, reports, run_export
-from test_selection import SWI, convert_sessions, select
-from test_selection_rules import decide, dwi, dwi_vol, ge_flair, ge_t1, ge_t2, rec, swi_parts, vol
+from test_selection import SWI, convert_sessions, select, series
+from test_selection_rules import decide, dwi, dwi_vol, ge_flair, ge_t1, ge_t2, rec, reformat_of, swi_parts, vol
 
 PROFILE = sr.load_profile()
 
@@ -109,6 +109,8 @@ def test_a_picture_changes_nothing_about_a_real_scan(real, picture, role, before
     assert fates[v]['fate'] == 'excluded' and fates[v]['folder'] == f'OTHER/{v.role}' and fates[v]['candidate_id']
     assert info[fates[v]['candidate_id']]['reasons'] == ['burned_in_text']
     assert 'burned_in_text' in v.warnings and not any('burned_in_text' in d['warnings'] for d in decisions.values())
+    # The row of its role says so, and no other row.
+    assert {r for r, d in decisions.items() if command.SET_ASIDE in d['warnings']} == {v.role}
 
 
 @pytest.mark.parametrize('real, picture, role', [
@@ -118,33 +120,127 @@ def test_a_picture_changes_nothing_about_a_real_scan(real, picture, role, before
     ([dwi_vol(SPEC), dwi_vol(dwi('low', 10, dirs=3, for_hash='F2')), adc(for_hash='F2')], adc('pic', 990), 'ADC')],
     ids=['no map', 'no T1', 'no map of the selected DWI'])
 def test_a_picture_takes_part_where_no_real_scan_can_be_chosen(real, picture, role):
-    """As before: it may be a real map that was marked by mistake. It has its warning, and a BIDS root never holds it."""
+    """As before: it may be a real map, marked by mistake. It has its warning, and a BIDS root never holds it."""
     old = decide(copy.deepcopy([*real, picture]))
     found = visit(real, [picture])
     assert not found[4]
     assert {r: result(d) for r, d in found[1].items()} == {r: result(d) for r, d in old[1].items()}
     assert found[1][role]['outcome'] in ('selected', 'selected_fallback')
     assert 'burned_in_text' in found[1][role]['warnings']
+    assert not any(command.SET_ASIDE in d['warnings'] for d in found[1].values())
+
+
+def marked(volumes, *numbers):
+    """(real, marked) of a list of volumes, by their places in it."""
+    return [v for n, v in enumerate(volumes) if n not in numbers], [volumes[n] for n in numbers]
+
+
+def named_reformat(source, key='mpr', number=300):
+    """A reformat of a scan, whose name says post: the only thing that says that its source is postcontrast."""
+    return vol(reformat_of(source, key, number, desc_phase='post'), 'T1')
+
+
+PHASE_PAIR = swi_parts('pair', 45, acq_rel_s=2900.0)[1]  # the magnitude and the phase of one scan
+T1_SERIES = ge_t1()
+FIRST_T1 = vol(ge_t1('first', 2, acq_rel_s=None), 'T1')  # with no time: only its number says that it came first
+
+
+@pytest.mark.parametrize('real, picture, chosen', [
+    # Its map would be a map without a source: from a review for a QSM map, and the DWI would be missing.
+    (*marked([swi_parts(phase=False)[1][0], qsm()], 0), {'SWI': 'swi', 'QSM': 'qsm'}),
+    (*marked([dwi_vol(SPEC), adc()], 0), {'DWI': 'dwi', 'ADC': 'adc'}),
+    (*marked([dwi_vol(SPEC), adc(), vol(ge_t1(), 'T1')], 0), {'DWI': 'dwi', 'ADC': 'adc', 'T1': 't1'}),
+    # The processed SWI of the same scan is not marked, and could stand in for it. It still goes with the scan.
+    (*marked([swi_parts(phase=False)[1][0], swi_map(), qsm()], 0), {'SWI': 'swi', 'QSM': 'qsm'}),
+    # The magnitude is marked and its phase image is not, beside another scan: a phase image without its magnitude.
+    (*marked([*PHASE_PAIR, swi_parts(phase=False)[1][0]], 0), {'SWI': 'pair'}),
+    # A marked reformat is no candidate, and still says that its source is postcontrast.
+    (*marked([vol(T1_SERIES, 'T1_POST'), named_reformat(T1_SERIES), vol(ge_flair(), 'FLAIR')], 1),
+     {'T1_POST': 't1', 'FLAIR': 'flair'}),
+    # A marked postcontrast T1, known by its reformat, tells the other T1 apart from it.
+    (*marked([vol(T1_SERIES, 'T1_POST'), named_reformat(T1_SERIES), FIRST_T1], 0, 1),
+     {'T1': 'first', 'T1_POST': 't1'}),
+], ids=['SWI and its QSM', 'DWI and its ADC', 'DWI, ADC and a T1', 'SWI, processed SWI and QSM', 'magnitude and phase',
+        'a reformat', 'T1 before and after'])
+def test_a_real_scan_marked_by_mistake_keeps_its_place_when_a_real_scan_needs_it(real, picture, chosen):
+    """Everything is chosen as in 0.33.3 (decide): the marked scan with its warning, and the real scan that needs it."""
+    old = decide(copy.deepcopy([*real, *picture]))[1]
+    found = visit(real, picture)
+    assert not found[4]
+    assert {r: result(d) for r, d in found[1].items()} == {r: result(d) for r, d in old.items()}
+    assert {r: d['winner'].primary.series['series_key'] if hasattr(d['winner'], 'primary')
+            else d['winner'].series['series_key'] for r, d in found[1].items() if d['winner']} == chosen
+    without = decide(copy.deepcopy(real))[1]
+    assert any(result(without[r]) != result(found[1][r]) for r in chosen)  # it is needed
+
+
+def test_a_map_is_never_tied_to_another_scan_because_its_source_is_marked():
+    """Two SWI scans, and a QSM map made from the marked one. Without the marked one, the map would follow the other
+    scan and nobody would know. Both are candidates, as in 0.33.3."""
+    other = swi_parts('other', 60, phase=False, acq_rel_s=300.0)[1][0]
+    real, picture = [qsm(), other], swi_parts(phase=False)[1]
+    wrong = decide(copy.deepcopy(real))
+    assert wrong[1]['QSM']['outcome'] == 'selected' and parent_of(wrong, 'qsm') == 'other'
+    found, old = visit(real, picture), decide(copy.deepcopy([*real, *picture]))
+    assert not found[4] and parent_of(found, 'qsm') == parent_of(old, 'qsm') == 'swi'
+    assert {r: result(d) for r, d in found[1].items()} == {r: result(d) for r, d in old[1].items()}
+
+
+def parent_of(found, key):
+    [group] = [g for g in found[0].groups if g.series['series_key'] == key]
+    return group.parent and group.parent.primary.series['series_key']
+
+
+@pytest.mark.parametrize('reformat_marked', [False, True])
+def test_a_reformat_never_gives_another_scan_its_phase_because_its_source_is_marked(reformat_marked):
+    """A T1 without contrast evidence, a marked T1, and a reformat named post that could be of either (no times).
+    Without the marked T1, the reformat would be tied to the other one and make it postcontrast."""
+    first, second = (vol(ge_t1(key, n, acq_rel_s=None), 'T1') for key, n in (('first', 2), ('second', 6)))
+    reformat = vol(reformat_of(second.series, 'mpr', 300, desc_phase='post', acq_rel_s=None), 'T1')
+    wrong = decide(copy.deepcopy([first, reformat]))
+    assert wrong[1]['T1_POST']['winner'].primary.series['series_key'] == 'first'
+    real, pictures = [first], [second, reformat]
+    if not reformat_marked:
+        real, pictures = [first, reformat], [second]
+    old, found = decide(copy.deepcopy([*real, *pictures])), visit(real, pictures)
+    assert phases(found)['first'] == phases(old)['first'] != ('post', 'reformat_description')
+    assert found[1]['T1_POST']['winner'] is None
+
+
+def phases(found):
+    """{series key: (phase, evidence)} of the unmarked volumes."""
+    return {v.series['series_key']: ((v.acq or v.group).phase, (v.acq or v.group).evidence)
+            for v in found[0].volumes if not v.burned_in and (v.acq or v.group)}
+
+
+def test_the_row_of_a_poorer_scan_says_that_a_better_one_was_set_aside():
+    """The best T1 is marked, by mistake or not: the coarser one is chosen, and its row says where to look."""
+    coarse = vol(ge_t1('coarse', 9, pixel_mm=[.6, .6], thick_mm=1.5, step_mm=1.5, acq_rel_s=900.0), 'T1')
+    assert decide(copy.deepcopy([vol(ge_t1(), 'T1'), coarse]))[1]['T1']['winner'].primary.series['series_key'] == 't1'
+    found = visit([coarse], [vol(ge_t1(), 'T1')])
+    assert found[1]['T1']['winner'].primary.series['series_key'] == 'coarse'
+    assert command.SET_ASIDE in found[1]['T1']['warnings'] and 'burned_in_text' not in found[1]['T1']['warnings']
 
 
 def test_a_picture_that_fills_one_role_never_costs_another_its_real_map():
-    """The visit has no SWI scan, so a picture of one would be taken. A real QSM map would then wait for that picture's
-    copy as its source: it is decided first, and the picture stays out."""
-    pictures = [vol(dict(copy.deepcopy(MAG), series_key='pic', series_number=990), 'SWI'),
-                vol(dict(copy.deepcopy(MAG), series_key='pic2', series_number=991, acq_rel_s=2900.0), 'SWI')]
-    real = [vol(ge_t1(), 'T1'), qsm()]
+    """The visit has no DWI, so a picture of one would be taken. The real ADC map would then be one whose source is not
+    there, and go to review: it is decided first, and the picture stays out."""
+    pictures = [dwi_vol(dwi('pic', 990, for_hash='F7'))]
+    real = [vol(ge_t1(), 'T1'), adc()]
     alone = decide(copy.deepcopy(real))[1]
-    assert result(decide(copy.deepcopy([*real, *pictures]))[1]['QSM']) != result(alone['QSM'])
+    assert alone['ADC']['outcome'] == 'selected_fallback'
+    assert decide(copy.deepcopy([*real, *pictures]))[1]['ADC']['reasons'] == ['derived_unlinked']
     found = visit(real, pictures)
-    assert result(found[1]['QSM']) == result(alone['QSM']) and aside_of(found) == {'pic', 'pic2'}
-    # One picture does not take another's place down with it: the ADC picture harms no scan and is used as before.
-    found = visit([dwi_vol(SPEC), *real], [*pictures, adc('pic3', 992)])
-    assert found[1]['ADC']['outcome'] == 'selected' and aside_of(found) == {'pic', 'pic2'}
+    assert result(found[1]['ADC']) == result(alone['ADC']) and aside_of(found) == {'pic'}
+    assert found[1]['DWI']['outcome'] == 'missing' and command.SET_ASIDE in found[1]['DWI']['warnings']
+    # One picture does not take another's place down with it: the T2 picture harms no scan and is used as before.
+    found = visit(real, [*pictures, vol(ge_t2('pic2', 991), 'T2')])
+    assert found[1]['T2']['winner'].primary.series['series_key'] == 'pic2' and aside_of(found) == {'pic'}
 
 
 def test_what_a_pictures_header_says_about_contrast_still_counts():
-    """A capture named T1 POST is a sign that contrast was given, so a T1 without any evidence of its own is not presumed
-    precontrast (5.7, as for a scanned contrast form). That rule is unchanged."""
+    """A capture named T1 POST is a sign that contrast was given, so a T1 without any evidence of its own is not
+    presumed precontrast (5.7, as for a scanned contrast form). That rule is unchanged."""
     real = [vol(ge_t1(), 'T1')]
     assert decide(copy.deepcopy(real))[1]['T1']['outcome'] == 'selected'
     screen = vol(rec('pic', 0, image_type=['DERIVED', 'SECONDARY', 'SCREEN SAVE'], mr_acq='', scan_seq=[],
@@ -169,7 +265,7 @@ def test_a_visit_without_a_picture_or_with_nothing_else_is_decided_as_before():
     assert {r: result(d) for r, d in found[1].items()} == {r: result(d) for r, d in old[1].items()} and not found[4]
 
 
-# ---- a reviewer's rows ------------------------------------------------------------------------------------------------
+# ---- a reviewer's rows -----------------------------------------------------------------------------------------------
 
 def row(**kw):
     return dict(dict(choose=None, none=False, exclude=set(), seen=set()), **kw)
@@ -197,6 +293,10 @@ def test_the_rows_a_reviewer_wrote_for_a_picture_still_hold():
             assert {r: result(d) for r, d in new[1].items()} == {r: result(d) for r, d in old[1].items()}
         assert 'override_applied' in new[1]['ADC']['warnings']
         assert new[1]['ADC']['reasons'] != ['override_stale']
+    # A none row stays the reviewer's answer: the picture does not come back as a scan that the row doesn't know.
+    for seen in (set(), {own}, {own, pic}):
+        none = visit(real, [picture], {'ADC': row(none=True, seen=seen)})[1]['ADC']
+        assert (none['outcome'], none['decided_by']) == ('no_eligible_candidate', 'override')
     chosen = visit(real, [picture], {'ADC': row(choose=pic)})
     assert (chosen[1]['ADC']['candidate_id'], chosen[1]['ADC']['decided_by']) == (pic, 'override')
     assert not chosen[4] and 'burned_in_text' in chosen[1]['ADC']['warnings']
@@ -208,17 +308,20 @@ def test_the_rows_a_reviewer_wrote_for_a_picture_still_hold():
         assert visit(real, [picture], overrides)[1][role]['reasons'] == ['override_stale']
 
 
-# ---- random visits ----------------------------------------------------------------------------------------------------
+# ---- random visits ---------------------------------------------------------------------------------------------------
 
 def random_visit(rng):
     """Real volumes and pictures drawn from the same kinds of series."""
     def draw(key, number):
         frame = dict(for_hash=rng.choice(['F1', 'F1', 'F7']), acq_rel_s=float(rng.randrange(0, 4000, 100)))
-        kind = rng.choice(['t1', 't1post', 't2', 'flair', 'dwi', 'adc', 'eadc', 'swi', 'swimap', 'minip', 'qsm', 'gre'])
+        kind = rng.choice(['t1', 't1post', 't2', 'flair', 'dwi', 'adc', 'eadc', 'swi', 'swimap', 'minip', 'qsm', 'gre',
+                           'mpr'])
         if kind == 't1':
             return vol(ge_t1(key, number, **frame), 'T1')
         if kind == 't1post':
             return vol(ge_t1(key, number, desc_phase='post', **frame), 'T1_POST')
+        if kind == 'mpr':
+            return vol(reformat_of(ge_t1('of', 1, **frame), key, number, desc_phase=rng.choice([None, 'post'])), 'T1')
         if kind == 't2':
             return vol(ge_t2(key, number, **frame), 'T2')
         if kind == 'flair':
@@ -238,32 +341,42 @@ def random_visit(rng):
 
 
 def test_random_visits():
-    """Whatever the visit holds: a role with a real scan to choose is decided as without the pictures, a picture is
-    chosen only where the scans alone leave nothing, and every volume is in the reports once."""
-    changed = helped = 0
-    for seed in range(400):
+    """Whatever the visit holds, compared with 0.33.3 (decide): a role that had a real scan has one, and no real scan
+    has another phase. Where the real scans alone give one, a real one is chosen, unless a marked scan that counts as
+    a scan is chosen as before or leaves it to a person. Every volume is in the reports once."""
+    def real_one(d):
+        return d['winner'] is not None and not all(m.burned_in for m in d['winner'].members)
+
+    gained = helped = counted = 0
+    for seed in range(600):
         rng = random.Random(seed)
         real, pictures = random_visit(rng)
-        alone, old = scans_alone(real, pictures), decide(copy.deepcopy([*real, *pictures]))[1]
-        session, decisions, fates, _, aside = visit(real, pictures)
-        for role, d in alone.items():
-            if d['outcome'] not in command.NOTHING_REAL:
-                assert result(decisions[role]) == result(d), (seed, role)
-                changed += result(old[role]) != result(d)
-            elif decisions[role]['winner'] is not None:
-                assert all(m.burned_in for m in decisions[role]['winner'].members), (seed, role)
-                helped += 1
+        marks = {v.relpath for v in pictures}
+        volumes = copy.deepcopy([*real, *pictures])
+        for v in volumes:
+            v.burned_in = ['workstation_capture'] if v.relpath in marks else []
+        old, alone, found = decide(volumes), scans_alone(real, pictures), visit(real, pictures)
+        session, decisions, fates, _, aside = found
+        assert phases(found) == phases(old), seed
+        for role, d in decisions.items():
+            assert real_one(d) or not real_one(old[1][role]), (seed, role)
+            gained += real_one(d) and not real_one(old[1][role])
+            if real_one(alone[role]) and not real_one(d):
+                assert result(d) == result(old[1][role]) or d['outcome'] == 'review_required', (seed, role)
+                counted += 1
+            helped += d['winner'] is not None and not real_one(d)
         assert sorted(v.relpath for v in session.volumes) == sorted(v.relpath for v in [*real, *pictures])
         assert set(fates) == set(session.volumes) and all(v.burned_in and fates[v]['fate'] == 'excluded' for v in aside)
-    assert changed > 50 and helped > 50  # the draws reach both cases
+    assert gained > 50 and helped > 50 and counted  # the draws reach every case
 
 
-# ---- the whole way ----------------------------------------------------------------------------------------------------
+# ---- the whole way ---------------------------------------------------------------------------------------------------
 
 @pytest.fixture(scope='module')
 def project(tmp_path_factory):
-    """7951: a DWI with its ADC map and a secondary capture named ADC, a processed SWI and a workstation's capture of it.
-    7952: the same exam without a picture. 7953: a DWI whose only ADC is a secondary capture."""
+    """7951: a DWI with its ADC map and a secondary capture named ADC, a processed SWI and a workstation's capture of
+    it. 7952: the same exam without a picture. 7953: a DWI whose only ADC is a secondary capture. 7954: an SWI scan
+    that is marked by mistake (BurnedInAnnotation YES), and its QSM map. 7955: the same for a DWI and its ADC map."""
     tmp = tmp_path_factory.mktemp('aside')
     capture = dict(ConversionType='WSD', ScanningSequence=None, RepetitionTime=None, EchoTime=None,
                    ImageType=['DERIVED', 'SECONDARY', 'OTHER'])
@@ -272,11 +385,20 @@ def project(tmp_path_factory):
         study, frame = generate_uid(), generate_uid()
         built[code] = scans(tmp, study, frame, dwi=True, adc=code != '7953')
         if code != '7953':
-            built[code] += mr_images(tmp, study, frame, 20, 'SWI', dict(SWI, ImageType=['DERIVED', 'PRIMARY', 'SWI']), 10)
+            built[code] += mr_images(tmp, study, frame, 20, 'SWI',
+                                     dict(SWI, ImageType=['DERIVED', 'PRIMARY', 'SWI']), 10)
         if code != '7952':
             built[code] += picture(tmp, study, 90, 'ADC')
         if code == '7951':
             built[code] += mr_images(tmp, study, frame, 91, 'SWI', capture)
+    marked = dict(BurnedInAnnotation='YES')
+    study, frame = generate_uid(), generate_uid()
+    built['7954'] = (scans(tmp, study, frame) + mr_images(tmp, study, frame, 20, 'SWI', dict(SWI, **marked), 10)
+                     + mr_images(tmp, study, frame, 21, 'QSM', dict(SWI, ImageType=['DERIVED', 'PRIMARY', 'QSM']), 10))
+    study, frame = generate_uid(), generate_uid()
+    built['7955'] = (scans(tmp, study, frame)
+                     + series(tmp, study, frame, 9, 'AX DWI', '102000', dict(DWI_READOUT, **marked))
+                     + series(tmp, study, frame, 10, 'ADC', '102000', ADC_MAP))
     with pytest.MonkeyPatch.context() as mp:
         for name in ('FAKE_CONVERTER_DIMS', 'FAKE_CONVERTER_SCANNER'):
             mp.setenv(name, '1')
@@ -297,8 +419,13 @@ def test_the_real_map_is_published_beside_a_picture(project):
     """The visit with the pictures is decided and named like the one without, in both layouts, and its pictures are in
     neither."""
     for root in (project / 'BIDS', project / 'Selected'):
-        with_pictures = decisions_of(root, '7951')
-        assert with_pictures == decisions_of(root, '7952')
+        with_pictures, without = decisions_of(root, '7951'), decisions_of(root, '7952')
+        assert {role for role in without if with_pictures[role] != without[role]} == {'ADC', 'SWI'}
+        for role in ('ADC', 'SWI'):  # their rows say that a picture was set aside, and nothing else differs
+            warnings = with_pictures[role][3].split(';')
+            assert command.SET_ASIDE in warnings
+            warnings.remove(command.SET_ASIDE)
+            assert (*with_pictures[role][:3], ';'.join(warnings), with_pictures[role][4]) == without[role]
         assert with_pictures['ADC'][0] == 'selected' and with_pictures['SWI'][0] == 'selected_fallback'
         names = {code: sorted(p.relative_to(root).as_posix().replace(code, 'X').split('_')[-1]
                               if root.name == 'BIDS' else p.parent.name
@@ -321,6 +448,22 @@ def test_a_lone_picture_is_treated_as_before(project):
                                                                                'burned_in_text')
 
 
+def test_a_real_map_is_published_when_its_source_is_marked_by_mistake(project, tmp_path):
+    """The map stays selected and is exported. Its source has the warning, is in the default layout, and stays out of a
+    BIDS root: only a person can say that its mark is wrong."""
+    for code, source, name, number in (('7954', 'SWI', 'QSM', '20'), ('7955', 'DWI', 'ADC', '9')):
+        for root in (project / 'BIDS', project / 'Selected'):
+            found = decisions_of(root, code)
+            assert found[name][:3] == ('selected', 'follows_source', '') and found[source][0] == 'selected'
+            assert 'burned_in_text' in found[source][3].split(';') and command.SET_ASIDE not in found[source][3]
+        assert volumes(project / 'Selected', code)[number]['selected_path']
+        assert volumes(project / 'BIDS', code)[number]['export_reason'] == 'burned_in_text'
+    assert run_export(tmp_path, project / 'BIDS') == 0
+    exported = [r['source'] for r in report_rows(reports(tmp_path)[0] / 'files.csv') if r['source'].endswith('.nii.gz')]
+    for code, name in (('7954', '_QSM.'), ('7955', '_ADC.')):
+        assert [f for f in exported if f'sub-{code}' in f and name in f], exported
+
+
 def test_the_pictures_that_were_set_aside_are_listed_as_left_out(project, tmp_path, capsys):
     """The visit's manifest and the private report of an export name every picture of an exported visit, whether it was
     set aside or was the only one of its kind."""
@@ -330,11 +473,11 @@ def test_the_pictures_that_were_set_aside_are_listed_as_left_out(project, tmp_pa
         found[n]['source']: 'burned_in_text' for n in ('90', '91')}
     capsys.readouterr()
     assert run_export(tmp_path, project / 'BIDS') == 0
-    assert 'Not exported: 3 scans that may hold burned-in text' in capsys.readouterr().out
+    assert 'Not exported: 5 scans that may hold burned-in text' in capsys.readouterr().out
     report = reports(tmp_path)[0]
     listed = {r['source']: r['outcome'] for r in report_rows(report / 'burned_in.csv')}
     assert listed == {volumes(project / 'BIDS', code)[n]['source']: 'left_out'
-                      for code, n in (('7951', '90'), ('7951', '91'), ('7953', '90'))}
+                      for code, n in (('7951', '90'), ('7951', '91'), ('7953', '90'), ('7954', '20'), ('7955', '9'))}
     exported = [r['source'] for r in report_rows(report / 'files.csv') if r['source'].endswith('.nii.gz')]
     assert sum('sub-7951' in name and name.endswith('ADC.nii.gz') for name in exported) == 1
 

@@ -588,11 +588,20 @@ Look at every row whose `outcome` is not `selected`, `kept_all` or `missing`:
   * `burned_in_text` (0.32.0): the volume is a screenshot, a secondary
     capture, a scanned document or a workstation's capture (0.33.2) by its
     headers, so its pixels may show a name or a date. A BIDS root never holds
-    it. Since 0.33.4 it is selected only for a role that has no real scan to
-    select, so on a selected row it means that the visit has this picture and
-    no scan of that kind. The default layout copies it then, as before:
-    `exclude` it if you don't want it, and look at it, because a real map
-    marked by mistake looks the same here.
+    it. Since 0.33.4 it is selected only when the role has no real scan to
+    select, when an unmarked map or reformat was made from it, when only a
+    part of the scan is marked, or when a `choose` row names it. The default
+    layout copies it then, as before: look at it, because it can be a real
+    scan that was marked by mistake, and `exclude` it if you don't want it.
+  * `burned_in_text_set_aside` (0.33.4): a volume marked `burned_in_text` is
+    named like a scan of this role and was not compared with the others. Look
+    at it, because a real scan can be marked by mistake. The row can be
+    `missing` or in review for that reason, or a poorer scan can be selected.
+    `review --warnings` shows the selected rows only, so for the others filter
+    the `warnings` column of `selection.csv`. The volume's row in
+    `selection_volumes.csv` has `burned_in_text` in `exclusion_reasons`, and
+    its `candidate_id` for a `choose` row. A BIDS root leaves a marked volume
+    out even when you choose it.
   * `new_candidates_since_review` (0.21.0): a `choose` row whose role now
     has an eligible candidate its `seen_candidates` does not list, so a scan
     arrived after the review. The choice still holds; look at the new scan
@@ -1087,15 +1096,26 @@ headers are read once for all three.
   layout and in a BIDS root. Run `select --bids --publish` again, without
   `--session`, before the next `export`, which refuses a BIDS root of an
   earlier release.
-* **Which results change:** only visits that hold a picture marked
-  `burned_in_text`, and there only in roles that also have a real scan. The
-  real scan is selected where it used to wait for review beside the picture
-  or lose to it. In the default layout the picture then leaves the role
-  folder. Now and then a real scan that lost to a picture turns out to need
-  review itself. Compare `selection.csv` before and after: `outcome`,
-  `candidate_id` and `n_candidates` can differ.
+* **Which results change:** only visits that hold both a volume marked
+  `burned_in_text` and one that is not marked. The real scan is selected where
+  it used to wait for review beside the picture or lose to it. In the default
+  layout the picture then leaves the role folder. Three less common changes:
+  * A real scan that lost to a picture can turn out to need review itself.
+  * A real scan that was marked by mistake no longer competes with an
+    unmarked one, so a poorer scan can be selected in its place. It still
+    counts as a scan when an unmarked map or reformat was made from it, or
+    when only a part of it is marked.
+  * A role whose only scan is a marked one is `missing` now if a real scan of
+    another role would be worse off with it.
+
+  Each role that a picture was set aside from has the new warning
+  `burned_in_text_set_aside` on its row. A map (ADC, EADC, QSM or minIP) can
+  also change because its source did, without this warning on its own row.
+  Compare `selection.csv` before and after: `outcome`, `candidate_id`,
+  `n_candidates` and `warnings` can differ.
 * **`exclude` rows you wrote for such pictures can stay.** They are not
-  stale. You no longer need new ones for a picture beside a real scan.
+  stale, whether the picture is set aside or not. You no longer need new ones
+  for a picture beside a real scan.
 * **`contrast_tag_name_disagree` is a new warning.** No contrast phase and no
   selection changes with it. To go through the scans that have it, run
   `mri-dicom-pipeline review --warnings contrast_tag_name_disagree`.

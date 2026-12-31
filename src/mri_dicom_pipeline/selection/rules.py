@@ -46,9 +46,10 @@ from .identity import (KEPT_ROLES, LABEL_FAMILIES, TAG_NAME_DISAGREE, close, cop
 # nothing, the exam's protocol name no longer decides for each series, and a scan whose folder label is T1_POST is a T1
 # unless its phase is post (identity.split_t1).
 # 14: W_O, W O and W/0 in a name are "without" too (0.33.2, classify.WITHOUT); they were read as with contrast.
-# 15: a volume marked as a screenshot or another picture (burned_in.py) is a candidate only in a role where the visit has
-# no real scan to choose (0.33.4, command.decide_visit), so it sends no real scan or map to review and is not chosen
-# before one. The rules in this file are unchanged but for a warning (contrast_tag_name_disagree).
+# 15: a volume marked as a screenshot or another picture (burned_in.py) is a candidate only in a role where the visit
+# has no real scan to choose, or when a real scan shows that it is one too, such as a map made from it (0.33.4,
+# command.decide_visit and pictures_of). So a picture sends no real scan or map to review and is not chosen before one.
+# The rules in this file are unchanged but for a warning (contrast_tag_name_disagree).
 RULES_REVISION = 15
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}

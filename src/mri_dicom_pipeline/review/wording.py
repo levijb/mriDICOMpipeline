@@ -76,6 +76,9 @@ WARNINGS = {
         "the contrast tags of a scan (an agent, or the time of the bolus) say one thing and its name the other, for "
         "example an agent on a `T1 W/O CONTRAST`. The tags decided.",
         "Open each flagged scan, and `exclude` one that is filed under the wrong role."),
+    "burned_in_text_set_aside": (
+        "a volume marked `burned_in_text` is named like a scan of this role and was not compared with the others.",
+        "Look at it, because a real scan can be marked by mistake."),
     "family_by_label": ("a T1 SPACE or CUBE, a 2D T1 gradient echo or a GE CUBE FLAIR with a short inversion time, "
                         "taken by its label within the stated parameter ranges; always `selected_fallback`.",),
 }

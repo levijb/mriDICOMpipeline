@@ -1412,10 +1412,18 @@ selected or kept as that map and exported with it.
   first decides the visit as if it held no marked picture. So a secondary
   capture named `ADC` no longer sends the scanner's own ADC map to review,
   and is not chosen before it. The picture is then `excluded`
-  (`exclusion_reasons` `burned_in_text`).
-  * It is still used where the visit has no real scan to select for that
-    role, because a real map can be marked by mistake: the default layout
-    copies it, with the warning, and a BIDS root leaves it out.
+  (`exclusion_reasons` `burned_in_text`), and the row of its role has the
+  warning `burned_in_text_set_aside`.
+  * A real scan can be marked by mistake, so `select` still uses a marked
+    volume for a role in which the visit has no real scan to select. The
+    default layout copies it, with the warning, and a BIDS root leaves it out.
+    It stays out, and the role is `missing`, when a real scan of another role
+    would be worse off with it.
+  * A marked volume counts as a scan, and competes like one, when an unmarked
+    map or reformat was made from it, or when only a part of the scan is
+    marked. For example, an SWI scan with `BurnedInAnnotation` `YES` stays
+    selected beside the QSM map that was made from it, and the map is
+    exported.
   * A `choose` row of the reviewer still selects it. An `exclude` row for one
     that is set aside anyway is not stale.
   * What its header says about contrast still counts. A picture named `T1

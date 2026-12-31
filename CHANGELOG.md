@@ -35,10 +35,12 @@ release does all of that once.
   document or workstation's capture). A picture named like a map was a candidate like any scan, so it sent the
   scanner's own map to review (`multiple_derived_for_source`, `derived_unlinked`), tied with a real scan or was chosen
   before it. `select` now decides the real scans of a visit as if it held no marked picture. A picture is used only for
-  a role in which the visit has no real scan to select, as before. Otherwise its row has the fate `excluded` with the
-  reason `burned_in_text`, and the BIDS manifest and `export`'s `burned_in.csv` list it as left out. Results change only
-  in visits with a marked picture, in roles that also have a real scan. A reviewer's `choose` row still takes a picture,
-  and an `exclude` row for one that is set aside is not stale.
+  a role in which the visit has no real scan to select, as before, and only if no real scan is worse off with it.
+  Otherwise its row has the fate `excluded` with the reason `burned_in_text`, the row of its role has the warning
+  `burned_in_text_set_aside`, and the BIDS manifest and `export`'s `burned_in.csv` list it as left out. A real scan can
+  be marked by mistake, so a marked volume counts as a scan, as before, when an unmarked map or reformat was made from
+  it or when only a part of the scan is marked. Results change only in visits that hold both a marked and an unmarked
+  volume. A reviewer's `choose` row still takes a picture, and an `exclude` row for one is not stale.
 - **`export` lists four more kinds of image to look at**, which it exported without a word: an MR image whose modality
   is not MR (`other_modality`), one with a `ConversionType` such as `SYN` or an unknown one (`other_conversion`), one
   with grey levels of 8 bits or fewer in 16-bit pixels (`grey_8_bits`), and an Enhanced MR image without an orientation
@@ -46,6 +48,9 @@ release does all of that once.
 
 ### Added
 
+- **The warning `burned_in_text_set_aside`** on the row of a role: a marked volume named like a scan of this role was
+  not compared with the others. A real scan marked by mistake is found this way. `review --warnings
+  burned_in_text_set_aside` goes through the selected rows.
 - **The warning `contrast_tag_name_disagree`**: the contrast tags of a scan (an agent, or the time of the bolus) say one
   thing and its name the other, for example an agent on a `T1 W/O CONTRAST`. The tags decide, as before, and nothing
   said that they were contradicted. It is on the scan's row, on the row of the role it is selected for, and for a T1 on
