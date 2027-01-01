@@ -924,7 +924,11 @@ Selected/Subjects/S001/20260725/
   kind a product is made from (an ADC without any diffusion series), the
   product is selected on its own if it is the only one of its kind:
   `selected_fallback` with `decided_by` `no_parent`. Two or more go to
-  review.
+  review. An image made from the map is no second map (0.33.4, QSM reformats
+  since 0.29.2). A reformat (`ImageType` `REFORMATTED` or `MPR`) is never
+  copied to a role folder, so it never counts, and a role that has only a
+  reformat is `missing`. A projection (`MIP`, for example) of an ADC, EADC or
+  QSM map gives way to the map, and is taken when it is alone.
 * **Identity comes from the DICOM headers,** not only from the description:
   sequence parameters decide T1, T1_POST, T2 and FLAIR; gradient files decide
   DWI. Headers are read once per session and cached in
@@ -952,7 +956,9 @@ Selected/Subjects/S001/20260725/
   a T1 goes to review (`contrast_unknown`); a session with no contrast
   evidence at all is presumed precontrast. A pre-by-timing scan in an exam
   that does not name its post series is marked `contrast_timing_unconfirmed`
-  for a spot check (see the runbook).
+  for a spot check (see the runbook). When the contrast tags and the name say
+  different things, such as an agent on a `T1 W/O CONTRAST`, the tags decide
+  and the scan has the warning `contrast_tag_name_disagree` (0.33.4).
 * **Contrast words in a series name** (0.29.6) are read in this order:
 
   | The description has | For example | It says |
@@ -1392,18 +1398,47 @@ selected or kept as that map and exported with it.
   * a picture stored as an Enhanced MR image: its settings and positions
     are kept elsewhere in the header, and one of its classes is made for
     colour maps. It is listed when it has the first or the second sign, or
-    when dcm2niix found no TR, TE or scanning sequence in it either;
+    when dcm2niix found no TR, TE or scanning sequence in it either, or no
+    orientation (0.33.4);
+  * an MR image with an odd header (0.33.4): a modality other than `MR`, or
+    none; a `ConversionType` that is none of those above, such as `SYN` (a
+    synthetic image, which can be a map); or grey levels of 8 bits or fewer in
+    16-bit pixels, as when a program turns a picture into an MR image. A
+    scanner writes none of these, but they do not say what the image shows, so
+    they never count towards the two;
   * an image that is stored neither as an MR image nor as a Secondary Capture,
     such as a photograph or a CT image, and was taken for a map by its name.
 * **`select` warns `burned_in_text`** on every marked volume in
-  `selection_volumes.csv` and on the role row it is selected for. Its
-  decisions are unchanged. A BIDS plan omits the volume (`export_status`
-  `omitted`, `export_reason` `burned_in_text`), whatever it was selected or
-  kept as, and the visit's manifest lists it with its marks. The default
-  layout copies it as before, so look for the warning there.
+  `selection_volumes.csv` and on the role row it is selected for. A BIDS plan
+  omits the volume (`export_status` `omitted`, `export_reason`
+  `burned_in_text`), and the visit's manifest lists it with its marks.
+* **A marked picture does not compete with a real scan** (0.33.4). `select`
+  first decides the visit as if it held no marked picture. So a secondary
+  capture named `ADC` no longer sends the scanner's own ADC map to review,
+  and is not chosen before it. The picture is then `excluded`
+  (`exclusion_reasons` `burned_in_text`), and the row of its role has the
+  warning `burned_in_text_set_aside`.
+  * A real scan can be marked by mistake, so `select` still uses a marked
+    volume for a role in which the visit has no real scan to select. The
+    default layout copies it, with the warning, and a BIDS root leaves it out.
+    It stays out, and the role is `missing`, when a real scan of another role
+    would be worse off with it.
+  * No real scan is lost this way. If one that is selected beside the pictures
+    would not be selected without them, the visit is decided with them, as
+    before 0.33.4. This is rare.
+  * A marked volume counts as a scan, and competes like one, when an unmarked
+    map or reformat was made from it, or when only a part of the scan is
+    marked. For example, an SWI scan with `BurnedInAnnotation` `YES` stays
+    selected beside the QSM map that was made from it, and the map is
+    exported.
+  * A `choose` row of the reviewer still selects it. An `exclude` row for one
+    that is set aside anyway is not stale.
+  * What its header says about contrast still counts. A picture named `T1
+    POST` says that contrast was given, so a T1 with no evidence of its own is
+    not presumed precontrast and goes to review.
 * **`export` shares none,** with or without defacing. It reads only a BIDS
   root, which holds none, and it refuses a root, or a root with a visit, that
-  a `select` older than 0.33.3 published. It prints how many scans were left
+  a `select` older than 0.33.4 published. It prints how many scans were left
   out and lists them in the private report's `burned_in.csv`, with `outcome`
   `left_out`.
 * **`export` lists the images to look at** (0.33.3): every exported image that
@@ -1418,6 +1453,9 @@ selected or kept as that map and exported with it.
   | `display_pixels` | colour, or 8 bits |
   | `no_scan_settings` | no TR or TE other than 0, and no scanning sequence other than `RM` |
   | `no_position` | no slice position or orientation |
+  | `other_conversion` | another `ConversionType`, which an MR image should not have (0.33.4) |
+  | `grey_8_bits` | grey levels of 8 bits or fewer in 16-bit pixels (0.33.4) |
+  | `other_modality` | stored as an MR image, but the modality is not `MR` (0.33.4) |
   | `other_class` | stored neither as an MR image nor as a Secondary Capture |
 
   Most of these should be real scans. Open each one in an image viewer. If it
@@ -1430,9 +1468,9 @@ selected or kept as that map and exported with it.
   have no such list.
 * **No pixel is read.** There is no text recognition, so a picture without
   any of these signs is neither left out nor listed. Look at what you share.
-* **Sessions prepared before 0.33.2** need no new `prepare`: the first
-  `select` of 0.33.2 or later reads their DICOM headers once more and marks
-  them.
+* **Sessions prepared before 0.33.4** need no new `prepare`: the first
+  `select` of 0.33.4 or later reads their DICOM headers once more, marks them
+  and finds the signs.
 * **Exports already made** can be checked with a read-only script, which
   says which exported files came from a marked scan and which ones it could
   not check (runbook, ["Upgrading to 0.33.2"](runbook.md#upgrading-to-0332)).
@@ -3543,7 +3581,7 @@ away is for your IRB or privacy office to decide.
   a name, an ID or a date. Those that their headers mark stay out of a BIDS
   root and of every `export` since 0.32.0 (captures stored as MR images since
   0.33.2), and `export` lists other images with a sign of a capture, to be
-  looked at (0.33.3)
+  looked at (0.33.3, more signs since 0.33.4)
   ([No screenshots in a BIDS root](#no-screenshots-in-a-bids-root)). They
   stay in `DicomExtracted/`, in `Niftis/` and, when selected, in the default
   layout's folders. No pixel is read, so one that no header marks is not

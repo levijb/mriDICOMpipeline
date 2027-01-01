@@ -35,7 +35,8 @@ def image(tmp, study, frame, number, description, sop_class, **fields):
 
 def exams(tmp):
     """{study code: objects}. 7861: a DWI and three MR images with one sign or none that proves anything. 7862: a DWI
-    with images of other classes. 7863: a DWI, its ADC map and scanner's maps without a sign, and a real capture."""
+    with images of other classes. 7863: a DWI, its ADC map and scanner's maps without a sign, and a real capture. 7864:
+    a DWI and images with an odd header (0.33.4), one of them an Enhanced MR image with settings and no position."""
     built = {}
     study, frame = generate_uid(), generate_uid()
     settings = dict(SWI, ImageType=OTHER)
@@ -54,13 +55,22 @@ def exams(tmp):
     study, frame = generate_uid(), generate_uid()
     built['7863'] = scans(tmp, study, frame, dwi=True, adc=True) + picture(tmp, study, 90, 'eADC') + [
         o for number in (20, 21, 22) for o in mr_images(tmp, study, frame, number, *SCANNER_MAPS[number])]
+    study, frame = generate_uid(), generate_uid()
+    built['7864'] = (scans(tmp, study, frame, dwi=True)
+                     + mr_images(tmp, study, frame, 90, 'ADC', dict(settings, ConversionType='SYN'))
+                     + mr_images(tmp, study, frame, 91, 'SWI', dict(settings, Modality='OT'))
+                     + mr_images(tmp, study, frame, 92, 'eADC', dict(settings, BitsStored=8, HighBit=7))
+                     + image(tmp, study, frame, 93, 'SWI MinIP', EnhancedMRImageStorage, EchoTime=20.0,
+                             RepetitionTime=30.0, **NO_POSITION))
     return built
 
 
+CODES = ('7861', '7862', '7863', '7864')
 LISTED = {('7861', '90'): 'display_pixels', ('7861', '91'): 'conversion;capture_device',
           ('7861', '92'): 'no_scan_settings;no_position', ('7862', '90'): 'conversion',
           ('7862', '91'): 'display_pixels;no_scan_settings', ('7862', '92'): 'no_scan_settings',
-          ('7862', '93'): 'other_class'}
+          ('7862', '93'): 'other_class', ('7864', '90'): 'other_conversion', ('7864', '91'): 'other_modality',
+          ('7864', '92'): 'grey_8_bits', ('7864', '93'): 'no_position'}
 
 
 def convert(tmp, monkeypatch, built, converter=None):
@@ -75,7 +85,7 @@ def convert(tmp, monkeypatch, built, converter=None):
 
 @pytest.fixture(scope='module')
 def project(tmp_path_factory):
-    """The three exams, converted and published as a BIDS root. Built once; no test changes it."""
+    """The four exams, converted and published as a BIDS root. Built once; no test changes it."""
     tmp = tmp_path_factory.mktemp('look_at')
     with pytest.MonkeyPatch.context() as mp:
         found = convert(tmp, mp, exams(tmp))
@@ -85,7 +95,7 @@ def project(tmp_path_factory):
 
 def sources(project):
     """{(study code, series number): the converted file}."""
-    return {(code, number): v['source'] for code in ('7861', '7862', '7863')
+    return {(code, number): v['source'] for code in CODES
             for number, v in volumes(project / 'BIDS', code).items()}
 
 
@@ -99,10 +109,33 @@ def sources(project):
     (EnhancedMRImageStorage, dict(NO_SETTINGS, **NO_POSITION, ConversionType='WSD'), {'conversion'}),
     (EnhancedMRColorImageStorage, dict(COLOUR, **NO_SETTINGS), {'display_pixels'}),
     (LEGACY_ENHANCED, dict(NO_POSITION, SecondaryCaptureDeviceManufacturer='ACME'), {'capture_device'}),
+    # An odd header (0.33.4).
+    (MRImageStorage, dict(Modality='OT'), {'other_modality'}), (MRImageStorage, dict(Modality=''), {'other_modality'}),
+    (EnhancedMRImageStorage, dict(Modality='SC'), {'other_modality'}),
+    (MRImageStorage, dict(ConversionType='SYN'), {'other_conversion'}),
+    (MRImageStorage, dict(ConversionType='XYZ'), {'other_conversion'}),
+    (MRImageStorage, dict(ConversionType=['DV', 'XYZ']), {'conversion', 'other_conversion'}),
+    (MRImageStorage, dict(ConversionType=''), set()), (MRImageStorage, dict(ConversionType='WSD'), {'conversion'}),
+    (MRImageStorage, dict(BitsStored=8, HighBit=7), {'grey_8_bits'}),
+    (EnhancedMRImageStorage, dict(BitsStored=6, HighBit=5), {'grey_8_bits'}),
+    (MRImageStorage, dict(BitsStored=12, HighBit=11), set()),
+    (MRImageStorage, dict(BitsAllocated=8, BitsStored=8, HighBit=7), {'display_pixels'}),
 ])
 def test_the_signs_of_an_image_by_its_class(tmp_path, sop_class, fields, signs):
     ds = header(tmp_path, sop_class, **fields)
     assert burned_in.capture_signs(ds) == signs and burned_in.dataset_reasons(ds) == set()
+
+
+def test_an_odd_header_never_marks_an_image(tmp_path):
+    """The signs of 0.33.4 only list an image, even all three together and next to one of the four things that mark in
+    twos: what is left out of a BIDS root is what 0.33.3 left out."""
+    odd = dict(Modality='OT', ConversionType='SYN', BitsStored=8, HighBit=7)
+    for fields in ({}, NO_SETTINGS, NO_POSITION, dict(SecondaryCaptureDeviceID='WS1')):
+        ds = header(tmp_path, **dict(odd, **fields))
+        assert set(burned_in.ODD_SIGNS) < burned_in.capture_signs(ds) | {'no_position'}
+        assert burned_in.dataset_reasons(ds) == set()
+    marked = header(tmp_path, **dict(odd, SecondaryCaptureDeviceID='WS1', **NO_SETTINGS))
+    assert burned_in.dataset_reasons(marked) == {'workstation_capture'}
 
 
 @pytest.mark.parametrize('classes, signs, sidecar, expected', [
@@ -115,7 +148,12 @@ def test_the_signs_of_an_image_by_its_class(tmp_path, sop_class, fields, signs):
     ([PHOTOGRAPH], [], {}, ['other_class']), ([MRImageStorage, PHOTOGRAPH], [], {}, ['other_class']),
 ])
 def test_the_signs_of_a_converted_volume(classes, signs, sidecar, expected):
-    assert burned_in.volume_signs({'sop_classes': [str(c) for c in classes]}, signs, sidecar) == expected
+    row = {'sop_classes': [str(c) for c in classes]}
+    assert burned_in.volume_signs(row, signs, sidecar) == expected
+    # Of an Enhanced MR image the converter's orientation is all there is to go by (0.33.4); an MR image has its own.
+    enhanced = EnhancedMRImageStorage in classes
+    assert set(burned_in.volume_signs(row, signs, sidecar, oriented=False)) == set(expected) | (
+        {'no_position'} if enhanced else set())
 
 
 # ---- select ---------------------------------------------------------------------------------------------------------
@@ -125,43 +163,42 @@ def test_the_manifest_names_the_signs_of_an_image_and_nothing_else_changes(proje
     named = {}
     for path in (project / 'BIDS').glob(f'sub-*/ses-*/{bids.MANIFEST}'):
         manifest = json.loads(path.read_text())
-        assert manifest['exporter_revision'] == bids.EXPORTER_REVISION == 5
+        assert manifest['exporter_revision'] == bids.EXPORTER_REVISION == 6
         named |= {f['source']: ';'.join(f['capture_signs']) for f in manifest['files'] if 'capture_signs' in f}
     where = sources(project)
     assert named == {where[key]: signs for key, signs in LISTED.items()}
-    for code in ('7861', '7862'):
+    for code in ('7861', '7862', '7864'):
         for number, v in volumes(project / 'BIDS', code).items():
             assert 'burned_in' not in v['warnings'] and (int(number) < 90 or v['selected_path'])
 
 
-def test_a_visit_of_0_33_2_needs_no_header_pass_unless_it_holds_enhanced_images(tmp_path, monkeypatch):
-    """0.33.2 kept the signs of ordinary MR images only, and named none in a volume's record. The first select of 0.33.3
-    reads the headers of a session that holds Enhanced MR images once more, and of no other."""
+def test_a_visit_of_0_33_3_has_its_headers_read_once_more(tmp_path, monkeypatch):
+    """The header cache keeps the signs it found and no header values, so the signs that 0.33.4 adds need the headers
+    again: once, whatever release wrote the entry. The next select reads none."""
     import pydicom
     built = exams(tmp_path)
-    project = convert(tmp_path, monkeypatch, {code: built[code] for code in ('7861', '7862')})
+    project = convert(tmp_path, monkeypatch, {'7864': built['7864']})
+    with monkeypatch.context() as mp:
+        mp.setattr(selection_metadata, 'CACHE_VERSION', 4)
+        mp.setattr(burned_in, 'ODD_SIGNS', ())
+        original = burned_in.capture_signs
+        mp.setattr(burned_in, 'capture_signs', lambda ds: original(ds) - {'other_conversion', 'grey_8_bits',
+                                                                         'other_modality'})
+        assert select(project, tmp_path, '--bids', '--publish') in (0, 2)
+    path = project / f'BIDS/sub-7864/ses-{DAY}/{bids.MANIFEST}'
+    before = [f.get('capture_signs') for f in json.loads(path.read_text())['files']]
+    assert not any('other_modality' in signs for signs in before if signs)
+    read, dcmread = [], pydicom.dcmread
+    monkeypatch.setattr(pydicom, 'dcmread', lambda file, *a, **k: read.append(str(file)) or dcmread(file, *a, **k))
     assert select(project, tmp_path, '--bids', '--publish') in (0, 2)
-    manifests = {code: project / f'BIDS/sub-{code}/ses-{DAY}/{bids.MANIFEST}' for code in ('7861', '7862')}
-    written = {code: json.loads(path.read_text()) for code, path in manifests.items()}
-    enhanced = {row['series_key'] for row in json.loads(
-        (project / f'DicomExtracted/Subjects/7862/{DAY}/.inventory.json').read_text())['series']
-        if row['series_number'] in ('90', '91', '92')}
-    for code in ('7861', '7862'):
-        entry = json.loads(cache_path(project, code).read_text())
-        entry['burned_in']['revision'] = 2
-        entry['capture_signs'] = {k: v for k, v in entry['capture_signs'].items() if k not in enhanced}
-        for v in entry['volumes']:
-            del v['capture_signs']
-        cache_path(project, code).write_text(json.dumps(entry))
-    read, original = [], pydicom.dcmread
-    monkeypatch.setattr(pydicom, 'dcmread', lambda path, *a, **k: read.append(str(path)) or original(path, *a, **k))
-    assert select(project, tmp_path, '--bids', '--publish') in (0, 2)
-    assert read and all('7862' in path for path in read)
-    assert {code: json.loads(path.read_text()) for code, path in manifests.items()} == written
+    assert read
+    named = {';'.join(f['capture_signs']) for f in json.loads(path.read_text())['files'] if 'capture_signs' in f}
+    assert named == {signs for (code, _), signs in LISTED.items() if code == '7864'}
+    entry = json.loads(cache_path(project, '7864').read_text())
+    assert entry['cache_version'] == 5 and entry['burned_in']['revision'] == selection_metadata.BURNED_IN == 4
     read.clear()
     assert select(project, tmp_path, '--bids', '--publish') in (0, 2)
     assert not read
-    assert json.loads(cache_path(project, '7861').read_text())['burned_in']['revision'] == selection_metadata.BURNED_IN
 
 
 # ---- export ---------------------------------------------------------------------------------------------------------
@@ -170,7 +207,7 @@ def test_export_lists_the_images_to_look_at_and_exports_them(project, tmp_path, 
     capsys.readouterr()
     assert run_export(tmp_path, project / 'BIDS') == 0
     console = capsys.readouterr().out
-    assert ('Look at before sharing: 7 exported scans have a sign of a screenshot or another capture in their headers, '
+    assert ('Look at before sharing: 11 exported scans have a sign of a screenshot or another capture in their headers, '
             'which a real scan can have too; burned_in.csv in the private report names them (outcome look_at)'
             ) in console
     assert '7861' not in console.replace(str(tmp_path), '')
@@ -188,16 +225,16 @@ def test_export_lists_the_images_to_look_at_and_exports_them(project, tmp_path, 
     # The marked picture is left out as before; the scanner's own maps are exported and not listed.
     assert [(r['source'], r['reasons'], r['export']) for r in listed if r['outcome'] == 'left_out'] == [
         (where[('7863', '90')], 'secondary_capture;screen_save', '')]
-    assert len(listed) == 8 and sum('sub-7863' in name and name.endswith('.nii.gz') for name in exported) == 6
-    assert json.loads((report / 'options.json').read_text())['counts']['look_at'] == 7
+    assert len(listed) == 12 and sum('sub-7863' in name and name.endswith('.nii.gz') for name in exported) == 6
+    assert json.loads((report / 'options.json').read_text())['counts']['look_at'] == 11
     log = (report / 'export.log').read_text()
-    assert log.count('LOOK AT sub-') == 7
+    assert log.count('LOOK AT sub-') == 11
 
 
 def test_the_list_gives_the_name_in_a_renumbered_export(project, tmp_path):
     assert run_export(tmp_path, project / 'BIDS', '--renumber', '--key', tmp_path / 'key.csv') == 0
     look = [r for r in report_rows(reports(tmp_path)[0] / 'burned_in.csv') if r['outcome'] == 'look_at']
-    assert len(look) == 7
+    assert len(look) == 11
     assert all((tmp_path / 'out' / r['export']).is_file() and '786' not in r['export'] for r in look)
 
 
@@ -215,7 +252,7 @@ def test_a_listed_image_can_be_left_out_of_the_next_export(project, tmp_path, ca
     capsys.readouterr()
     assert run_export(tmp_path, project / 'BIDS', '--withhold', rejected, '--withhold-run', run) == 0
     second = next(r for r in reports(tmp_path) if r != first)
-    assert 'Look at before sharing: 4 exported scans have a sign' in capsys.readouterr().out
+    assert 'Look at before sharing: 8 exported scans have a sign' in capsys.readouterr().out
     assert name not in {r['export'] for r in report_rows(second / 'burned_in.csv')}
     assert not (tmp_path / 'out' / name).exists()
     assert (name, 'withheld_at_qc') in {(r['export'], r['reason']) for r in report_rows(second / 'omitted.csv')}
@@ -225,7 +262,7 @@ def test_a_dry_run_counts_them_and_an_export_without_one_says_nothing(project, t
     capsys.readouterr()
     assert run_export(tmp_path, project / 'BIDS', '--dry-run') == 0
     console = capsys.readouterr().out
-    assert 'Look at before sharing: 7 exported scans have a sign' in console and 'burned_in.csv' not in console
+    assert 'Look at before sharing: 11 exported scans have a sign' in console and 'burned_in.csv' not in console
     subjects = tmp_path / 'subjects.csv'
     subjects.write_text('subject_id\n7863\n')
     assert run_export(tmp_path, project / 'BIDS', '--subjects', subjects) == 0

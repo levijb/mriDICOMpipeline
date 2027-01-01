@@ -81,7 +81,10 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # 0.33.2: rules revision 14 (W_O, W O and W/0 say without contrast), and a workstation's capture stored as an MR image
 # is marked and left out of a BIDS root like the others (bids.EXPORTER_REVISION 4). Every visit is republished once.
 # 0.33.3 keeps it: only a BIDS root's manifests change (bids.EXPORTER_REVISION 5), so the default layout stays as it is.
-SELECTION_RELEASE = "0.33.2"
+# 0.33.4: rules revision 15 (a marked picture no longer takes part where a real scan can be chosen: decide_visit; and a
+# reformat or a projection of a map is no second map), the warnings burned_in_text_set_aside and
+# contrast_tag_name_disagree, and a BIDS root's manifests as bids.EXPORTER_REVISION 6. Every visit is republished once.
+SELECTION_RELEASE = "0.33.4"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",
@@ -534,6 +537,130 @@ def analyze_visit(series, records, profile):
                for r in records]
     return identity.analyze(series, volumes, profile["roles"]["DWI"].get("min_tensor_directions", 6),
                             profile["contrast_unknown"])
+
+
+# The outcomes of a role in which no real scan is chosen or waits for a choice (decide_visit).
+NOTHING_REAL = frozenset({"missing", "no_eligible_candidate", "kept_all"})
+# The warning on the row of a role that a picture was set aside from (decide_visit).
+SET_ASIDE = "burned_in_text_set_aside"
+
+
+def _resliced_scan(c):
+    """A reformat of a scan, not of a map. It is never chosen, like every reformat, but its name can say pre or post."""
+    return getattr(c, "kind", "") == "reformat" and rules.selection_role(c.role) not in (*rules.FOLLOWING, "QSM")
+
+
+def pictures_of(session, named):
+    """The pictures of a visit, {relpath: Volume}: the marked volumes that nothing shows to be a scan (decide_visit).
+    session: the analysis of the whole visit. named: the candidate IDs that a reviewer chose.
+
+    A scan can be marked by mistake (BurnedInAnnotation YES). So these are no pictures, whatever their marks:
+    - the source of an unmarked map or reformat: nothing is made from a screenshot. Without its source a map goes to
+      review or is tied to another scan, and so is a reformat whose name says pre or post, which then gives that scan
+      the wrong phase. For such a reformat a possible source counts too;
+    - a part of a scan that has unmarked parts, such as a phase image beside its magnitude. It is no candidate of its
+      own, so it is in no scan's way;
+    - a reformat of a scan. It is no candidate either, and its name can be all that says that the scan is postcontrast.
+      One that is tied to no scan is a picture, or it could be tied to the wrong one when the pictures are gone.
+    """
+    def marked(c):
+        return all(m.burned_in for m in c.members)
+
+    scans = set(named)
+    for g in session.groups:
+        if not marked(g):
+            scans |= {g.parent.id} if g.parent is not None else set()
+            scans |= set(g.candidates) if g.kind == "reformat" and (g.series or {}).get("desc_phase") else set()
+    found = [c for c in [*session.acquisitions, *session.groups]
+             if marked(c) and c.id not in scans and not _resliced_scan(c)]
+    found += [g for g in session.groups
+              if marked(g) and _resliced_scan(g) and (g.parent is None or g.parent in found)]
+    return {m.relpath: m for c in found for m in c.members}
+
+
+def decide_visit(series, records, profile, overrides=None, accepted_partial=False, same_image=None):
+    """(session, decisions, fates, info, aside) of one visit: analyze_visit and rules.decide_session, with the pictures
+    after the scans (rules revision 15, 0.33.4).
+
+    A picture is a volume marked as a screenshot, a secondary capture, a scanned document or a workstation's capture
+    (burned_in.py), unless a real scan shows that it is a scan (pictures_of). A BIDS root never holds a marked
+    volume, but until 0.33.3 it was a candidate like any scan: a picture named ADC beside the scanner's ADC map sent
+    both to review, or was chosen before a real scan. Now the real scans are decided first, as if the visit held no
+    picture. A picture takes part, as before, only in a role where that leaves nothing (NOTHING_REAL: a real map can be
+    marked by mistake, and the default layout still copies one), and only when no real scan is worse off with it
+    (keeps). Every other picture is set aside: aside holds those volumes, each with the fate excluded and the reason
+    burned_in_text, and with the candidate ID it had, so the reports still list it. The row of its role has the warning
+    SET_ASIDE.
+
+    No real scan is lost with the pictures: when one that is chosen beside them would not be chosen without them, the
+    visit is decided with all of them, as before. That is rare. For example, a minIP image that could be of a real SWI
+    scan or of the picture of one was tied to neither, and without the picture it is a second minIP of the real scan.
+
+    A reviewer can still choose a picture: one that a choose row names counts as a scan. An exclude row of a picture
+    that is set aside anyway has done its work, and is no stale row.
+    """
+    overrides = overrides or {}
+    pictures, candidates = {}, []
+    if len({bool(r.get("burned_in")) for r in records}) == 2:  # with nothing else, or none, there is no choice to make
+        whole = analyze_visit(series, records, profile)
+        candidates = [*whole.acquisitions, *whole.groups]
+        pictures = pictures_of(whole, {row.get("choose") for row in overrides.values()})
+
+    def decide(out):
+        """The visit decided without the volumes in out, a set of relpaths."""
+        gone = {c.id for c in candidates if all(m.relpath in out for m in c.members)}
+        rows = {role: dict(row, exclude=set(row.get("exclude") or ()) - gone) for role, row in overrides.items()}
+        session = analyze_visit(series, [r for r in records if r["relpath"] not in out], profile)
+        decisions, fates, info = rules.decide_session(session, profile, rows, accepted_partial, same_image)
+        for role, row in overrides.items():
+            if gone & set(row.get("exclude") or ()):
+                decisions[role]["warnings"] = sorted({*decisions[role]["warnings"], "override_applied"})
+        return session, decisions, fates, info
+
+    def of(volume):
+        return rules.selection_role((volume.acq or volume.group).role)
+
+    def stray(volume):
+        """A reformat that comes back with no scan: of a map, or tied to none. It is never chosen itself."""
+        g = volume.group
+        return g is not None and g.kind == "reformat" and (g.parent is None or not _resliced_scan(g))
+
+    def result(d):
+        return [d[k] for k in ("outcome", "decided_by", "candidate_id", "rule_recommendation", "reasons")]
+
+    def keeps(new, alone):
+        """Whether a role with a real scan to choose is no worse off with a picture in the visit than alone: decided the
+        same, or the same scan is chosen and not as a fallback after a selection, or one that waited for review is."""
+        if alone["winner"] is None:
+            return result(new) == result(alone) or new["winner"] is not None and new["candidate_id"] not in marked
+        return new["candidate_id"] == alone["candidate_id"] and (
+            new["outcome"] == "selected" or alone["outcome"] != "selected")
+
+    marked = {(v.acq or v.group).id for v in pictures.values()}
+    aside = set(pictures)
+    found = scans = decide(aside)
+    empty = [role for role, d in scans[1].items() if d["outcome"] in NOTHING_REAL]
+    for role in empty if aside else ():
+        own = {name for name in aside if of(pictures[name]) == role and not stray(pictures[name])}
+        if own and scans[1][role]["decided_by"] != "override":  # a reviewer's none stays the answer
+            tried = decide(aside - own)
+            if all(keeps(tried[1][r], d) for r, d in scans[1].items() if r not in empty):
+                found, aside = tried, aside - own
+    if aside:
+        every = decide(set())
+        if any(d["winner"] is not None and d["candidate_id"] not in marked
+               and d["candidate_id"] != found[1][role]["candidate_id"] for role, d in every[1].items()):
+            found, aside = every, set()  # a real scan that is chosen beside the pictures would be lost without them
+    session, decisions, fates, info = found
+    for name in sorted(aside):
+        v = pictures[name]
+        candidate = (v.acq or v.group).id
+        fates[v] = {"fate": "excluded", "folder": "OTHER/" + v.role, "candidate_id": candidate}
+        info[candidate] = {"reasons": [burned_in.OMITTED], "tier": None, "eligible": False, "rank": ""}
+        decisions[of(v)]["warnings"] = sorted({*decisions[of(v)]["warnings"], SET_ASIDE})
+        session.volumes.append(v)
+    session.volumes.sort(key=lambda v: v.relpath)
+    return session, decisions, fates, info, {pictures[name] for name in aside}
 
 
 def bids_root(cfg, profile, logger):
@@ -1236,9 +1363,8 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
             role_rows += _session_rows(subject, label, sessions, outcome, reason, prov, profile, joined)
             found[(subject, label)] = ("excluded" if outcome == "session_excluded" else outcome, reason)
             continue
-        session = analyze_visit(series, records, profile)
-        decisions, fates, info = rules.decide_session(
-            session, profile, overrides.get((subject, label)),
+        session, decisions, fates, info, aside = decide_visit(
+            series, records, profile, overrides.get((subject, label)),
             accepted_partial=any(conversion.get("accepted_errors") for conversion in conversions),
             same_image=image_comparer(cfg, logger, key, cost))
         for d in decisions.values() if joined else ():
@@ -1246,8 +1372,10 @@ def _run(cfg, roster_warnings, stopper, logger, summary):
         review += sum(d["outcome"] == "review_required" for r, d in decisions.items() if rules.listed(r, profile))
         withheld = rules.withheld(decisions, fates)
         # The BIDS plan takes every volume a selection brings and omits the withheld ones with their reason; the
-        # default layout copies only the others (and, with extras, the withheld ones into OTHER/<role>/).
-        chosen = [v for v in session.volumes if copied(v, fates[v], profile, None if cfg.bids else withheld)]
+        # default layout copies only the others (and, with extras, the withheld ones into OTHER/<role>/). It takes the
+        # pictures that were set aside too (0.33.4), so the visit's manifest and export's burned_in.csv list them.
+        chosen = [v for v in session.volumes if copied(v, fates[v], profile, None if cfg.bids else withheld)
+                  or cfg.bids and v in aside and rules.listed(v.role, profile)]
         plan, plan_error = None, ""
         if cfg.bids:
             try:

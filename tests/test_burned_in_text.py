@@ -332,13 +332,13 @@ def test_the_role_row_of_a_selected_picture_carries_the_warning(screened):
 
 def test_the_bids_manifest_lists_what_was_left_out_and_how_it_was_checked(screened):
     manifest = json.loads((screened / f'BIDS/sub-7802/ses-{DAY}' / bids.MANIFEST).read_text())
-    assert (manifest['exporter_revision'], manifest['burned_in_check']) == (5, 'annotation_tag')
+    assert (manifest['exporter_revision'], manifest['burned_in_check']) == (6, 'annotation_tag')
     left = {item['source'].split('/')[3]: item['burned_in'] for item in manifest['omitted']
             if item['reason'] == 'burned_in_text'}
     assert left == {'ADC': ['secondary_capture', 'screen_save'], 'SWI': ['secondary_capture', 'screen_save'],
                     'MRA': ['secondary_capture'], 'MRV': ['secondary_capture']}
     assert [f['path'] for f in manifest['files'] if 'status' in f] == [f'anat/sub-7802_ses-{DAY}_T1w.nii.gz']
-    assert json.loads((screened / 'BIDS' / bids.MARKER).read_text())['exporter_revision'] == 5
+    assert json.loads((screened / 'BIDS' / bids.MARKER).read_text())['exporter_revision'] == 6
 
 
 def test_select_says_how_many_scans_are_marked(screened):
@@ -439,20 +439,31 @@ def visit_0_33_2(root):
     rewrite_manifest(root / f'sub-7805/ses-{DAY}', lambda m: m.update(exporter_revision=4))
 
 
+def marker_0_33_3(root):
+    path = root / bids.MARKER
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), exporter_revision=5)))
+
+
+def visit_0_33_3(root):
+    rewrite_manifest(root / f'sub-7805/ses-{DAY}', lambda m: m.update(exporter_revision=5))
+
+
 def unchecked_visit(root):
     rewrite_manifest(root / f'sub-7805/ses-{DAY}', lambda m: m.pop('burned_in_check'))
 
 
 @pytest.mark.parametrize('spoil, message', [
-    (older_marker, 'was made by a select older than 0.33.3'),
-    (older_visit, '1 visit of the BIDS root was published by a select older than 0.33.3'),
-    (unchecked_visit, '1 visit of the BIDS root was published by a select older than 0.33.3'),
+    (older_marker, 'was made by a select older than 0.33.4'),
+    (older_visit, '1 visit of the BIDS root was published by a select older than 0.33.4'),
+    (unchecked_visit, '1 visit of the BIDS root was published by a select older than 0.33.4'),
     # 0.32.0 to 0.33.1 published a capture stored as an MR image.
-    (marker_0_33_1, 'was made by a select older than 0.33.3'),
-    (visit_0_33_1, '1 visit of the BIDS root was published by a select older than 0.33.3'),
-    # 0.33.2 did not say which exported images have a sign of a capture.
-    (marker_0_33_2, 'was made by a select older than 0.33.3'),
-    (visit_0_33_2, '1 visit of the BIDS root was published by a select older than 0.33.3'),
+    (marker_0_33_1, 'was made by a select older than 0.33.4'),
+    (visit_0_33_1, '1 visit of the BIDS root was published by a select older than 0.33.4'),
+    # 0.33.2 did not say which exported images have a sign of a capture, and 0.33.3 did not look for all of them.
+    (marker_0_33_2, 'was made by a select older than 0.33.4'),
+    (visit_0_33_2, '1 visit of the BIDS root was published by a select older than 0.33.4'),
+    (marker_0_33_3, 'was made by a select older than 0.33.4'),
+    (visit_0_33_3, '1 visit of the BIDS root was published by a select older than 0.33.4'),
 ])
 def test_export_refuses_a_root_published_before_the_check(screened, tmp_path, capsys, spoil, message):
     root = tmp_path / 'BIDS'
@@ -469,7 +480,7 @@ def test_export_refuses_a_root_published_before_the_check(screened, tmp_path, ca
 
 
 def test_the_check_marker_refuses_earlier_revisions():
-    assert source.SCREENED_REVISION == bids.EXPORTER_REVISION == 5
+    assert source.SCREENED_REVISION == bids.EXPORTER_REVISION == 6
 
 
 # ---- captures stored as MR images (0.33.2) ---------------------------------------------------------------------------

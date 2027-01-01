@@ -291,6 +291,8 @@ out, source = pathlib.Path(args[args.index('-o') + 1]), pathlib.Path(args[-1])
 pattern = args[args.index('-f') + 1]
 skip = set(filter(None, os.environ.get('FAKE_CONVERTER_SKIP', '').split(',')))
 dims_mode = bool(os.environ.get('FAKE_CONVERTER_DIMS'))
+# Classes with functional groups: whether the sidecar has an orientation is all select learns of their position.
+ENHANCED = {'1.2.840.10008.5.1.4.1.1.4.1', '1.2.840.10008.5.1.4.1.1.4.3', '1.2.840.10008.5.1.4.1.1.4.4'}
 series, counts, places = {}, {}, {}
 for path in sorted(source.iterdir()):
     ds = pydicom.dcmread(path, stop_before_pixels=True, force=True)
@@ -426,7 +428,8 @@ for uid, ds in series.items():
                 if key in ds:
                     value = ds.get(key)
                     sidecar[name] = float(value) if key == 'MagneticFieldStrength' else str(value)
-        if os.environ.get('FAKE_CONVERTER_AFFINE') and 'ImageOrientationPatient' in ds:
+        if (os.environ.get('FAKE_CONVERTER_AFFINE') or str(ds.get('SOPClassUID', '')) in ENHANCED) and ds.get(
+                'ImageOrientationPatient'):
             sidecar['ImageOrientationPatientDICOM'] = [float(v) for v in ds.ImageOrientationPatient]
         sidecar.update(extra.get('sidecar', {}))
     (out / (stem + '.json')).write_text(json.dumps(sidecar))

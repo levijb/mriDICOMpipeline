@@ -22,6 +22,63 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.33.4
+
+Two improvements from the review of 0.29.6 to 0.33.1 and the four small points of the review of 0.33.3. Rules revision
+15 and BIDS exporter revision 6: `select --publish` republishes every visit once, `export` refuses a BIDS root of an
+earlier release, and the first run reads every session's DICOM headers once more. A project that comes from any older
+release does all of that once.
+
+### Changed
+
+- **A marked picture no longer competes with a real scan** (`burned_in_text`: a screenshot, secondary capture, scanned
+  document or workstation's capture). A picture named like a map was a candidate like any scan, so it sent the
+  scanner's own map to review (`multiple_derived_for_source`, `derived_unlinked`), tied with a real scan or was chosen
+  before it. `select` now decides the real scans of a visit as if it held no marked picture. A picture is used only for
+  a role in which the visit has no real scan to select, as before, and only if no real scan is worse off with it.
+  Otherwise its row has the fate `excluded` with the reason `burned_in_text`, the row of its role has the warning
+  `burned_in_text_set_aside`, and the BIDS manifest and `export`'s `burned_in.csv` list it as left out. A real scan can
+  be marked by mistake, so a marked volume counts as a scan, as before, when an unmarked map or reformat was made from
+  it or when only a part of the scan is marked. If a real scan that is selected beside the pictures would be lost
+  without them, the visit is decided with them. This changes results only in visits that hold both a marked and an
+  unmarked volume. A reviewer's `choose` row still takes a picture, and an `exclude` row for one is not stale.
+- **`export` lists four more kinds of image to look at**, which it exported without a word: an MR image whose modality
+  is not MR (`other_modality`), one with a `ConversionType` such as `SYN` or an unknown one (`other_conversion`), one
+  with grey levels of 8 bits or fewer in 16-bit pixels (`grey_8_bits`), and an Enhanced MR image without an orientation
+  (`no_position`). They are still exported: these signs never leave an image out.
+
+### Fixed
+
+- **A reformat of an ADC, EADC or minIP image** (`ImageType` `REFORMATTED` or `MPR`) counted as a second map: beside the
+  map it sent the role to review, and alone it was reported as the selected map, with nothing copied. It is no candidate
+  now, marked or not, as a reformat of a QSM map since 0.29.2, and a role that has only a reformat is `missing`. Rows of
+  a reviewer that name one still hold. This changes results in visits without any marked picture too.
+- **A projection (such as a MIP) of an ADC, EADC or QSM map** sent the map to review in the same way. The map is
+  selected now. A projection without the map is taken as before, and two minIP series still go to review.
+
+### Added
+
+- **The warning `burned_in_text_set_aside`** on the row of a role: a marked volume named like a scan of this role was
+  not compared with the others. A real scan marked by mistake is found this way. `review --warnings
+  burned_in_text_set_aside` goes through the selected rows.
+- **The warning `contrast_tag_name_disagree`**: the contrast tags of a scan (an agent, or the time of the bolus) say one
+  thing and its name the other, for example an agent on a `T1 W/O CONTRAST`. The tags decide, as before, and nothing
+  said that they were contradicted. It is on the scan's row, on the row of the role it is selected for, and for a T1 on
+  both the `T1` and the `T1_POST` row. `review --warnings contrast_tag_name_disagree` goes through them.
+
+### Documentation
+
+- After an `export` killed outright, the runbook says to discard the run first when its report holds a `release.json`.
+  Deleting the folder first left the key file locked, and no command freed it.
+- To check copies shared before 0.33.3, the runbook says to match scans by `source_sha256`, and to look at images that
+  a new export no longer has: no list names those.
+
+### Tests
+
+- A listed image that defacing drops is not in the copy, and so not on the list.
+- The test that `prepare` skips a large file of zeros looks at which files are parsed. It measured the time of the whole
+  run, and failed on a busy Windows machine (5.3 s with a limit of 5 s).
+
 ## 0.33.3
 
 `export` lists the images that someone should look at before a copy is shared. Nothing that is selected, published or

@@ -3,6 +3,7 @@ folder, --approve checks it against its manifest, puts it in place, writes the k
 --discard removes it. Defaced with test_export_deface.py's stand-in for FSL. Every code, date and value is made up."""
 import json
 from pathlib import Path
+import shutil
 import sys
 
 import pytest
@@ -167,6 +168,59 @@ def test_an_interrupted_approval_is_finished_by_running_it_again(waiting, tmp_pa
     assert 'run --approve again' in capsys.readouterr().err
     assert approve(tmp_path) == 0
     assert (tmp_path / 'key.csv').read_text() == OLD + '7701,sub-002\n' and record(tmp_path)['state'] == 'approved'
+
+
+def test_the_runbooks_way_out_of_an_export_killed_after_it_recorded_its_release(root, tmp_path, standin, monkeypatch,
+                                                                                capsys):
+    """An export killed outright between its record of the release and the rename leaves its two unfinished folders and
+    the key's marker. A discard frees the key while the report folder is there (0.33.4: the runbook says so); once the
+    folder is deleted no command does, and the marker has to go by hand."""
+    standin()
+    key, kept = tmp_path / 'key.csv', tmp_path / 'kept'
+    write_key(key, OLD)
+    original = release.record_waiting
+
+    def recorded(report, *args):
+        """What a kill leaves is copied away here, before the clean-up of an ordinary interruption."""
+        original(report, *args)
+        shutil.copytree(report, kept / 'report')
+        shutil.copytree(tmp_path / '.building_out', kept / 'copy')
+        shutil.copy(release.marker_path(key), kept / 'marker')
+        kept.joinpath('name').write_text(report.name)
+        raise KeyboardInterrupt
+    with monkeypatch.context() as patch:
+        patch.setattr(release, 'record_waiting', recorded)
+        try:
+            build(tmp_path, root, '--key', key, mode='public')
+        except KeyboardInterrupt:
+            pass
+    left = tmp_path / 'Reports/export' / kept.joinpath('name').read_text()
+    assert left.name.startswith('.building_') and not release.marker_path(key).exists()
+
+    def killed():
+        shutil.rmtree(left, ignore_errors=True)
+        shutil.copytree(kept / 'report', left)
+        shutil.copytree(kept / 'copy', tmp_path / '.building_out')
+        shutil.copy(kept / 'marker', release.marker_path(key))
+        return json.loads((left / 'release.json').read_text())['run_id']
+
+    def delete_both():
+        shutil.rmtree(left)
+        shutil.rmtree(tmp_path / '.building_out')
+    # The runbook: the discard first, then the two folders.
+    assert call(tmp_path, '--discard', killed()) == 0
+    delete_both()
+    assert not release.marker_path(key).exists() and key.read_text() == OLD
+    assert build(tmp_path, root, '--key', key, mode='public') == 0
+    assert call(tmp_path, '--discard', run_id(tmp_path)) == 0
+    # The folders first: the key stays locked, and the discard finds no run.
+    run = killed()
+    delete_both()
+    capsys.readouterr()
+    assert build(tmp_path, root, '--key', key, mode='public') == 2 and call(tmp_path, '--discard', run) == 2
+    assert 'waits for its QC approval' in (err := capsys.readouterr().err) and f'no run {run} with a release' in err
+    release.marker_path(key).unlink()
+    assert build(tmp_path, root, '--key', key, mode='public') == 0
 
 
 def test_a_rename_that_fails_leaves_no_waiting_release(root, tmp_path, standin, monkeypatch):
