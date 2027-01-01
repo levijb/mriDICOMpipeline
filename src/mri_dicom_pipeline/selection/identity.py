@@ -715,8 +715,8 @@ def link_group(group, acquisitions):
 def series_phases(series_records):
     """Contrast rules 1-3 for every series (5.7): {series_key: (phase, evidence)}."""
     records = [s for s in series_records if not s.get("mixed")]
-    # An agent tag on every series of an exam says nothing per series; in a visit, each sitting is an exam (rules
-    # revision 7: the sessions of one sitting are one exam).
+    # An agent tag on every series of an exam says nothing per series, so there the names decide, as without the tag
+    # (rules revision 16); in a visit, each sitting is an exam (rules revision 7: the sessions of one sitting are one).
     exams = {}
     for s in records:
         exams.setdefault(sitting_of(s), []).append(s)
@@ -727,11 +727,12 @@ def series_phases(series_records):
             phases[s["series_key"]] = (bolus_phase(s), "bolus_time")
         elif s.get("bolus_phase"):  # its upload's clock can't be compared with the exam's (command.visit_series)
             phases[s["series_key"]] = (s["bolus_phase"], "bolus_time")
-        elif s.get("contrast_agent"):
-            phases[s["series_key"]] = (("unknown", "agent_tag_exam_wide") if exam_wide[sitting_of(s)]
-                                       else ("post", "agent_tag"))
+        elif s.get("contrast_agent") and not exam_wide[sitting_of(s)]:
+            phases[s["series_key"]] = ("post", "agent_tag")
         elif s.get("desc_phase"):
             phases[s["series_key"]] = (s["desc_phase"], "description")
+        elif s.get("contrast_agent"):
+            phases[s["series_key"]] = ("unknown", "agent_tag_exam_wide")
     return phases
 
 
@@ -793,6 +794,9 @@ def assign_phases(acquisitions, groups, series_records, contrast_unknown):
     for acq in acquisitions:
         found = {first[m.series["series_key"]] for m in acq.members
                  if m.series and not m.mixed and m.series["series_key"] in first}
+        if any(evidence == "description" for _, evidence in found):
+            # A member that only has the tag that every series has doesn't contradict another's name (revision 16).
+            found = {(phase, evidence) for phase, evidence in found if phase != "unknown"}
         phases = {p for p, _ in found}
         if len(phases) > 1:
             acq.phase, acq.evidence = "unknown", "members_disagree"
@@ -892,8 +896,8 @@ def assign_phases(acquisitions, groups, series_records, contrast_unknown):
 
 def split_t1(acquisitions, groups):
     """T1-family acquisitions with a post phase become T1_POST; linked groups take their parent's role. So does a scan
-    that only its label names a T1, when its description says post and nothing settles its phase (an agent tag on
-    every series of the exam): it goes to review as a T1_POST."""
+    that only its label names a T1, when its description says post and nothing settles its phase (its members' tags
+    disagree): it goes to review as a T1_POST."""
     def named_post(acq):
         return acq.phase == "unknown" and all(
             m.role_rule == 5 and m.folder == "T1_POST" and m.s("desc_phase") == "post" for m in acq.members)

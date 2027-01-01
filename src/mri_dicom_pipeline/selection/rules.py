@@ -51,7 +51,10 @@ from .identity import (KEPT_ROLES, LABEL_FAMILIES, TAG_NAME_DISAGREE, close, cop
 # command.decide_visit and pictures_of). So a picture sends no real scan or map to review and is not chosen before one.
 # In this file: a reformat of an ADC, EADC or minIP image is no candidate, as a QSM one since revision 9; a projection
 # of an ADC, EADC or QSM map gives way to the map (follow, _maps_first); and a warning (contrast_tag_name_disagree).
-RULES_REVISION = 15
+# 16: what the names say about contrast once more (0.33.5). In an exam whose every series has the agent tag the names
+# decide, as in one without the tag; a series whose name says nothing stays unknown (identity.series_phases). T1CE,
+# W/ CON and nine brand names say with contrast, and POST FOSSA, PRE OP and POST OP say nothing (classify.py).
+RULES_REVISION = 16
 RANKED = ("T1", "T1_POST", "T2", "FLAIR", "DWI", "SWI", "QSM", "GRE")
 FOLLOWING = {"ADC": "DWI", "EADC": "DWI", "SWI_MINIP": "SWI"}
 REPORT_ROLES = ("LOCALIZER", "T1", "T1_POST", "T2", "FLAIR", "DWI", "ADC", "EADC", "SWI", "SWI_MINIP", "QSM", "GRE",

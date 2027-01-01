@@ -195,7 +195,7 @@ def test_a_visit_of_0_33_3_has_its_headers_read_once_more(tmp_path, monkeypatch)
     named = {';'.join(f['capture_signs']) for f in json.loads(path.read_text())['files'] if 'capture_signs' in f}
     assert named == {signs for (code, _), signs in LISTED.items() if code == '7864'}
     entry = json.loads(cache_path(project, '7864').read_text())
-    assert entry['cache_version'] == 5 and entry['burned_in']['revision'] == selection_metadata.BURNED_IN == 4
+    assert entry['cache_version'] == 6 and entry['burned_in']['revision'] == selection_metadata.BURNED_IN == 4
     read.clear()
     assert select(project, tmp_path, '--bids', '--publish') in (0, 2)
     assert not read

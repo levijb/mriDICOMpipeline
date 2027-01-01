@@ -22,6 +22,30 @@ Documentation only: no command, output or version changes.
 - **`tools/docs/make_protocol_map.py`** draws the page's figure, `docs/images/mri-protocol-map.svg`, with the
   standard library only.
 
+## 0.33.5
+
+Corrections of the contrast rules, all decided by the owner. Rules revision 16: `select --publish` republishes every
+visit once, and the first run reads every session's DICOM headers once more, because the names are never kept. A project
+that comes from any older release does each of that once. The BIDS exporter revision stays 6.
+
+### Changed
+
+- **Where every series of an exam has the contrast agent tag, the names decide.** Such a tag says nothing about one
+  scan, and the names were not read either, so a `T1 PRE` and a `T1 POST` of that exam both went to review as the `T1`
+  (`contrast_unknown` or `repeat_needs_review`). They are the `T1` and the `T1_POST` now, as in the same exam without
+  the tag, with the `contrast_evidence` `description`. A scan whose name says nothing is unknown as before, with
+  `agent_tag_exam_wide`, and a bolus time still comes before the name. The scans that the names call post are also what
+  the scans of another exam of that day are timed against.
+- **Nine brand names, `T1CE` and `W/ CON` say that contrast was given.** The brands are `DOTAREM`, `MULTIHANCE`,
+  `PROHANCE`, `MAGNEVIST`, `OMNISCAN`, `CLARISCAN`, `ELUCIREM`, `VUEWAY` and `EOVIST`. `CON` counts only behind a with,
+  as it did behind a without: `T1 CON` says nothing. `W/ CON AND W/O CON` describes the exam and says nothing. It was
+  pre.
+- **`POST FOSSA`, `POST OP` and `PRE OP` no longer say anything about contrast,** nor do `POST OPERATIVE` and `PRE
+  OPERATIVE`. Another word of the name still counts: `T1 POST FOSSA GAD` and `T1 PRE OP GAD` are post, and `T1 POST OP
+  W/O CONTRAST` is pre.
+
+The runbook lists every label that changes.
+
 ## 0.33.4
 
 Two improvements from the review of 0.29.6 to 0.33.1 and the four small points of the review of 0.33.3. Rules revision

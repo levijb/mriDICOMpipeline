@@ -159,7 +159,7 @@ vessels. Where the barrier is broken it leaks into tissue, so enhancement marks 
 lesions, tumours, abscesses and inflammation. Vessels, dura and choroid plexus enhance normally.
 
 **In the pipeline.** Label `T1_POST` when a T1 name also says the agent was given: `POST`, `+C`,
-`WITH CONTRAST`, `GAD`, `GD` or `CE`, but not `W/O CONTRAST` or `W/WO CONTRAST` (the user guide's
+`WITH CONTRAST`, `GAD`, `GD` or `CE`, but not `W/O CONTRAST`, `W/WO CONTRAST` or `POST OP` (the user guide's
 [Scan selection](guide.md#scan-selection) lists the words). For `select` the contrast phase decides, not the
 label: a T1 is `T1_POST` when its phase is post, from a bolus time, the contrast agent tag, a
 post or pre word in the description, or its timing against the exam's post-contrast series. A

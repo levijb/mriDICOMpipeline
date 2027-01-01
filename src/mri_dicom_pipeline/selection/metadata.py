@@ -37,7 +37,8 @@ from .identity import PART_TOKENS, description_phase, description_tokens, gradie
 # 5 (0.33.4): capture_signs (below) by three more signs, burned_in.ODD_SIGNS. An entry keeps the signs it found and not
 # the header values, so a new sign needs the headers again: a project that goes from any older release straight to this
 # one reads them once.
-CACHE_VERSION = 5
+# 6 (0.33.5): desc_phase by the contrast words of classifier revision 5, as for 3 and 4.
+CACHE_VERSION = 6
 SITTING_FIELDS = ("sitting_key", "t0_after_study_s")
 # The revision of the session clock (session_clock) a cache entry was written with (0.21.0).
 CLOCK = 1
