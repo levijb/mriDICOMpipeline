@@ -1082,7 +1082,7 @@ failing disk) needs fixing first, as for any file in `Reports/`.
 
 ## Upgrading to 0.33.5
 
-Two corrections of how `select` tells a T1 before contrast from one after it.
+Corrections of how `select` tells a T1 before contrast from one after it.
 **`select` reads every session's DICOM headers again, once,** whatever release
 you come from, because the scans' names are never kept. If you have not run
 0.33.2, 0.33.3 or 0.33.4 on the cluster yet, go straight to this release, and
@@ -1116,18 +1116,24 @@ the headers are read once for all of them.
 
   | In the name | Before | Now |
   |---|---|---|
-  | `DOTAREM`, `MULTIHANCE`, `T1CE`, `W/ CON` (`W CON`, `WITH CON`) | nothing | post |
-  | `NO DOTAREM`, `NO MULTIHANCE` | nothing | pre |
+  | a brand: `DOTAREM`, `MULTIHANCE`, `PROHANCE`, `MAGNEVIST`, `OMNISCAN`, `CLARISCAN`, `ELUCIREM`, `VUEWAY`, `EOVIST` | nothing | post |
+  | `T1CE`, `W/ CON` (`W CON`, `WITH CON`) | nothing | post |
+  | `NO` before one of these brands, `T1 NO DOTAREM` | nothing | pre |
   | `W/ CON AND W/O CON`, in either order | pre | nothing |
   | `POST FOSSA`, `POST OP`, `POST OPERATIVE` | post | nothing |
   | the same with a word for pre, `T1 POST OP W/O CONTRAST` | post | pre |
   | `PRE POST OP`, `PRE POST FOSSA`, without an "and" between them | nothing | pre |
+  | `PRE OP`, `PRE OPERATIVE` | pre | nothing |
+  | the same with a word for the agent, `T1 PRE OP GAD` | pre | post |
+  | `POST PRE OP`, without an "and" between them | nothing | post |
+  | `PRE OP AND POST OP` | post | nothing |
 
   "Nothing" means that the rest decides: a bolus time, an agent tag, the
   timing, or the presumption that an exam without any evidence is
   precontrast. So a `T1 POST FOSSA` usually moves from `T1_POST` to `T1`, or
-  goes to review. Other scans of the exam can change with it when they were
-  timed against it.
+  goes to review. A `T1 PRE OP` usually stays the `T1`, or goes to review when
+  its timing does not decide. Other scans of the exam can change with such a
+  scan when they were timed against it.
 * **To see what changed,** compare the `T1` and `T1_POST` rows of
   `selection.csv` before and after. A review decision that names a scan which
   moved to the other role goes stale (`override_stale`) and puts that role

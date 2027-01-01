@@ -1,6 +1,6 @@
 """What a series name says about contrast (0.29.6): the owner's table, for the folder label and for select's phase.
-0.33.2 reads W_O, W O and W/0 as W/O, which the table counts as without contrast. 0.33.5 adds DOTAREM, MULTIHANCE, T1CE
-and W/ CON to the words for the agent, and the POST of POST FOSSA and POST OP no longer counts."""
+0.33.2 reads W_O, W O and W/0 as W/O, which the table counts as without contrast. 0.33.5 adds T1CE, W/ CON and nine
+brand names to the words for the agent, and POST FOSSA, PRE OP and POST OP no longer say anything about contrast."""
 import itertools
 
 import pytest
@@ -26,7 +26,8 @@ PRE = [
     # 0.33.5: without one of the new words, and a word that counts next to a POST that doesn't.
     'T1 W/O DOTAREM', 'T1 NO DOTAREM', 'T1 PRE MULTIHANCE', 'T1 W_O MULTIHANCE', 'T1 W/ODOTAREM', 'T1 WITHOUT DOTAREM',
     'T1 W/O CON', 'T1 NON CON', 'T1 WO IV CON', 'T1 W/O CON, W/ FS', 'T1 POST FOSSA PRE', 'T1 POST FOSSA W/O CONTRAST',
-    'POST OP T1 PRE GAD', 'AX T1 W/O POST OP', 'T1_PRE_POST_OP', 'T1 PRE POST FOSSA']
+    'POST OP T1 PRE GAD', 'AX T1 W/O POST OP', 'T1_PRE_POST_OP', 'T1 PRE POST FOSSA', 'T1 W/O PROHANCE', 'T1 NO EOVIST',
+    'T1 MAGNEVIST PRE', 'T1 PRE OP PRE GAD', 'PRE-OP AX T1 PRE', 'AX T1 PRE OP W/O CONTRAST', 'T1 PRE OPP PHASE']
 POST = [
     'AX T1 POST', 'T1_MPRAGE_POST_GAD', 'AX T1 +C', 'AX T1 + C FS', 'T1+C', 'T1_+C', 'AX T1 WITH CONTRAST',
     'AX T1 W CONTRAST', 'AX T1 W/ GAD', 'T1 GADAVIST', 'T1 NON FS GAD', 'AX T1 W/O FS +C',
@@ -44,7 +45,11 @@ POST = [
     'T1 W/ IV CON', 'T1W/ CON', 'T1-W/ CON', 'T1 W/O FS W/ CON',
     # A word that counts next to a POST that doesn't.
     'T1 POST FOSSA POST', 'T1 POST FOSSA +C', 'T1 POST FOSSA GAD', 'POST OP AX T1 POST', 'AX T1 POST-OP W/ CONTRAST',
-    'AX T1 POST CONTRAST POST FOSSA', 'T1 POST OPP PHASE']
+    'AX T1 POST CONTRAST POST FOSSA', 'T1 POST OPP PHASE',
+    # The other brands, and a word that counts next to a PRE that doesn't.
+    'AX T1 PROHANCE', 'T1_MAGNEVIST_FS', 'AX T1 W/ OMNISCAN', 'T1 CLARISCAN 10ML', 'AX T1 ELUCIREM', 'SAG T1 VUEWAY',
+    'AX T1 EOVIST', 'T1 PRE OP GAD', 'T1_PRE_OP_POST', 'PRE-OP AX T1 +C', 'AX T1 PRE OPERATIVE W/ CONTRAST',
+    'T1 PRE OP PROHANCE', 'T1_POST_PRE_OP']
 SILENT = [
     'AX T1', 'T1+CUBE', 'SAG+COR T1', 'T1 AX+COR FS', 'AX T1 W/O FS', 'T1 WO FS', 'T1 NON FAT SAT',
     'AX T1 W/WO CONTRAST', 'AX T1 WITH AND WITHOUT CONTRAST', 'AX T1 W & W/O CONTRAST', 'AX T1 W AND WO',
@@ -58,11 +63,14 @@ SILENT = [
     'T1 W/0 AND W/ CONTRAST', 'T1 W.O AND W CONTRAST', 'T1 WITH AND WITH OUT CONTRAST', 'T1 W/WITHOUTCONTRAST',
     # OUT that is no "without": a Dixon's water and out-of-phase images.
     'T1_VIBE_DIXON_W_OUT', 'AX T1 W OUT OF PHASE', 'AX T1 WITH OUT OF PHASE',
-    # The posterior fossa and the time after an operation are no contrast (0.33.5), and CON needs its with.
+    # The posterior fossa and the time before or after an operation are no contrast (0.33.5), and CON needs its with.
     'AX T1 POST FOSSA', 'T1_POST_FOSSA', 'AX T1 POST-FOSSA FS', 'AX T1 POST. FOSSA', 'AX T1 POST OP', 'POST-OP AX T1',
-    'T1_POST_OP', 'AX T1 POST OPERATIVE', 'AX T1 PRE/POST OP', 'AX T1 PRE AND POST-OP', 'T1 POSTOP', 'T1 CON', 'T1-W CON',
-    'AX T1 POST OP W/WO CONTRAST', 'AX T1 W/WO DOTAREM', 'AX T1 PRE/POST MULTIHANCE', 'AX T1 W/WO CON',
-    'AX T1 W/ CON AND W/O CON', 'AX T1 W/O CON & W/ CON', 'AX T1 W & W/O CON', 'AX T1 W/ PRE AND POST CON']
+    'T1_POST_OP', 'AX T1 POST OPERATIVE', 'AX T1 PRE/POST OP', 'AX T1 PRE AND POST-OP', 'T1 POSTOP', 'T1 CON',
+    'T1-W CON', 'AX T1 POST OP W/WO CONTRAST', 'AX T1 W/WO DOTAREM', 'AX T1 PRE/POST MULTIHANCE', 'AX T1 W/WO CON',
+    'AX T1 W/ CON AND W/O CON', 'AX T1 W/O CON & W/ CON', 'AX T1 W & W/O CON', 'AX T1 W/ PRE AND POST CON',
+    'AX T1 PRE OP', 'T1_PRE_OP', 'PRE-OP AX T1', 'AX T1 PRE. OP', 'AX T1 PRE OPERATIVE', 'T1 PREOP',
+    'AX T1 POST/PRE OP', 'AX T1 PRE-OP AND POST-OP', 'AX T1 PRE OP/POST OP', 'AX T1 PRE OP W/WO CONTRAST',
+    'AX T1 PRE OP PRE/POST GAD', 'AX T1 W/WO VUEWAY']
 
 
 @pytest.mark.parametrize('name, phase', [
@@ -73,13 +81,16 @@ def test_a_series_description(name, phase):
 
 
 @pytest.mark.parametrize('new, known', [
-    ('DOTAREM', 'GADAVIST'), ('MULTIHANCE', 'GADAVIST'), ('T1CE', 'CE'), ('W/ CON', 'W/ CONTRAST'),
-    ('WITH CON', 'WITH CONTRAST'), ('POST FOSSA', 'BRAIN'), ('POST-OP', 'BRAIN')])
+    *((brand, 'GADAVIST') for brand in ('DOTAREM', 'MULTIHANCE', 'PROHANCE', 'MAGNEVIST', 'OMNISCAN', 'CLARISCAN',
+                                        'ELUCIREM', 'VUEWAY', 'EOVIST')),
+    ('T1CE', 'CE'), ('W/ CON', 'W/ CONTRAST'), ('WITH CON', 'WITH CONTRAST'), ('POST FOSSA', 'BRAIN'),
+    ('PRE-OP', 'BRAIN'), ('POST-OP', 'BRAIN')])
 def test_a_new_word_is_read_as_the_word_it_stands_for(new, known):
     """In every name of up to three more words: the rules for the other words are the same for both. BRAIN says nothing.
-    The PRE of PRE/POST-OP belongs to the OP, so the words that join two others are left out there."""
+    The PRE of PRE/POST-OP and the POST of POST/PRE-OP belong to the OP, so the words that join two others are left out
+    there."""
     others = ['POST', 'PRE', 'W/', 'W/O', 'WITH', 'W_O', 'CONTRAST', 'GAD', '+C', 'C', 'IV', 'FS', 'NO', 'NON', 'IPAT',
-              '', ',', *([] if new == 'POST-OP' else ['&', 'AND', '/', '-'])]
+              '', ',', *([] if new.endswith('-OP') else ['&', 'AND', '/', '-'])]
     for before, after in itertools.product(itertools.product(others, repeat=2), others):
         name, same = (' '.join(['AX T1', *before, word, after]) for word in (new, known))
         assert identity.description_phase(name, '') == identity.description_phase(same, ''), name
@@ -96,6 +107,7 @@ def test_a_new_word_is_read_as_the_word_it_stands_for(new, known):
     ('T1 PRE', 't1_mprage_sag_post', 'pre'),
     # The new words, and the POST that does not count, in a protocol's name too (0.33.5).
     ('SAG MPR', 't1_mprage_dotarem', 'post'), ('SAG MPR', 't1_mprage_post_op', None), ('SAG T1', 'BRAIN DOTAREM', None),
+    ('SAG MPR', 't1_mprage_pre_op', None),
     ('AX T1 POST FOSSA', 't1_tse_tra_post', 'post')])
 def test_a_protocol_name(name, protocol, phase):
     assert identity.description_phase(name, protocol) == phase

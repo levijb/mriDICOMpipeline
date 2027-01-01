@@ -24,9 +24,9 @@ Documentation only: no command, output or version changes.
 
 ## 0.33.5
 
-Two corrections of the contrast rules, both decided by the owner. Rules revision 16: `select --publish` republishes
-every visit once, and the first run reads every session's DICOM headers once more, because the names are never kept. A
-project that comes from any older release does each of that once. The BIDS exporter revision stays 6.
+Corrections of the contrast rules, all decided by the owner. Rules revision 16: `select --publish` republishes every
+visit once, and the first run reads every session's DICOM headers once more, because the names are never kept. A project
+that comes from any older release does each of that once. The BIDS exporter revision stays 6.
 
 ### Changed
 
@@ -36,10 +36,13 @@ project that comes from any older release does each of that once. The BIDS expor
   the tag, with the `contrast_evidence` `description`. A scan whose name says nothing is unknown as before, with
   `agent_tag_exam_wide`, and a bolus time still comes before the name. The scans that the names call post are also what
   the scans of another exam of that day are timed against.
-- **`DOTAREM`, `MULTIHANCE`, `T1CE` and `W/ CON` say that contrast was given.** `CON` counts only behind a with, as it
-  did behind a without: `T1 CON` says nothing. `W/ CON AND W/O CON` describes the exam and says nothing. It was pre.
-- **The `POST` of `POST FOSSA`, `POST OP` and `POST OPERATIVE` no longer says so.** Another word of the name still
-  counts: `T1 POST FOSSA GAD` is post and `T1 POST OP W/O CONTRAST` is pre.
+- **Nine brand names, `T1CE` and `W/ CON` say that contrast was given.** The brands are `DOTAREM`, `MULTIHANCE`,
+  `PROHANCE`, `MAGNEVIST`, `OMNISCAN`, `CLARISCAN`, `ELUCIREM`, `VUEWAY` and `EOVIST`. `CON` counts only behind a with,
+  as it did behind a without: `T1 CON` says nothing. `W/ CON AND W/O CON` describes the exam and says nothing. It was
+  pre.
+- **`POST FOSSA`, `POST OP` and `PRE OP` no longer say anything about contrast,** nor do `POST OPERATIVE` and `PRE
+  OPERATIVE`. Another word of the name still counts: `T1 POST FOSSA GAD` and `T1 PRE OP GAD` are post, and `T1 POST OP
+  W/O CONTRAST` is pre.
 
 The runbook lists every label that changes.
 

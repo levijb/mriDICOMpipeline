@@ -6,8 +6,8 @@ of general ones. The label set and folder layout are unchanged. Revision 3
 (0.29.6) reads what a name says about contrast by contrast_words, as select
 does, and takes SWI3D and SWI2D for SWI. Revision 4 (0.33.2) also reads W_O,
 W O, W/0 and the other spellings of WITHOUT as without. Revision 5 (0.33.5) takes
-DOTAREM, MULTIHANCE, T1CE and W/ CON for words that say with contrast, and no
-longer takes the POST of POST FOSSA and POST OP for one.
+T1CE, W/ CON and nine brand names (BRANDS) for words that say with contrast, and
+no longer reads the POST of POST FOSSA and the PRE and POST of PRE OP and POST OP.
 """
 
 from __future__ import annotations
@@ -18,7 +18,8 @@ import re
 # What a series name says about contrast (contrast_words).
 POST_WORDS = r"POST|POSTCON|POSTCONTRAST|POSTGAD[A-Z]*|POSTGD"
 PRE_WORDS = r"PRE|PRECON|PRECONTRAST|PREGAD[A-Z]*|PREGD|NONCON|NONCONTRAST"
-BRANDS = "DOTAREM|MULTIHANCE"  # the agents' names without GAD in them that the owner approved (0.33.5)
+# The agents' names without GAD in them that the owner approved (0.33.5).
+BRANDS = "DOTAREM|MULTIHANCE|PROHANCE|MAGNEVIST|OMNISCAN|CLARISCAN|ELUCIREM|VUEWAY|EOVIST"
 AGENT_WORDS = rf"GAD[A-Z]*|[A-Z0-9]*GADO[A-Z]*|[A-Z0-9]*CONTRAST[A-Z]*|GD|CE|T1CE|{BRANDS}"
 # Without says pre, unless the next word is a technique that was left out (T1 W/O FS).
 WITHOUT_WORDS = r"WITHOUT|WO|NON"
@@ -36,15 +37,17 @@ WITHOUT = re.compile("|".join((
     r"\bW\s*/\s*0\s*$",
     rf"\bWITH[\s-]+OUT\b{_BEFORE}",
     rf"\b(?:W\s*/\s*O|WO|WITHOUT)(?=CONTRAST|GAD|{BRANDS})")))
-# Not about contrast: a presaturation band, the W of T1-W, the spine's T+C and C+T, and the POST of the posterior fossa
-# and of the time after an operation (POST FOSSA, POST OP; 0.33.5), with the PRE of PRE/POST OP. Another word of the
-# name still counts.
+# Not about contrast: a presaturation band, the W of T1-W, the spine's T+C and C+T, the POST of the posterior fossa, and
+# the PRE and POST of the time before and after an operation (POST FOSSA, PRE OP, POST OP; 0.33.5), with the other one
+# of PRE/POST OP and POST/PRE OP. Another word of the name still counts.
+_JOINED, _OP = r"\b[ -]*(?:/|&|\+|-|\bAND\b)\s*", r"[ .-]+(?=OP(?:ERATIVE|ERATION)?\b)"
 OTHER = re.compile("|".join((
     r"\bPRE[ -]+(?:SAT[A-Z]*|PULSE)\b",
     r"(?<=\bT[12])-W\b(?!\s*/)",
     r"\b(?:[TL](\s?)\+\1C|C(\s?)\+\2[TL])\b",
     r"\bPOST[ .-]+(?=FOSSA\b)",
-    r"\b(?:PRE\b[ -]*(?:/|&|\+|-|\bAND\b)\s*)?POST[ .-]+(?=OP(?:ERATIVE|ERATION)?\b)")))
+    rf"\b(?:PRE{_JOINED})?POST{_OP}",
+    rf"\b(?:POST{_JOINED})?PRE{_OP}")))
 # "With and without", in either order, describes the exam and not the scan, and so does pre and post.
 _AGENT = rf"(?:[ -]*(?:IV )?(?:CONTRAST|GAD[A-Z]*|GD|C|{BRANDS})\b)"
 _AND = r"\s*(?:/|&|\+|,|-|\bAND\b)\s*"
@@ -81,8 +84,8 @@ def contrast_words(text):
 
     In this order: with and without says nothing; POST or +C is post; PRE or NONCONTRAST is pre; without (W/O, WO,
     WITHOUT, NON) is pre, and so is NO before an agent; any other word for the agent (CONTRAST, GAD..., GD, CE, T1CE,
-    DOTAREM, MULTIHANCE, W/ CON) is post. Without a technique (W/O FS) says nothing, nor does without anything else in
-    a name that has an agent elsewhere (T1 GAD W/O IPAT). The POST of POST FOSSA and POST OP is not read.
+    W/ CON, a brand of BRANDS) is post. Without a technique (W/O FS) says nothing, nor does without anything else in a
+    name that has an agent elsewhere (T1 GAD W/O IPAT). POST FOSSA, PRE OP and POST OP are not about contrast.
     """
     raw = _contrast_text(text)
     words = _words(raw)

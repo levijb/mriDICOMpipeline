@@ -973,14 +973,18 @@ Selected/Subjects/S001/20260725/
   | `POST`, or `+C` or `C+` as a word | `AX T1 POST`, `AX T1 +C` | post |
   | `PRE`, `NONCONTRAST` | `T1 PRE GAD` | pre |
   | without, unless it is about a technique | `T1 W/O CONTRAST`, also written `W_O`, `W O` or `W/0`, and before the agent `W.O`, `W OUT`, `WITH OUT`, `T1W/O` or `W/OCONTRAST` (0.33.2); not `T1 W/O FS`, `T1 GAD W/O FS` or a Dixon `W_OUT` | pre |
-  | another word for the agent | `T1 WITH CONTRAST`, `T1 GAD`, `T1 GD`, `T1 CE`; since 0.33.5 also `T1CE`, `T1 DOTAREM`, `T1 MULTIHANCE` and `T1 W/ CON` | post |
+  | another word for the agent | `T1 WITH CONTRAST`, `T1 GAD`, `T1 GD`, `T1 CE`; since 0.33.5 also `T1CE`, `T1 W/ CON` and the brand names below | post |
 
-  `CON` counts only behind a with or a without, so `T1 CON` says nothing. Of
-  the other brand names only those with `GAD` in them are known, such as
-  `GADAVIST`. The `POST` of `POST FOSSA`, `POST OP` and `POST OPERATIVE` is
-  not about contrast and is not read (0.33.5), and neither is the `PRE` of
-  `PRE/POST OP`. Another word of the name still counts: `T1 POST FOSSA GAD` is
-  post and `T1 POST OP W/O CONTRAST` is pre.
+  The brand names are `DOTAREM`, `MULTIHANCE`, `PROHANCE`, `MAGNEVIST`,
+  `OMNISCAN`, `CLARISCAN`, `ELUCIREM`, `VUEWAY` and `EOVIST`, and every name
+  with `GAD` at its start or `GADO` in it, such as `GADAVIST`. `CON` counts
+  only behind a with or a without, so `T1 CON` says nothing.
+
+  `POST FOSSA` (the posterior fossa), and `PRE OP` and `POST OP` (before and
+  after an operation, also written `PRE-OP` or `PRE OPERATIVE`), are not about
+  contrast and say nothing (0.33.5), and neither do `PRE/POST OP` and `PRE OP
+  AND POST OP`. Another word of the name still counts: `T1 POST FOSSA GAD` and
+  `T1 PRE OP GAD` are post, and `T1 POST OP W/O CONTRAST` is pre.
 
   The protocol name is read the same way, but only when the description says
   nothing about contrast and the protocol names a T1 sequence
