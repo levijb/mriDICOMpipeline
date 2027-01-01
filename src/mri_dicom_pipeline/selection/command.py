@@ -84,7 +84,9 @@ OVERRIDE_ROLES = set(rules.RANKED) | set(rules.FOLLOWING)
 # 0.33.4: rules revision 15 (a marked picture no longer takes part where a real scan can be chosen: decide_visit; and a
 # reformat or a projection of a map is no second map), the warnings burned_in_text_set_aside and
 # contrast_tag_name_disagree, and a BIDS root's manifests as bids.EXPORTER_REVISION 6. Every visit is republished once.
-SELECTION_RELEASE = "0.33.4"
+# 0.33.5: rules revision 16 (the names decide the contrast where every series of an exam has the agent tag, and more
+# and fewer contrast words in them), the same. bids.EXPORTER_REVISION stays: export still takes a root of 0.33.4.
+SELECTION_RELEASE = "0.33.5"
 SELECTOR_VERSION = f"{SELECTION_RELEASE}+rules{rules.RULES_REVISION}"
 SELECTION_FIELDS = [
     "subject_id", "session", "sessions", "role", "outcome", "decided_by", "candidate_id", "source", "n_files",

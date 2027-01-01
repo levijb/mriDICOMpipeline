@@ -1080,6 +1080,62 @@ record and the state are as they were. Choose one:
 A missing record is never an error; a lasting read error (permissions, a
 failing disk) needs fixing first, as for any file in `Reports/`.
 
+## Upgrading to 0.33.5
+
+Two corrections of how `select` tells a T1 before contrast from one after it.
+**`select` reads every session's DICOM headers again, once,** whatever release
+you come from, because the scans' names are never kept. If you have not run
+0.33.2, 0.33.3 or 0.33.4 on the cluster yet, go straight to this release, and
+the headers are read once for all of them.
+
+* **From a release before 0.33.4,** read its section below too, and from one
+  before 0.33.2 do first what "Upgrading to 0.33.2" says, above all its check
+  of the exports you already shared.
+* **Every visit is published once more** (rules revision 16), in the default
+  layout and in a BIDS root. `export` takes a BIDS root of 0.33.4 as before,
+  but its T1 labels are the old ones until you run `select --bids --publish`.
+* **Which labels change, 1: exams in which every series has the contrast agent
+  tag.** The tag then says nothing about one scan, and no scan's name was
+  read, so a `T1 PRE` and a `T1 POST` both went to review as the `T1`
+  (`contrast_unknown` or `repeat_needs_review`). The names decide now:
+
+  | The scan's name | Before | Now |
+  |---|---|---|
+  | says pre, `SAG T1 PRE` | `T1`, unknown, review | `T1`, pre |
+  | says post, `SAG T1 POST` | `T1`, unknown, review | `T1_POST`, post |
+  | says nothing, `SAG T1` | `T1`, unknown, review | the same |
+
+  `contrast_evidence` is `description` instead of `agent_tag_exam_wide`. A
+  bolus time still comes before the name. A FLAIR, T2, SWI, QSM or GRE that is
+  named post now gives way to one of the same tier that is not, as in other
+  exams. If a second exam of the same day has no evidence of its own, its
+  scans are now timed against the named scans of the first one: a T1 from an
+  hour after them becomes a `T1_POST`, where it was presumed precontrast.
+* **Which labels change, 2: words in a name.** This concerns any scan whose
+  contrast its name decides:
+
+  | In the name | Before | Now |
+  |---|---|---|
+  | `DOTAREM`, `MULTIHANCE`, `T1CE`, `W/ CON` (`W CON`, `WITH CON`) | nothing | post |
+  | `NO DOTAREM`, `NO MULTIHANCE` | nothing | pre |
+  | `W/ CON AND W/O CON`, in either order | pre | nothing |
+  | `POST FOSSA`, `POST OP`, `POST OPERATIVE` | post | nothing |
+  | the same with a word for pre, `T1 POST OP W/O CONTRAST` | post | pre |
+  | `PRE POST OP`, `PRE POST FOSSA`, without an "and" between them | nothing | pre |
+
+  "Nothing" means that the rest decides: a bolus time, an agent tag, the
+  timing, or the presumption that an exam without any evidence is
+  precontrast. So a `T1 POST FOSSA` usually moves from `T1_POST` to `T1`, or
+  goes to review. Other scans of the exam can change with it when they were
+  timed against it.
+* **To see what changed,** compare the `T1` and `T1_POST` rows of
+  `selection.csv` before and after. A review decision that names a scan which
+  moved to the other role goes stale (`override_stale`) and puts that role
+  back up for review.
+* **No session needs a new conversion.** The converted file stays in its
+  folder `Niftis/.../T1/` or `T1_POST/` until the session is converted again:
+  take the role from `selection.csv`, not from that folder's name.
+
 ## Upgrading to 0.33.4
 
 Marked pictures no longer get in the way of real scans, a contrast tag that

@@ -959,15 +959,28 @@ Selected/Subjects/S001/20260725/
   for a spot check (see the runbook). When the contrast tags and the name say
   different things, such as an agent on a `T1 W/O CONTRAST`, the tags decide
   and the scan has the warning `contrast_tag_name_disagree` (0.33.4).
+
+  An agent tag on every series of an exam says nothing about one of them, so
+  there the names decide (0.33.5). A scan whose name says nothing then has an
+  unknown phase (`contrast_evidence` `agent_tag_exam_wide`), is not timed
+  against the others, and goes to review if it is the best T1. The name of a
+  reformat made from it does not count for it.
 * **Contrast words in a series name** (0.29.6) are read in this order:
 
   | The description has | For example | It says |
   |---|---|---|
-  | with and without, pre and post | `W/WO CONTRAST`, `PRE/POST` | nothing: this describes the exam |
+  | with and without, pre and post | `W/WO CONTRAST`, `PRE/POST`, `W/ CON AND W/O CON` | nothing: this describes the exam |
   | `POST`, or `+C` or `C+` as a word | `AX T1 POST`, `AX T1 +C` | post |
   | `PRE`, `NONCONTRAST` | `T1 PRE GAD` | pre |
   | without, unless it is about a technique | `T1 W/O CONTRAST`, also written `W_O`, `W O` or `W/0`, and before the agent `W.O`, `W OUT`, `WITH OUT`, `T1W/O` or `W/OCONTRAST` (0.33.2); not `T1 W/O FS`, `T1 GAD W/O FS` or a Dixon `W_OUT` | pre |
-  | another word for the agent | `T1 WITH CONTRAST`, `T1 GAD`, `T1 GD`, `T1 CE` | post |
+  | another word for the agent | `T1 WITH CONTRAST`, `T1 GAD`, `T1 GD`, `T1 CE`; since 0.33.5 also `T1CE`, `T1 DOTAREM`, `T1 MULTIHANCE` and `T1 W/ CON` | post |
+
+  `CON` counts only behind a with or a without, so `T1 CON` says nothing. Of
+  the other brand names only those with `GAD` in them are known, such as
+  `GADAVIST`. The `POST` of `POST FOSSA`, `POST OP` and `POST OPERATIVE` is
+  not about contrast and is not read (0.33.5), and neither is the `PRE` of
+  `PRE/POST OP`. Another word of the name still counts: `T1 POST FOSSA GAD` is
+  post and `T1 POST OP W/O CONTRAST` is pre.
 
   The protocol name is read the same way, but only when the description says
   nothing about contrast and the protocol names a T1 sequence
